@@ -4,16 +4,7 @@ import { createTransport, HerdrError } from "./socket.ts";
 import type { AgentStatus, HerdrClient } from "./types.ts";
 
 export { socketEndpoint } from "./endpoint.ts";
-export type {
-  AgentState,
-  AgentStatus,
-  CreatedWorktree,
-  CreateTabInput,
-  HerdrClient,
-  PaneState,
-  SplitPaneInput,
-  StartAgentInput,
-} from "./types.ts";
+export type { AgentStatus, CreateTabInput, HerdrClient, PaneState, StartAgentInput } from "./types.ts";
 export type { Transport };
 export { HerdrError };
 

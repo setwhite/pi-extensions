@@ -26,10 +26,6 @@ export function outputPath(runDir: string): string {
   return join(runDir, "output.md");
 }
 
-export function absentPath(runDir: string, id: string): string {
-  return join(runDir, `absent-${id}.txt`);
-}
-
 export async function ensureDir(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true });
 }

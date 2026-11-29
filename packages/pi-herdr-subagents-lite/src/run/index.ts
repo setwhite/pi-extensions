@@ -114,6 +114,6 @@ export { pruneAgedDirs } from "./prune.ts";
 export type { Envelope } from "./result.ts";
 export { readChildResult } from "./result.ts";
 export type { RunStatus } from "./rules.ts";
-export type { Spawned, SpawnInput } from "./spawn.ts";
+export type { Spawned } from "./spawn.ts";
 export type { ChildQuestion, EnvelopeHandler } from "./state.ts";
 export type { SteerResult } from "./steer.ts";

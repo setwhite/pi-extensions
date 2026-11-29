@@ -6,8 +6,8 @@ import { parameters, type SubagentParameters } from "./schema.ts";
 import { SPAWN_NOTE, toolText } from "./text.ts";
 
 export type SubagentTool = ToolDefinition<typeof parameters>;
-export type { RequestInputParameters, RequestInputTool } from "./input.ts";
-export { createRequestInputTool, inputParameters, REQUEST_INPUT_TOOL } from "./input.ts";
+export type { RequestInputTool } from "./input.ts";
+export { createRequestInputTool } from "./input.ts";
 
 function ok(payload: unknown, note?: string) {
   const text = note === undefined ? JSON.stringify(payload) : `${JSON.stringify(payload)}\n${note}`;
