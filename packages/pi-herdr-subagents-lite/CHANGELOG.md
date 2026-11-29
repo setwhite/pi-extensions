@@ -2,6 +2,10 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 0.13.2 — 2026-11-29
+
+- 修：不在 herdr pane 里启动 `pi` 时，扩展不再在 `session_start` 抛 `HERDR_SOCKET_PATH is not set`。`subagent` 工具照常注册，调用时返回 `not_in_herdr`，每个会话启动不再刷一条红色错误。`HERDR_ENV=1` 但缺 `HERDR_SOCKET_PATH` 仍按失败处理。
+
 ## 0.13.1 — 2026-11-28
 
 - 修：子代理刚写完结果或正在结算时 `steer` 会撞车。现在发 `esc` 前先查 `agent.get`，子代理已经 `idle` / `done` 就不发 `esc`；watcher 读完 `result.json` 后、结算前重查排队消息，有 `pendingSteer` 就先吃掉旧 `seq` 再投递，不会把旧回合结算成 `done` 并关掉 pane（DEC-0076）。
