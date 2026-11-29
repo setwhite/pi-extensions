@@ -29,16 +29,18 @@ function failed(code: string, message: string) {
 export interface SubagentToolDeps {
   config: Config;
   service: () => RunService;
+  /** 由入口判定的 herdr 身份：为假时只回 `not_in_herdr`，不碰服务。 */
+  inHerdr: boolean;
 }
 
-export function createSubagentTool({ config, service }: SubagentToolDeps) {
+export function createSubagentTool({ config, service, inHerdr }: SubagentToolDeps) {
   return {
     name: config.toolName,
     label: "Subagent",
     ...toolText(config),
     parameters,
     async execute(_toolCallId: string, params: SubagentParameters) {
-      if (process.env.HERDR_ENV !== "1") {
+      if (!inHerdr) {
         return failed("not_in_herdr", "run pi inside a herdr pane; there is no fallback");
       }
       try {

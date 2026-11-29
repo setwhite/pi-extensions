@@ -14,6 +14,8 @@ export interface ExtensionDeps {
   /** 进程级身份：0 是主代理，>=1 是子代理。 */
   depth: number;
   runDir: string | undefined;
+  /** 只在 herdr pane 里为真：由入口判定，装配层与工具不再读 env。 */
+  inHerdr: boolean;
 }
 
 export function createExtension(deps: ExtensionDeps): (pi: ExtensionRegistrar) => void {

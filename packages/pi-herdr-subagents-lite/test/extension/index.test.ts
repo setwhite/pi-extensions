@@ -16,6 +16,7 @@ function deps(depth: number, runDir: string | undefined) {
     sessionsDir: () => mkdtempSync(join(tmpdir(), "pi-herdr-sessions-")),
     depth,
     runDir,
+    inHerdr: true,
   };
 }
 

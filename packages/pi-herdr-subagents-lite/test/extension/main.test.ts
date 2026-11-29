@@ -1,21 +1,26 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { registerMain } from "../../src/extension/main.ts";
+import type { HerdrClient } from "../../src/herdr/index.ts";
 import { testConfig } from "../support/config.ts";
 import { fakeClient } from "../support/fake-client.ts";
 import { fakePi } from "../support/fake-pi.ts";
 
-function setup(overrides: Parameters<typeof testConfig>[0] = {}) {
+function setup(
+  overrides: Parameters<typeof testConfig>[0] = {},
+  deps: { inHerdr?: boolean; createClient?: () => HerdrClient } = {},
+) {
   const fake = fakeClient();
   const runsDir = mkdtempSync(join(tmpdir(), "pi-herdr-main-"));
   const harness = fakePi();
   registerMain(harness.pi, {
     loadConfig: () => testConfig(overrides),
-    createClient: () => fake.client,
+    createClient: deps.createClient ?? (() => fake.client),
     runsDir: () => runsDir,
     sessionsDir: () => mkdtempSync(join(tmpdir(), "pi-herdr-main-sessions-")),
+    inHerdr: deps.inHerdr ?? true,
   });
   return { ...harness, fake, runsDir };
 }
@@ -28,12 +33,32 @@ type Executable = {
 describe("main extension", () => {
   it("registers the control tool on session start", async () => {
     const { fire, tools } = setup();
-    process.env.HERDR_ENV = "1";
 
     await fire("session_start", { type: "session_start", reason: "new" });
 
     expect(tools.map((tool) => tool.name)).toEqual(["subagent"]);
-    delete process.env.HERDR_ENV;
+  });
+
+  it("registers the tool without a client outside herdr", async () => {
+    const createClient = vi.fn((): HerdrClient => {
+      throw new Error("HERDR_SOCKET_PATH is not set; run pi inside a herdr pane");
+    });
+    const { fire, tools, notifications } = setup({}, { inHerdr: false, createClient });
+
+    await fire("session_start", { type: "session_start", reason: "new" });
+
+    expect(createClient).not.toHaveBeenCalled();
+    expect(tools.map((tool) => tool.name)).toEqual(["subagent"]);
+    const result = await (tools[0] as unknown as Executable).execute("call", {
+      action: "spawn",
+      id: "alpha",
+      objective: "x",
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("not_in_herdr");
+
+    await expect(fire("session_shutdown", { type: "session_shutdown", reason: "quit" })).resolves.toBeUndefined();
+    expect(notifications).toEqual([]);
   });
 
   it("registers nothing when disabled", async () => {
@@ -45,7 +70,6 @@ describe("main extension", () => {
   });
 
   it("closes child panes and the socket on quit", async () => {
-    process.env.HERDR_ENV = "1";
     const { fire, tools, fake } = setup();
     await fire("session_start", { type: "session_start", reason: "new" });
     const tool = tools[0] as unknown as Executable;
@@ -55,11 +79,9 @@ describe("main extension", () => {
 
     expect(fake.closedPanes).toEqual(["w1:p1"]);
     expect(fake.calls).toContain("close");
-    delete process.env.HERDR_ENV;
   });
 
   it("leaves children alone when the reason is not configured", async () => {
-    process.env.HERDR_ENV = "1";
     const { fire, tools, fake } = setup({ closeChildrenOn: ["quit"] });
     await fire("session_start", { type: "session_start", reason: "new" });
     const tool = tools[0] as unknown as Executable;
@@ -69,6 +91,5 @@ describe("main extension", () => {
 
     expect(fake.closedPanes).toEqual([]);
     expect(fake.calls).toContain("close");
-    delete process.env.HERDR_ENV;
   });
 });

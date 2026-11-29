@@ -10,6 +10,8 @@ export interface MainDeps {
   createClient(): HerdrClient;
   runsDir(): string;
   sessionsDir(): string;
+  /** 为假时不连 Socket：只注册工具，调用回 `not_in_herdr`。 */
+  inHerdr: boolean;
 }
 
 /** 主代理侧：控制面工具 + 结算投递 + 收尾清理。零轮询、零上下文注入。 */
@@ -37,21 +39,23 @@ export function registerMain(pi: ExtensionRegistrar, deps: MainDeps): void {
     const sessionsDir = deps.sessionsDir();
     await pruneAgedDirs(runsDir, config.runRetentionMs, Date.now());
     await pruneAgedDirs(sessionsDir, config.runRetentionMs, Date.now());
-    client = deps.createClient();
-    service = createRunService({
-      client,
-      runsDir,
-      sessionsDir,
-      maxConcurrent: config.maxConcurrent,
-      excludeTools: config.excludeTools,
-      summaryMaxChars: config.summaryMaxChars,
-      aggregateWindowMs: config.aggregateWindowMs,
-      interruptGraceMs: config.interruptGraceMs,
-      onProblem: (message) => ctx.ui.notify(message, "error"),
-    });
-    const deliver: EnvelopeHandler = (batch) => deliverEnvelopes(pi, batch);
-    service.onBatch(deliver);
-    pi.registerTool(createSubagentTool({ config, service: current }));
+    if (deps.inHerdr) {
+      client = deps.createClient();
+      service = createRunService({
+        client,
+        runsDir,
+        sessionsDir,
+        maxConcurrent: config.maxConcurrent,
+        excludeTools: config.excludeTools,
+        summaryMaxChars: config.summaryMaxChars,
+        aggregateWindowMs: config.aggregateWindowMs,
+        interruptGraceMs: config.interruptGraceMs,
+        onProblem: (message) => ctx.ui.notify(message, "error"),
+      });
+      const deliver: EnvelopeHandler = (batch) => deliverEnvelopes(pi, batch);
+      service.onBatch(deliver);
+    }
+    pi.registerTool(createSubagentTool({ config, service: current, inHerdr: deps.inHerdr }));
   });
 
   pi.on("session_shutdown", async (event, ctx) => {

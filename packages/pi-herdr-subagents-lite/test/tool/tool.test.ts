@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunService } from "../../src/run/index.ts";
 import { ToolError } from "../../src/run/index.ts";
 import { createSubagentTool } from "../../src/tool/index.ts";
@@ -24,17 +24,12 @@ function stubService(overrides: Partial<RunService> = {}) {
   return () => service;
 }
 
-const tool = (service: () => RunService) =>
-  createSubagentTool({ config: testConfig(), service }) as unknown as {
+const tool = (service: () => RunService, inHerdr = true) =>
+  createSubagentTool({ config: testConfig(), service, inHerdr }) as unknown as {
     execute(id: string, params: unknown): Promise<{ content: Array<{ text: string }>; isError: boolean }>;
   };
 
-beforeEach(() => {
-  process.env.HERDR_ENV = "1";
-});
-
 afterEach(() => {
-  delete process.env.HERDR_ENV;
   vi.restoreAllMocks();
 });
 
@@ -103,11 +98,12 @@ describe("subagent tool", () => {
   });
 
   it("refuses to work outside herdr", async () => {
-    delete process.env.HERDR_ENV;
+    const service = vi.fn(stubService());
 
-    const result = await tool(stubService()).execute("call", { action: "inspect" });
+    const result = await tool(service, false).execute("call", { action: "inspect" });
 
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("not_in_herdr");
+    expect(service).not.toHaveBeenCalled();
   });
 });
