@@ -2,6 +2,16 @@
 
 本文件记录已发布版本的用户可见变更。更细的过程见 git log。0.x 期间破坏性变更走 minor 号，条目里标 **BREAKING**。
 
+## 0.15.0 — 2026-11-30
+
+**BREAKING**：删掉配置项 `proxy` 和整套自建代理链路。出站请求改走宿主的全局 `fetch`，代理跟随 pi 的 `settings.httpProxy` 或 `HTTP(S)_PROXY`（DEC-0015）。老配置里残留 `proxy` 键会让加载失败并报 `proxy: moved to pi settings (httpProxy)`，删掉这个键即可。
+
+- 不再有代理回退、连续失败冷却与结果头提示（DEC-0013 作废）。代理坏掉时错误直接出现在工具结果里，`UND_ERR_PRX_CONN` 这类 code 会带出来。
+- 删掉 `undici` 依赖：扩展的 module import 从约 200 ms 降到约 105 ms。
+- gh 子进程改为继承宿主环境变量，不再由扩展注入 `HTTP(S)_PROXY`，也去掉直连复核。带代理时 gh 的「token 无效」误报不再被拆穿，但结论不缓存，网络恢复后自动重探。
+- `http:` 目标经代理时也走 CONNECT 隧道（pi 的 dispatcher 设了 `proxyTunnel: true`），与旧版的 absolute-form 不同。
+- 仓库：删掉 `test/undici-surface.test.ts` 与每日依赖审计工作流。
+
 ## 0.14.2 — 2026-11-25
 
 - 无运行时变更：README 封面图挪到标题下面，语言切换挪到封面之后。
