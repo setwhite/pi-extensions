@@ -12,6 +12,8 @@ export interface MainDeps {
   sessionsDir(): string;
   /** 为假时不连 Socket：只注册工具，调用回 `not_in_herdr`。 */
   inHerdr: boolean;
+  /** 调用方所在的 workspace；缺省时 herdr 把新 tab 放进当前聚焦的 workspace。 */
+  workspaceId?: string;
 }
 
 /** 主代理侧：控制面工具 + 结算投递 + 收尾清理。零轮询、零上下文注入。 */
@@ -50,6 +52,7 @@ export function registerMain(pi: ExtensionRegistrar, deps: MainDeps): void {
         summaryMaxChars: config.summaryMaxChars,
         aggregateWindowMs: config.aggregateWindowMs,
         interruptGraceMs: config.interruptGraceMs,
+        workspaceId: deps.workspaceId,
         onProblem: (message) => ctx.ui.notify(message, "error"),
       });
       const deliver: EnvelopeHandler = (batch) => deliverEnvelopes(pi, batch);

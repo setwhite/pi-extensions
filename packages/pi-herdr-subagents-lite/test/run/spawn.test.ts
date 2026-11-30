@@ -40,6 +40,15 @@ describe("spawn", () => {
     service.shutdown();
   });
 
+  it("opens the child tab in the caller's herdr workspace", async () => {
+    const { service, fake } = setupRun({ workspaceId: "wA" });
+
+    await service.spawn({ id: "alpha", objective: "x" });
+
+    expect(fake.tabs[0]?.workspaceId).toBe("wA");
+    service.shutdown();
+  });
+
   it("keeps the child session out of the run directory", async () => {
     const { service, runsDir, sessionsDir } = setupRun();
 

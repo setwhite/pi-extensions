@@ -51,6 +51,8 @@ export interface RunDeps {
   aggregateWindowMs: number;
   emptyResultGraceMs: number;
   interruptGraceMs: number;
+  /** 调用方所在的 herdr workspace；不在 herdr 里时为空，交给 herdr 自己挑。 */
+  workspaceId?: string;
   onProblem: (message: string) => void;
   now: () => number;
   delay: (ms: number) => Promise<void>;

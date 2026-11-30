@@ -16,6 +16,8 @@ export interface ExtensionDeps {
   runDir: string | undefined;
   /** 只在 herdr pane 里为真：由入口判定，装配层与工具不再读 env。 */
   inHerdr: boolean;
+  /** 调用方所在的 workspace：子代理 tab 与调用方同处一个 workspace。缺省交给 herdr 挑。 */
+  workspaceId?: string;
 }
 
 export function createExtension(deps: ExtensionDeps): (pi: ExtensionRegistrar) => void {

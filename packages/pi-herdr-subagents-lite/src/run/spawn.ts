@@ -110,7 +110,12 @@ export async function spawn(state: RunState, input: SpawnInput): Promise<Spawned
     if (input.worktree === true) {
       await prepareWorktree(state, record);
     } else {
-      record.paneId = await state.client.createTab({ cwd, label: record.id, env: childEnv({ id: record.id, runDir }) });
+      record.paneId = await state.client.createTab({
+        cwd,
+        label: record.id,
+        env: childEnv({ id: record.id, runDir }),
+        workspaceId: state.workspaceId,
+      });
     }
     const paneId = record.paneId;
     if (paneId === undefined) {

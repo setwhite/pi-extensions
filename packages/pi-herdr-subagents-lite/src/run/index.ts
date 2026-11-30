@@ -25,6 +25,8 @@ export interface RunServiceDeps {
   summaryMaxChars: number;
   aggregateWindowMs: number;
   interruptGraceMs: number;
+  /** 调用方所在的 herdr workspace；缺省时新 tab 落在 herdr 当前的聚焦 workspace。 */
+  workspaceId?: string;
   /** 子代理 settle 后仍未写 result.json 的容忍窗口；只有测试会调小。 */
   emptyResultGraceMs?: number;
   onProblem: (message: string) => void;

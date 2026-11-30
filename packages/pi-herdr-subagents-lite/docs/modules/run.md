@@ -28,6 +28,7 @@ await service.spawn({ id: "alpha", objective: "review the diff" });
 
 ## 不变量
 
+- 新建 tab 显式传调用方进程的 `HERDR_WORKSPACE_ID`：这个字段缺省时 herdr 把 tab 放进它自己认为聚焦的 workspace，不是调用方所在的（[DEC-0022](../decisions/0022-tab-placement.md)）。
 - 只有 `run` 模块改状态表；`spawn` / `steer` / `stop` 都是直白 `async/await`。
 - 槽位由状态派生，`starting` / `running` / `interrupting` 占槽，没有单独的释放调用。
 - 完成只认 `result.json` 的 `seq` 递增，不认 herdr 的 `done`（它实际不会出现），也不读终端文本。

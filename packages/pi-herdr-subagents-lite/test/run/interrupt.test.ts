@@ -9,7 +9,7 @@ afterEach(async () => {
 
 describe("interrupt fallback", () => {
   it("reopens the pane from the watch loop when a busy child ignores esc past the grace", async () => {
-    const { service, fake, problems } = setupRun({ interruptGraceMs: 30 });
+    const { service, fake, problems } = setupRun({ interruptGraceMs: 30, workspaceId: "wA" });
     await service.spawn({ id: "alpha", objective: "x" });
     await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
     fake.setAgentStatus("working");
@@ -23,6 +23,7 @@ describe("interrupt fallback", () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(fake.tabs).toHaveLength(2);
     expect(fake.closedPanes).toEqual(["w1:p1"]);
+    expect(fake.tabs.map((tab) => tab.workspaceId)).toEqual(["wA", "wA"]);
     expect(service.inspect("alpha")[0]?.status).toBe("running");
     expect(problems.join(" ")).toContain("interrupt");
     service.shutdown();

@@ -22,7 +22,7 @@ export async function cleanupRuns(): Promise<void> {
 }
 
 export function setupRun(
-  options: { maxConcurrent?: number; interruptGraceMs?: number; excludeTools?: string[] } = {},
+  options: { maxConcurrent?: number; interruptGraceMs?: number; excludeTools?: string[]; workspaceId?: string } = {},
 ): RunEnv {
   const runsDir = mkdtempSync(join(tmpdir(), "pi-herdr-run-"));
   const sessionsDir = mkdtempSync(join(tmpdir(), "pi-herdr-sessions-"));
@@ -39,6 +39,7 @@ export function setupRun(
     summaryMaxChars: 40,
     aggregateWindowMs: 0,
     interruptGraceMs: options.interruptGraceMs ?? 50,
+    workspaceId: options.workspaceId,
     emptyResultGraceMs: 120,
     onProblem: (message) => problems.push(message),
   });

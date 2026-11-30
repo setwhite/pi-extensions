@@ -12,6 +12,7 @@ export async function ensurePane(state: RunState, record: RunRecord): Promise<vo
     cwd: record.worktree?.path ?? record.cwd,
     label: record.id,
     env: childEnv({ id: record.id, runDir: record.runDir }),
+    workspaceId: state.workspaceId,
   };
   const paneId = await state.client.createTab(
     record.worktree === undefined ? base : { ...base, workspaceId: record.worktree.workspaceId },

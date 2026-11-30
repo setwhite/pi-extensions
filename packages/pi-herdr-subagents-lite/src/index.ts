@@ -19,6 +19,7 @@ const extension: ExtensionFactory = createExtension({
   depth: Number.parseInt(process.env.PI_SUBAGENT_DEPTH ?? "0", 10) || 0,
   runDir: process.env.PI_SUBAGENT_RUN_DIR,
   inHerdr: process.env.HERDR_ENV === "1",
+  workspaceId: process.env.HERDR_WORKSPACE_ID,
 });
 
 export default extension;
