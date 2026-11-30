@@ -8,8 +8,8 @@ import { SsrfError } from "../../src/ssrf/index.ts";
 import { executeFetch } from "../../src/tools/fetch.ts";
 import { fakeHttp, makeConfig, rejectionOf } from "../tools/fixtures.ts";
 
-/** 故意指向不可用的本地端口：一旦守卫失效，测试会以网络错误而非 SsrfError 失败。 */
-const config = makeConfig({ proxy: "http://127.0.0.1:9", fetch: { minChars: 0 } });
+/** 注入的传输层绝不发请求：一旦守卫失效，测试会以网络错误而非 SsrfError 失败。 */
+const config = makeConfig({ fetch: { minChars: 0 } });
 
 const BLOCKED = [
 	"http://127.0.0.1/admin",

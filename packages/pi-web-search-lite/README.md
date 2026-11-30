@@ -4,7 +4,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Two tools for pi: `web_search` finds pages, `web_fetch` extracts text from a page. The extension's own requests all leave through one proxy setting.
+Two tools for pi: `web_search` finds pages, `web_fetch` extracts text from a page. Outbound requests follow pi's proxy setting (`httpProxy` or `HTTP(S)_PROXY`).
 
 ## Features
 
@@ -41,7 +41,7 @@ A wrong type, a wrong enum value or an unknown key fails startup and names the f
 
 You can also set keys in environment variables (`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY` / `FIRECRAWL_API_KEY` / `PERPLEXITY_API_KEY` / `PARALLEL_API_KEY` / `KEENABLE_API_KEY` / `DEEPSEEK_API_KEY` / `JINA_API_KEY`). The environment variables win over the file. `WEB_SEARCH_PROVIDER` overrides `provider`.
 
-**Full example**: all options follow, with comments. The key values, `userAgent`, `proxy` and the guidance fields are examples. All other values are the defaults.
+**Full example**: all options follow, with comments. The key values, `userAgent` and the guidance fields are examples. All other values are the defaults.
 
 ```jsonc
 {
@@ -61,9 +61,7 @@ You can also set keys in environment variables (`TAVILY_API_KEY` / `BRAVE_API_KE
     "jina": "jina-your-key"
   },
 
-  // Proxy: the single egress point for the extension's own requests. "" = direct. With a proxy set, a transport failure falls back to one direct attempt. After 3 failures in a row, the extension uses direct connections for 60 seconds and notes it in the result header. The gh subprocess also inherits the host's HTTP(S)_PROXY. Setting this writes the same variables
-  "proxy": "",
-  // Per-attempt timeout in milliseconds. The direct fallback gets its own budget
+  // Per-request timeout in milliseconds
   "timeoutMs": 30000,
   // Outbound User-Agent: defaults to "<package>/<version>" when omitted
   "userAgent": "my-agent/1.0",

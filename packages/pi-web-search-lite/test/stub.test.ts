@@ -22,7 +22,7 @@ function fakeServer(ports: number[]): ListenableServer & { closed: number } {
 	return fake;
 }
 
-describe("listenEphemeral：绕开 undici 的 bad port 名单（本机动态端口段与名单重叠）", () => {
+describe("listenEphemeral：绕开 fetch 的 bad port 名单（本机动态端口段与名单重叠）", () => {
 	it("抽到可用端口时直接返回，不重抽", async () => {
 		const server = fakeServer([49152]);
 

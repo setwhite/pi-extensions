@@ -4,7 +4,7 @@
 
 简体中文 | [English](README.md)
 
-本扩展给 pi 两个工具：`web_search` 搜网页，`web_fetch` 抓正文。扩展自己的请求只经过一个代理配置点。
+本扩展给 pi 两个工具：`web_search` 搜网页，`web_fetch` 抓正文。出站请求跟随 pi 的代理设置（`httpProxy` 或 `HTTP(S)_PROXY`）。
 
 ## 功能
 
@@ -41,7 +41,7 @@ pi install npm:pi-web-search-lite
 
 key 也可以放在环境变量中：`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY` / `FIRECRAWL_API_KEY` / `PERPLEXITY_API_KEY` / `PARALLEL_API_KEY` / `KEENABLE_API_KEY` / `DEEPSEEK_API_KEY` / `JINA_API_KEY`。环境变量优先于文件。`WEB_SEARCH_PROVIDER` 可临时覆盖 `provider`。
 
-**完整示例**：下面列出全部配置项，每个键都有注释。除 key、`userAgent`、`proxy` 与 guidance 是示例值外，其余取值就是默认值。
+**完整示例**：下面列出全部配置项，每个键都有注释。除 key、`userAgent` 与 guidance 是示例值外，其余取值就是默认值。
 
 ```jsonc
 {
@@ -61,9 +61,7 @@ key 也可以放在环境变量中：`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_A
     "jina": "jina-你的key"
   },
 
-  // 代理：扩展自身请求的唯一出口。"" = 直连。有代理时先走代理。连不上时改直连，再试一次。连续 3 次失败后，60 秒内只直连，结果头会注明。gh 子进程另会继承宿主的 HTTP(S)_PROXY。配置了本项时，扩展写入同名变量
-  "proxy": "",
-  // 单次尝试的超时（毫秒）。代理连不上、改直连时，再等一份
+  // 单次请求的超时（毫秒）
   "timeoutMs": 30000,
   // 出站 User-Agent。不写则自动用「包名/版本」。写了就按写的发
   "userAgent": "my-agent/1.0",

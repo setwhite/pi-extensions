@@ -4,7 +4,7 @@ import { type TSchema, Type } from "typebox";
 import type { ExtractorId, ResolvedConfig } from "../config/index.ts";
 import { type ExtractedPage, type Extractor, extractWithChain } from "../extractors/index.ts";
 import { type GhExecutor, runPageHandlers } from "../handlers/index.ts";
-import { createHttpClient, type HttpClient, proxyNotice } from "../http/index.ts";
+import { createHttpClient, type HttpClient } from "../http/index.ts";
 import { assertPublicUrl } from "../ssrf/index.ts";
 import { renderFetchCall, renderFetchResult } from "./render.ts";
 import {
@@ -57,7 +57,6 @@ export async function executeFetch(
 	const http =
 		overrides.http ??
 		createHttpClient({
-			proxy: config.proxy,
 			timeoutMs: config.timeoutMs,
 			userAgent: config.userAgent,
 		});
@@ -70,11 +69,9 @@ export async function executeFetch(
 			);
 		}
 		const response = await http.fetchText(target.toString(), { signal });
-		const notice = proxyNotice(config.proxy);
 		const rawHeader = [
 			`Raw content (${response.contentType ?? "unknown type"}, ${response.text.length} chars)`,
 			`Source: ${response.url}`,
-			...(notice === null ? [] : [`> ${notice}`]),
 		].join("\n");
 		const text = `${rawHeader}\n\n${response.text}`;
 		const envelope = await finalizeContent(text, {
@@ -99,7 +96,6 @@ export async function executeFetch(
 	const handlerRun = await runPageHandlers(target, {
 		github: config.handlers.github,
 		reddit: config.handlers.reddit,
-		proxy: config.proxy,
 		signal,
 		execGh: overrides.execGh,
 	});
@@ -147,8 +143,7 @@ export async function executeFetch(
 		};
 	}
 
-	const notice = proxyNotice(config.proxy);
-	const notes = [...(notice === null ? [] : [notice]), ...handlerSkips];
+	const notes = [...handlerSkips];
 	const header = [
 		`# ${page.title}`,
 		`Source: ${page.url}`,

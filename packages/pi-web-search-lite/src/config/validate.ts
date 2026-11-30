@@ -58,6 +58,11 @@ import {
 // 顶层聚合：每个字段非法时记一条错误并回退默认值；收集完统一由 loadConfig 抛出。
 // ---------------------------------------------------------------------------
 
+/** 已搬走的键：直接给迁移路径，别只说 unknown key。 */
+const MOVED_KEYS: Record<string, string> = {
+	proxy: "proxy: moved to pi settings (httpProxy); outbound HTTP now follows pi's proxy setting",
+};
+
 /** 空字符串环境变量视为未设置（不报错，回退文件值）。 */
 function envNonEmpty(value: string | undefined): string | undefined {
 	return value !== undefined && value.trim() !== "" ? value : undefined;
@@ -69,7 +74,6 @@ export function buildConfig(raw: Raw, env: NodeJS.ProcessEnv, errors: Errors): R
 		[
 			"provider",
 			"apiKeys",
-			"proxy",
 			"timeoutMs",
 			"userAgent",
 			"tools",
@@ -82,6 +86,7 @@ export function buildConfig(raw: Raw, env: NodeJS.ProcessEnv, errors: Errors): R
 		],
 		"",
 		errors,
+		MOVED_KEYS,
 	);
 	const tools = readTools(raw.tools, errors);
 	if (!tools.web_search.enabled && !tools.web_fetch.enabled) {
@@ -92,7 +97,6 @@ export function buildConfig(raw: Raw, env: NodeJS.ProcessEnv, errors: Errors): R
 	return {
 		provider: readEnum(raw.provider, PROVIDER_IDS, DEFAULT_PROVIDER, "provider", errors),
 		apiKeys: readApiKeys(raw.apiKeys, env, errors),
-		proxy: readProxy(raw.proxy, errors),
 		timeoutMs: readNumber(raw.timeoutMs, DEFAULT_TIMEOUT_MS, "timeoutMs", errors, RANGES.timeoutMs),
 		userAgent: readString(raw.userAgent, DEFAULT_USER_AGENT, "userAgent", errors),
 		tools,
@@ -127,28 +131,6 @@ function readApiKeys(
 		else if (fromFile !== undefined) keys[id] = fromFile;
 	}
 	return keys;
-}
-
-function readProxy(value: unknown, errors: Errors): string | undefined {
-	if (value === undefined || value === null) return undefined;
-	if (typeof value !== "string") {
-		errors.push(`proxy: expected an http/https URL string, got ${JSON.stringify(value)}`);
-		return undefined;
-	}
-	const text = value.trim();
-	if (text === "") return undefined; // 空串 = 强制直连
-	let url: URL;
-	try {
-		url = new URL(text);
-	} catch {
-		errors.push(`proxy: not a valid URL, got ${JSON.stringify(value)}`);
-		return undefined;
-	}
-	if (url.protocol !== "http:" && url.protocol !== "https:") {
-		errors.push(`proxy: only http/https proxies are supported, got ${url.protocol}//`);
-		return undefined;
-	}
-	return text;
 }
 
 function readTools(value: unknown, errors: Errors): Record<ToolId, ToolSettings> {

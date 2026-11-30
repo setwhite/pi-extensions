@@ -52,21 +52,6 @@ export function assertPublicUrl(input: string): URL {
 	return url;
 }
 
-/** 回环主机名或字面量：代理对这类目标强制直连（ADR-0004）。 */
-export function isLoopbackHost(hostname: string): boolean {
-	const host = normalizeHostname(hostname);
-	if (host === "localhost" || host.endsWith(".localhost")) return true;
-
-	const v4 = parseIpv4(host);
-	if (v4) return v4[0] === 127;
-
-	const v6 = parseIpv6(host);
-	if (!v6) return false;
-	if (isAllZero(v6.slice(0, 15)) && v6[15] === 1) return true;
-	if (isMappedIpv4(v6)) return v6[12] === 127;
-	return false;
-}
-
 // --- 主机名与 IP 判定 -------------------------------------------------------
 
 function normalizeHostname(hostname: string): string {

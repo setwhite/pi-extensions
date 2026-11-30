@@ -1,59 +1,38 @@
 /**
  * 回归：桩 server 走完整链路（tools → provider/extractor → http/ → socket → 桩）。
- * 与 tools 单测的区别是不注入 fakeHttp，改用真实 createHttpClient。
+ * 与 tools 单测的区别是不注入 fakeHttp，用真实 createHttpClient 发真请求。
+ * SSRF 只认公网域名，所以 http/ 这一层把 example.test 换成本地桩的地址，其余（socket、响应解析）都是真的。
  */
 
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
 import { dirname } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHttpClient } from "../../src/http/index.ts";
 import { createSearchProvider } from "../../src/providers/index.ts";
 import { executeFetch } from "../../src/tools/fetch.ts";
 import { executeSearch } from "../../src/tools/search.ts";
-import { listenEphemeral, startTrackedStubServer } from "../stub.ts";
+import { startTrackedStubServer } from "../stub.ts";
 import { firstText, makeConfig } from "../tools/fixtures.ts";
 
 const UA = "pi-web-search-lite/regression";
 const spillDirs: string[] = [];
-const closers: Array<() => Promise<void>> = [];
 
-afterEach(async () => {
-	await Promise.all(closers.splice(0).map((close) => close()));
+afterEach(() => {
 	for (const dir of spillDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function client(proxy?: string) {
-	return createHttpClient({ proxy, timeoutMs: 10_000, userAgent: UA });
-}
-
-/** 桩代理：CONNECT 隧道里直接回一页 HTML，用来在 SSRF 允许的域名上跑真实抓取。 */
-async function startProxyStub(page: string): Promise<{ base: string; forwarded: string[] }> {
-	const forwarded: string[] = [];
-	const reply = (): string =>
-		`HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(page)}\r\n\r\n${page}`;
-	const server = createServer((req, res) => {
-		forwarded.push(`request ${req.method} ${req.url}`);
-		res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-		res.end(page);
+/** 真实客户端；只把 `example.test` 这层名字换成桩地址，SSRF 校验仍按原 URL 走。 */
+function client(base?: string) {
+	return createHttpClient({
+		timeoutMs: 10_000,
+		userAgent: UA,
+		...(base === undefined
+			? {}
+			: {
+					fetchImpl: (input: string | URL | Request, init?: RequestInit) =>
+						fetch(String(input).replace("http://example.test", base), init),
+				}),
 	});
-	server.on("connect", (req, socket) => {
-		forwarded.push(`connect ${req.url}`);
-		socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-		socket.once("data", (chunk) => {
-			forwarded.push(chunk.toString().split("\r\n")[0] ?? "");
-			socket.end(reply());
-		});
-	});
-	const port = await listenEphemeral(server);
-	closers.push(
-		() =>
-			new Promise<void>((resolve) => {
-				server.closeAllConnections();
-				server.close(() => resolve());
-			}),
-	);
-	return { base: `http://127.0.0.1:${port}`, forwarded };
 }
 
 describe("回归：web_search 全链路", () => {
@@ -91,21 +70,23 @@ describe("回归：web_search 全链路", () => {
 });
 
 describe("回归：web_fetch 全链路", () => {
-	it("非 GitHub URL 未命中 handler → 经桩代理抓取 → html 提取 → 截断落盘可续读", async () => {
+	it("非 GitHub URL 未命中 handler → 抓取 → html 提取 → 截断落盘可续读", async () => {
 		const body = `正文段落开头${"填充内容".repeat(400)}正文段落结尾`;
 		const page = `<html><head><title>桩页面</title></head><body><p>${body}</p></body></html>`;
-		const proxy = await startProxyStub(page);
+		const stub = await startTrackedStubServer(() => ({
+			contentType: "text/html; charset=utf-8",
+			body: page,
+		}));
 		const config = makeConfig({
-			proxy: proxy.base,
 			context: { maxInlineChars: 1_200, spillToFile: true },
 			fetch: { extractors: ["html"], minChars: 0 },
 		});
 
 		const result = await executeFetch(config, { url: "http://example.test/article" }, undefined, {
-			http: client(proxy.base),
+			http: client(stub.base),
 		});
 
-		expect(proxy.forwarded.join("\n")).toContain("example.test");
+		expect(stub.requests[0]?.url).toBe("/article");
 		expect(result.details.source).toBe("html");
 		expect(result.details.title).toBe("桩页面");
 		expect(result.details.truncated).toBe(true);

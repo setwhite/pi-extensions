@@ -1,11 +1,6 @@
 import { createServer } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-	assertPublicUrl,
-	isLoopbackHost,
-	SsrfError,
-	type SsrfErrorType,
-} from "../src/ssrf/index.ts";
+import { assertPublicUrl, SsrfError, type SsrfErrorType } from "../src/ssrf/index.ts";
 import { listenEphemeral } from "./stub.ts";
 
 /** 断言 input 被拒绝且错误类型匹配。 */
@@ -110,20 +105,4 @@ describe("assertPublicUrl：零网络请求", () => {
 		expectBlocked(base, "blocked_ip");
 		expect(hits).toBe(0);
 	});
-});
-
-describe("isLoopbackHost", () => {
-	it.each(["localhost", "LocalHost", "127.0.0.1", "127.1.2.3", "::1", "[::1]", "::ffff:127.0.0.1"])(
-		"%s 判定为回环",
-		(host) => {
-			expect(isLoopbackHost(host)).toBe(true);
-		},
-	);
-
-	it.each(["example.com", "10.0.1.1", "192.168.1.1", "::ffff:10.0.0.1", "2001:4860:4860::8888"])(
-		"%s 判定为非回环",
-		(host) => {
-			expect(isLoopbackHost(host)).toBe(false);
-		},
-	);
 });

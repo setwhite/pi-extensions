@@ -187,7 +187,6 @@ export const githubHandler: PageHandler = {
 		const availability = await checkGhAvailable(settings.command, {
 			exec,
 			timeoutMs: settings.timeoutMs,
-			proxy: ctx.proxy,
 			signal: ctx.signal,
 		});
 		if (!availability.ok) return skip(availability.reason);

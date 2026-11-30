@@ -52,15 +52,15 @@ describe("回归：错误文案", () => {
 		);
 	});
 
-	it("配置值非法时报绝对路径、字段路径与合法取值", async () => {
-		const path = tempConfig(JSON.stringify({ proxy: "socks5://127.0.0.1:12450" }));
+	it("已迁走的 proxy 键报绝对路径与迁移提示", async () => {
+		const path = tempConfig(JSON.stringify({ proxy: "http://127.0.0.1:7890" }));
 
 		const error = await rejectionOf(
 			Promise.resolve().then(() => loadConfig({ configPath: path, env: {} })),
 		);
 
 		expect(error.message.replace(path, "<config>")).toBe(
-			"<config>: 1 invalid field(s):\n- proxy: only http/https proxies are supported, got socks5://",
+			"<config>: 1 invalid field(s):\n- proxy: moved to pi settings (httpProxy); outbound HTTP now follows pi's proxy setting",
 		);
 	});
 
@@ -119,7 +119,7 @@ describe("回归：错误文案", () => {
 		});
 
 		expect(skipReason(availability)).toBe(
-			"gh cannot reach GitHub: error connecting to api.github.com: check your internet connection. Check the network or config.proxy.",
+			"gh cannot reach GitHub: error connecting to api.github.com: check your internet connection. Check the network or pi's httpProxy setting.",
 		);
 	});
 

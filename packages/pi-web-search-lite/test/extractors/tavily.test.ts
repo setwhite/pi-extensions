@@ -7,7 +7,6 @@ import { startTrackedStubServer } from "../stub.ts";
 function makeContext(overrides: Partial<ExtractorContext> = {}): ExtractorContext {
 	return {
 		http: createHttpClient({
-			proxy: undefined,
 			timeoutMs: 5_000,
 			userAgent: "pi-web-search-lite/test",
 		}),

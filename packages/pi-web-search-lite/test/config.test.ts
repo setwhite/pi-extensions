@@ -48,7 +48,6 @@ describe("loadConfig", () => {
 		expect(config).toMatchObject({
 			provider: "tavily",
 			apiKeys: {},
-			proxy: undefined,
 			timeoutMs: 30_000,
 			tools: {
 				web_search: { enabled: true, name: "web_search" },
@@ -324,12 +323,12 @@ describe("loadConfig", () => {
 		expect(nullSnippet).toContain("guidance.web_search.promptSnippet");
 	});
 
-	it("socks5 代理在配置校验阶段报错", () => {
-		const path = writeConfig(JSON.stringify({ proxy: "socks5://127.0.0.1:1080" }));
+	it("旧配置里的 proxy 键报错，并指向 pi 的 httpProxy", () => {
+		const path = writeConfig(JSON.stringify({ proxy: "http://127.0.0.1:7890" }));
 		const message = captureError(() => loadConfig({ configPath: path, env: {} }));
 
 		expect(message).toContain("proxy");
-		expect(message).toContain("http");
+		expect(message).toContain("httpProxy");
 	});
 });
 

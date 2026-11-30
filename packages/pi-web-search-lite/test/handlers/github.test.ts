@@ -154,69 +154,7 @@ describe("github handler：gh 不可用", () => {
 	});
 });
 
-describe("github handler：代理与探测失败", () => {
-	it("带代理探不通时改用直连，业务命令也走直连", async () => {
-		const envs: NodeJS.ProcessEnv[] = [];
-		const exec: GhExecutor = async (_command, args, options) => {
-			envs.push(options.env);
-			if (args[0] === "--version") return ok("gh version 2.60.0");
-			if (args[0] === "auth") {
-				return options.env.HTTPS_PROXY === undefined
-					? ok("Logged in")
-					: { ok: false, stdout: "", stderr: "error connecting to api.github.com", error: "" };
-			}
-			return options.env.HTTPS_PROXY === undefined
-				? ok(JSON.stringify(ISSUE))
-				: { ok: false, stdout: "", stderr: "", error: "业务命令不该走代理" };
-		};
-
-		const handled = asHandled(
-			await githubHandler.run(
-				new URL("https://github.com/o/r/issues/7"),
-				baseContext({ execGh: exec, proxy: "http://127.0.0.1:7890" }),
-			),
-		);
-
-		expect(handled.title).toContain("#7");
-		// 前两次是带代理的探测，第三、四次是直连探测，第五次是业务命令
-		expect(envs).toHaveLength(5);
-		expect(envs.slice(0, 2).map((env) => env.HTTPS_PROXY)).toEqual([
-			"http://127.0.0.1:7890",
-			"http://127.0.0.1:7890",
-		]);
-		expect(envs[4]?.HTTPS_PROXY).toBeUndefined();
-	});
-
-	it("代理让 gh 误报「token 无效」时，直连复核后照常处理", async () => {
-		const exec: GhExecutor = async (_command, args, options) => {
-			if (args[0] === "--version") return ok("gh version 2.60.0");
-			if (args[0] === "auth") {
-				// 实测：代理不通时 gh 就是这样一句，把网络故障说成凭据失效
-				return options.env.HTTPS_PROXY === undefined
-					? ok("Logged in")
-					: {
-							ok: false,
-							stdout: "",
-							stderr:
-								"github.com\n  X Failed to log in to github.com account me (keyring)\n  - The token in keyring is invalid.",
-							error: "exit 1",
-						};
-			}
-			return options.env.HTTPS_PROXY === undefined
-				? ok(JSON.stringify(ISSUE))
-				: { ok: false, stdout: "", stderr: "", error: "业务命令不该走代理" };
-		};
-
-		const handled = asHandled(
-			await githubHandler.run(
-				new URL("https://github.com/o/r/issues/7"),
-				baseContext({ execGh: exec, proxy: "http://127.0.0.1:7890" }),
-			),
-		);
-
-		expect(handled.title).toContain("#7");
-	});
-
+describe("github handler：探测失败", () => {
 	it("网络故障不缓存：下一次仍然重新探测，原因不谎报未登录", async () => {
 		let authProbes = 0;
 		const exec: GhExecutor = async (_command, args) => {
@@ -447,19 +385,12 @@ describe("execGh", () => {
 });
 
 describe("ghEnv", () => {
-	it("注入 GH_PROMPT_DISABLED / GIT_TERMINAL_PROMPT 与配置的代理", () => {
-		const env = ghEnv("http://127.0.0.1:7890", {});
+	it("注入 GH_PROMPT_DISABLED / GIT_TERMINAL_PROMPT，宿主环境变量原样继承", () => {
+		const env = ghEnv({ HTTPS_PROXY: "http://127.0.0.1:7890", PATH: "/bin" });
 
 		expect(env.GH_PROMPT_DISABLED).toBe("1");
 		expect(env.GIT_TERMINAL_PROMPT).toBe("0");
 		expect(env.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
-		expect(env.HTTP_PROXY).toBe("http://127.0.0.1:7890");
-	});
-
-	it("未配置代理时不注入代理变量", () => {
-		const env = ghEnv(undefined, {});
-
-		expect(env.HTTPS_PROXY).toBeUndefined();
-		expect(env.HTTP_PROXY).toBeUndefined();
+		expect(env.PATH).toBe("/bin");
 	});
 });

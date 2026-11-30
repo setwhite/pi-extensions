@@ -13,7 +13,6 @@ import { createSearchProvider } from "../../src/providers/index.ts";
 
 const config = loadConfig();
 const http = createHttpClient({
-	proxy: config.proxy,
 	timeoutMs: config.timeoutMs,
 	userAgent: config.userAgent,
 });

@@ -206,10 +206,6 @@ importers:
         version: 5.0.5(@types/node@26.6.6)(vite@8.3.5(@types/node@26.6.6))
 
   packages/pi-web-search-lite:
-    dependencies:
-      undici:
-        specifier: 8.12.3
-        version: 8.12.3
     devDependencies:
       '@biomejs/biome':
         specifier: 2.5.15
@@ -1118,7 +1114,7 @@ packages:
       '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
       '@smithy/hash-node': '>=4.3.0 <5'
       '@smithy/signature-v4': '>=5.4.0 <6'
-      undici: 8.12.3
+      undici: '>=5 <9'
       ws: ^8.21.0
       zod: ^3.25 || ^4.0
     peerDependenciesMeta:

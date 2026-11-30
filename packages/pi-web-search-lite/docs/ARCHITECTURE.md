@@ -10,7 +10,7 @@
 |---|---|---|
 | `src/index.ts` | 读配置，按 `tools.*` / `activation` / `guidance.*` 注册两个工具。deferred 时在 `session_start` 激活内置 `tool_search`；宿主没有 `tool_search` 时，激活自身工具并 `console.warn`。只做扩展入口，不导出可复用 API | — |
 | `src/config/` | 加载、校验、clamp 配置文件，校验 provider 取值，合并 key 来源（env 优先）。不碰网络 | [config.md](modules/config.md) |
-| `src/http/` | 扩展自身出站 HTTP 的唯一出口：代理、超时、UA、`AbortSignal`、错误归一化。不认 provider 语义 | [http.md](modules/http.md) |
+| `src/http/` | 扩展自身出站 HTTP 的唯一出口：超时、UA、`AbortSignal`、错误归一化。代理由宿主的全局 fetch 负责，本模块不碰。不认 provider 语义 | [http.md](modules/http.md) |
 | `src/ssrf/` | 抓取前的静态 URL 判定：协议、主机名、字面量 IP，不做端口白名单。不解析 DNS、不发请求 | [ssrf.md](modules/ssrf.md) |
 | `src/providers/` | 把一次查询翻译成某搜索 API 的请求与统一结果形状。不认识提取器与工具层 | [providers.md](modules/providers.md) |
 | `src/handlers/` | 识别专用页面 URL。github 产出已清洗正文，自带 `gh` 子进程；reddit 只换域名后交给链。不命中返回 `null`，跳过返回 `skipped` | [handlers.md](modules/handlers.md) |
@@ -34,6 +34,7 @@ tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/r
 主图未画的补充边：
 
 - 值边：`src/tools/{search,fetch}.ts → src/tools/render.ts`。这条边把 `renderCall` / `renderResult` 挂到工具定义上，渲染实现在 `render.ts`。
+- 运行时依赖：`src/http/index.ts` 调宿主的 `globalThis.fetch`，不是 import 边。代理与 dispatcher 由 pi 装好的那份 fetch 负责（[DEC-0015](decisions/0015-proxy-follows-pi.md)）。
 - type-only 边（`import type`，运行时无环，不参与代码分层）。一条是 `src/index.ts ⇢ 宿主 ExtensionAPI`。另一条是 `src/tools/render.ts ⇢ src/tools/{search,fetch}.ts`，复用 `SearchDetails` / `SearchParams`、`FetchDetails` / `FetchParams` 类型。
 
 规则（新代码按此判断放哪）：

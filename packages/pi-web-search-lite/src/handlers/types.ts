@@ -58,8 +58,6 @@ export type HandlerOutcome = HandlerSuccess | HandlerSkip | HandlerRewrite | nul
 export interface HandlerContext {
 	github: GitHubHandlerSettings;
 	reddit: RedditHandlerSettings;
-	/** 出站代理；gh 认 HTTPS_PROXY / HTTP_PROXY。 */
-	proxy?: string;
 	signal?: AbortSignal;
 	/** 测试注入；缺省真跑 gh。 */
 	execGh?: GhExecutor;

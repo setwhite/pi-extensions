@@ -21,8 +21,8 @@ minimumReleaseAgeExclude:
   - typebox@1.4.0
   - vitest@5.0.5
 
-# pi-coding-agent 把 undici 精确钉死 8.10.2，命中 GHSA-xjj6-f33q-929c（high）
-# 与 GHSA-f72v-6w45-q472。上游改口之前，只能在这里强制升到修复版。
-# 发布物 dependencies 各自声明，override 只作用于开发与 CI 安装出来的那一份。
+# pi 的传递依赖钉死 undici 8.10.2，命中 GHSA-xjj6-f33q-929c（high）
+# 与 GHSA-f72v-6w45-q472。上游改口之前，在这里强制升到修复版。
+# 本仓库已无包直接依赖 undici；这条 override 只为压平开发与 CI 里 pi 自带的那一份。
 overrides:
   undici: 8.12.3

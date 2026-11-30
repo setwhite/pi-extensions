@@ -165,7 +165,6 @@ export function spillRootOf(env: NodeJS.ProcessEnv): string {
 export interface ResolvedConfig {
 	provider: ProviderId;
 	apiKeys: Partial<Record<ApiKeyId, string>>;
-	proxy: string | undefined;
 	timeoutMs: number;
 	userAgent: string;
 	tools: Record<ToolId, ToolSettings>;

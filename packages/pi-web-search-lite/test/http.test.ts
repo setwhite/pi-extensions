@@ -1,13 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { Response as UndiciResponse } from "undici";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	createHttpClient,
-	type HttpClientOptions,
-	HttpError,
-	proxyNotice,
-	resetProxyRoute,
-} from "../src/http/index.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { createHttpClient, HttpError } from "../src/http/index.ts";
 import { SsrfError } from "../src/ssrf/index.ts";
 import { listenEphemeral } from "./stub.ts";
 
@@ -50,11 +43,8 @@ async function startHangingStub(): Promise<Stub> {
 	});
 }
 
-function makeClient(
-	options: { proxy?: string; timeoutMs?: number; maxResponseBytes?: number } = {},
-) {
+function makeClient(options: { timeoutMs?: number; maxResponseBytes?: number } = {}) {
 	return createHttpClient({
-		proxy: options.proxy,
 		timeoutMs: options.timeoutMs ?? 5_000,
 		userAgent: UA,
 		...(options.maxResponseBytes === undefined
@@ -243,206 +233,6 @@ describe("http：超时与中断", () => {
 	});
 });
 
-describe("http：代理", () => {
-	/**
-	 * 桩代理：只认 absolute-form 转发 —— undici 的 ProxyAgent 默认 `proxyTunnel: false`，只对 https 目标建 CONNECT 隧道，
-	 * 本组用例全是 http 目标，所以这里没有 `connect` 分支（写了也走不到）。
-	 */
-	async function startProxyStub(): Promise<{
-		base: string;
-		forwarded: string[];
-		hits: number;
-		close: () => Promise<void>;
-	}> {
-		const forwarded: string[] = [];
-		const server = createServer((req, res) => {
-			forwarded.push(`request ${req.method} ${req.url}`);
-			res.writeHead(200, { "content-type": "text/plain" });
-			res.end("via-proxy");
-		});
-		const port = await listenEphemeral(server);
-		return {
-			base: `http://127.0.0.1:${port}`,
-			forwarded,
-			get hits() {
-				return forwarded.length;
-			},
-			close: () =>
-				new Promise<void>((resolve) => {
-					server.closeAllConnections();
-					server.close(() => resolve());
-				}),
-		};
-	}
-
-	it("配置 proxy 后非本机目标经桩代理（example.test 本地无法解析，成功即证明未直连）", async () => {
-		const proxy = track(await startProxyStub());
-
-		const result = await makeClient({ proxy: proxy.base }).fetchText("http://example.test/probe");
-
-		expect(result.text).toBe("via-proxy");
-		expect(proxy.hits).toBeGreaterThan(0);
-		expect(proxy.forwarded.join("\n")).toContain("example.test");
-	});
-
-	it("配置 proxy 时 localhost / 127.0.0.1 目标仍直连", async () => {
-		const proxy = track(await startProxyStub());
-		const target = track(
-			await startStub((_req, res) => {
-				res.end("direct");
-			}),
-		);
-
-		const result = await makeClient({ proxy: proxy.base }).fetchText(`${target.base}/local`);
-
-		expect(result.text).toBe("direct");
-		expect(proxy.hits).toBe(0);
-		expect(target.hits).toBe(1);
-	});
-});
-
-describe("http：代理回退", () => {
-	const PROXY = "http://127.0.0.1:7890";
-	type FetchImpl = NonNullable<HttpClientOptions["fetchImpl"]>;
-
-	/** 注入传输层：按「这次是否带代理」给出结果，同时记录每次尝试走的是哪条路。 */
-	function stubTransport(handler: (viaProxy: boolean) => UndiciResponse): {
-		impl: FetchImpl;
-		via: boolean[];
-	} {
-		const via: boolean[] = [];
-		const impl: FetchImpl = async (_input, init) => {
-			const viaProxy = init?.dispatcher !== undefined;
-			via.push(viaProxy);
-			return handler(viaProxy);
-		};
-		return { impl, via };
-	}
-
-	function makeFallbackClient(
-		impl: FetchImpl,
-		options: { timeoutMs?: number; now?: () => number } = {},
-	) {
-		return createHttpClient({
-			proxy: PROXY,
-			timeoutMs: options.timeoutMs ?? 5_000,
-			userAgent: UA,
-			fetchImpl: impl,
-			...(options.now === undefined ? {} : { now: options.now }),
-		});
-	}
-
-	const networkFailure = (): TypeError =>
-		new TypeError("fetch failed", {
-			cause: new Error("connect ECONNREFUSED 127.0.0.1:7890"),
-		});
-
-	beforeEach(() => resetProxyRoute());
-
-	it("代理连不上时改直连再试一次，结果来自直连", async () => {
-		const { impl, via } = stubTransport((viaProxy) => {
-			if (viaProxy) throw networkFailure();
-			return new UndiciResponse("ok-direct");
-		});
-
-		const result = await makeFallbackClient(impl).fetchText("http://example.test/page");
-
-		expect(result.text).toBe("ok-direct");
-		expect(via).toEqual([true, false]);
-		expect(proxyNotice(PROXY)).toBe(
-			"1 proxy attempt failed in a row (last: network); using a direct connection.",
-		);
-	});
-
-	it("代理超时也改直连，每次尝试各有一份 timeout 预算", async () => {
-		const via: boolean[] = [];
-		const impl: FetchImpl = async (_input, init) => {
-			const viaProxy = init?.dispatcher !== undefined;
-			via.push(viaProxy);
-			if (!viaProxy) return new UndiciResponse("ok-direct");
-			return await new Promise<UndiciResponse>((_resolve, reject) => {
-				init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-			});
-		};
-
-		const result = await makeFallbackClient(impl, { timeoutMs: 60 }).fetchText(
-			"http://example.test/page",
-		);
-
-		expect(result.text).toBe("ok-direct");
-		expect(via).toEqual([true, false]);
-	});
-
-	it("连续 3 次代理失败后只直连，提示写清病因与重试间隔", async () => {
-		const { impl, via } = stubTransport((viaProxy) => {
-			if (viaProxy) throw networkFailure();
-			return new UndiciResponse("ok-direct");
-		});
-		const client = makeFallbackClient(impl);
-
-		for (let index = 0; index < 3; index += 1) {
-			await client.fetchText("http://example.test/page");
-		}
-		expect(via).toEqual([true, false, true, false, true, false]);
-		expect(proxyNotice(PROXY)).toBe(
-			"3 proxy attempts failed in a row (last: network); direct connections only, proxy retried every 60s.",
-		);
-
-		await client.fetchText("http://example.test/page");
-		expect(via).toEqual([true, false, true, false, true, false, false]);
-	});
-
-	it("冷却到期后放行一次探测，成功即清零", async () => {
-		let now = 0;
-		const { impl } = stubTransport((viaProxy) => {
-			if (!viaProxy) return new UndiciResponse("ok-direct");
-			if (now < 60_000) throw networkFailure();
-			return new UndiciResponse("ok-proxy");
-		});
-		const client = makeFallbackClient(impl, { now: () => now });
-
-		for (let index = 0; index < 3; index += 1) {
-			await client.fetchText("http://example.test/page");
-		}
-		expect(proxyNotice(PROXY)).not.toBeNull();
-
-		now = 60_000;
-		const result = await client.fetchText("http://example.test/page");
-
-		expect(result.text).toBe("ok-proxy");
-		expect(proxyNotice(PROXY)).toBeNull();
-	});
-
-	it("代理返回 500 不回退：那不是传输层失败", async () => {
-		const { impl, via } = stubTransport(() => new UndiciResponse("boom", { status: 500 }));
-
-		const error = await makeFallbackClient(impl)
-			.fetchText("http://example.test/page")
-			.catch((caught: unknown) => caught);
-
-		expect(error).toBeInstanceOf(HttpError);
-		expect((error as HttpError).type).toBe("http_status");
-		expect(via).toEqual([true]);
-		expect(proxyNotice(PROXY)).toBeNull();
-	});
-
-	it("调用方中断不回退", async () => {
-		const controller = new AbortController();
-		controller.abort();
-		const { impl, via } = stubTransport(() => {
-			throw new Error("aborted");
-		});
-
-		const error = await makeFallbackClient(impl)
-			.fetchText("http://example.test/page", { signal: controller.signal })
-			.catch((caught: unknown) => caught);
-
-		expect(error).toBeInstanceOf(HttpError);
-		expect((error as HttpError).type).toBe("abort");
-		expect(via).toEqual([true]);
-	});
-});
-
 describe("http：重定向守卫", () => {
 	it("拒绝 30x 跳到非 http(s) 目标（抛 SsrfError）", async () => {
 		const stub = track(
@@ -477,7 +267,7 @@ describe("http：重定向守卫", () => {
 	});
 });
 
-/** 先 bind 再 close：拿到一个确定没有监听者的端口（listenEphemeral 保证它不在 undici 的 bad port 名单里）。 */
+/** 先 bind 再 close：拿到一个确定没有监听者的端口（listenEphemeral 保证它不在 fetch 的 bad port 名单里）。 */
 async function reserveClosedPort(): Promise<number> {
 	const server = createServer();
 	const port = await listenEphemeral(server);
@@ -501,41 +291,26 @@ describe("http：网络错误文案", () => {
 });
 
 describe("http：跨源重定向的认证头", () => {
-	/**
-	 * 桩代理：http 目标走 undici 的 absolute-form 转发（不建 CONNECT 隧道，见 `proxy-agent.js` 的 `shouldProxyTunnel`），
-	 * 因此按 Host 头分派即可 —— 首跳 302 到 second.test，其余 200 回 "ok"；两个主机名都无需可解析。
-	 */
-	async function startRoutingProxyStub(): Promise<{
-		base: string;
-		seen: Array<{ host: string; headers: Record<string, string> }>;
-		close: () => Promise<void>;
-	}> {
-		const seen: Array<{ host: string; headers: Record<string, string> }> = [];
-		const server = createServer((req, res) => {
-			const redirect = String(req.headers.host).startsWith("first.test");
-			seen.push({ host: String(req.headers.host), headers: req.headers as Record<string, string> });
-			res.writeHead(redirect ? 302 : 200, {
-				...(redirect ? { location: "http://second.test/next" } : { "content-type": "text/plain" }),
-				connection: "close",
-			});
-			res.end(redirect ? "" : "ok");
-		});
-		const port = await listenEphemeral(server);
-		return {
-			base: `http://127.0.0.1:${port}`,
-			seen,
-			close: () =>
-				new Promise<void>((resolve) => {
-					server.closeAllConnections();
-					server.close(() => resolve());
-				}),
-		};
-	}
-
 	it("跨源跳转摘掉认证头，非认证头保留，首跳（同源）照常带", async () => {
-		const proxy = track(await startRoutingProxyStub());
+		const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+		const client = createHttpClient({
+			timeoutMs: 5_000,
+			userAgent: UA,
+			// 注入传输层：不需要 DNS，也不用真代理就能造出跨源跳转
+			fetchImpl: async (input, init) => {
+				const url = String(input);
+				calls.push({ url, headers: { ...(init?.headers as Record<string, string>) } });
+				if (url === "http://first.test/start") {
+					return new Response(null, {
+						status: 302,
+						headers: { location: "http://second.test/next" },
+					});
+				}
+				return new Response("ok", { headers: { "content-type": "text/plain" } });
+			},
+		});
 
-		const result = await makeClient({ proxy: proxy.base }).fetchText("http://first.test/start", {
+		const result = await client.fetchText("http://first.test/start", {
 			headers: {
 				authorization: "Bearer secret",
 				"x-api-key": "exa-secret",
@@ -545,9 +320,10 @@ describe("http：跨源重定向的认证头", () => {
 		});
 
 		expect(result.text).toBe("ok");
-		const first = proxy.seen.find((entry) => entry.host.startsWith("first.test"));
-		const second = proxy.seen.find((entry) => entry.host.startsWith("second.test"));
+		expect(calls).toHaveLength(2);
+		const [first, second] = calls;
 		expect(first?.headers.authorization).toBe("Bearer secret");
+		expect(second?.url).toBe("http://second.test/next");
 		expect(second?.headers.authorization).toBeUndefined();
 		expect(second?.headers["x-api-key"]).toBeUndefined();
 		expect(second?.headers["x-subscription-token"]).toBeUndefined();

@@ -31,7 +31,6 @@ function packageSourceFiles(): Array<{ path: string; text: string }> {
 describe("createSearchProvider", () => {
 	it("按 id 分发到对应 provider", () => {
 		const http = createHttpClient({
-			proxy: undefined,
 			timeoutMs: 5_000,
 			userAgent: "pi-web-search-lite/test",
 		});

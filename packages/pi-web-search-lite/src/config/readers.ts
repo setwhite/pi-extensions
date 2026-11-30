@@ -15,14 +15,18 @@ export function asObject(value: unknown, path: string, errors: Errors): Raw | un
 	return value as Raw;
 }
 
+/** `hints` 给已迁移的键准备现成的错误文案，用户不用翻 CHANGELOG 才知道往哪搬。 */
 export function checkUnknownKeys(
 	raw: Raw,
 	allowed: readonly string[],
 	path: string,
 	errors: Errors,
+	hints: Record<string, string> = {},
 ): void {
 	for (const key of Object.keys(raw)) {
-		if (!allowed.includes(key)) errors.push(`${path === "" ? key : `${path}.${key}`}: unknown key`);
+		if (allowed.includes(key)) continue;
+		const hint = hints[key];
+		errors.push(hint ?? `${path === "" ? key : `${path}.${key}`}: unknown key`);
 	}
 }
 

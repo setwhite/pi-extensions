@@ -22,7 +22,6 @@ const FIXTURE = `<!doctype html>
 function makeContext(): ExtractorContext {
 	return {
 		http: createHttpClient({
-			proxy: undefined,
 			timeoutMs: 5_000,
 			userAgent: "pi-web-search-lite/test",
 		}),

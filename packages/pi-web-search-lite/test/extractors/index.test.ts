@@ -8,7 +8,6 @@ import { createHttpClient, HttpError } from "../../src/http/index.ts";
 function baseContext(overrides: Partial<ExtractorContext> = {}): ExtractorContext {
 	return {
 		http: createHttpClient({
-			proxy: undefined,
 			timeoutMs: 5_000,
 			userAgent: "pi-web-search-lite/test",
 		}),

@@ -19,7 +19,6 @@ export const edges = {
 
 /** 只允许出现在指定位置的依赖；typeOnlyIn 里的文件必须写成 `import type`。 */
 export const singleImport = [
-	{ specifier: /^undici(\/|$)/, only: ["src/http/"] },
 	{ specifier: /^node:child_process$/, only: ["src/handlers/github/"] },
 	{
 		specifier: /^@earendil-works\/pi-coding-agent$/,
