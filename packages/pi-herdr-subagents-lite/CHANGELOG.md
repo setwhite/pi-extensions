@@ -2,6 +2,10 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 0.13.3 — 2026-11-30
+
+- 修：子代理 tab 现在总是开在调用方所在的 herdr workspace。此前 `tab create` 不带 `workspace_id`，herdr 会把 tab 放进它当前聚焦的 workspace，于是从 A 项目发出的子代理会出现在 B 项目的 tab 栏里（[DEC-0022](docs/decisions/0022-tab-placement.md)）。
+
 ## 0.13.2 — 2026-11-29
 
 - 修：不在 herdr pane 里启动 `pi` 时，扩展不再在 `session_start` 抛 `HERDR_SOCKET_PATH is not set`。`subagent` 工具照常注册，调用时返回 `not_in_herdr`，每个会话启动不再刷一条红色错误。`HERDR_ENV=1` 但缺 `HERDR_SOCKET_PATH` 仍按失败处理。
