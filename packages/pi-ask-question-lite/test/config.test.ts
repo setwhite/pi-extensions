@@ -113,6 +113,83 @@ describe("loadConfig", () => {
 		).toThrow(/conflicts with keys\.submitEarly/);
 	});
 
+	it("annotate / submitEarly 与 collapse 同一套格式校验", () => {
+		for (const name of ["annotate", "submitEarly"]) {
+			for (const bad of ["ctrl++", "Ctrl+X", "foo", "off", ""]) {
+				expect(
+					() =>
+						loadConfig({
+							configPath: tempConfig(JSON.stringify({ keys: { [name]: bad } })),
+						}),
+					`${name} = ${bad}`,
+				).toThrow(new RegExp(`keys\\.${name}: expected a key like`));
+			}
+			expect(() =>
+				loadConfig({
+					configPath: tempConfig(
+						JSON.stringify({ keys: { [name]: "shift+ctrl+x" } }),
+					),
+				}),
+			).toThrow(new RegExp(`keys\\.${name}: expected modifiers in`));
+		}
+	});
+
+	it("annotate / submitEarly 不能占导航键", () => {
+		expect(() =>
+			loadConfig({ configPath: tempConfig('{"keys":{"annotate":"down"}}') }),
+		).toThrow(/keys\.annotate: "down" is reserved for down/);
+		expect(() =>
+			loadConfig({
+				configPath: tempConfig('{"keys":{"submitEarly":"ctrl+i"}}'),
+			}),
+		).toThrow(/keys\.submitEarly: "ctrl\+i" is reserved for tab/);
+	});
+
+	it("三个键两两重复都报错", () => {
+		expect(() =>
+			loadConfig({
+				configPath: tempConfig(
+					'{"keys":{"annotate":"ctrl+enter","submitEarly":"ctrl+enter"}}',
+				),
+			}),
+		).toThrow(/keys\.submitEarly: "ctrl\+enter" conflicts with keys\.annotate/);
+		expect(() =>
+			loadConfig({
+				configPath: tempConfig(
+					'{"keys":{"annotate":"alt+x","collapse":"alt+x"}}',
+				),
+			}),
+		).toThrow(/keys\.collapse: "alt\+x" conflicts with keys\.annotate/);
+		expect(() =>
+			loadConfig({
+				configPath: tempConfig(
+					'{"keys":{"submitEarly":"alt+y","collapse":"alt+y"}}',
+				),
+			}),
+		).toThrow(/keys\.collapse: "alt\+y" conflicts with keys\.submitEarly/);
+	});
+
+	it("只改一个键时也拿另一键的默认值查冲突", () => {
+		expect(() =>
+			loadConfig({
+				configPath: tempConfig('{"keys":{"annotate":"ctrl+enter"}}'),
+			}),
+		).toThrow(/keys\.annotate: "ctrl\+enter" conflicts with keys\.submitEarly/);
+	});
+
+	it("annotate / submitEarly 的合法值通过", () => {
+		const config = loadConfig({
+			configPath: tempConfig(
+				'{"keys":{"annotate":"alt+n","submitEarly":"ctrl+s","collapse":"ctrl+]"}}',
+			),
+		});
+		expect(config.keys).toEqual({
+			annotate: "alt+n",
+			submitEarly: "ctrl+s",
+			collapse: "ctrl+]",
+		});
+	});
+
 	it("showHints 类型不符报错", () => {
 		expect(() =>
 			loadConfig({ configPath: tempConfig('{"ui":{"showHints":"yes"}}') }),

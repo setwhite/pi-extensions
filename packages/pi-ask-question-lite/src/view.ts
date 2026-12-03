@@ -47,6 +47,17 @@ const MIN_SIDE_BY_SIDE_WIDTH =
 	MIN_LEFT_COLUMN + SEPARATOR.length + MIN_RIGHT_COLUMN;
 const COLLAPSED_PREFIX = "Ask collapsed";
 
+/**
+ * 会话里这几个数组与题号（或选项号）一一对齐：读不到就是会话自己坏了，就地抛错，
+ * 不把 undefined 当正常值继续往下传。state.ts 有一份一样的：依赖表只允许 type 边。
+ */
+function slot<T>(list: readonly T[], index: number): T {
+	const item = list[index];
+	if (item === undefined)
+		throw new Error(`pi-ask: no session slot at index ${index}`);
+	return item;
+}
+
 export function renderPanel(
 	session: Session,
 	layout: PanelLayout,
@@ -55,7 +66,7 @@ export function renderPanel(
 	const { width, height } = layout;
 	if (session.collapsed) return [collapsedLine(session, layout, style)];
 
-	const question = session.questions[session.active];
+	const question = slot(session.questions, session.active);
 	const preview = previewMarkdown(session);
 	const sideBySide = preview !== undefined && isSideBySide(layout);
 
@@ -87,7 +98,7 @@ export function renderPanel(
 	];
 	const budget = Math.max(1, height - 1 - head.length - tail.length);
 	const body = bodyRows(session, layout, style, leftWidth);
-	const { lines: content, trimmed } = composeContent(
+	const composed = composeContent(
 		head,
 		body,
 		preview,
@@ -98,15 +109,19 @@ export function renderPanel(
 		columns,
 	);
 	// 余量够时隔开可操作项与暗灰提示、多行题干与首选项；高度紧张时这两行先让给内容。
-	let spare = trimmed ? 0 : height - 1 - content.length - tail.length;
+	let spare = composed.trimmed
+		? 0
+		: height - 1 - composed.lines.length - tail.length;
 	const hintGap = tail.length > 0 && spare > 0 ? [""] : [];
 	spare -= hintGap.length;
-	const questionGap = questionLines.length > 1 && spare > 0 ? [""] : [];
+	// 题干后的空行只进左栏：并排时整行空白会把右栏的预览与竖线劈断。
+	const content =
+		questionLines.length > 1 && spare > 0
+			? withQuestionGap(composed, head.length, style)
+			: composed.lines;
 	return [
 		style.muted(DIVIDER.repeat(Math.max(0, width))),
-		...content.slice(0, head.length),
-		...questionGap,
-		...content.slice(head.length),
+		...content,
 		...hintGap,
 		...tail,
 	];
@@ -130,7 +145,8 @@ function renderTabs(
 
 function isAnsweredAt(session: Session, index: number): boolean {
 	return (
-		session.selected[index].length > 0 || session.customs[index].trim() !== ""
+		slot(session.selected, index).length > 0 ||
+		slot(session.customs, index).trim() !== ""
 	);
 }
 
@@ -158,7 +174,7 @@ function hintFor(session: Session, layout: PanelLayout): string {
 	if (session.phase.kind === "custom")
 		return "enter save · shift+enter newline · esc back";
 
-	const multiple = session.questions[session.active].multiple;
+	const multiple = slot(session.questions, session.active).multiple;
 	const parts = [
 		multiple ? "enter toggle" : "enter pick",
 		`${keys.annotate} note`,
@@ -179,8 +195,8 @@ function bodyRows(
 	style: PanelStyle,
 	width: number,
 ): Row[] {
-	const question = session.questions[session.active];
-	const selected = session.selected[session.active];
+	const question = slot(session.questions, session.active);
+	const selected = slot(session.selected, session.active);
 	const multi = question.multiple;
 	const customGroup = question.options.length;
 	const confirmGroup = customGroup + 1;
@@ -218,7 +234,7 @@ function bodyRows(
 				});
 		}
 
-		const note = session.optionNotes[session.active][String(index)];
+		const note = slot(session.optionNotes, session.active)[String(index)];
 		// 正在编辑这一条时输入框里就是它，别再画一遍旧值。
 		if (note !== undefined && editing !== index)
 			body.push({
@@ -264,7 +280,8 @@ function bodyRows(
 		const focused =
 			session.phase.kind === "list" && session.focus.kind === "custom";
 		const draft =
-			session.customs[session.active] || session.customDrafts[session.active];
+			slot(session.customs, session.active) ||
+			slot(session.customDrafts, session.active);
 		const label =
 			draft === ""
 				? `${CUSTOM_MARK}Custom…`
@@ -348,7 +365,9 @@ function wrapBlock(
 function previewMarkdown(session: Session): string | undefined {
 	if (session.phase.kind !== "list" || session.focus.kind !== "option")
 		return undefined;
-	const option = session.questions[session.active].options[session.focus.index];
+	const option = slot(session.questions, session.active).options[
+		session.focus.index
+	];
 	const markdown = option?.preview;
 	if (markdown === undefined || markdown.trim() === "") return undefined;
 	return markdown;
@@ -403,7 +422,7 @@ function leftColumnNeed(
 	style: PanelStyle,
 	tabs: readonly string[],
 ): number {
-	const question = session.questions[session.active];
+	const question = slot(session.questions, session.active);
 	const body = bodyRows(session, layout, style, layout.width).filter(
 		(row) => row.kind !== "editor",
 	);
@@ -429,7 +448,60 @@ function widest(lines: readonly string[], style: PanelStyle): number {
 	return width;
 }
 
-type Composed = { lines: string[]; trimmed: boolean };
+/** 并排两栏的原始行：左栏补齐到定宽，右栏已按 preview 收紧。 */
+type ColumnBlock = {
+	left: string[];
+	right: string[];
+	leftWidth: number;
+	rightWidth: number;
+};
+
+type Composed = {
+	lines: string[];
+	/** 并排时留下两栏的行，好把题干空行只塞进左栏。 */
+	columns?: ColumnBlock;
+	trimmed: boolean;
+};
+
+/**
+ * 多行题干与首选项之间的空行：并排时空行只进左栏再重拼，右栏的预览与竖线
+ * 不会跟着被劈断。
+ */
+function withQuestionGap(
+	composed: Composed,
+	at: number,
+	style: PanelStyle,
+): string[] {
+	const { columns, lines } = composed;
+	if (columns === undefined)
+		return [...lines.slice(0, at), "", ...lines.slice(at)];
+	return mergeColumns(
+		{
+			...columns,
+			left: [...columns.left.slice(0, at), "", ...columns.left.slice(at)],
+		},
+		style,
+	);
+}
+
+/** 左栏补齐到定宽，接 `  │ ` 与右栏那一行；右栏短了只留竖线。 */
+function mergeColumns(columns: ColumnBlock, style: PanelStyle): string[] {
+	const { left, right, leftWidth, rightWidth } = columns;
+	const bar = style.muted("│");
+	const merged: string[] = [];
+	const depth = Math.max(left.length, right.length);
+	for (let index = 0; index < depth; index += 1) {
+		const cell = style.truncate(left[index] ?? "", leftWidth);
+		const padding = " ".repeat(Math.max(0, leftWidth - style.width(cell)));
+		merged.push(
+			`${cell}${padding}${SEPARATOR_LEFT}${bar}${SEPARATOR_RIGHT}${style.truncate(
+				right[index] ?? "",
+				rightWidth,
+			)}`.trimEnd(),
+		);
+	}
+	return merged;
+}
 
 /**
  * 并排时右栏从 Tab / 题干那一行就顶对齐，右栏省下的行不把面板撑高。
@@ -451,14 +523,9 @@ function composeContent(
 	const pinned = pinnedGroups(session);
 
 	if (markdown !== undefined && isSideBySide(layout)) {
-		// 两栏各自裁：左栏先丢 detail 再收选项窗口，右栏只留前 budget 行。
+		// 两栏各自裁：左栏把 body 预算全用在选项上，右栏从顶行起画到提示行之前。
 		const { left: leftWidth, right: rightWidth } = columns;
-		const kept = trimRows(
-			body,
-			Math.max(0, budget - head.length),
-			focus,
-			pinned,
-		);
+		const kept = trimRows(body, budget, focus, pinned);
 		const left = [...head, ...kept];
 		// 右栏按 preview 自己的行宽收：短 preview 不拉满，长 preview 折在分到的列里。
 		const all = markdownLines(markdown, rightWidth, style);
@@ -466,22 +533,12 @@ function composeContent(
 			rightWidth,
 			Math.max(MIN_RIGHT_COLUMN, widest(all, style)),
 		);
-		const right = all.slice(0, Math.max(0, budget));
-		const bar = style.muted("│");
-		const merged: string[] = [];
-		const depth = Math.max(left.length, right.length);
-		for (let index = 0; index < depth; index += 1) {
-			const cell = style.truncate(left[index] ?? "", leftWidth);
-			const padding = " ".repeat(Math.max(0, leftWidth - style.width(cell)));
-			merged.push(
-				`${cell}${padding}${SEPARATOR_LEFT}${bar}${SEPARATOR_RIGHT}${style.truncate(
-					right[index] ?? "",
-					fit,
-				)}`.trimEnd(),
-			);
-		}
+		// 右栏与题干顶对齐，题干占掉的 head.length 行也算它的：面板不会因此变高。
+		const right = all.slice(0, Math.max(0, head.length + budget));
+		const block = { left, right, leftWidth, rightWidth: fit };
 		return {
-			lines: merged,
+			lines: mergeColumns(block, style),
+			columns: block,
 			trimmed: kept.length < body.length || right.length < all.length,
 		};
 	}
@@ -504,17 +561,17 @@ function composeContent(
 
 /** 焦点行号：选项序号 / Custom / Confirm。 */
 function focusRow(session: Session): number {
-	const options = session.questions[session.active].options.length;
+	const options = slot(session.questions, session.active).options.length;
 	if (session.focus.kind === "option") return session.focus.index;
 	return session.focus.kind === "custom" ? options : options + 1;
 }
 
 /** 编辑中的块不能被裁走：note 钉选项，custom 钉输入区；列表态钉 Custom 与 Confirm。 */
 function pinnedGroups(session: Session): number[] {
-	const count = session.questions[session.active].options.length;
+	const count = slot(session.questions, session.active).options.length;
 	if (session.phase.kind === "note") return [session.phase.option];
 	if (session.phase.kind === "custom") return [count];
-	return session.questions[session.active].multiple
+	return slot(session.questions, session.active).multiple
 		? [count, count + 1]
 		: [count];
 }

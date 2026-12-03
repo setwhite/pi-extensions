@@ -622,7 +622,70 @@ describe("renderPanel", () => {
 		expect(lines.some((line) => line.includes("detail"))).toBe(false);
 		expect(lines.some((line) => line.includes("p1"))).toBe(true);
 		expect(lines.some((line) => line.includes("p5"))).toBe(false);
-		expect(lines.filter((line) => /│ p\d/.test(line)).length).toBe(3);
+		// 右栏从第 0 行起画，可用行数是题干那 1 行加 body 预算 3 行。
+		expect(lines.filter((line) => /│ p\d/.test(line)).length).toBe(4);
+	});
+
+	it("并排小高度：题干占的行算进右栏预算，左栏选项不被二次扣减挤掉", () => {
+		const session = createSession([
+			{
+				question: "First line\nsecond line",
+				multiple: false,
+				options: [
+					{ label: "A", preview: "p1\np2\np3\np4\np5\np6" },
+					{ label: "B" },
+				],
+			},
+		]);
+		const lines = plain(
+			renderPanel(session, { ...layout, width: 120, height: 8 }, style),
+		);
+		expect(lines.length).toBeLessThanOrEqual(8);
+		expect(lines[1]).toContain("First line");
+		expect(lines[2]).toContain("second line");
+		// 左栏 body 预算 4 行，题干 2 行不该再扣一次：选项 B 与 Custom 都还在。
+		expect(lines.some((line) => line.includes("› 1. A"))).toBe(true);
+		expect(lines.some((line) => line.includes("2. B"))).toBe(true);
+		expect(lines.some((line) => line.includes("+ Custom…"))).toBe(true);
+		// 右栏吃满题干占掉的 2 行加 body 预算 4 行。
+		expect(lines.filter((line) => /│ p\d/.test(line))).toHaveLength(6);
+	});
+
+	it("并排多行题干的空行只进左栏：右栏预览连续，竖线不断", () => {
+		const session = createSession([
+			{
+				question: "First line\nsecond line",
+				multiple: false,
+				options: [{ label: "A", preview: "p1\np2" }, { label: "B" }],
+			},
+		]);
+		const lines = plain(
+			renderPanel(session, { ...layout, width: 120, height: 12 }, style),
+		);
+		const hintAt = lines.findIndex((line) => line.includes("esc abort"));
+		const content = lines.slice(1, hintAt);
+		// 提示行上方的呼吸空行是整行空白，验右栏前先剥掉。
+		while (content.at(-1) === "") content.pop();
+		for (const line of content) expect(line).toContain("│");
+		// 题干后的空行只把左栏顶下去一行，右栏那行仍是竖线不是整行空白。
+		expect(content[2]).toMatch(/^\s+│$/);
+		expect(content[3]).toContain("› 1. A");
+		expect(
+			content
+				.filter((line) => /│ p\d/.test(line))
+				.map((line) => line.slice(line.indexOf("│") + 2)),
+		).toEqual(["p1", "p2"]);
+
+		// 单栏不回归：空行仍是整行空白，题干与首选项之间隔一行。
+		const stacked = plain(
+			renderPanel(session, { ...layout, width: 80, height: 12 }, style),
+		);
+		expect(stacked.slice(1, 5)).toEqual([
+			"First line",
+			"second line",
+			"",
+			"› 1. A",
+		]);
 	});
 
 	it("选项多时收成围绕焦点的窗口，Custom 与 Confirm 留着", () => {

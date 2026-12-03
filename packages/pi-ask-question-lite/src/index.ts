@@ -38,6 +38,8 @@ import {
 
 const PLACEHOLDER = "tool-name";
 const ELLIPSIS = "…";
+/** 默认上限下一轮最多 4 题 × 6 选项 = 24 段 preview；缓存装得下全量，改宽度时才淘汰。 */
+export const MARKDOWN_CACHE_LIMIT = 24;
 
 const ASK_PARAMETERS = Type.Object(
 	{
@@ -119,7 +121,10 @@ export default function piAsk(pi: ExtensionAPI): void {
 				const content = result.content[0];
 				return new Text(content?.type === "text" ? content.text : "", 0, 0);
 			}
-			const questions = context.args.questions;
+			// 回放旧记录或坏参数时 args 可能没有 questions：退化成只靠 details 的最小渲染。
+			const questions = Array.isArray(context.args?.questions)
+				? context.args.questions
+				: [];
 			const lines = options.expanded
 				? expandedLines(details, questions)
 				: resultLines(details, questions);
@@ -137,7 +142,7 @@ export default function piAsk(pi: ExtensionAPI): void {
 			component.setText(text);
 			return component;
 		},
-		execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+		execute: async (_toolCallId, params, signal, _onUpdate, ctx) => {
 			const questions = parseAskInput(params, config.limits);
 			if (ctx.mode !== "tui" || typeof ctx.ui?.custom !== "function") {
 				throw new Error(
@@ -146,10 +151,18 @@ export default function piAsk(pi: ExtensionAPI): void {
 			}
 
 			pi.events.emit("herdr:blocked", { active: true, label: toolName });
+			let component: AskComponent | undefined;
+			// 宿主中止整轮时组件也得关掉，否则对话框挂在那儿等不到结果。
+			const abortComponent = () => component?.abort();
+			signal?.addEventListener("abort", abortComponent);
 			try {
 				const outcome = await ctx.ui.custom<Outcome>(
-					(tui, theme, _keybindings, done) =>
-						new AskComponent(questions, config, tui, theme, done),
+					(tui, theme, _keybindings, done) => {
+						component = new AskComponent(questions, config, tui, theme, done);
+						// 挂载前就已中止时 addEventListener 不会再补发。
+						if (signal?.aborted) component.abort();
+						return component;
+					},
 				);
 				if (outcome.kind === "abort") {
 					ctx.abort();
@@ -172,6 +185,7 @@ export default function piAsk(pi: ExtensionAPI): void {
 					},
 				};
 			} finally {
+				signal?.removeEventListener("abort", abortComponent);
 				pi.events.emit("herdr:blocked", { active: false, label: toolName });
 			}
 		},
@@ -187,6 +201,12 @@ class AskComponent implements Component {
 	private readonly tui: TUI;
 	private readonly theme: Theme;
 	private readonly done: (result: Outcome) => void;
+
+	/** 预览渲染结果按 (text, width) 缓存：重绘时同一段 preview 不再构造 Markdown。 */
+	private readonly markdown = markdownCache(
+		MARKDOWN_CACHE_LIMIT,
+		(text, width) => new Markdown(text, 0, 0, getMarkdownTheme()).render(width),
+	);
 
 	constructor(
 		questions: Question[],
@@ -216,6 +236,11 @@ class AskComponent implements Component {
 	invalidate(): void {
 		this.input?.invalidate();
 		this.editor?.invalidate();
+	}
+
+	/** 宿主中止时由 `execute` 调：走 `done(abort)` 同一个出口，重复调用无效。 */
+	abort(): void {
+		this.finish({ kind: "abort" });
 	}
 
 	render(width: number): string[] {
@@ -374,8 +399,7 @@ class AskComponent implements Component {
 			// 截断要留住 ANSI：并排对齐时左侧的选中高亮与 dim 不能被剥成纯白。
 			truncate: (text, width) => truncateToWidth(text, width, ELLIPSIS),
 			wrap: (text, width) => (width <= 0 ? [] : wrapTextWithAnsi(text, width)),
-			markdown: (text, width) =>
-				new Markdown(text, 0, 0, getMarkdownTheme()).render(width),
+			markdown: (text, width) => this.markdown(text, width),
 		};
 	}
 }
@@ -392,6 +416,44 @@ function matches(data: string, key: string): boolean {
 	}
 }
 
+/**
+ * 按整段文本判断可打印：输入法一次提交可能带多个字符（多汉字、代理对 emoji、
+ * 带修饰符的组合 emoji），整段都算可打印。控制字符与转义序列仍拒绝，规则与
+ * pi-tui 的 Input 一致：C0（含 ESC）、DEL、C1。
+ */
 function isPrintable(data: string): boolean {
-	return data.length === 1 && data >= " " && data !== "\x7f";
+	if (data === "") return false;
+	for (const char of data) {
+		const code = char.codePointAt(0) ?? 0;
+		if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f))
+			return false;
+	}
+	return true;
+}
+
+/**
+ * 按 (text, width) 缓存 Markdown 渲染结果，上限 `limit` 条。命中直接复用，
+ * 并把该键挪到 Map 的尾部——插入序就是最近使用序；超上限从队首淘汰最久未用的。
+ */
+function markdownCache(
+	limit: number,
+	build: (text: string, width: number) => string[],
+): (text: string, width: number) => string[] {
+	const entries = new Map<string, string[]>();
+	return (text, width) => {
+		const key = `${width}:${text}`;
+		const cached = entries.get(key);
+		if (cached !== undefined) {
+			entries.delete(key);
+			entries.set(key, cached);
+			return cached;
+		}
+		const lines = build(text, width);
+		entries.set(key, lines);
+		if (entries.size > limit) {
+			const oldest = entries.keys().next();
+			if (!oldest.done) entries.delete(oldest.value);
+		}
+		return lines;
+	};
 }

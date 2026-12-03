@@ -67,6 +67,17 @@ export type Action =
 	| { kind: "commitCustom"; text: string }
 	| { kind: "cancelCustom"; text: string };
 
+/**
+ * 会话里这几个数组与题号（或选项号）一一对齐：读不到就是会话自己坏了，就地抛错，
+ * 不把 undefined 当正常值继续往下传。
+ */
+function slot<T>(list: readonly T[], index: number): T {
+	const item = list[index];
+	if (item === undefined)
+		throw new Error(`pi-ask: no session slot at index ${index}`);
+	return item;
+}
+
 export function createSession(questions: Question[]): Session {
 	return {
 		questions,
@@ -84,7 +95,8 @@ export function createSession(questions: Question[]): Session {
 
 export function isAnswered(session: Session, index: number): boolean {
 	return (
-		session.selected[index].length > 0 || session.customs[index].trim() !== ""
+		slot(session.selected, index).length > 0 ||
+		slot(session.customs, index).trim() !== ""
 	);
 }
 
@@ -147,17 +159,18 @@ export function buildAnswers(session: Session): Answer[] {
 	const answers: Answer[] = [];
 	for (const [index, question] of session.questions.entries()) {
 		if (!isAnswered(session, index)) continue;
-		const selected = [...session.selected[index]].sort((a, b) => a - b);
-		const custom = session.customs[index].trim();
-		const stored = session.optionNotes[index];
+		const selected = [...slot(session.selected, index)].sort((a, b) => a - b);
+		const custom = slot(session.customs, index).trim();
+		const stored = slot(session.optionNotes, index);
+		const first = selected[0];
 		const preview =
-			selected.length > 0 ? question.options[selected[0]].preview : undefined;
+			first === undefined ? undefined : slot(question.options, first).preview;
 		const notes = question.multiple ? pickedNotes(stored, selected) : undefined;
-		const note = question.multiple
-			? undefined
-			: selected.length === 1
-				? stored[String(selected[0])]
-				: undefined;
+		const only = selected.length === 1 ? first : undefined;
+		const note =
+			question.multiple || only === undefined
+				? undefined
+				: stored[String(only)];
 		answers.push({
 			index,
 			question: question.question,
@@ -192,18 +205,18 @@ function move(session: Session, delta: number): Session {
 
 /** 行数 = 选项 + Custom（+ 多选题的 Confirm）。 */
 function rowCount(session: Session): number {
-	const question = session.questions[session.active];
+	const question = slot(session.questions, session.active);
 	return question.options.length + (question.multiple ? 2 : 1);
 }
 
 function focusRow(session: Session): number {
-	const options = session.questions[session.active].options.length;
+	const options = slot(session.questions, session.active).options.length;
 	if (session.focus.kind === "option") return session.focus.index;
 	return session.focus.kind === "custom" ? options : options + 1;
 }
 
 function focusAt(session: Session, row: number): Focus {
-	const options = session.questions[session.active].options.length;
+	const options = slot(session.questions, session.active).options.length;
 	if (row < options) return { kind: "option", index: row };
 	return row === options ? { kind: "custom" } : { kind: "confirm" };
 }
@@ -218,38 +231,38 @@ function switchQuestion(session: Session, delta: number): Session {
 function confirm(session: Session): Session {
 	if (session.focus.kind === "custom") {
 		const initial =
-			session.customs[session.active] || session.customDrafts[session.active];
+			slot(session.customs, session.active) ||
+			slot(session.customDrafts, session.active);
 		return { ...session, phase: { kind: "custom", initial } };
 	}
 	if (session.focus.kind === "confirm") return advance(session);
 	// 多选的 Enter 就是勾选，收题走 Confirm 行，避免一按 Enter 跳过本题。
-	if (session.questions[session.active].multiple)
+	if (slot(session.questions, session.active).multiple)
 		return toggleOption(session, session.focus.index);
 	return advance(select(session, session.focus.index));
 }
 
 function pickDigit(session: Session, value: number): Session {
+	const question = slot(session.questions, session.active);
 	const index = value - 1;
-	if (index < 0 || index >= session.questions[session.active].options.length)
-		return session;
-	if (session.questions[session.active].multiple)
-		return toggleOption(session, index);
+	if (index < 0 || index >= question.options.length) return session;
+	if (question.multiple) return toggleOption(session, index);
 	return advance(select(session, index));
 }
 
 function select(session: Session, index: number): Session {
 	const selected = session.selected.map((entry) => [...entry]);
-	const previous = selected[session.active][0];
+	const previous = slot(selected, session.active)[0];
 	selected[session.active] = [index];
 	const optionNotes = copyNotes(session.optionNotes);
 	if (previous !== undefined && previous !== index)
-		delete optionNotes[session.active][String(previous)];
+		delete slot(optionNotes, session.active)[String(previous)];
 	return { ...session, selected, optionNotes };
 }
 
 function toggleOption(session: Session, index: number): Session {
 	const selected = session.selected.map((entry) => [...entry]);
-	const current = selected[session.active];
+	const current = slot(selected, session.active);
 	const checked = current.includes(index);
 	selected[session.active] = checked
 		? current.filter((entry) => entry !== index)
@@ -258,8 +271,8 @@ function toggleOption(session: Session, index: number): Session {
 	const noteDrafts = copyNotes(session.noteDrafts);
 	if (checked) {
 		// 取消勾选就把它那条 note 连同草稿一起丢掉，别留着下次按 e 又冒出来。
-		delete optionNotes[session.active][String(index)];
-		delete noteDrafts[session.active][String(index)];
+		delete slot(optionNotes, session.active)[String(index)];
+		delete slot(noteDrafts, session.active)[String(index)];
 	}
 	return { ...session, selected, optionNotes, noteDrafts };
 }
@@ -268,8 +281,8 @@ function annotate(session: Session): Session {
 	if (session.focus.kind !== "option") return session;
 	const option = session.focus.index;
 	const key = String(option);
-	const settled = session.optionNotes[session.active][key] ?? "";
-	const draft = session.noteDrafts[session.active][key] ?? "";
+	const settled = slot(session.optionNotes, session.active)[key] ?? "";
+	const draft = slot(session.noteDrafts, session.active)[key] ?? "";
 	return {
 		...session,
 		phase: { kind: "note", option, initial: settled || draft },
@@ -282,19 +295,21 @@ function annotate(session: Session): Session {
  */
 function commitNote(session: Session, text: string): Session {
 	if (session.phase.kind !== "note") return session;
-	const question = session.questions[session.active];
+	const question = slot(session.questions, session.active);
 	const option = session.phase.option;
 	const note = text.trim();
 	const selected = session.selected.map((entry) => [...entry]);
 	selected[session.active] = question.multiple
-		? [...new Set([...selected[session.active], option])].sort((a, b) => a - b)
+		? [...new Set([...slot(selected, session.active), option])].sort(
+				(a, b) => a - b,
+			)
 		: [option];
 	const optionNotes = copyNotes(session.optionNotes);
 	const noteDrafts = copyNotes(session.noteDrafts);
 	// 单选只可能有选中项那一条，其他选项的旧 note 顺带清掉。
 	if (!question.multiple) optionNotes[session.active] = {};
-	setNote(optionNotes[session.active], String(option), note);
-	setNote(noteDrafts[session.active], String(option), note);
+	setNote(slot(optionNotes, session.active), String(option), note);
+	setNote(slot(noteDrafts, session.active), String(option), note);
 	const next: Session = {
 		...session,
 		selected,
@@ -309,7 +324,7 @@ function commitNote(session: Session, text: string): Session {
 function cancelNote(session: Session, text: string): Session {
 	if (session.phase.kind !== "note") return session;
 	const noteDrafts = copyNotes(session.noteDrafts);
-	setNote(noteDrafts[session.active], String(session.phase.option), text);
+	setNote(slot(noteDrafts, session.active), String(session.phase.option), text);
 	return {
 		...session,
 		noteDrafts,

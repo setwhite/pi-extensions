@@ -391,6 +391,18 @@ describe("自由输入", () => {
 		expect(session.customDrafts[0]).toBe("写了一半");
 		expect(isAnswered(session, 0)).toBe(false);
 	});
+
+	it("草稿槽位错位时当场报错，不把 undefined 当初始文本带进编辑态", () => {
+		const session: Session = {
+			...single(),
+			customs: [],
+			customDrafts: [],
+			focus: { kind: "custom" },
+		};
+		expect(() => reduce(session, { kind: "confirm" })).toThrow(
+			/pi-ask: no session slot/,
+		);
+	});
 });
 
 describe("中止与收尾", () => {

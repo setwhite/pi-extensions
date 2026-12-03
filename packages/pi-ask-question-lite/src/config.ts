@@ -144,20 +144,7 @@ function buildConfig(input: unknown, errors: string[]): Config {
 
 	const keys = readGroup(input.keys, "keys", errors);
 	checkKeys(keys, "keys", ["annotate", "submitEarly", "collapse"], errors);
-	const annotate =
-		readString(keys.annotate, "keys.annotate", errors) ??
-		DEFAULTS.keys.annotate;
-	const submitEarly =
-		readString(keys.submitEarly, "keys.submitEarly", errors) ??
-		DEFAULTS.keys.submitEarly;
-	if (annotate.trim() === "") errors.push("keys.annotate: expected a key");
-	if (submitEarly.trim() === "")
-		errors.push("keys.submitEarly: expected a key");
-	const collapse = readCollapse(
-		keys.collapse,
-		{ annotate, submitEarly },
-		errors,
-	);
+	const resolvedKeys = readKeys(keys, errors);
 
 	const guidance = readGroup(input.guidance, "guidance", errors);
 	checkKeys(
@@ -188,7 +175,7 @@ function buildConfig(input: unknown, errors: string[]): Config {
 			showHints,
 			preview: { minSideBySideWidth },
 		},
-		keys: { annotate, submitEarly, collapse },
+		keys: resolvedKeys,
 		guidance: { description, promptSnippet, promptGuidelines },
 	};
 }
@@ -250,38 +237,70 @@ const RESERVED_KEYS = new Map([
 	["ctrl+h", "backspace"],
 ]);
 
-/** `keys.collapse`：具体按键或 "off"。格式不严会让 matchesKey 静默失效。 */
-function readCollapse(
-	value: unknown,
-	taken: { annotate: string; submitEarly: string },
-	errors: string[],
-): string {
-	const text = readString(value, "keys.collapse", errors);
-	if (text === undefined) return DEFAULTS.keys.collapse;
-	if (text === "off") return text;
-	const problem = keyProblem(text);
+const KEY_NAMES = ["annotate", "submitEarly", "collapse"] as const;
+type KeyName = (typeof KEY_NAMES)[number];
+
+/**
+ * 三个键同一套校验：格式、保留键、两两重复。格式不严会让 matchesKey 静默失效。
+ * `keys.collapse` 额外接受 "off"。
+ */
+function readKeys(input: Raw, errors: string[]): Config["keys"] {
+	// 先铺默认值：写错的那个键退回默认值，冲突检查才拿得到可比的值。
+	const values: Record<KeyName, string> = { ...DEFAULTS.keys };
+	for (const name of KEY_NAMES)
+		values[name] = readKey(input[name], name, errors);
+	checkKeyConflicts(
+		values,
+		new Set(KEY_NAMES.filter((name) => input[name] !== undefined)),
+		errors,
+	);
+	return values;
+}
+
+function readKey(value: unknown, name: KeyName, errors: string[]): string {
+	const fallback = DEFAULTS.keys[name];
+	const path = `keys.${name}`;
+	const text = readString(value, path, errors);
+	if (text === undefined) return fallback;
+	// 只有折叠键能关掉；annotate / submitEarly 是必用键。
+	const allowOff = name === "collapse";
+	if (allowOff && text === "off") return text;
+	const problem = keyProblem(text, allowOff);
 	if (problem !== undefined) {
-		errors.push(`keys.collapse: ${problem}`);
-		return DEFAULTS.keys.collapse;
+		errors.push(`${path}: ${problem}`);
+		return fallback;
 	}
 	const reserved = RESERVED_KEYS.get(text);
 	if (reserved !== undefined) {
-		errors.push(`keys.collapse: "${text}" is reserved for ${reserved}`);
-		return DEFAULTS.keys.collapse;
-	}
-	for (const [name, key] of Object.entries(taken)) {
-		if (key !== text) continue;
-		errors.push(`keys.collapse: "${text}" conflicts with keys.${name}`);
-		return DEFAULTS.keys.collapse;
+		errors.push(`${path}: "${text}" is reserved for ${reserved}`);
+		return fallback;
 	}
 	return text;
 }
 
-function keyProblem(text: string): string | undefined {
+/** 报在写错的那个键上；两个都显式配了就报后一个（annotate → submitEarly → collapse）。 */
+function checkKeyConflicts(
+	values: Record<KeyName, string>,
+	configured: ReadonlySet<KeyName>,
+	errors: string[],
+): void {
+	for (const [index, first] of KEY_NAMES.entries())
+		for (const second of KEY_NAMES.slice(index + 1)) {
+			if (values[first] !== values[second]) continue;
+			const target =
+				configured.has(first) && !configured.has(second) ? first : second;
+			const other = target === first ? second : first;
+			errors.push(
+				`keys.${target}: "${values[target]}" conflicts with keys.${other}`,
+			);
+		}
+}
+
+function keyProblem(text: string, allowOff: boolean): string | undefined {
 	const parts = text.split("+");
 	const base = parts.pop() ?? "";
 	if (!isBaseKey(base))
-		return `expected a key like "ctrl+]" or "off", got "${text}"`;
+		return `expected a key like "ctrl+]"${allowOff ? ' or "off"' : ""}, got "${text}"`;
 	let previous = -1;
 	for (const part of parts) {
 		const index = MODIFIERS.indexOf(part as (typeof MODIFIERS)[number]);

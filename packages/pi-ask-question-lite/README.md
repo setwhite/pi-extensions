@@ -100,7 +100,7 @@ An empty `guidance.promptSnippet` registers no tool-list line. `tool-name` in th
 
 `keys.submitEarly` defaults to `ctrl+enter`, which only Kitty-protocol terminals report. Older terminals send a plain `\r`, so the key behaves like `Enter`. Change it when that matters.
 
-`keys.collapse` takes `off` or a strict key: modifiers in `ctrl+shift+alt+super` order, then one letter, digit, symbol or special key name. It cannot take a navigation key (including the legacy aliases `ctrl+m`, `ctrl+j`, `ctrl+i`, `ctrl+[`, `ctrl+h`) or repeat `keys.annotate` / `keys.submitEarly`.
+All three `keys` share one check: a strict key means modifiers in `ctrl+shift+alt+super` order, then one letter, digit, symbol or special key name. None may take a navigation key (including the legacy aliases `ctrl+m`, `ctrl+j`, `ctrl+i`, `ctrl+[`, `ctrl+h`), and no two may repeat. Only `keys.collapse` also takes `off`.
 
 ## Docs
 

@@ -41,7 +41,7 @@ _别叫_: skip、partial submit
 _别叫_: minimize、hide
 
 **中止（abort）**:
-Esc。整次放弃，不带回任何答案，本轮结束。
+Esc，或宿主取消本次调用（`signal`）。整次放弃，不带回任何答案，本轮结束。
 _别叫_: cancel、refuse
 
 **草稿（draft）**:

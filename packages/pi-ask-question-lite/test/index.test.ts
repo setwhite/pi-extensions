@@ -10,11 +10,12 @@ import type {
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import {
 	type Component,
+	Markdown,
 	stripTerminalSequences,
 	type TUI,
 } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import piAsk from "../src/index.ts";
+import piAsk, { MARKDOWN_CACHE_LIMIT } from "../src/index.ts";
 
 const dirs: string[] = [];
 
@@ -64,6 +65,20 @@ type Execute = (
 	ctx: ExtensionContext,
 ) => Promise<Result>;
 
+/** 注册出来的第一个工具：没有就当场失败，别让 undefined 顺着断言流下去。 */
+function firstTool(tools: ToolDefinition[]): ToolDefinition {
+	const tool = tools[0];
+	if (tool === undefined) throw new Error("piAsk 没有注册工具");
+	return tool;
+}
+
+/** 结果的第一段文本：没有内容就当场失败，断言不能跑在 undefined 上。 */
+function contentText(result: Result): string {
+	const content = result.content[0];
+	if (content === undefined) throw new Error("结果没有 content[0]");
+	return content.text;
+}
+
 function setup(): {
 	tools: ToolDefinition[];
 	events: Event[];
@@ -79,7 +94,7 @@ function setup(): {
 		},
 	} as unknown as ExtensionAPI;
 	piAsk(api);
-	const tool = tools[0];
+	const tool = firstTool(tools);
 	return { tools, events, execute: tool.execute as unknown as Execute };
 }
 
@@ -97,6 +112,8 @@ const FAKE_THEME = {
 type Controls = {
 	component?: Component;
 	settled: boolean;
+	/** 组件调 done() 的次数：出口只能有一个。 */
+	doneCalls: number;
 	abort: ReturnType<typeof vi.fn>;
 };
 
@@ -118,6 +135,7 @@ function makeCtx(mode: string, controls: Controls): ExtensionContext {
 					try {
 						controls.component = factory(FAKE_TUI, FAKE_THEME, {}, (result) => {
 							controls.settled = true;
+							controls.doneCalls += 1;
 							resolve(result);
 						});
 					} catch (error) {
@@ -129,7 +147,7 @@ function makeCtx(mode: string, controls: Controls): ExtensionContext {
 }
 
 function controls(): Controls {
-	return { settled: false, abort: vi.fn() };
+	return { settled: false, doneCalls: 0, abort: vi.fn() };
 }
 
 const params = {
@@ -156,7 +174,7 @@ describe("注册", () => {
 		useConfig();
 		const { tools } = setup();
 		expect(tools).toHaveLength(1);
-		const tool = tools[0];
+		const tool = firstTool(tools);
 		expect(tool.name).toBe("ask");
 		expect(tool.exposure).toBe("model-only");
 		expect(tool.description).not.toContain("tool-name");
@@ -169,20 +187,20 @@ describe("注册", () => {
 	it("默认不注册 promptSnippet", () => {
 		useConfig();
 		const { tools } = setup();
-		expect(tools[0].promptSnippet).toBeUndefined();
+		expect(firstTool(tools).promptSnippet).toBeUndefined();
 	});
 
 	it("guidance.promptSnippet 非空时注册那一行", () => {
 		useConfig({ guidance: { promptSnippet: "tool-name: Ask once." } });
 		const { tools } = setup();
-		expect(tools[0].promptSnippet).toBe("ask: Ask once.");
+		expect(firstTool(tools).promptSnippet).toBe("ask: Ask once.");
 	});
 
 	it("改名后注册名与 guidelines 前缀一起换", () => {
 		useConfig({ tools: { ask: { name: "question" } } });
 		const { tools } = setup();
-		expect(tools[0].name).toBe("question");
-		for (const guideline of tools[0].promptGuidelines ?? [])
+		expect(firstTool(tools).name).toBe("question");
+		for (const guideline of firstTool(tools).promptGuidelines ?? [])
 			expect(guideline).toMatch(/^question: /);
 	});
 });
@@ -220,7 +238,7 @@ describe("提交", () => {
 			answers: [{ index: 0, question: "Which one?", selected: [1] }],
 			aborted: false,
 		});
-		expect(result.content[0].text).toContain("Which one? => Beta");
+		expect(contentText(result)).toContain("Which one? => Beta");
 		expect(events).toEqual([
 			{ channel: "herdr:blocked", data: { active: true, label: "ask" } },
 			{ channel: "herdr:blocked", data: { active: false, label: "ask" } },
@@ -285,6 +303,67 @@ describe("提交", () => {
 		state.component?.handleInput?.("\r");
 		const result = await pending;
 		expect(result.details.answers[0]).toMatchObject({ custom: "hi" });
+	});
+});
+
+describe("输入法文本", () => {
+	/** 光标走到 Custom 行，接下来的输入落在自由输入框里。 */
+	async function typeOnCustom(keys: string[]): Promise<Result> {
+		useConfig();
+		const { execute } = setup();
+		const state = controls();
+		const pending = execute(
+			"call",
+			params,
+			undefined,
+			undefined,
+			makeCtx("tui", state),
+		);
+		const input = (data: string) => state.component?.handleInput?.(data);
+		input("\x1b[B");
+		input("\x1b[B");
+		for (const key of keys) input(key);
+		return pending;
+	}
+
+	it("输入法一次提交多个汉字时整段进编辑，不逐个丢字", async () => {
+		const result = await typeOnCustom(["你好", "\r"]);
+		expect(result.details.answers[0]).toMatchObject({ custom: "你好" });
+	});
+
+	it("非 BMP emoji 能进编辑态并原样落地", async () => {
+		const result = await typeOnCustom(["😀", "\r"]);
+		expect(result.details.answers[0]).toMatchObject({ custom: "😀" });
+	});
+
+	it("组合 emoji 的序列也整段放行", async () => {
+		const result = await typeOnCustom(["👨‍👩‍👧‍👦", "\r"]);
+		expect(result.details.answers[0]).toMatchObject({
+			custom: "👨‍👩‍👧‍👦",
+		});
+	});
+
+	it("控制字符与空串仍拒绝：不进编辑，Esc 直接中止整次问答", async () => {
+		for (const data of ["\x01", "\x7f", "\u0085", ""]) {
+			useConfig();
+			const { execute } = setup();
+			const state = controls();
+			const pending = execute(
+				"call",
+				params,
+				undefined,
+				undefined,
+				makeCtx("tui", state),
+			);
+			const input = (key: string) => state.component?.handleInput?.(key);
+			input("\x1b[B");
+			input("\x1b[B");
+			input(data);
+			// 还在列表态才会整次中止；真进了编辑态这里只会退回列表并挂住。
+			input("\x1b");
+			const result = await pending;
+			expect(result.details.aborted, JSON.stringify(data)).toBe(true);
+		}
 	});
 });
 
@@ -437,7 +516,7 @@ describe("中止", () => {
 
 		expect(result.terminate).toBe(true);
 		expect(result.details).toEqual({ answers: [], aborted: true });
-		expect(result.content[0].text).toMatch(/aborted/i);
+		expect(contentText(result)).toMatch(/aborted/i);
 		expect(state.abort).toHaveBeenCalledTimes(1);
 		expect(
 			events.map((event) => (event.data as { active: boolean }).active),
@@ -462,6 +541,53 @@ describe("中止", () => {
 		state.component?.handleInput?.("\x1b");
 		const result = await pending;
 		expect(result.details.aborted).toBe(true);
+	});
+
+	it("signal 中止时关闭组件，done 只一次，herdr 事件成对", async () => {
+		useConfig();
+		const { execute, events } = setup();
+		const state = controls();
+		const controller = new AbortController();
+		const pending = execute(
+			"call",
+			pairParams,
+			controller.signal,
+			undefined,
+			makeCtx("tui", state),
+		);
+		controller.abort();
+		// 中止之后按键不该再走到第二个出口。
+		state.component?.handleInput?.("1");
+		state.component?.handleInput?.("\r");
+		const result = await pending;
+
+		expect(result.terminate).toBe(true);
+		expect(result.details).toEqual({ answers: [], aborted: true });
+		expect(state.doneCalls).toBe(1);
+		expect(
+			events.map((event) => (event.data as { active: boolean }).active),
+		).toEqual([true, false]);
+	});
+
+	it("signal 在挂载前就已中止时也直接退出，不挂住对话框", async () => {
+		useConfig();
+		const { execute, events } = setup();
+		const state = controls();
+		const controller = new AbortController();
+		controller.abort();
+		const result = await execute(
+			"call",
+			params,
+			controller.signal,
+			undefined,
+			makeCtx("tui", state),
+		);
+
+		expect(result.details).toEqual({ answers: [], aborted: true });
+		expect(state.doneCalls).toBe(1);
+		expect(
+			events.map((event) => (event.data as { active: boolean }).active),
+		).toEqual([true, false]);
 	});
 
 	it("组件抛错时 herdr 事件也要成对发出", async () => {
@@ -603,6 +729,32 @@ describe("聊天记录", () => {
 		]);
 	});
 
+	it("旧记录没有 questions 也不抛，退化成最小渲染", () => {
+		const { renderResult } = renderers();
+		const result = {
+			content: [],
+			details: {
+				aborted: false,
+				answers: [{ index: 0, question: "Q", selected: [0] }],
+			},
+		};
+		for (const args of [{}, undefined, { questions: null }]) {
+			const component = renderResult?.(result, {}, theme, { args });
+			expect(lines(component as Component)).toEqual(["✓ Q1: #1"]);
+		}
+	});
+
+	it("旧记录没有 questions 时展开态也不抛", () => {
+		const { renderResult } = renderers();
+		const component = renderResult?.(
+			{ content: [], details: { aborted: true, answers: [] } },
+			{ expanded: true },
+			theme,
+			{ args: {} },
+		);
+		expect(lines(component as Component)).toEqual(["✗ aborted"]);
+	});
+
 	it("中止只显示 dim 的 ✗ aborted", () => {
 		const { renderResult } = renderers();
 		const component = renderResult?.(
@@ -699,5 +851,120 @@ describe("渲染与铃", () => {
 		quietState.component?.handleInput?.("1");
 		await silent;
 		expect(bells()).toBe(0);
+	});
+});
+
+describe("预览渲染缓存", () => {
+	/** 右栏比左栏窄不了，只有够长的 preview 才能让列宽随终端宽一起变。 */
+	const LONG = "x".repeat(400);
+	/** 与 LONG 一样宽，好让两个 (text, width) 键只差文本。 */
+	const OTHER = "y".repeat(400);
+	const previewParams = {
+		questions: [
+			{
+				question: "Pick",
+				options: [
+					{ label: "A", preview: LONG },
+					{ label: "B", preview: OTHER },
+				],
+			},
+		],
+	};
+	const FIRST_WIDTH = 100;
+
+	/**
+	 * 缓存命中就不会再造 Markdown，于是 render 的次数等于构造次数。
+	 * 返回值是每次渲染用到的列宽，按调用时序排。
+	 */
+	function countRenders(): () => number[] {
+		const spy = vi.spyOn(Markdown.prototype, "render");
+		return () => spy.mock.calls.map(([width]) => width);
+	}
+
+	async function openPreview(): Promise<{
+		state: Controls;
+		pending: Promise<Result>;
+		calls: () => number[];
+	}> {
+		initTheme();
+		useConfig();
+		const { execute } = setup();
+		const state = controls();
+		const calls = countRenders();
+		const pending = execute(
+			"call",
+			previewParams,
+			undefined,
+			undefined,
+			makeCtx("tui", state),
+		);
+		return { state, pending, calls };
+	}
+
+	const keep = async (pending: Promise<Result>, state: Controls) => {
+		state.component?.handleInput?.("\x1b");
+		await pending;
+	};
+
+	it("同一 preview 与宽度只渲染一次，重绘复用同一份结果", async () => {
+		const { state, pending, calls } = await openPreview();
+		const first = state.component?.render(120) ?? [];
+		const second = state.component?.render(120) ?? [];
+		expect(second).toEqual(first);
+		expect(calls()).toHaveLength(1);
+		await keep(pending, state);
+	});
+
+	it("宽度变了必须重建：并排与堆叠两套列宽各渲染一次", async () => {
+		const { state, pending, calls } = await openPreview();
+		const wide = state.component?.render(120) ?? [];
+		const narrow = state.component?.render(80) ?? [];
+		expect(calls()).toHaveLength(2);
+		expect(new Set(calls()).size).toBe(2);
+		expect(wide).not.toEqual(narrow);
+		expect(narrow.some((line) => line.includes("xxxx"))).toBe(true);
+		await keep(pending, state);
+	});
+
+	it("换选项换文本时不串味：新 preview 重建，旧 preview 不再出现", async () => {
+		const { state, pending, calls } = await openPreview();
+		state.component?.render(120);
+		state.component?.handleInput?.("\x1b[B");
+		const lines = (state.component?.render(120) ?? []).join("\n");
+		expect(calls()).toHaveLength(2);
+		expect(lines).toContain("yyyy");
+		expect(lines).not.toContain("xxxx");
+		await keep(pending, state);
+	});
+
+	it("超过上限按最久未用淘汰：整屏轮换后旧的键要重建，刚用过的还在", async () => {
+		const { state, pending, calls } = await openPreview();
+		const widths = Array.from(
+			{ length: MARKDOWN_CACHE_LIMIT },
+			(_unused, index) => FIRST_WIDTH + index,
+		);
+		for (const width of widths) state.component?.render(width);
+
+		const rendersOf = (width: number) =>
+			calls().filter((each) => each === width);
+		const markdownWidths = calls();
+		// 每个终端宽都换出一个新的 (text, width) 键，全都进过缓存。
+		expect(markdownWidths).toHaveLength(MARKDOWN_CACHE_LIMIT);
+		expect(new Set(markdownWidths).size).toBe(MARKDOWN_CACHE_LIMIT);
+
+		// 再碰一次最早那个键，把它挪到最近使用的一端。
+		const [oldest, secondOldest] = markdownWidths;
+		if (oldest === undefined || secondOldest === undefined)
+			throw new Error("期望至少两个不同的渲染宽度");
+		state.component?.render(FIRST_WIDTH);
+		expect(rendersOf(oldest)).toHaveLength(1);
+
+		// 挤进一个新键：没被碰过的第二老的键被淘汰，被碰过的留着。
+		state.component?.render(FIRST_WIDTH + MARKDOWN_CACHE_LIMIT);
+		state.component?.render(FIRST_WIDTH + 1);
+		expect(rendersOf(secondOldest)).toHaveLength(2);
+		state.component?.render(FIRST_WIDTH);
+		expect(rendersOf(oldest)).toHaveLength(1);
+		await keep(pending, state);
 	});
 });

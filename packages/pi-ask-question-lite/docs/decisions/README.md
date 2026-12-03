@@ -7,7 +7,7 @@
 - [0001](0001-esc-aborts-turn.md) Esc 整次中止：`ctx.abort()` 加 `terminate: true`
 - [0002](0002-inline-editor-slot.md) 挂编辑器槽位，不用 overlay
 - [0003](0003-tui-only.md) 只支持 TUI：`mode` 不是 `tui` 就报错
-- [0004](0004-side-by-side-trim.md) 并排时两栏独立裁剪：左栏 detail → 选项窗口，右栏独立裁 preview
+- [0004](0004-side-by-side-trim.md) 并排时两栏独立裁剪：左栏 detail → 选项窗口，右栏独立裁 preview，预算只按面板扣一次
 - [0005](0005-multi-confirm-row.md) 多选 Enter 只勾选，收题走 `→ Confirm` 行
 - [0006](0006-drop-space-toggle.md) 多选只留 Enter 与数字键，去掉 Space
 - [0007](0007-preview-column-top-aligned.md) 预览不画标头、右栏与 Tab / 题干顶对齐、左栏按内容收紧（宽度部分由 0008 取代）
@@ -16,3 +16,4 @@
 - [0010](0010-package-name.md) 包名与目录改为 `pi-ask-question-lite`：npm 上 `pi-ask-lite` 已被占用
 - [0011](0011-config-dir-package-name.md) 配置目录改用包名：`<agent dir>/pi-ask-question-lite/config.json`
 - [0012](0012-content-driven-column-width.md) 两栏按内容分宽：删掉 42% / 54 / 72 的固定封顶，竖线随内容移动
+- [0013](0013-preview-render-cache.md) 预览渲染结果按 `(text, width)` 缓存：上限 24 条，命中即复用，换文本或列宽重建

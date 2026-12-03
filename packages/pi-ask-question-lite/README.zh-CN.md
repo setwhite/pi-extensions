@@ -99,7 +99,7 @@ pi -ne -e ./packages/pi-ask-question-lite/src/index.ts
 
 `keys.submitEarly` 默认 `ctrl+enter`，只有 Kitty 协议的终端能区分。老终端发裸 `\r`，这个键等同 `Enter`。介意就换一个。
 
-`keys.collapse` 取 `off` 或严格按键：修饰键按 `ctrl+shift+alt+super` 顺序，后面接单个字母、数字、符号或特殊键名。不能占导航键（含老终端别名 `ctrl+m`、`ctrl+j`、`ctrl+i`、`ctrl+[`、`ctrl+h`），也不能和 `keys.annotate` / `keys.submitEarly` 重复。
+`keys` 三个键同一套校验：严格按键是修饰键按 `ctrl+shift+alt+super` 顺序，后面接单个字母、数字、符号或特殊键名。三个键都不能占导航键（含老终端别名 `ctrl+m`、`ctrl+j`、`ctrl+i`、`ctrl+[`、`ctrl+h`），彼此之间也不能重复。只有 `keys.collapse` 另收 `off`。
 
 ## 文档
 
