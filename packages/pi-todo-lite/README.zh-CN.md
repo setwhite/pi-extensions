@@ -29,7 +29,7 @@ pi install npm:pi-todo-lite
 
 扩展只读这个文件，不写。文件不存在时全部取默认值。
 
-下列情况抛出错误：JSON 损坏、键名未知、类型错、枚举值错。消息带绝对路径，每个错误一行 `字段路径: 原因`。数值越界时夹到边界。
+下列情况抛出错误：JSON 损坏、键名未知、类型错、枚举值错、`ui.overlay` 数值越界。消息带绝对路径，每个错误一行 `字段路径: 原因`。只有 `plan.maxTasks`、`plan.maxSubjectChars`、`ui.widget.maxLines` 夹到边界。
 
 **最小配置**：零配置即可用。要缩短表，改 `ui.widget.maxLines`。默认 9 行。
 
@@ -61,11 +61,11 @@ pi install npm:pi-todo-lite
     },
     "overlay": {
       "anchor": "top-right",                         // 九宫格：top-left … bottom-right
-      "width": 36,                                   // 列数，或百分比字符串如 "40%"
+      "width": 36,                                   // 列数，或百分比字符串如 "40%"（最多 "100%"）
       "minTerminalWidth": 100,                       // 终端窄于此值就收起浮窗，底栏留一行
       "margin": { "top": 1, "right": 2, "bottom": 3, "left": 1 } // 离终端四边的距离
     },
-    "shortcut": { "toggle": "alt+t" }                // 折叠键；off = 不注册
+    "shortcut": { "toggle": "alt+t" }                // 折叠键，如 alt+t 或 ctrl+shift+p；off = 不注册
   },
   "lifecycle": { "onFinish": "clear" },              // model / keep / clear
   "commands": {

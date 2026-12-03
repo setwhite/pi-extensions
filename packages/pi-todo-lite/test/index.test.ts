@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import {
 	existsSync,
 	mkdirSync,
@@ -17,8 +18,24 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem, Component, TUI } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import piTodo from "../src/index.ts";
+import piTodo, { compareByName } from "../src/index.ts";
 import { exportFileName } from "../src/view.ts";
+
+/** 只有「同名条目」那类用例需要它：真实文件系统列不出两个同名项。 */
+const readdirOverride = vi.hoisted(() => ({
+	ride: undefined as undefined | (() => unknown),
+}));
+
+vi.mock("node:fs", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("node:fs")>();
+	return {
+		...actual,
+		readdirSync: (...args: Parameters<typeof actual.readdirSync>): unknown =>
+			readdirOverride.ride === undefined
+				? actual.readdirSync(...args)
+				: readdirOverride.ride(),
+	};
+});
 
 const dirs: string[] = [];
 
@@ -43,6 +60,7 @@ function useConfig(config?: unknown): string {
 }
 
 afterEach(() => {
+	readdirOverride.ride = undefined;
 	vi.unstubAllEnvs();
 	vi.restoreAllMocks();
 	for (const dir of dirs.splice(0))
@@ -107,6 +125,8 @@ interface Harness {
 	run: (args: string) => Promise<void>;
 	complete: (prefix: string) => AutocompleteItem[] | null;
 	fireShortcut: () => Promise<void>;
+	/** 放行 deferCustom 攒下的工厂，模拟「这一轮异步挂载终于跑到」。 */
+	flushCustom: () => void;
 }
 
 /** 只实现 index.ts 用到的那几样。 */
@@ -117,6 +137,8 @@ function harness(
 		cwd?: string;
 		theme?: unknown;
 		terminalWidth?: number;
+		/** 把 custom 的工厂攒到 flushCustom：用来复现挂载还没完成的那一轮。 */
+		deferCustom?: boolean;
 	} = {},
 ): Harness {
 	const tools: ToolDefinition[] = [];
@@ -129,6 +151,7 @@ function harness(
 	const notes: Note[] = [];
 	const handlers = new Map<string, Handler[]>();
 	const terminalWidth = options.terminalWidth ?? 120;
+	const pendingMounts: Array<() => void> = [];
 	let renders = 0;
 
 	const tui = {
@@ -175,17 +198,21 @@ function harness(
 		};
 		overlays.push(call);
 		return new Promise((resolve, reject) => {
+			const mount = (): void => {
+				call.component = factory(tui, theme, {}, () => {
+					if (call.closed) return;
+					call.closed = true;
+					resolve(undefined);
+				});
+				customOptions.onHandle?.({});
+			};
 			call.fail = () => {
 				if (call.closed) return;
 				call.closed = true;
 				reject(new Error("custom unavailable"));
 			};
-			call.component = factory(tui, theme, {}, () => {
-				if (call.closed) return;
-				call.closed = true;
-				resolve(undefined);
-			});
-			customOptions.onHandle?.({});
+			if (options.deferCustom === true) pendingMounts.push(mount);
+			else mount();
 		});
 	};
 
@@ -243,6 +270,9 @@ function harness(
 		complete,
 		fireShortcut: async () =>
 			void (await shortcuts[0]?.options.handler(ctx as never)),
+		flushCustom: () => {
+			for (const mount of pendingMounts.splice(0)) mount();
+		},
 	};
 }
 
@@ -726,6 +756,68 @@ describe("index：status 模式（AC3）", () => {
 		await harnessed.fireShortcut();
 		harnessed.keypress("\u001bt");
 		expect(harnessed.activeOverlays()).toBe(0);
+	});
+
+	it("同一轮异步没挂上时连按折叠键：只挂一个浮层，晚到的旧工厂退场", async () => {
+		useConfig({ ui: { mode: "status" } });
+		const harnessed = harness({ deferCustom: true });
+		piTodo(harnessed.api);
+		emit(harnessed, "session_start");
+		await callTool(harnessed, { tasks: [{ content: "a", status: "pending" }] });
+
+		await harnessed.fireShortcut();
+		await harnessed.fireShortcut();
+		await harnessed.fireShortcut();
+		harnessed.flushCustom();
+		await flush();
+
+		expect(harnessed.activeOverlays()).toBe(1);
+		expect(harnessed.lines(80)).toEqual(["Todo 0/1", "[ ] a"]);
+
+		// 竞态过去之后，快捷键照常关得掉
+		await harnessed.fireShortcut();
+
+		expect(harnessed.activeOverlays()).toBe(0);
+	});
+
+	it("/todos clear 关掉还没挂上的浮层：晚到的旧工厂不再挂", async () => {
+		useConfig({ ui: { mode: "status" } });
+		const harnessed = harness({ deferCustom: true });
+		piTodo(harnessed.api);
+		emit(harnessed, "session_start");
+		await callTool(harnessed, { tasks: [{ content: "a", status: "pending" }] });
+
+		await harnessed.fireShortcut();
+		await harnessed.run("clear");
+		harnessed.flushCustom();
+		await flush();
+
+		expect(harnessed.activeOverlays()).toBe(0);
+		expect(harnessed.statuses.at(-1)).toEqual({ key: "todo", text: undefined });
+	});
+
+	it("浮层挂载失败后可以再按一次重试，只清自己那一份状态", async () => {
+		useConfig({ ui: { mode: "status" } });
+		const harnessed = harness();
+		piTodo(harnessed.api);
+		emit(harnessed, "session_start");
+		await callTool(harnessed, { tasks: [{ content: "a", status: "pending" }] });
+
+		await harnessed.fireShortcut();
+		harnessed.overlays[0]?.fail();
+		await flush();
+
+		expect(harnessed.activeOverlays()).toBe(0);
+		expect(harnessed.notes.at(-1)).toEqual({
+			message: "pi-todo: cannot show the overlay: custom unavailable",
+			type: "error",
+		});
+
+		await harnessed.fireShortcut();
+
+		expect(harnessed.overlays).toHaveLength(2);
+		expect(harnessed.activeOverlays()).toBe(1);
+		expect(harnessed.lines(80)).toEqual(["Todo 0/1", "[ ] a"]);
 	});
 });
 
@@ -1242,6 +1334,58 @@ describe("index：/todos 补全", () => {
 			{ value: `import "a b.md"`, label: "a b.md" },
 			{ value: `import "a.md"`, label: "a.md" },
 		]);
+	});
+
+	it("开了单引号就一路用单引号：不换成双引号，补出来的路径能原样导入", async () => {
+		useConfig();
+		const cwd = makeTempDir("cwd");
+		writeFileSync(join(cwd, "a b.md"), "- [ ] 空格\n", "utf-8");
+		writeFileSync(join(cwd, "a.md"), "- [ ] 普通\n", "utf-8");
+		const harnessed = harness({ cwd });
+		piTodo(harnessed.api);
+		emit(harnessed, "session_start");
+
+		expect(harnessed.complete("import '")).toEqual([
+			{ value: "import 'a b.md'", label: "a b.md" },
+			{ value: "import 'a.md'", label: "a.md" },
+		]);
+
+		await harnessed.run("import 'a b.md'");
+
+		expect(harnessed.notes.at(-1)).toEqual({
+			message: `Imported 1 task from ${join(cwd, "a b.md")}`,
+			type: "info",
+		});
+		expect(harnessed.entries.at(-1)?.data).toEqual({
+			tasks: [{ content: "空格", status: "pending" }],
+		});
+	});
+
+	it("同名条目的先后保持稳定：比较器相等时返回 0，不返回 1", () => {
+		useConfig();
+		const dirents = [
+			{ name: "a.md", isDirectory: () => false },
+			{ name: "b", isDirectory: () => true },
+			{ name: "b", isDirectory: () => false },
+			{ name: "c.md", isDirectory: () => false },
+		] as unknown as Dirent[];
+		readdirOverride.ride = () => dirents;
+		const harnessed = harness({ cwd: makeTempDir("cwd") });
+		piTodo(harnessed.api);
+		emit(harnessed, "session_start");
+
+		expect(harnessed.complete("import ")?.map((item) => item.label)).toEqual([
+			"a.md",
+			"b/",
+			"b",
+			"c.md",
+		]);
+
+		// 一个目录列不出两个同名项，相等那一支只能直接问比较器
+		const same = { name: "b" };
+		expect(compareByName(same, { ...same })).toBe(0);
+		expect(compareByName({ name: "a" }, same)).toBe(-1);
+		expect(compareByName(same, { name: "a" })).toBe(1);
 	});
 });
 

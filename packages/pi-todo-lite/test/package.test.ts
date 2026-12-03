@@ -61,7 +61,9 @@ describe("发布物", () => {
 	});
 
 	it("pi.extensions 指向的入口存在且随包发布", () => {
-		const entry = pkg.pi.extensions[0].replace("./", "");
+		const [declared] = pkg.pi.extensions;
+		if (declared === undefined) throw new Error("pi.extensions is empty");
+		const entry = declared.replace("./", "");
 		expect(tracked).toContain(entry);
 		expect(shipped(entry)).toBe(true);
 	});

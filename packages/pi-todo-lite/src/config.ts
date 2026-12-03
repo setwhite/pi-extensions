@@ -123,6 +123,32 @@ const COMPLETED_STYLES = ["strikethrough", "dim", "plain"] as const;
 const ON_FINISH = ["model", "keep", "clear"] as const;
 const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 
+/** 与 pi-tui 的 parseKeyId 同一套词法：它先小写，再逐个剥修饰符，剩下的必须是一个认识的键名。 */
+const KEY_MODIFIERS = ["shift", "alt", "ctrl", "super"];
+const KEY_NAMES: readonly string[] = [
+	"escape",
+	"esc",
+	"enter",
+	"return",
+	"tab",
+	"space",
+	"backspace",
+	"delete",
+	"insert",
+	"clear",
+	"home",
+	"end",
+	"pageup",
+	"pagedown",
+	"up",
+	"down",
+	"left",
+	"right",
+];
+const FUNCTION_KEY = /^f(?:[1-9]|1[0-2])$/;
+const KEY_SYMBOLS = "`-=[]\\;',./!@#$%^&*()_+|~{}:<>?";
+const SHORTCUT_OFF = "off";
+
 export function resolveConfigPath(options: LoadOptions = {}): string {
 	if (options.configPath !== undefined) return resolve(options.configPath);
 	const env = options.env ?? process.env;
@@ -408,7 +434,7 @@ function buildConfig(input: unknown, errors: string[]): Config {
 				},
 			},
 			shortcut: {
-				toggle: readString(
+				toggle: readShortcut(
 					shortcut,
 					"toggle",
 					"ui.shortcut.toggle",
@@ -559,13 +585,54 @@ function readWidth(
 	}
 	if (typeof value === "string") {
 		const percent = /^(\d+)%$/.exec(value);
-		if (percent !== null && Number(percent[1]) > 0)
-			return value as `${number}%`;
+		const size = percent === null ? 0 : Number(percent[1]);
+		if (size > 0 && size <= 100) return value as `${number}%`;
+		// 超过 100% 不是分寸问题：宿主要么截断要么溢出，与数值越界同一出口
+		if (size > 100) {
+			errors.push(
+				`${path}: expected positive integer or percentage at most "100%", got ${describe(value)}`,
+			);
+			return DEFAULTS.ui.overlay.width;
+		}
 	}
 	errors.push(
 		`${path}: expected positive integer or percentage like "50%", got ${describe(value)}`,
 	);
 	return DEFAULTS.ui.overlay.width;
+}
+
+/** 键名写错时 matchesKey 一律返回 false：快捷键会静默失效，所以按类型错处理。 */
+function readShortcut(
+	raw: Raw,
+	key: string,
+	path: string,
+	errors: string[],
+	fallback: string,
+): string {
+	const value = raw[key];
+	if (value === undefined) return fallback;
+	if (typeof value === "string" && (value === SHORTCUT_OFF || isKeyId(value)))
+		return value;
+	errors.push(
+		`${path}: expected a key name like "alt+t", or "off", got ${describe(value)}`,
+	);
+	return fallback;
+}
+
+function isKeyId(value: string): boolean {
+	let rest = value.toLowerCase();
+	const seen: string[] = [];
+	for (;;) {
+		const modifier = KEY_MODIFIERS.find((name) => rest.startsWith(`${name}+`));
+		if (modifier === undefined) break;
+		// 重复的修饰符宿主也认不出来
+		if (seen.includes(modifier)) return false;
+		seen.push(modifier);
+		rest = rest.slice(modifier.length + 1);
+	}
+	if (rest.length === 1)
+		return /[a-z0-9]/.test(rest) || KEY_SYMBOLS.includes(rest);
+	return KEY_NAMES.includes(rest) || FUNCTION_KEY.test(rest);
 }
 
 function readPositiveInt(

@@ -83,4 +83,15 @@ describe("README 的配置示例与 config.ts 对账", () => {
 	it("英文 README 的示例与中文解析出同一个对象", () => {
 		expect(EN_SAMPLE).toEqual(ZH_SAMPLE);
 	});
+
+	it("两版配置块都写清 width 的百分比上限与 shortcut 的取值", () => {
+		for (const [label, doc] of [
+			["README.md", EN],
+			["README.zh-CN.md", ZH],
+		] as const) {
+			const block = /```jsonc\n([\s\S]*?)```/.exec(doc)?.[1] ?? "";
+			expect(block, label).toMatch(/"width".*100%/);
+			expect(block, label).toMatch(/"toggle".*off/);
+		}
+	});
 });

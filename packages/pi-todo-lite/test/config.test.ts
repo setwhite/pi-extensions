@@ -153,6 +153,80 @@ describe("loadConfig：零行高界面（AC1）", () => {
 		}
 	});
 
+	it("width 的百分比最多到 100%：超出报错，不静默收下", () => {
+		for (const value of ["1%", "100%"]) {
+			const path = writeConfig(
+				JSON.stringify({ ui: { overlay: { width: value } } }),
+			);
+
+			expect(loadConfig({ configPath: path, env: {} }).ui.overlay.width).toBe(
+				value,
+			);
+		}
+
+		for (const value of ["101%", "150%", "9999%"]) {
+			const path = writeConfig(
+				JSON.stringify({ ui: { overlay: { width: value } } }),
+			);
+
+			expect(
+				captureError(() => loadConfig({ configPath: path, env: {} })),
+			).toBe(
+				`pi-todo config ${path}: ui.overlay.width: expected positive integer or percentage at most "100%", got "${value}"`,
+			);
+		}
+	});
+
+	it("ui.shortcut.toggle 收宿主认得的键名与 off，原样保留大小写", () => {
+		for (const value of [
+			"alt+t",
+			"ctrl+shift+p",
+			"f5",
+			"pageUp",
+			"escape",
+			"+",
+			"off",
+		]) {
+			const path = writeConfig(
+				JSON.stringify({ ui: { shortcut: { toggle: value } } }),
+			);
+
+			expect(loadConfig({ configPath: path, env: {} }).ui.shortcut.toggle).toBe(
+				value,
+			);
+		}
+	});
+
+	it("ui.shortcut.toggle 写错键名报错，不让 matchesKey 静默失效", () => {
+		for (const value of [
+			"",
+			"alt+",
+			"hyper+t",
+			"option+t",
+			"alt+t+x",
+			"alt+alt+t",
+			"alt+T ",
+		]) {
+			const path = writeConfig(
+				JSON.stringify({ ui: { shortcut: { toggle: value } } }),
+			);
+
+			expect(
+				captureError(() => loadConfig({ configPath: path, env: {} })),
+			).toBe(
+				`pi-todo config ${path}: ui.shortcut.toggle: expected a key name like "alt+t", or "off", got ${JSON.stringify(value)}`,
+			);
+		}
+
+		const path = writeConfig(
+			JSON.stringify({ ui: { shortcut: { toggle: 5 } } }),
+		);
+
+		expect(captureError(() => loadConfig({ configPath: path, env: {} }))).toBe(
+			`pi-todo config ${path}: ui.shortcut.toggle: expected a key name like "alt+t", or "off", got 5`,
+		);
+	});
+
 	it("margin 逐边合并，负数报错", () => {
 		const path = writeConfig(
 			JSON.stringify({ ui: { overlay: { margin: { bottom: 0 } } } }),

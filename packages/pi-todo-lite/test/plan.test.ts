@@ -332,8 +332,12 @@ describe("validateTasks", () => {
 			{ content: "ship", status: "pending" },
 		]);
 		expect(tasks).not.toBe(input.tasks);
-		expect(tasks[0]).not.toBe(input.tasks[0]);
-		expect(input.tasks[0].content).toBe("  write tests  ");
+		const [firstTask] = tasks;
+		const [sourceTask] = input.tasks;
+		if (firstTask === undefined || sourceTask === undefined)
+			throw new Error("expected two tasks");
+		expect(firstTask).not.toBe(sourceTask);
+		expect(sourceTask.content).toBe("  write tests  ");
 	});
 
 	it("空表合法，返回空数组", () => {

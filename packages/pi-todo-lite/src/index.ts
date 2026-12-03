@@ -110,6 +110,15 @@ function writeExportFile(
 	throw new Error(`pi-todo: no free file name for ${name} in ${target}`);
 }
 
+/** 相等时给 0：同名项的先后交给 sort 的稳定性。给 1 会让顺序取决于引擎实现。 */
+export function compareByName(
+	a: { name: string },
+	b: { name: string },
+): number {
+	if (a.name < b.name) return -1;
+	return a.name > b.name ? 1 : 0;
+}
+
 const TOOL_NAME_PLACEHOLDER = "tool-name";
 
 const CLEAR_HINT_MARK = "`tasks: []`";
@@ -327,6 +336,11 @@ export default function piTodo(pi: ExtensionAPI): void {
 						if (popup === entry) popup = undefined;
 						done(undefined);
 					};
+					// 晚到的旧工厂：这一轮已经被关掉或换新了，不挂，立刻退场（同 mountOverlay）
+					if (popup !== entry) {
+						entry.done();
+						return { render: () => [], invalidate: () => {} };
+					}
 					const table = widget(theme);
 					return {
 						render: (width: number) => table.render(width),
@@ -450,12 +464,14 @@ export default function piTodo(pi: ExtensionAPI): void {
 		const items = entries
 			.filter((entry) => entry.name.startsWith(partial))
 			.filter((entry) => partial.startsWith(".") || !entry.name.startsWith("."))
-			.sort((a, b) => (a.name < b.name ? -1 : 1))
+			.sort(compareByName)
 			.map((entry) => {
 				const isDir = entry.isDirectory();
 				const path = `${typedDir}${entry.name}${isDir ? "/" : ""}`;
-				// stripQuotes 要求整段包在引号里：带空格或已经开了引号就补上
-				const value = quote !== "" || /[\s"']/.test(path) ? `"${path}"` : path;
+				// stripQuotes 只剥最外一层，所以开了哪种引号就一路用它：带空格或已经开了引号就补上
+				const mark = quote === "" ? '"' : quote;
+				const value =
+					quote !== "" || /[\s"']/.test(path) ? `${mark}${path}${mark}` : path;
 				return {
 					value: `import ${value}`,
 					label: isDir ? `${entry.name}/` : entry.name,

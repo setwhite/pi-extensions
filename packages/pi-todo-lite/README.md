@@ -61,11 +61,11 @@ An error names the absolute path and one `path: reason` line per fault. These ca
     },
     "overlay": {
       "anchor": "top-right",                         // top-left … bottom-right (nine anchors)
-      "width": 36,                                   // columns, or a percentage like "40%"
+      "width": 36,                                   // columns, or a percentage like "40%" (at most "100%")
       "minTerminalWidth": 100,                       // narrower than this: hide, keep one footer line
       "margin": { "top": 1, "right": 2, "bottom": 3, "left": 1 } // insets from the terminal edge
     },
-    "shortcut": { "toggle": "alt+t" }                // fold key. off = don't register
+    "shortcut": { "toggle": "alt+t" }                // fold key like alt+t or ctrl+shift+p. off = don't register
   },
   "lifecycle": { "onFinish": "clear" },              // model / keep / clear
   "commands": {
