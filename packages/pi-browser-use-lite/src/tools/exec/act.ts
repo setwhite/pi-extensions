@@ -40,6 +40,13 @@ export interface ActParams {
 	[key: string]: unknown;
 }
 
+/** `batch` 的一步。`args` 与顶层调用的参数同名。 */
+interface BatchStep {
+	action: string;
+	optional?: boolean;
+	args?: Record<string, unknown>;
+}
+
 /** 一步的动作计划：发哪条命令、带什么参数、判定行怎么写、超时多少。 */
 interface ActPlan {
 	command: ActionName;
@@ -90,33 +97,31 @@ export async function runAct(
 	if (value !== undefined) details.value = value;
 	if (evalTruncated) details.truncated = true;
 	if (plan.ref !== undefined) details.ref = plan.ref;
-	if (params.see !== undefined) {
-		const snapshot = await snapshotOf(ctx, {
-			mode: params.see,
-			tab: params.tab,
-		});
-		lines.push("", snapshotText(snapshot));
-		details.snapshot = { mode: params.see };
-	}
+	await appendSnapshot(ctx, lines, details, params);
 	return okResult(lines.join("\n"), details);
 }
 
-/** 逐个跑 `steps`。超 50 步在发任何命令之前就报错。某步失败且没 `optional` 时停下。 */
+/** 逐个跑 `steps`。步数与嵌套在发任何命令之前就报错。某步失败且没 `optional` 时停下。 */
 async function runBatch(
 	ctx: RunContext,
 	params: ActParams,
 	timeoutMs?: number,
 ): Promise<ToolResult> {
-	const steps = (params.steps ?? []) as {
-		action: string;
-		optional?: boolean;
-		args?: Record<string, unknown>;
-	}[];
+	const steps = (params.steps ?? []) as BatchStep[];
 	if (steps.length > MAX_BATCH_STEPS)
 		throw new ExecError(
 			errorInfo(
 				"bad_args",
 				`batch takes at most ${MAX_BATCH_STEPS} steps, got ${steps.length}`,
+			),
+		);
+	// schema 已经挡掉嵌套，这里再挡一次：工具参数来自模型，schema 校验与执行器之间的缝不该靠 schema 守。
+	const nested = steps.findIndex((step) => step.action === "batch");
+	if (nested >= 0)
+		throw new ExecError(
+			errorInfo(
+				"bad_args",
+				`step ${nested + 1} of ${steps.length} cannot be a batch step`,
 			),
 		);
 
@@ -134,7 +139,7 @@ async function runBatch(
 		try {
 			const result = await runAct(
 				ctx,
-				{ ...step.args, action: step.action },
+				{ ...stepArgs(step, params.tab), action: step.action },
 				remaining,
 			);
 			done.push(textOf(result));
@@ -151,12 +156,41 @@ async function runBatch(
 			);
 		}
 	}
-	return okResult([`ok: batch ${steps.length} steps`, ...done].join("\n"), {
+	const lines = [`ok: batch ${steps.length} steps`, ...done];
+	const details: Record<string, unknown> = {
 		ok: true,
 		action: "batch",
 		steps: steps.length,
 		failed,
-	});
+	};
+	await appendSnapshot(ctx, lines, details, params);
+	return okResult(lines.join("\n"), details);
+}
+
+/**
+ * 一步的参数。子步骤没写 `tab` 时用顶层的：整批常常只打一个标签，
+ * 每步抄一遍 `args.tab` 是纯噪声；写了就按子步骤的来。
+ */
+function stepArgs(
+	step: BatchStep,
+	tab: string | undefined,
+): Record<string, unknown> {
+	const args = step.args ?? {};
+	if (tab === undefined || args.tab !== undefined) return args;
+	return { ...args, tab };
+}
+
+/** 动作之后附一次快照。单动作与 `batch` 共用这一份：正文顺序与 details 形状都只有一处。 */
+async function appendSnapshot(
+	ctx: RunContext,
+	lines: string[],
+	details: Record<string, unknown>,
+	params: ActParams,
+): Promise<void> {
+	if (params.see === undefined) return;
+	const snapshot = await snapshotOf(ctx, { mode: params.see, tab: params.tab });
+	lines.push("", snapshotText(snapshot));
+	details.snapshot = { mode: params.see };
 }
 
 /** 一个动作的翻法。定位方式、超时与 target 记录都在这里定。 */
@@ -166,23 +200,27 @@ async function planOf(
 	timeoutMs?: number,
 ): Promise<ActPlan> {
 	const limit = timeoutMs ?? DEFAULT_TIMEOUT_MS;
+	// batch 的分步会传剩余预算，顶层调用不传。有预算时导航与等待都不许越过它。
+	const budget = timeoutMs;
 	const tab = await tabParams(ctx, params.tab, limit);
 	const config = ctx.deps.config;
 	switch (params.action) {
-		case "navigate":
+		case "navigate": {
+			// 扩展等加载用配置的导航超时；宿主的 send 超时比它多 2 秒当保险。整批的预算比这两个都短时按预算来。
+			const loadMs = withinBudget(config.timing.navigateTimeoutMs, budget);
 			return {
 				command: "page.navigate",
 				params: {
 					...tab,
 					url: params.url,
 					initScript: params.init_script,
-					// 扩展等加载用配置的导航超时；宿主的 send 超时比它多 2 秒当保险。
-					timeoutMs: config.timing.navigateTimeoutMs,
+					timeoutMs: loadMs,
 				},
 				line: `ok: navigate ${String(params.url)}`,
-				timeoutMs: navigateTimeoutMs(config),
+				timeoutMs: withinBudget(navigateTimeoutMs(config), budget),
 				recordsTarget: true,
 			};
+		}
 		case "click":
 		case "hover": {
 			const locator = locatorOf(params);
@@ -269,10 +307,14 @@ async function planOf(
 					...tab,
 					kind: params.kind,
 					value: params.value,
-					timeoutMs: waitMs,
+					// kind 与 value 不变，只有等待上限跟着整批的剩余预算走。
+					timeoutMs: withinBudget(waitMs, budget),
 				},
 				line: `ok: wait ${String(params.kind)}=${String(params.value)}`,
-				timeoutMs: Math.max(limit, waitMs + 2_000),
+				timeoutMs: Math.min(
+					Math.max(limit, waitMs + 2_000),
+					budget ?? Number.POSITIVE_INFINITY,
+				),
 			};
 		}
 		default:
@@ -280,6 +322,11 @@ async function planOf(
 				errorInfo("bad_args", `unknown action: ${params.action}`),
 			);
 	}
+}
+
+/** 有整批预算时取剩余预算与原有值的较小者；没有预算就是原有值。 */
+function withinBudget(original: number, budget: number | undefined): number {
+	return budget === undefined ? original : Math.min(original, budget);
 }
 
 /** 一次调用的定位方式：`ref`、`selector` 或 `x`+`y`。缺了就报 `bad_args`。 */

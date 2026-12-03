@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { nth } from "../../helpers/nth.ts";
 import {
 	extensionUrl,
 	stubChrome,
@@ -52,12 +53,12 @@ it("AC2: 不传 fullPage 时截当前视口，不带 clip", async () => {
 
 	expect(result.images).toHaveLength(1);
 	expect(captures).toHaveLength(1);
-	expect(captures[0].params).toMatchObject({
+	expect(nth(captures, 0).params).toMatchObject({
 		captureBeyondViewport: false,
 		fromSurface: true,
 	});
 	// clip 用页面坐标，(0,0) 是文档左上角。带上它，滚动后的「视口」会跑到文档顶部。
-	expect(captures[0].params.clip).toBeUndefined();
+	expect(nth(captures, 0).params.clip).toBeUndefined();
 });
 
 it("AC2: 页面已滚动时视口截图仍不带 clip", async () => {
@@ -74,9 +75,10 @@ it("AC2: 页面已滚动时视口截图仍不带 clip", async () => {
 	await loadScreenshot().then((module) =>
 		module.screenshotPage({ tabId: 406 }),
 	);
-	const [capture] = stub.calls.filter(
+	const captures = stub.calls.filter(
 		(call) => call.method === "Page.captureScreenshot",
 	);
+	const capture = nth(captures, 0);
 
 	expect(capture.params.clip).toBeUndefined();
 });
@@ -87,9 +89,10 @@ it("AC3: fullPage 且整页不超过 4 倍视口时产出一张整页图", async
 	const result = await loadScreenshot().then((module) =>
 		module.screenshotPage({ tabId: 402, fullPage: true }),
 	);
-	const [capture] = stub.calls.filter(
+	const captures = stub.calls.filter(
 		(call) => call.method === "Page.captureScreenshot",
 	);
+	const capture = nth(captures, 0);
 
 	expect(result.images).toHaveLength(1);
 	expect(capture.params.clip).toMatchObject({ width: 800, height: 2_000 });

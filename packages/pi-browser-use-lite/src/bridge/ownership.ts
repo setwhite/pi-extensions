@@ -133,7 +133,7 @@ export class BridgeOwnership {
 		if (!(await this.answersAsBridge(url)))
 			throw new BridgeError(
 				"bridge_unreachable",
-				`${url} is held by a process that is not a pi-browser-use-lite bridge; set bridge.port to a free port, or quit that process`,
+				`${url} is held by a process that is not a pi-browser-use-lite bridge; set bridge.port to a free port, or quit that process. The extension and pi must use the same port, so change bridge.port on both sides`,
 			);
 		this.boundPort = this.requestedPort;
 		this.state = "client";

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { nth } from "../../helpers/nth.ts";
 import { harness, textOf } from "./harness.ts";
 
 const TABS = [
@@ -74,7 +75,7 @@ it("按 id 精确解析，switch 只传 tabId", async () => {
 		"tab.list",
 		"tab.activate",
 	]);
-	expect(sent[1].params).toStrictEqual({ sessionKey: "s1", tabId: 14 });
+	expect(nth(sent, 1).params).toStrictEqual({ sessionKey: "s1", tabId: 14 });
 });
 
 it("AC15: new 成功后记下 target", async () => {
@@ -84,7 +85,7 @@ it("AC15: new 成功后记下 target", async () => {
 
 	const result = await run("chrome_tab", { action: "new", url: "https://new" });
 
-	expect(sent[0].params).toStrictEqual({
+	expect(nth(sent, 0).params).toStrictEqual({
 		sessionKey: "s1",
 		url: "https://new",
 	});

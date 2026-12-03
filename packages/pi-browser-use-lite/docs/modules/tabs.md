@@ -17,3 +17,4 @@
 - `tab.activate` 是「让我看见」：先激活标签，再把窗口带到前台。输入不再走这两个调用：不可见时开焦点模拟，见 [pointer.md](./pointer.md)。
 - `tab.activate` 之后再 `chrome.windows.update({ focused: true })`：只激活标签不亮窗口，被别的窗口盖住时页面仍是 `hidden`，用户看不到。窗口没被盖住时，只激活标签就够了。
 - navigate 先挂 `chrome.tabs.onUpdated` 再 `tabs.update`：complete 可能在两步之间到达。更新失败时取消等待，否则超时会变成未处理的 rejection。
+- `finally` 里的 init script 清理只在调试器还挂着时发，自己也吞掉失败：命令到期时 transport 先 `releaseAll`，这时再发只会以 Detached 失败，把这次导航真正的失败原因盖掉。脚本跟着文档一起走，不会留在下一个页面上。

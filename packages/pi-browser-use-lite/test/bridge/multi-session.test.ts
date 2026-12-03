@@ -294,6 +294,8 @@ it("AC6: 端口被非本包进程占用时启动即报 bridge_unreachable，不�
 	const bridgeError = error as BridgeError;
 	expect(bridgeError.details.error.class).toBe("bridge_unreachable");
 	expect(bridgeError.message).toContain("bridge.port");
+	// 端口冲突的下一步是两边一起改：只改宿主侧会变成扩展连不上。
+	expect(bridgeError.message).toContain("same port");
 	expect(bridgeError.details.error.hint).toContain("bridge.port");
 	expect(bridge.status().mode).toBe("starting");
 });

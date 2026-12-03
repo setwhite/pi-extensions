@@ -8,6 +8,7 @@ import {
 	pruneScreenshots,
 	saveScreenshots,
 } from "../../src/fs/index.ts";
+import { nth } from "../helpers/nth.ts";
 
 const DATA = Buffer.from("image-bytes").toString("base64");
 
@@ -31,9 +32,10 @@ it("AC6/AC7: 落盘的文件真实存在，jpeg 用 .jpeg 结尾", async () => {
 	});
 
 	expect(paths).toHaveLength(1);
-	expect(paths[0].endsWith(".jpeg")).toBe(true);
-	expect(existsSync(paths[0])).toBe(true);
-	expect(await readFile(paths[0], "utf8")).toBe("image-bytes");
+	const path = nth(paths, 0);
+	expect(path.endsWith(".jpeg")).toBe(true);
+	expect(existsSync(path)).toBe(true);
+	expect(await readFile(path, "utf8")).toBe("image-bytes");
 });
 
 it("AC3/AC4: 分块的文件名带序号，目录里没有 .json", async () => {
@@ -56,18 +58,47 @@ it("AC3/AC4: 分块的文件名带序号，目录里没有 .json", async () => {
 	expect(names(dir).some((name) => name.endsWith(".json"))).toBe(false);
 });
 
-it("AC6: 保留位装不下这一批时报错，也不落盘", async () => {
+it("AC6: 保留位少于这一批时整批落盘，先清掉旧的", async () => {
 	const dir = tempDir();
+	await writeFile(join(dir, "screenshot-1.png"), "x");
 
-	await expect(
-		saveScreenshots({
-			dir,
-			format: "png",
-			images: [{ data: DATA }, { data: DATA }, { data: DATA }],
-			keepNewest: 2,
-		}),
-	).rejects.toThrow("bad_args: keepNewest 2 cannot hold 3 images");
-	expect(readdirSync(dir)).toEqual([]);
+	const paths = await saveScreenshots({
+		dir,
+		format: "png",
+		images: [{ data: DATA }, { data: DATA }, { data: DATA }],
+		keepNewest: 1,
+		stamp: 1_700_000_000_005,
+	});
+
+	// 本批一张不丢：整批写完，落盘的文件都还在。
+	expect(paths).toHaveLength(3);
+	expect(paths.every((path) => existsSync(path))).toBe(true);
+	// 旧的腾不出保留位，按原策略淘汰。
+	expect(names(dir)).toEqual([
+		"screenshot-1700000000005-1of3.png",
+		"screenshot-1700000000005-2of3.png",
+		"screenshot-1700000000005-3of3.png",
+	]);
+});
+
+it("AC6: keepNewest 为 0 时同样整批落盘，目录里不留旧图", async () => {
+	const dir = tempDir();
+	await writeFile(join(dir, "screenshot-1.png"), "x");
+
+	const paths = await saveScreenshots({
+		dir,
+		format: "png",
+		images: [{ data: DATA }, { data: DATA }, { data: DATA }],
+		keepNewest: 0,
+		stamp: 1_700_000_000_006,
+	});
+
+	expect(paths.every((path) => existsSync(path))).toBe(true);
+	expect(names(dir)).toEqual([
+		"screenshot-1700000000006-1of3.png",
+		"screenshot-1700000000006-2of3.png",
+		"screenshot-1700000000006-3of3.png",
+	]);
 });
 
 it("AC6: 先腾位再写，返回的路径都还在", async () => {
@@ -117,19 +148,19 @@ it("AC5: 修剪只留最新 keepNewest 个文件", async () => {
 
 it("AC8: 分块的每个文件各占一个保留位", async () => {
 	const dir = tempDir();
-	const images = [{ data: DATA }];
+	const image = { data: DATA };
 
 	await saveScreenshots({
 		dir,
 		format: "png",
-		images: [images[0], images[0], images[0]],
+		images: [image, image, image],
 		keepNewest: 3,
 		stamp: 1_700_000_000_002,
 	});
 	const kept = await saveScreenshots({
 		dir,
 		format: "png",
-		images: [images[0], images[0]],
+		images: [image, image],
 		keepNewest: 3,
 		stamp: 1_700_000_000_003,
 	});

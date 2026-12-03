@@ -22,6 +22,14 @@ export const ACT_ACTIONS = [
 	"batch",
 ] as const;
 
+/**
+ * `chrome_act` 的 `steps[].action` 取值：比动作表少一个 `batch`。
+ * 嵌套的 batch 会把一次调用的预算切成语义不清的几份，depth 1 就够用。
+ */
+export const ACT_STEP_ACTIONS = ACT_ACTIONS.filter(
+	(action) => action !== "batch",
+);
+
 /** `chrome_see` 的 mode 取值。`refs` 是默认值，也是省 token 的主要手段。 */
 export const SEE_MODES = ["refs", "text", "changes", "full"] as const;
 
@@ -148,7 +156,7 @@ export const TOOL_SPECS = {
 			steps: Type.Optional(
 				Type.Array(
 					Type.Object({
-						action: Type.Enum(ACT_ACTIONS),
+						action: Type.Enum(ACT_STEP_ACTIONS),
 						optional: Type.Optional(
 							Type.Boolean({
 								description: "Keep going after this step fails.",

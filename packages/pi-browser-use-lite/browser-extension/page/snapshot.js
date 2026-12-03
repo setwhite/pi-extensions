@@ -235,28 +235,32 @@
 		const headings = [];
 		const elements = [];
 		const fields = [];
-		walk(document.body, (element) => {
-			if (isHeading(element))
-				headings.push({
-					level: headingLevel(element),
-					text: compact(element.textContent, TEXT_LIMIT),
-				});
-			if (isInteractive(element)) elements.push(readElement(element));
-			if (isField(element))
-				fields.push({
-					ref: refFor(element),
-					tag: element.tagName.toLowerCase(),
-					name: nameOf(element),
-					...fieldState(element),
-				});
-		});
+		// document.body 可能是 null：XML 文档没有 body，导航换文档的那一瞬也读不到。
+		// 这时页面就是空的，报错只会让一次读操作失败在一个没有内容的页面上。
+		const body = document.body;
+		if (body !== null)
+			walk(body, (element) => {
+				if (isHeading(element))
+					headings.push({
+						level: headingLevel(element),
+						text: compact(element.textContent, TEXT_LIMIT),
+					});
+				if (isInteractive(element)) elements.push(readElement(element));
+				if (isField(element))
+					fields.push({
+						ref: refFor(element),
+						tag: element.tagName.toLowerCase(),
+						name: nameOf(element),
+						...fieldState(element),
+					});
+			});
 		return {
 			title: document.title,
 			url: location.href,
 			headings,
 			elements,
 			fields,
-			bodyText: textOf(document.body),
+			bodyText: body === null ? "" : textOf(body),
 		};
 	}
 

@@ -13,6 +13,7 @@ import {
 	stubBridge,
 	useConfig,
 } from "../helpers/extension-api.ts";
+import { nth } from "../helpers/nth.ts";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -53,7 +54,7 @@ it("AC3: 授权打开后放行，关掉后同一调用立即被拒", async () =>
 	piBrowserUseLite(api);
 
 	// 放行后走到执行器：桥还没起，执行器报扩展没连上，说明策略没挡。
-	const allowed = await callTool(registered[0]);
+	const allowed = await callTool(nth(registered, 0));
 	expect(JSON.stringify(allowed.content)).not.toContain("locked:");
 
 	const policy = createSessionPolicy(DEFAULTS.policy);
@@ -70,10 +71,10 @@ it("AC5: 会话结束回调后授权回到未授权，源码里没有定时器",
 	stubBridge();
 	piBrowserUseLite(api);
 
-	const before = await callTool(registered[0]);
+	const before = await callTool(nth(registered, 0));
 	expect(JSON.stringify(before.content)).not.toContain("locked:");
 	await shutdown();
-	const result = await callTool(registered[0]);
+	const result = await callTool(nth(registered, 0));
 	expect(result.details).toStrictEqual({ error: LOCKED });
 
 	const policy = createSessionPolicy({

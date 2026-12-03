@@ -1,6 +1,16 @@
 # CHANGELOG
 
-本文件记录已发布版本的用户可见变更。更细的过程见 git log。破坏性变更标 **BREAKING**。
+本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
+
+## 未发布
+
+- 修：没用浏览器时退出不再卡 5 秒。只有建过 target 或扩展连着才发 `automation.cleanup`。
+- 修：`chrome_act` 的 batch 语义：子步骤不接受嵌套 batch；缺 `tab` 时继承顶层；顶层 `see` 在 batch 完成后同样生效；`navigate` 与 `wait` 的超时按剩余预算收紧。
+- 修：扩展侧的内存与错误处理：网络计时表随淘汰同步清理，`debugger` 缓存随 detach 清理，清理失败不再盖掉原始错误，`document.body` 为 null 按空页面处理，后置快照失败不再把动作判为失败。
+- 修：桥的 `/command` 在连接断开时取消在途命令；请求体有大小上限；非法 JSON 回 400；响应已发头时不再二次写。
+- 修：`screenshot.keepNewest` 小于本批张数时不再报错。整批照常落盘，先清旧图。
+- 修：`parseChord` 不再把单字母强转大写；补 `Space` 与 `F1`-`F12`。
+- 加：扩展的桥端口可在 `chrome.storage.local` 的 `bridge.port` 里改（默认 17318）。端口冲突与 `extension_missing` 的文案点明两侧必须一致。
 
 ## 0.4.5 — 2026-11-28
 

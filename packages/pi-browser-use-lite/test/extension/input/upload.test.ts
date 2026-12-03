@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { extensionUrl, stubChrome, uninstallChrome } from "./chrome-stub.ts";
 
+const { releaseAll } = (await import(extensionUrl("input/debugger.js"))) as {
+	releaseAll: () => Promise<void>;
+};
+
 interface UploadModule {
 	upload: (params: Record<string, unknown>) => Promise<{ uploaded: string[] }>;
 }
@@ -140,4 +144,55 @@ it("定时器先到、激活点击后抛错时不留下未处理的 rejection", 
 
 	expect(stub.calls.at(-1)?.params).toEqual({ enabled: false });
 	expect(stub.debugger.onEvent.removeListener).toHaveBeenCalled();
+});
+
+it("关拦截失败不覆盖原始错误", async () => {
+	const stub = stubChrome({
+		evaluate: () => false,
+		send: (method, params) => {
+			if (
+				method === "Page.setInterceptFileChooserDialog" &&
+				params.enabled === false
+			)
+				throw new Error("Detached");
+			return {};
+		},
+	});
+
+	await expect(
+		upload({ tabId: 107, paths: ["/tmp/a.txt"], timeoutMs: 1000 }),
+	).rejects.toThrow("page_error: page has no input[type=file]");
+
+	expect(
+		stub.calls.some(
+			(call) =>
+				call.method === "Page.setInterceptFileChooserDialog" &&
+				call.params.enabled === false,
+		),
+	).toBe(true);
+});
+
+it("调试器已经摘掉时不再发关闭拦截的命令", async () => {
+	const stub = stubChrome({
+		send: async (method) => {
+			if (method === "Runtime.evaluate") {
+				// 命令到期被放弃：调试器先摘掉，页面调用随后失败。
+				await releaseAll();
+				return { result: { value: false } };
+			}
+			return {};
+		},
+	});
+
+	await expect(
+		upload({ tabId: 108, paths: ["/tmp/a.txt"], timeoutMs: 1000 }),
+	).rejects.toThrow("page_error: page has no input[type=file]");
+
+	expect(
+		stub.calls.filter(
+			(call) =>
+				call.method === "Page.setInterceptFileChooserDialog" &&
+				call.params.enabled === false,
+		),
+	).toHaveLength(0);
 });

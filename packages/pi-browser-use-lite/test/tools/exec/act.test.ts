@@ -1,5 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { TOOL_SPECS } from "../../../src/tools/index.ts";
+import { nth } from "../../helpers/nth.ts";
 import { CONFIG, harness, textOf } from "./harness.ts";
 
 it("AC9: wait 不传 timeout_ms 时按 15 秒", async () => {
@@ -11,9 +12,9 @@ it("AC9: wait 不传 timeout_ms 时按 15 秒", async () => {
 		value: "#done",
 	});
 
-	expect(sent[0].action).toBe("page.waitFor");
-	expect(sent[0].params.timeoutMs).toBe(15_000);
-	expect(sent[0].timeoutMs).toBe(30_000);
+	expect(nth(sent, 0).action).toBe("page.waitFor");
+	expect(nth(sent, 0).params.timeoutMs).toBe(15_000);
+	expect(nth(sent, 0).timeoutMs).toBe(30_000);
 });
 
 it("AC13: 单次调用 30 秒，navigate 按配置加 2 秒", async () => {
@@ -25,8 +26,8 @@ it("AC13: 单次调用 30 秒，navigate 按配置加 2 秒", async () => {
 	await run("chrome_act", { action: "click", ref: "e1" });
 	await run("chrome_act", { action: "navigate", url: "https://a" });
 
-	expect(sent[0].timeoutMs).toBe(30_000);
-	expect(sent[1].timeoutMs).toBe(CONFIG.timing.navigateTimeoutMs + 2_000);
+	expect(nth(sent, 0).timeoutMs).toBe(30_000);
+	expect(nth(sent, 1).timeoutMs).toBe(CONFIG.timing.navigateTimeoutMs + 2_000);
 });
 
 it("AC15: navigate 成功后记下 target", async () => {
@@ -101,7 +102,7 @@ it("AC3: see 在判定行与变更行之后附快照", async () => {
 		"page.click",
 		"page.snapshot",
 	]);
-	expect(sent[1].params.mode).toBe("text");
+	expect(nth(sent, 1).params.mode).toBe("text");
 	expect(textOf(result).split("\n").slice(0, 2)).toStrictEqual([
 		"ok: click ref=e1",
 		"changed: +0 -0 ~1",
@@ -187,8 +188,8 @@ it("AC5: 扩展报未授权时锁定的信封", async () => {
 	const result = await run("chrome_act", { action: "click", ref: "e1" });
 
 	const lines = textOf(result).split("\n");
-	expect(lines[0].startsWith("locked:")).toBe(true);
-	expect(lines[1].startsWith("hint:")).toBe(true);
+	expect(nth(lines, 0).startsWith("locked:")).toBe(true);
+	expect(nth(lines, 1).startsWith("hint:")).toBe(true);
 	expect(result.details?.error).toMatchObject({ class: "locked" });
 });
 
@@ -198,7 +199,7 @@ it("扩展没连上时报 extension_missing，不发命令", async () => {
 	const result = await run("chrome_act", { action: "click", ref: "e1" });
 
 	expect(textOf(result).split("\n")[0]).toBe(
-		"extension_missing: no extension is polling 127.0.0.1:17318",
+		"extension_missing: no extension is polling 127.0.0.1:17318; the extension and pi must use the same port",
 	);
 	expect(sent).toStrictEqual([]);
 });
@@ -255,4 +256,182 @@ it("AC10: chrome_act 的默认规则里有一条讲 see 多花 token", () => {
 	);
 
 	expect(rule).toBeDefined();
+});
+
+it("AC4: batch 的步骤不能再是 batch", async () => {
+	const { run, sent } = harness();
+
+	const result = await run("chrome_act", {
+		action: "batch",
+		steps: [
+			{ action: "click", args: { ref: "e1" } },
+			{ action: "batch", args: { steps: [] } },
+		],
+	});
+
+	expect(textOf(result).split("\n")[0]).toBe(
+		"bad_args: step 2 of 2 cannot be a batch step",
+	);
+	expect(result.details?.error).toMatchObject({ class: "bad_args" });
+	expect(sent).toStrictEqual([]);
+});
+
+it("steps 的 action 不放 batch", () => {
+	const parameters = TOOL_SPECS.chrome_act.parameters as {
+		properties: {
+			steps: { items: { properties: { action: { enum: string[] } } } };
+		};
+	};
+	const actions = parameters.properties.steps.items.properties.action.enum;
+
+	expect(actions).not.toContain("batch");
+	expect(actions).toContain("navigate");
+	expect(actions).toContain("wait");
+});
+
+it("AC2: 子步骤没写 tab 时继承顶层的 tab", async () => {
+	const { run, sent } = harness({
+		reply: (action) =>
+			action === "tab.list"
+				? {
+						tabs: [
+							{ id: 8, active: true, title: "eight", url: "https://8/" },
+							{ id: 9, active: false, title: "nine", url: "https://9/" },
+						],
+					}
+				: {},
+	});
+
+	const result = await run("chrome_act", {
+		action: "batch",
+		tab: "8",
+		steps: [
+			{ action: "click", args: { ref: "e1" } },
+			{ action: "click", args: { ref: "e2", tab: "9" } },
+		],
+	});
+
+	expect(result.isError).toBeUndefined();
+	expect(textOf(result).split("\n")[0]).toBe("ok: batch 2 steps");
+	expect(sent.map((item) => item.action)).toStrictEqual([
+		"tab.list",
+		"page.click",
+		"tab.list",
+		"page.click",
+	]);
+	expect(nth(sent, 1).params.tabId).toBe(8);
+	expect(nth(sent, 3).params.tabId).toBe(9);
+});
+
+it("AC2: 顶层与子步骤都没写 tab 时不给扩展塞 tabId", async () => {
+	const { run, sent } = harness();
+
+	await run("chrome_act", {
+		action: "batch",
+		steps: [{ action: "click", args: { ref: "e1" } }],
+	});
+
+	expect(nth(sent, 0).params).not.toHaveProperty("tabId");
+});
+
+it("AC3: batch 结束后支持顶层 see", async () => {
+	const { run, sent } = harness({
+		reply: (action) =>
+			action === "page.snapshot"
+				? { mode: "text", url: "https://a", title: "A", text: "body" }
+				: { changed: { added: 0, removed: 0, updated: 1 } },
+	});
+
+	const result = await run("chrome_act", {
+		action: "batch",
+		see: "text",
+		steps: [{ action: "click", args: { ref: "e1" } }],
+	});
+
+	expect(sent.map((item) => item.action)).toStrictEqual([
+		"page.click",
+		"page.snapshot",
+	]);
+	expect(nth(sent, 1).params.mode).toBe("text");
+	expect(textOf(result)).toContain("body");
+	expect(result.details?.snapshot).toStrictEqual({ mode: "text" });
+});
+
+it("AC2: batch 里 navigate 的超时被剩余预算夹住", async () => {
+	const clock = { now: 0 };
+	vi.spyOn(Date, "now").mockImplementation(() => clock.now);
+	const { run, sent } = harness({
+		reply: (action) => {
+			// 第一步花掉 29 秒，第二步只剩 1 秒预算。
+			if (action === "page.click") clock.now += 29_000;
+			return action === "page.navigate" ? { id: 9 } : {};
+		},
+	});
+
+	await run("chrome_act", {
+		action: "batch",
+		steps: [
+			{ action: "click", args: { ref: "e1" } },
+			{ action: "navigate", args: { url: "https://a" } },
+		],
+	});
+
+	expect(nth(sent, 1).action).toBe("page.navigate");
+	expect(nth(sent, 1).timeoutMs).toBe(1_000);
+	expect(nth(sent, 1).params.timeoutMs).toBe(1_000);
+});
+
+it("AC9: batch 里 wait 的等待超时被剩余预算夹住，kind 与 value 不变", async () => {
+	const clock = { now: 0 };
+	vi.spyOn(Date, "now").mockImplementation(() => clock.now);
+	const { run, sent } = harness({
+		reply: (action) => {
+			if (action === "page.click") clock.now += 29_000;
+			return {};
+		},
+	});
+
+	await run("chrome_act", {
+		action: "batch",
+		steps: [
+			{ action: "click", args: { ref: "e1" } },
+			{
+				action: "wait",
+				args: { kind: "selector", value: "#done", timeout_ms: 15_000 },
+			},
+		],
+	});
+
+	expect(nth(sent, 1).action).toBe("page.waitFor");
+	expect(nth(sent, 1).params).toMatchObject({
+		kind: "selector",
+		value: "#done",
+		timeoutMs: 1_000,
+	});
+	expect(nth(sent, 1).timeoutMs).toBe(1_000);
+});
+
+it("AC2: batch 的预算用尽时停在下一步并报 timeout", async () => {
+	const clock = { now: 0 };
+	vi.spyOn(Date, "now").mockImplementation(() => clock.now);
+	const { run, sent } = harness({
+		reply: () => {
+			clock.now += 31_000;
+			return {};
+		},
+	});
+
+	const result = await run("chrome_act", {
+		action: "batch",
+		steps: [
+			{ action: "click", args: { ref: "e1" } },
+			{ action: "click", args: { ref: "e2" } },
+		],
+	});
+
+	expect(textOf(result).split("\n")[0]).toBe(
+		"timeout: batch ran out of its budget at step 2 of 2",
+	);
+	expect(result.details?.error).toMatchObject({ class: "timeout" });
+	expect(sent.map((item) => item.action)).toStrictEqual(["page.click"]);
 });

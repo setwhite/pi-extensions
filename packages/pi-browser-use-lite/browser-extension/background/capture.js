@@ -93,6 +93,8 @@ export async function listNetwork(tabId, { clear = false } = {}) {
 	const records = buffer.network.map((record) => ({ ...record }));
 	if (clear) {
 		buffer.network.length = 0;
+		// 起点时间是 network 的附属数据：请求清掉了，它也不能留着占 storage.session。
+		buffer.starts.clear();
 		await save(tabId, buffer);
 	}
 	return withNote(records, buffer);
@@ -183,8 +185,11 @@ function pushRequest(buffer, { requestId, request = {}, timestamp }) {
 	}
 	buffer.starts.set(requestId, timestamp);
 	buffer.network.push(record);
-	if (buffer.network.length > NETWORK_LIMIT)
-		buffer.network.splice(0, buffer.network.length - NETWORK_LIMIT);
+	// 淘汰按条数走，起点时间跟着同一条记录一起丢：只清 network 会让 starts 无限长。
+	const excess = buffer.network.length - NETWORK_LIMIT;
+	if (excess <= 0) return;
+	for (const dropped of buffer.network.splice(0, excess))
+		buffer.starts.delete(dropped.id);
 }
 
 function markStatus(buffer, { requestId, response = {} }) {
@@ -193,8 +198,10 @@ function markStatus(buffer, { requestId, response = {} }) {
 }
 
 function markDuration(buffer, { requestId, timestamp }) {
-	const record = buffer.network.find((entry) => entry.id === requestId);
 	const startedAt = buffer.starts.get(requestId);
+	// 耗时只算一次：起点时间用完就丢，否则每个完成的请求都在这儿留一条。
+	buffer.starts.delete(requestId);
+	const record = buffer.network.find((entry) => entry.id === requestId);
 	if (record === undefined || startedAt === undefined) return;
 	record.durationMs = Math.round((timestamp - startedAt) * 1000);
 }

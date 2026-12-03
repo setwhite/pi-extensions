@@ -24,7 +24,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 `host` 写死 `127.0.0.1`。`port` 移进配置文件。`background` 不要：页面不可见时由输入路径先开焦点模拟，仍不可见才报错。`promptSnippet` 默认不发。
 
-**`chrome_act`** — 交互分派器。`action` 必填。共享参数只有 `see`：值为 `chrome_see` 的 `mode`，动作完成后附一次快照。
+**`chrome_act`** — 交互分派器。`action` 必填。共享参数只有 `see`：值为 `chrome_see` 的 `mode`，动作完成后附一次快照；`batch` 也在整批跑完后附一次。
 
 | action | 关键参数 | 行为 |
 |---|---|---|
@@ -32,14 +32,14 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | `click` | `ref` / `selector` / `x`+`y` | 真实鼠标点击 |
 | `type` | `text`、`replace`、`press` | 追加；`replace` 先清空 |
 | `fill` | `fields` | 逐字段整体替换 |
-| `press` | `key` | 单键或组合键。组合键写成 `Ctrl+A` |
+| `press` | `key` | 单键或组合键。组合键写成 `Ctrl+A`。单字符键按 `KeyboardEvent.key` 区分大小写：`a` 与 `A` 是两个键。除表里的键名外支持 `Space`、`" "` 与 `F1`-`F12` |
 | `hover` | `ref` / `selector` / 坐标 | 指针移动 |
 | `drag` | `from_*`、`to_*` | 指针拖拽 |
 | `scroll` | `dy`、`dx` | 滚轮事件 |
 | `upload` | `paths` | 截获 file chooser |
 | `eval` | `js` | 页面求值 |
 | `wait` | `kind`、`value`、`timeout_ms` | `kind` 取 `selector` / `expression` / `text` |
-| `batch` | `steps` | 顺序执行；步骤可带 `optional` |
+| `batch` | `steps`、`see` | 顺序执行；步骤可带 `optional`，动作取其余 11 个之一（不能再是 `batch`），没写 `tab` 时用顶层的 |
 
 **`chrome_see`** — 读取。`mode` 取 `refs`（默认）、`text`、`changes`、`full`。
 
@@ -76,6 +76,8 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 - 不传 `full_page`：当前视口一张图。
 - `full_page: true`：一张整页图，用 CDP 的 `captureBeyondViewport`。不拼图，不写别的文件。
 - 整页高度超过 4 倍视口：改按屏截，出 N 张正常尺寸的图，文件名带 `-1of3` 序号。
+
+`screenshot.keepNewest` 是修剪目标，不是上限：一次出的图多于此数时先删光该目录里的旧截图，本批整批落盘。
 
 结果落盘，`content` 只给文件路径，`details.path` 同值。不回传 base64 图片。pi 的工具结果支持 image 块，但整页截图体积大，按 token 计费不划算。要看图时由模型用 `read` 打开路径，`read` 会把图片转成 image 块。长图会被视觉模型缩到固定尺寸，字会糊。要读细节时读分块里的某一张。
 
@@ -142,6 +144,10 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 `POST /result` 的请求体是 `{ id, ok, result?, error? }`。失败时 `error` 是 `{ class, message }`，`class` 取错误表的 12 个之一。桥认不出类别就归 `page_error`，原因原样保留。类别是信封里的数据，不靠解析消息前缀。
 
+请求体按端点限字节：`POST /command` 1,000,000 字节，`POST /result` 64,000,000 字节（整页截图按屏分块的 base64）。超限回 413，请求体不是 JSON 回 400，两者的信封都是 `{ ok: false, error: { class, message } }`，类别 `bad_args`。
+
+转发方断开连接时，`/command` 取消在途命令：结果已经没有收件人。
+
 串行。同一进程内的命令按发起顺序入队。一次只投递一条：扩展一次 `GET /next` 只取一条。不做并发。`/status` 的在途命令数就是队列长度。超时从入队时刻算，不从扩展取走时刻算。
 
 时限跟着命令走：`/next` 里带 `remainingMs`，等于剩余预算减去 500 毫秒的回传余量。扩展超过这个数就放弃：先摘掉调试器，再回 `timeout:`，轮询接着转。没有它，一次卡住的 CDP 调用能把整个扩展钉死。
@@ -153,7 +159,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | 策略 | 行为 |
 |---|---|
 | 授权 | `/chrome authorize on` 与 `off`。工具注册为不活动，授权后才进模型工具表与 codemode 描述，`off` 再摘掉。生效到会话结束，会话结束时自动关。状态只在内存，不落盘。`policy.authorizeOnStart` 为 `true` 时启动即授权。锁覆盖全部 5 个工具，只读的 `chrome_see`、`chrome_vision` 也要解锁——读页面等于读用户的隐私 |
-| 目标隔离 | 每个 Pi 会话一个浏览器窗口，窗口里放本会话的自动化 target。认「这是本会话的标签」要两条同时成立：它是台账里的 target，且它在本会话的窗口里。台账存扩展的 `storage.session` 与 `storage.local`，浏览器启动时整份作废——标签 id 与窗口 id 都会被重新分配。会话结束只关本会话创建的标签；`policy.closeOwnTabsOnExit` 为 `false` 时保留 |
+| 目标隔离 | 每个 Pi 会话一个浏览器窗口，窗口里放本会话的自动化 target。认「这是本会话的标签」要两条同时成立：它是台账里的 target，且它在本会话的窗口里。台账存扩展的 `storage.session` 与 `storage.local`，浏览器启动时整份作废——标签 id 与窗口 id 都会被重新分配。会话结束只关本会话创建的标签；`policy.closeOwnTabsOnExit` 为 `false` 时保留。会话结束时，只有本会话建过 target 或扩展此刻连着才发 `automation.cleanup`；两样都没有就跳过，不发也不提示——那条命令唯一的结局是等满 5 秒超时 |
 
 ### 配置
 
@@ -161,7 +167,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 | 字段 | 默认值 | 何时会改 |
 |---|---|---|
-| `bridge.port` | `17318` | 端口被占 |
+| `bridge.port` | `17318` | 端口被占。改时扩展侧同名键一起改 |
 | `policy.authorizeOnStart` | `false` | 不想每会话敲授权 |
 | `policy.closeOwnTabsOnExit` | `true` | 想在会话结束后继续用那些标签 |
 | `input.dragSteps` | `10` | 滑块、排序拖不动 |
@@ -248,7 +254,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 - 扩展版本与宿主不一致时，扩展从 `/next` 应答头 `x-pi-browser-use-host-version` 读到期望版本，自己重载一次。重载后仍不一致就报 `extension_version`，不反复重载。
 - 浏览器要实现 `chrome.windows.create`：每个会话的自动化标签放在自己的窗口里。不依赖标签组，所以对 `chrome.tabs.group` 的实现不作要求（Vivaldi 8.2 的那一个是空操作）。
 - 可信输入要求页面可见：标签页被别的标签盖住、或窗口被别的窗口盖住时，Chrome 丢弃 CDP 输入。所以每次输入前先探测可见性；不可见就发 `Emulation.setFocusEmulationEnabled`，让页面自报 visible 并接受 CDP 输入，不抢用户前台；等一个短窗口仍不可见才报错。
-- 安全：桥只绑 `127.0.0.1`。`/command` 只接受本机进程。`/next` 与 `/result` 校验浏览器来源。扩展的 `host_permissions` 用不带端口的 `http://127.0.0.1/*`，所以改 `bridge.port` 不必改 manifest、不必重装扩展。扩展侧的轮询地址在 `background/transport.js` 的 `BRIDGE_URL`，改端口时要一起改。
+- 安全：桥只绑 `127.0.0.1`。`/command` 只接受本机进程。`/next` 与 `/result` 校验浏览器来源。扩展的 `host_permissions` 用不带端口的 `http://127.0.0.1/*`，所以改 `bridge.port` 不必改 manifest、不必重装扩展。扩展侧的端口存在它自己的 `chrome.storage.local` 的同名键 `bridge.port`，默认为 `17318`，首次安装写入，读不到时回落默认值。两侧端口必须一致：只改一侧时扩展轮询一个没人监听的地址，工具全部报 `extension_missing`。
 
 ## 不做的
 

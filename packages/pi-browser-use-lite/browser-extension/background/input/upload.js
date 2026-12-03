@@ -1,4 +1,4 @@
-import { evaluate, sendCommand } from "./debugger.js";
+import { evaluate, isAttached, sendCommand } from "./debugger.js";
 
 /** 页面里第一个文件输入。 */
 const FILE_INPUT = `document.querySelector('input[type="file"]')`;
@@ -45,9 +45,22 @@ export async function upload({ tabId, paths, timeoutMs } = {}) {
 		return { uploaded: paths };
 	} finally {
 		chooser.cancel();
+		await closeChooser(tabId);
+	}
+}
+
+/**
+ * 关掉拦截。调试器已经被摘掉（命令到期、标签关掉）时不再发：
+ * 那条命令只会以 Detached 失败，把这次上传真正的失败原因盖掉。
+ */
+async function closeChooser(tabId) {
+	if (!isAttached(tabId)) return;
+	try {
 		await sendCommand(tabId, "Page.setInterceptFileChooserDialog", {
 			enabled: false,
 		});
+	} catch {
+		// 收尾失败不改变这次上传的结论：拦截跟着调试器会话一起消失，不会留在页面里。
 	}
 }
 

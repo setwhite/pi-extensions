@@ -81,7 +81,8 @@ const PRINTABLE = {
 };
 
 /**
- * 按键一次。组合键写成 `Ctrl+A`，字母统一大写。
+ * 按键一次。组合键写成 `Ctrl+A`。
+ * 单字符键按 `KeyboardEvent.key` 原样发：`a` 与 `A` 是两个不同的键，大写字母自己带 text。
  * @param {object} params
  * @param {number} params.tabId 标签 id
  * @param {string} params.key 单个键或组合键
@@ -268,11 +269,19 @@ async function typeChar(tabId, char) {
 	await dispatchKey(tabId, info, { text: char });
 }
 
+/**
+ * 拆组合键。
+ * 末段保留大小写，按浏览器的 `KeyboardEvent.key` 语义交给 {@link keyInfo}：
+ * 不按 Shift 报 `a`，按了报 `A`。调用方（`page.key` 与 `page.type` 的 `press`）
+ * 把模型给的 key 原样转进来，不替它规范大小写，所以这里也不能改：统一转大写会让
+ * `press { key: "a" }` 打出 `A`，也让 `Ctrl+A` 与 `Ctrl+Shift+A` 变成同一个事件。
+ */
 function parseChord(key) {
-	if (typeof key !== "string" || key.trim() === "")
-		throw new Error("bad_args: key is required");
+	if (typeof key !== "string") throw new Error("bad_args: key is required");
 	const parts = key.split("+");
-	const name = parts.pop()?.trim() ?? "";
+	const raw = parts.pop() ?? "";
+	// 单个空格就是空格键本身，不能交给 trim 吃掉。
+	const name = raw === " " ? raw : raw.trim();
 	if (name === "") throw new Error("bad_args: key is required");
 	let modifiers = 0;
 	for (const part of parts) {
@@ -281,28 +290,49 @@ function parseChord(key) {
 			throw new Error(`bad_args: unknown modifier: ${part.trim()}`);
 		modifiers |= bit;
 	}
-	const normalized = /^[a-z]$/.test(name) ? name.toUpperCase() : name;
-	return { key: normalized, modifiers };
+	return { key: name, modifiers };
 }
 
-/** 键位表查询。表外的键名返回 null。 */
+/**
+ * 键位表查询。表外的键名返回 null。
+ * `Space` 只是入参写法：浏览器里空格键的 `KeyboardEvent.key` 是 `" "`，事件里按那个发。
+ */
 function keyInfo(key) {
-	const special = SPECIAL[key];
+	const name = key === "Space" ? " " : key;
+	const special = SPECIAL[name];
 	if (special)
-		return { key, code: special.code, vk: special.vk, text: special.text };
-	const printable = PRINTABLE[key];
-	if (printable)
-		return { key, code: printable.code, vk: printable.vk, text: key };
-	if (/^[A-Z]$/.test(key))
-		return { key, code: `Key${key}`, vk: key.charCodeAt(0), text: key };
-	if (/^[a-z]$/.test(key))
 		return {
-			key,
-			code: `Key${key.toUpperCase()}`,
-			vk: key.toUpperCase().charCodeAt(0),
-			text: key,
+			key: name,
+			code: special.code,
+			vk: special.vk,
+			text: special.text,
 		};
-	if (/^[0-9]$/.test(key))
-		return { key, code: `Digit${key}`, vk: key.charCodeAt(0), text: key };
+	const printable = PRINTABLE[name];
+	if (printable)
+		return { key: name, code: printable.code, vk: printable.vk, text: name };
+	// F1-F12 的键码从 112 起连号，且不产生 text。
+	const fn = /^F([1-9]|1[0-2])$/.exec(name);
+	if (fn) return { key: name, code: name, vk: 111 + Number(fn[1]), text: "" };
+	if (/^[A-Z]$/.test(name))
+		return {
+			key: name,
+			code: `Key${name}`,
+			vk: name.charCodeAt(0),
+			text: name,
+		};
+	if (/^[a-z]$/.test(name))
+		return {
+			key: name,
+			code: `Key${name.toUpperCase()}`,
+			vk: name.toUpperCase().charCodeAt(0),
+			text: name,
+		};
+	if (/^[0-9]$/.test(name))
+		return {
+			key: name,
+			code: `Digit${name}`,
+			vk: name.charCodeAt(0),
+			text: name,
+		};
 	return null;
 }

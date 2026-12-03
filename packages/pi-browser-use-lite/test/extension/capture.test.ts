@@ -326,6 +326,79 @@ it("标签关掉后删掉它的缓冲区与存储键", async () => {
 	expect((await capture.listNetwork(7)).records).toEqual([]);
 });
 
+/** 从 storage.session 里读回存下来的缓冲区。 */
+async function storedBuffer(
+	stub: ChromeStub,
+	tabId: number,
+): Promise<{ network: unknown[]; starts: Record<string, number> }> {
+	const readStored = stub.storage.session.get as unknown as (
+		key: string,
+	) => Promise<
+		Record<string, { network: unknown[]; starts: Record<string, number> }>
+	>;
+	const key = `capture.logs.${tabId}`;
+	const buffer = (await readStored(key))[key];
+	if (buffer === undefined) throw new Error(`no capture buffer for ${key}`);
+	return buffer;
+}
+
+it("AC3: network 停在 1,000 条时，起点时间跟着一起淘汰", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	for (let i = 0; i < 1_001; i++)
+		stub.emit({ tabId: 7 }, "Network.requestWillBeSent", {
+			requestId: `r${i}`,
+			request: { method: "GET", url: `https://a/${i}` },
+			timestamp: i,
+		});
+	// 再开一次抓取顺手把缓冲区落盘，读到的是刚才那批事件之后的状态。
+	await capture.startCapture(7);
+
+	const { network, starts } = await storedBuffer(stub, 7);
+
+	expect(network).toHaveLength(1_000);
+	expect(Object.keys(starts)).toHaveLength(1_000);
+	expect(starts.r0).toBeUndefined();
+	expect(starts.r1).toBe(1);
+});
+
+it("请求收尾后起点时间不再留着", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	stub.emit({ tabId: 7 }, "Network.requestWillBeSent", {
+		requestId: "r1",
+		request: { method: "GET", url: "https://a" },
+		timestamp: 10,
+	});
+	stub.emit({ tabId: 7 }, "Network.loadingFinished", {
+		requestId: "r1",
+		timestamp: 10.25,
+	});
+	await capture.startCapture(7);
+
+	const { starts } = await storedBuffer(stub, 7);
+	const [record] = (await capture.listNetwork(7)).records;
+
+	expect(starts).toEqual({});
+	expect(record).toMatchObject({ id: "r1", durationMs: 250 });
+});
+
+it("clear 清掉 network 时也清掉起点时间", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	stub.emit({ tabId: 7 }, "Network.requestWillBeSent", {
+		requestId: "r1",
+		request: { method: "GET", url: "https://a" },
+		timestamp: 1,
+	});
+
+	await capture.listNetwork(7, { clear: true });
+	const { network, starts } = await storedBuffer(stub, 7);
+
+	expect(network).toEqual([]);
+	expect(starts).toEqual({});
+});
+
 it("AC3: network 停在 1,000 条，丢最旧的", async () => {
 	const { stub, capture } = await setup(7);
 	await capture.startCapture(7);

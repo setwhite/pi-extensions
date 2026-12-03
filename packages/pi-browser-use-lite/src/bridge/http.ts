@@ -9,6 +9,7 @@ import {
 	BridgeError,
 	type BridgeResult,
 	type BridgeStatus,
+	type ErrorClass,
 	EXTENSION_VERSION_HEADER,
 	type ForwardRequest,
 	type ForwardResponse,
@@ -20,6 +21,25 @@ import type { CommandQueue, Waiter } from "./queue.ts";
 
 /** 交命令时预留给扩展回传结果的时间：命令自己的时限先到，调用方才能拿到具体原因而不是桥的超时文案。 */
 const RESULT_GRACE_MS = 500;
+
+/** `/command` 的请求体上限：只装动作参数，一兆足够，超了说明调用方拿错了体。 */
+const COMMAND_BODY_LIMIT = 1_000_000;
+
+/** `/result` 的请求体上限：整页截图按屏分块，一张 base64 就有几兆，留足余量。 */
+const RESULT_BODY_LIMIT = 64_000_000;
+
+/** 一段路由自己定的失败：状态码与类别都进应答信封，不再由兜底路径猜。 */
+class HttpError extends Error {
+	readonly status: number;
+	readonly errorClass: ErrorClass;
+
+	constructor(status: number, errorClass: ErrorClass, message: string) {
+		super(message);
+		this.name = "HttpError";
+		this.status = status;
+		this.errorClass = errorClass;
+	}
+}
 
 /** 端点要用到的门面能力。 */
 export interface BridgeHost {
@@ -35,11 +55,11 @@ export interface BridgeHost {
 	onPoll(reportedVersion: string | undefined): void;
 	/** 版本对不上时不发命令。 */
 	versionMismatch(): boolean;
-	/** 跑一条本地命令。`/command` 转发用。 */
+	/** 跑一条本地命令。`/command` 转发用；转发方断开时 `signal` 取消这条命令。 */
 	sendLocal(
 		action: ActionName,
 		params: Record<string, unknown> | undefined,
-		options: { timeoutMs?: number },
+		options: { timeoutMs?: number; signal?: AbortSignal },
 	): Promise<unknown>;
 	/** 在途命令表。`/next` 与 `/result` 用它取放命令。 */
 	commands: CommandQueue;
@@ -49,10 +69,33 @@ export function createHandler(
 	host: BridgeHost,
 ): (request: IncomingMessage, response: ServerResponse) => void {
 	return (request, response) => {
-		void route(host, request, response).catch((error: Error) => {
-			sendJson(response, 500, { ok: false, error: error.message });
+		void route(host, request, response).catch((error: unknown) => {
+			fail(response, error);
 		});
 	};
+}
+
+/**
+ * 兜底失败。头已经发出去时不能再写：第二次 writeHead 会抛 `ERR_HTTP_HEADERS_SENT`，
+ * 把原始错误盖掉，调用方只看到一次头错误。那种情况下只能掐断连接，
+ * 让对端从半截应答里看出这次没写完。
+ */
+function fail(response: ServerResponse, error: unknown): void {
+	if (response.headersSent || response.writableEnded) {
+		response.destroy();
+		return;
+	}
+	if (error instanceof HttpError) {
+		sendJson(response, error.status, {
+			ok: false,
+			error: { class: error.errorClass, message: error.message },
+		});
+		return;
+	}
+	sendJson(response, 500, {
+		ok: false,
+		error: error instanceof Error ? error.message : String(error),
+	});
 }
 
 async function route(
@@ -107,14 +150,23 @@ async function handleCommand(
 		});
 		return;
 	}
-	const body = JSON.parse(await readBody(request)) as ForwardRequest;
+	// 先挂断开监听再读请求体：客户端可能在传体的时候就走了，读完再挂就漏掉这一次。
+	const disconnect = abortOnDisconnect(request, response);
 	try {
+		const body = (await readJson(
+			request,
+			COMMAND_BODY_LIMIT,
+		)) as ForwardRequest;
+		// 转发方断开就不再跑这条命令：它已经不在了，结果没人接，后台还白占一次扩展往返。
 		const result = await host.sendLocal(body.action, body.params, {
 			timeoutMs: body.timeoutMs,
+			signal: disconnect.signal,
 		});
 		const payload: ForwardResponse = { ok: true, result };
 		sendJson(response, 200, payload);
 	} catch (error) {
+		// 请求本身写错了（超长、不是 JSON）：交给兜底路径回 4xx，别包成命令失败。
+		if (error instanceof HttpError) throw error;
 		const bridgeError =
 			error instanceof BridgeError
 				? error
@@ -127,7 +179,32 @@ async function handleCommand(
 			},
 		};
 		sendJson(response, 504, payload);
+	} finally {
+		disconnect.cleanup();
 	}
+}
+
+/**
+ * 客户端断开就取消这条命令。请求端不参与判断：它的 `close` 在请求体读完时也会发，
+ * 拿它当断线信号会把一条正常的命令当场取消。应答端的 `close` 才是连接没了。
+ */
+function abortOnDisconnect(
+	request: IncomingMessage,
+	response: ServerResponse,
+): { signal: AbortSignal; cleanup: () => void } {
+	const controller = new AbortController();
+	const abort = () => {
+		if (!response.writableEnded) controller.abort();
+	};
+	request.once("aborted", abort);
+	response.once("close", abort);
+	return {
+		signal: controller.signal,
+		cleanup: () => {
+			request.off("aborted", abort);
+			response.off("close", abort);
+		},
+	};
 }
 
 async function handleNext(
@@ -153,15 +230,17 @@ async function handleNext(
 		if (active === undefined) return;
 		host.commands.drop(active);
 	};
-	request.once("close", onClose);
+	// 认应答端的 close：请求端的 close 在请求读完时就发，会把一次正常的挂起当成断线。
+	response.once("close", onClose);
 
 	const entry = await host.commands.take(
 		host.holdMs,
 		(waiter) => (active = waiter),
 	);
 
-	request.off("close", onClose);
-	if (closed) {
+	response.off("close", onClose);
+	// 写回前再看一眼应答：这条长轮询可能已经被别的路径收掉了。
+	if (closed || response.writableEnded) {
 		// 长轮询在投递前断线：把取走的命令放回队首，别丢。
 		if (entry !== undefined) host.commands.restore(entry);
 		return;
@@ -188,7 +267,7 @@ async function handleResult(
 	request: IncomingMessage,
 	response: ServerResponse,
 ): Promise<void> {
-	const result = JSON.parse(await readBody(request)) as BridgeResult;
+	const result = (await readJson(request, RESULT_BODY_LIMIT)) as BridgeResult;
 	const entry = host.commands.claim(result.id);
 	if (entry === undefined) {
 		sendJson(response, 404, { ok: false, error: "unknown command id" });
@@ -246,8 +325,42 @@ function isLocalProcessRequest(request: IncomingMessage): boolean {
 	return !request.headers.origin && !request.headers["sec-fetch-site"];
 }
 
-async function readBody(request: IncomingMessage): Promise<string> {
+/**
+ * 读请求体并解析 JSON。超长回 413、不是 JSON 回 400：
+ * 两者都是调用方写错了请求，落到 500 会让人以为是桥自己出了故障。
+ */
+async function readJson(
+	request: IncomingMessage,
+	limit: number,
+): Promise<unknown> {
+	const body = await readBody(request, limit);
+	try {
+		return JSON.parse(body) as unknown;
+	} catch {
+		throw new HttpError(400, "bad_args", "the request body is not valid JSON");
+	}
+}
+
+/**
+ * 读请求体，最多留 `limit` 个字节。
+ * 超限的字节照样读完再拒绝：中途抛错会掐掉请求流，413 就发不回去了。
+ */
+async function readBody(
+	request: IncomingMessage,
+	limit: number,
+): Promise<string> {
 	const chunks: Buffer[] = [];
-	for await (const chunk of request) chunks.push(chunk as Buffer);
+	let size = 0;
+	for await (const chunk of request) {
+		const buffer = chunk as Buffer;
+		size += buffer.length;
+		if (size <= limit) chunks.push(buffer);
+	}
+	if (size > limit)
+		throw new HttpError(
+			413,
+			"bad_args",
+			`the request body exceeds ${limit} bytes`,
+		);
 	return Buffer.concat(chunks).toString("utf-8");
 }

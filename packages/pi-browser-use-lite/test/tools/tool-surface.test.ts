@@ -91,7 +91,9 @@ it("AC5: 加无描述字段不撞线，加 2,000 字符描述撞线", () => {
 
 it("AC4: 各工具的参数与枚举按 SPEC-0001 冻结", () => {
 	const act = propertiesOf("chrome_act");
-	expect(act.action.enum).toStrictEqual([
+	const actAction = act.action;
+	if (actAction === undefined) throw new Error("chrome_act has no action");
+	expect(actAction.enum).toStrictEqual([
 		"navigate",
 		"click",
 		"type",
@@ -105,21 +107,15 @@ it("AC4: 各工具的参数与枚举按 SPEC-0001 冻结", () => {
 		"wait",
 		"batch",
 	]);
-	expect(act.action.enum).not.toContain("tap");
+	expect(actAction.enum).not.toContain("tap");
 	expect(act.see).toBeDefined();
-	expect(propertiesOf("chrome_see").mode.enum).toStrictEqual([
-		"refs",
-		"text",
-		"changes",
-		"full",
-	]);
+	const seeMode = propertiesOf("chrome_see").mode;
+	if (seeMode === undefined) throw new Error("chrome_see has no mode");
+	expect(seeMode.enum).toStrictEqual(["refs", "text", "changes", "full"]);
 	expect(propertiesOf("chrome_see").selector).toBeDefined();
-	expect(propertiesOf("chrome_tab").action.enum).toStrictEqual([
-		"list",
-		"new",
-		"switch",
-		"close",
-	]);
+	const tabAction = propertiesOf("chrome_tab").action;
+	if (tabAction === undefined) throw new Error("chrome_tab has no action");
+	expect(tabAction.enum).toStrictEqual(["list", "new", "switch", "close"]);
 	expect(Object.keys(propertiesOf("chrome_vision"))).toStrictEqual([
 		"full_page",
 		"tab",

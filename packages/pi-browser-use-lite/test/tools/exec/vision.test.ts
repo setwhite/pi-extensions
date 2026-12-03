@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { FULL_PAGE_TIMEOUT_MS } from "../../../src/tools/exec/common.ts";
+import { nth } from "../../helpers/nth.ts";
 import { CONFIG, harness, textOf } from "./harness.ts";
 
 it("视口截屏是一张，content 给路径", async () => {
@@ -9,8 +10,8 @@ it("视口截屏是一张，content 给路径", async () => {
 
 	const result = await run("chrome_vision", {});
 
-	expect(sent[0].action).toBe("page.screenshot");
-	expect(sent[0].params).toMatchObject({
+	expect(nth(sent, 0).action).toBe("page.screenshot");
+	expect(nth(sent, 0).params).toMatchObject({
 		format: CONFIG.screenshot.format,
 		fullPage: false,
 	});
@@ -25,7 +26,7 @@ it("整页截屏超时 120 秒，分块时每个文件一行", async () => {
 
 	const result = await run("chrome_vision", { full_page: true });
 
-	expect(sent[0].timeoutMs).toBe(FULL_PAGE_TIMEOUT_MS);
+	expect(nth(sent, 0).timeoutMs).toBe(FULL_PAGE_TIMEOUT_MS);
 	expect(textOf(result).split("\n")).toStrictEqual([
 		"Saved /tmp/shot-1.png",
 		"Saved /tmp/shot-2.png",

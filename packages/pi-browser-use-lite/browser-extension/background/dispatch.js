@@ -49,6 +49,13 @@ const TAB_ACTIONS = new Set([
 	"cdp.call",
 ]);
 
+/**
+ * 页面已经不在了的几种报法：导航换掉执行上下文、标签被关掉、调试器被收回。
+ * 动作本身已经成功，只差拍不到「动作之后」的快照。
+ */
+const PAGE_GONE =
+	/Execution context was destroyed|Cannot access contents of|No tab with id|Target closed|Frame .* was removed|was closed|Detached|not attached/i;
+
 /** 可能顺带开新标签的动作：点链接、回车提交都可能走 `target=_blank`，这时目标标签的 URL 不变。 */
 const OPENING_ACTIONS = new Set([
 	"page.click",
@@ -214,11 +221,31 @@ export async function dispatch(action, params = {}) {
 		? await windowTabIds(tabId)
 		: undefined;
 	const result = await route(withTab);
-	const changed = await changesSince(tabId);
+	const changed = await changedOrNothing(tabId);
 	const opened = before === undefined ? [] : await openedSince(tabId, before);
 	// 没开就不带这个字段：多一个恒为空的键，读结果的人要判断两次。
-	if (opened.length === 0) return { ...result, changed };
-	return { ...result, changed, opened };
+	const extra = changed === undefined ? {} : { changed };
+	if (opened.length === 0) return { ...result, ...extra };
+	return { ...result, ...extra, opened };
+}
+
+/**
+ * 动作之后的变更量。点击点掉一个新页面、回车提交表单、标签被关掉时，
+ * 这一层拍不到快照：动作已经生效，丢掉变更行就好，不能把一次成功的点击判成失败。
+ * 只有「页面不在了」才降级，其它错误照抛。
+ * @returns {Promise<{ added: number, removed: number, updated: number } | undefined>} 变更量
+ */
+async function changedOrNothing(tabId) {
+	try {
+		return await changesSince(tabId);
+	} catch (error) {
+		if (PAGE_GONE.test(messageOf(error))) return undefined;
+		throw error;
+	}
+}
+
+function messageOf(error) {
+	return error instanceof Error ? error.message : String(error);
 }
 
 /** 目标标签所在窗口里的标签 id。 */

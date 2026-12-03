@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ACTION_NAMES } from "../../src/protocol/index.ts";
+import { nth } from "../helpers/nth.ts";
 import { stubChrome, uninstallChrome } from "./input/chrome-stub.ts";
 
 interface DispatchModule {
@@ -274,12 +275,15 @@ it("AC4: fill 给 ref 字段挂上 locator，点击前才换坐标", async () =>
 		fields: [{ ref: "e1", value: "pi" }],
 	});
 
-	const [call] = (keyboard.fill as ReturnType<typeof vi.fn>).mock.calls[0];
-	const [field] = call.fields as Array<{
-		ref: string;
-		value: string;
-		locate: () => Promise<{ x: number; y: number }>;
-	}>;
+	const [call] = nth((keyboard.fill as ReturnType<typeof vi.fn>).mock.calls, 0);
+	const field = nth(
+		call.fields as Array<{
+			ref: string;
+			value: string;
+			locate: () => Promise<{ x: number; y: number }>;
+		}>,
+		0,
+	);
 	expect(field).toMatchObject({ ref: "e1", value: "pi" });
 	// 解析会滚动页面，所以它必须在每次点击前发生，不能提前批量做完。
 	expect(await field.locate()).toEqual({ x: 25, y: 40 });
@@ -567,4 +571,30 @@ it("AC6: page.waitFor 走 waitFor，参数原样转发", async () => {
 		timeoutMs: 1_000,
 	});
 	expect(result).toEqual({ waitedMs: 250 });
+});
+
+it("后置变更量因导航失败时只丢变更行，不把动作判成失败", async () => {
+	stubChrome();
+	const snapshot = await moduleOf("page/snapshot.js");
+	(snapshot.changesSince as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+		new Error(
+			"Execution context was destroyed, most likely because of a navigation.",
+		),
+	);
+
+	const result = await dispatch("page.click", { sessionKey: "s1", ref: "e1" });
+
+	expect(result).toStrictEqual({ x: 1, y: 2 });
+});
+
+it("后置变更量的其它错误照抛", async () => {
+	stubChrome();
+	const snapshot = await moduleOf("page/snapshot.js");
+	(snapshot.changesSince as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+		new Error("page_error: boom"),
+	);
+
+	await expect(
+		dispatch("page.click", { sessionKey: "s1", ref: "e1" }),
+	).rejects.toThrow("page_error: boom");
 });

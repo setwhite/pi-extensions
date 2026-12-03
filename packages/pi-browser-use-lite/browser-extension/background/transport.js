@@ -1,10 +1,13 @@
 import { releaseAll } from "./input/debugger.js";
 
 /**
- * 桥的默认地址。host_permissions 覆盖 127.0.0.1 的任意端口，但端口要扩展自己知道：
- * 改 `bridge.port` 时这里也要改，否则轮询找不到桥。
+ * 桥的默认端口。宿主侧是配置里的 `bridge.port`，两边必须一致，否则扩展轮询不到桥。
+ * host_permissions 覆盖 127.0.0.1 的任意端口，所以改端口不必重装扩展。
  */
-const BRIDGE_URL = "http://127.0.0.1:17318";
+export const DEFAULT_PORT = 17_318;
+
+/** 端口存在 `chrome.storage.local` 里的键名，与宿主的配置字段同名。 */
+export const PORT_KEY = "bridge.port";
 
 /** 桥没给命令时，两次 `/next` 之间的间隔。 */
 const POLL_INTERVAL_MS = 100;
@@ -30,7 +33,7 @@ const RELOADED_KEY = "transport.reloadedFor";
  * 请求失败或超时后循环结束，由入口的 1 秒定时器或 alarm 重起。
  * 版本随每次请求报给桥，重载扩展后下一次请求就换成新版本。
  * @param {object} options
- * @param {string} [options.url] 桥的地址
+ * @param {string} [options.url] 桥的地址，不给就按 storage 里的端口拼
  * @param {number} [options.pollIntervalMs] 没命令时的间隔
  * @param {number} [options.requestTimeoutMs] 单次请求的时限
  * @param {string} options.version 扩展版本
@@ -38,7 +41,7 @@ const RELOADED_KEY = "transport.reloadedFor";
  * @returns {{ stop: () => void, done: Promise<void> }} stop 中止当前请求；done 在循环结束时 resolve
  */
 export function startTransport({
-	url = BRIDGE_URL,
+	url,
 	pollIntervalMs = POLL_INTERVAL_MS,
 	requestTimeoutMs = REQUEST_TIMEOUT_MS,
 	version,
@@ -48,10 +51,12 @@ export function startTransport({
 	return { stop: () => controller.abort(), done: run() };
 
 	async function run() {
+		// 地址在第一次请求前才定：端口能从 storage 改，安装后才改也来得及。
+		const base = url ?? (await resolveBridgeUrl());
 		while (!controller.signal.aborted) {
 			let next;
 			try {
-				next = await nextCommand();
+				next = await nextCommand(base);
 			} catch {
 				return;
 			}
@@ -61,15 +66,15 @@ export function startTransport({
 			}
 			const body = await answer(next);
 			try {
-				await postResult(body);
+				await postResult(base, body);
 			} catch {
 				return;
 			}
 		}
 	}
 
-	async function nextCommand() {
-		const response = await request("/next");
+	async function nextCommand(base) {
+		const response = await request(base, "/next");
 		if (!response.ok)
 			throw new Error(`the bridge answered HTTP ${response.status}`);
 		if (await outdated(response)) {
@@ -145,8 +150,8 @@ export function startTransport({
 		}
 	}
 
-	async function postResult(body) {
-		await request("/result", {
+	async function postResult(base, body) {
+		await request(base, "/result", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify(body),
@@ -154,13 +159,13 @@ export function startTransport({
 	}
 
 	/** 一次请求。超时与 stop 都中止它。 */
-	async function request(path, init) {
+	async function request(base, path, init) {
 		const deadline = new AbortController();
 		const timer = setTimeout(() => deadline.abort(), requestTimeoutMs);
 		const onStop = () => deadline.abort();
 		controller.signal.addEventListener("abort", onStop);
 		try {
-			return await fetch(`${url}${path}`, {
+			return await fetch(`${base}${path}`, {
 				...init,
 				headers: { ...init?.headers, [VERSION_HEADER]: version },
 				signal: deadline.signal,
@@ -169,6 +174,41 @@ export function startTransport({
 			clearTimeout(timer);
 			controller.signal.removeEventListener("abort", onStop);
 		}
+	}
+}
+
+/**
+ * 扩展要轮询的地址。端口取 `chrome.storage.local` 的 `bridge.port`。
+ * @returns {Promise<string>}
+ */
+export async function resolveBridgeUrl() {
+	return `http://127.0.0.1:${await readPort()}`;
+}
+
+/** 读端口。值不合法、读不到都回落默认值：端口配置不该挡住轮询。 */
+async function readPort() {
+	try {
+		const stored = await chrome.storage.local.get(PORT_KEY);
+		const port = stored?.[PORT_KEY];
+		return Number.isInteger(port) && port > 0 && port <= 65_535
+			? port
+			: DEFAULT_PORT;
+	} catch {
+		return DEFAULT_PORT;
+	}
+}
+
+/**
+ * 首次安装写入默认端口：用户打开存储就能看到该改哪个键。已有值不动，写不进只留一条日志。
+ * @returns {Promise<void>}
+ */
+export async function ensurePortDefault() {
+	try {
+		const stored = await chrome.storage.local.get(PORT_KEY);
+		if (stored?.[PORT_KEY] === undefined)
+			await chrome.storage.local.set({ [PORT_KEY]: DEFAULT_PORT });
+	} catch (error) {
+		console.warn("could not store the default bridge port:", error);
 	}
 }
 

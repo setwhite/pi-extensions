@@ -35,8 +35,14 @@ export function classify(cause: unknown): ErrorInfo {
 	}
 	const message = cause instanceof Error ? cause.message : String(cause);
 	const match = /^([a-z_]+): (.*)$/s.exec(message);
-	if (match !== null && isErrorClass(match[1])) {
-		return errorInfo(match[1], match[2]);
+	const errorClass = match?.[1];
+	const detail = match?.[2];
+	if (
+		errorClass !== undefined &&
+		detail !== undefined &&
+		isErrorClass(errorClass)
+	) {
+		return errorInfo(errorClass, detail);
 	}
 	return errorInfo("page_error", message);
 }

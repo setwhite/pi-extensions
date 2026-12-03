@@ -294,6 +294,70 @@ it("fill 在每次点击前才解析 ref，定位不会提前失效", async () =
 	]);
 });
 
+it("单字符键保留大小写：小写 a 不写成大写 A", async () => {
+	const stub = stubKeyboard();
+
+	const result = await press({ tabId: 120, key: "a" });
+
+	expect(keyDowns(stub)[0]).toMatchObject({
+		key: "a",
+		code: "KeyA",
+		windowsVirtualKeyCode: 65,
+		text: "a",
+		modifiers: 0,
+	});
+	expect(result).toEqual({ key: "a", modifiers: 0 });
+});
+
+it("大写字母照原样发，页面看到的也是大写", async () => {
+	const stub = stubKeyboard();
+
+	const result = await press({ tabId: 121, key: "A" });
+
+	expect(keyDowns(stub)[0]).toMatchObject({
+		key: "A",
+		code: "KeyA",
+		text: "A",
+	});
+	expect(result).toEqual({ key: "A", modifiers: 0 });
+});
+
+it('Space 与单个空格都按空格键发出，事件里是 " "', async () => {
+	const named = stubKeyboard();
+	await press({ tabId: 122, key: "Space" });
+	uninstallChrome();
+
+	const literal = stubKeyboard();
+	await press({ tabId: 123, key: " " });
+
+	for (const stub of [named, literal])
+		expect(keyDowns(stub)[0]).toMatchObject({
+			key: " ",
+			code: "Space",
+			windowsVirtualKeyCode: 32,
+			text: " ",
+		});
+});
+
+it("F1 到 F12 进键位表，不带 text", async () => {
+	const stub = stubKeyboard();
+
+	await press({ tabId: 124, key: "F1" });
+	await press({ tabId: 124, key: "F12" });
+
+	expect(
+		keyDowns(stub).map((event) => [
+			event.key,
+			event.code,
+			event.windowsVirtualKeyCode,
+			event.text,
+		]),
+	).toEqual([
+		["F1", "F1", 112, ""],
+		["F12", "F12", 123, ""],
+	]);
+});
+
 it("bad_args: 缺 key 时抛错且不发 CDP", async () => {
 	const stub = stubKeyboard();
 

@@ -1,6 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { stubTabsChrome, type Tab } from "./tabs-stub.ts";
 
+const { releaseAll } = (await import(
+	new URL(
+		"../../browser-extension/background/input/debugger.js",
+		import.meta.url,
+	).href
+)) as { releaseAll: () => Promise<void> };
+
 interface TabsModule {
 	listTabs: (params: { sessionKey: string }) => Promise<Tab[]>;
 	newTab: (params: { sessionKey: string; url?: string }) => Promise<Tab>;
@@ -311,4 +318,57 @@ it("交付物: 会话结束清掉窗口台账", async () => {
 	expect(await sessionWindowId("s1")).toBeUndefined();
 	expect(stub.store["tabs.windowId.s1"]).toBeUndefined();
 	expect(stub.localStore["tabs.windowId.s1"]).toBeUndefined();
+});
+
+it("init script 的清理失败不覆盖导航的原始错误", async () => {
+	const stub = stubTabsChrome();
+	stub.debugger.sendCommand.mockImplementation(
+		async (_target: unknown, method: string) => {
+			if (method === "Page.addScriptToEvaluateOnNewDocument")
+				return { identifier: "s1" };
+			if (method === "Page.removeScriptToEvaluateOnNewDocument")
+				throw new Error("Detached");
+			return {};
+		},
+	);
+	stub.tabs.update.mockRejectedValueOnce(new Error("Invalid URL"));
+
+	await expect(
+		navigateTab({
+			tabId: 5,
+			url: "bad://x",
+			initScript: "void 0",
+			timeoutMs: 40,
+		}),
+	).rejects.toThrow("Invalid URL");
+});
+
+it("调试器已经摘掉时不再发 init script 的清理命令", async () => {
+	const stub = stubTabsChrome();
+	stub.debugger.sendCommand.mockImplementation(
+		async (_target: unknown, method: string) => {
+			if (method === "Page.addScriptToEvaluateOnNewDocument") {
+				// 命令到期被放弃：调试器先摘掉，导航随后失败。
+				await releaseAll();
+				return { identifier: "s1" };
+			}
+			return {};
+		},
+	);
+	stub.tabs.update.mockRejectedValueOnce(new Error("Invalid URL"));
+
+	await expect(
+		navigateTab({
+			tabId: 5,
+			url: "bad://x",
+			initScript: "void 0",
+			timeoutMs: 40,
+		}),
+	).rejects.toThrow("Invalid URL");
+
+	expect(
+		stub.debugger.sendCommand.mock.calls.filter(
+			([, method]) => method === "Page.removeScriptToEvaluateOnNewDocument",
+		),
+	).toHaveLength(0);
 });

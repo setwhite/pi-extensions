@@ -64,21 +64,25 @@ export default function piBrowserUseLite(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
-		// 会话结束时按配置清掉本会话开的标签。清不掉要说出来：吞掉失败，用户只会看到标签留着。
-		try {
-			await bridge.send(
-				"automation.cleanup",
-				{
-					sessionKey: sessionKeyOf(ctx),
-					closeOwnTabs: config.policy.closeOwnTabsOnExit,
-				},
-				{ timeoutMs: 5_000 },
-			);
-		} catch (cause) {
-			ctx.ui.notify(
-				`could not clean up the automation tabs: ${cause instanceof Error ? cause.message : String(cause)}`,
-				"warning",
-			);
+		// 没建过 target 时只有扩展连着才可能有东西要清。两样都没有就跳过：
+		// 那条命令唯一的结局是等满 5 秒超时，再把一句无从补救的提示推给用户。
+		if (target.get() !== undefined || (await extensionConnected(bridge))) {
+			// 会话结束时按配置清掉本会话开的标签。清不掉要说出来：吞掉失败，用户只会看到标签留着。
+			try {
+				await bridge.send(
+					"automation.cleanup",
+					{
+						sessionKey: sessionKeyOf(ctx),
+						closeOwnTabs: config.policy.closeOwnTabsOnExit,
+					},
+					{ timeoutMs: 5_000 },
+				);
+			} catch (cause) {
+				ctx.ui.notify(
+					`could not clean up the automation tabs: ${cause instanceof Error ? cause.message : String(cause)}`,
+					"warning",
+				);
+			}
 		}
 		policy.endSession();
 		await bridge.stop();
@@ -124,6 +128,15 @@ function registerable(
 			);
 		},
 	};
+}
+
+/**
+ * 扩展此刻连没连着。client 模式本地看不到扩展：轮询打在 owner 那边，
+ * `bridge.connected` 在本进程永远是 false，得由 describe 去问 owner。
+ */
+async function extensionConnected(bridge: Bridge): Promise<boolean> {
+	if (bridge.connected) return true;
+	return (await bridge.describe()).connected;
 }
 
 /** 本会话的 key：扩展按它分 target 台账。 */

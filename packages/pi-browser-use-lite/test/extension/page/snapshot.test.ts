@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
+import { nth } from "../../helpers/nth.ts";
 import {
 	extensionUrl,
 	stubChrome,
@@ -56,25 +57,26 @@ it("AC4: 同一元素连续两次快照得到同一 ref", () => {
 	const first = page.collect();
 	const second = page.collect();
 
-	expect(first.elements[0].ref).toBe(second.elements[0].ref);
+	expect(nth(first.elements, 0).ref).toBe(nth(second.elements, 0).ref);
 });
 
 it("AC4: 新元素拿更大的 ref，删掉的元素 ref 不复用", () => {
 	const button = el("button", {}, ["Save"]);
-	const page = loadSnapshotPage({ body: el("body", {}, [button]) });
+	const body = el("body", {}, [button]);
+	const page = loadSnapshotPage({ body });
 
 	const first = page.collect();
-	append(page.body, el("a", { attrs: { href: "/next" } }, ["Next"]));
+	append(body, el("a", { attrs: { href: "/next" } }, ["Next"]));
 	const second = page.collect();
-	page.body.childNodes.shift();
+	body.childNodes.shift();
 	const third = page.collect();
 
-	expect(second.elements[1].ref).not.toBe(first.elements[0].ref);
-	expect(Number(second.elements[1].ref.slice(1))).toBeGreaterThan(
-		Number(first.elements[0].ref.slice(1)),
+	expect(nth(second.elements, 1).ref).not.toBe(nth(first.elements, 0).ref);
+	expect(Number(nth(second.elements, 1).ref.slice(1))).toBeGreaterThan(
+		Number(nth(first.elements, 0).ref.slice(1)),
 	);
-	expect(third.elements[0].ref).toBe(second.elements[1].ref);
-	expect(third.elements[0].ref).not.toBe(first.elements[0].ref);
+	expect(nth(third.elements, 0).ref).toBe(nth(second.elements, 1).ref);
+	expect(nth(third.elements, 0).ref).not.toBe(nth(first.elements, 0).ref);
 });
 
 it("深查只在元素不在视口内时滚动，refs 深查不滚", () => {
@@ -185,9 +187,8 @@ it("AC6: 页面没装上全局时抛错，消息里有名字", async () => {
 			module.snapshotPage({ tabId: 301, maxElements: 80, textChars: 18_000 }),
 		),
 	).rejects.toThrow("__piChromeSnapshotPage");
-	expect(stub.scripting.executeScript.mock.calls[0][0].files).toEqual([
-		"page/snapshot.js",
-	]);
+	const call = nth(stub.scripting.executeScript.mock.calls, 0);
+	expect(call[0].files).toEqual(["page/snapshot.js"]);
 });
 
 it("AC2: refs 模式不含正文，含 500 字摘要与最多 80 个元素", async () => {
@@ -351,7 +352,7 @@ it("AC9: 同时给 ref 与 selector 时以 ref 为准", async () => {
 		maxElements: 80,
 		textChars: 18_000,
 	});
-	const ref = (first.elements as Array<{ ref: string }>)[0].ref;
+	const ref = nth(first.elements as Array<{ ref: string }>, 0).ref;
 
 	const result = await module.snapshotPage({
 		tabId: 309,
@@ -507,8 +508,19 @@ it("AC6: scripting 被拒时读源码改走 CDP 注入", async () => {
 	);
 
 	expect(fetched).toEqual(["chrome-extension://test/page/snapshot.js"]);
-	expect(String(evaluations[0].params.expression)).toContain(
+	expect(String(nth(evaluations, 0).params.expression)).toContain(
 		"__piChromeSnapshotPage",
 	);
 	expect(result.mode).toBe("refs");
+});
+
+it("document.body 为 null 时快照返回空，不抛", () => {
+	const page = loadSnapshotPage({ body: null });
+
+	expect(page.collect()).toMatchObject({
+		headings: [],
+		elements: [],
+		fields: [],
+		bodyText: "",
+	});
 });

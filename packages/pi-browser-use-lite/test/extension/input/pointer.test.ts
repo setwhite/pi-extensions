@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { DEFAULTS } from "../../../src/config/index.ts";
+import { nth } from "../../helpers/nth.ts";
 import {
 	type ChromeStub,
 	extensionUrl,
@@ -106,7 +107,9 @@ it("AC2/AC3: 按 selector 点击落在元素矩形内，事件序为 moved、pre
 		"mousePressed",
 		"mouseReleased",
 	]);
-	const [moved, pressed, released] = events;
+	const moved = nth(events, 0);
+	const pressed = nth(events, 1);
+	const released = nth(events, 2);
 	expect(moved.x).toBeGreaterThanOrEqual(RECT.left);
 	expect(moved.x).toBeLessThanOrEqual(RECT.left + RECT.width);
 	expect(moved.y).toBeGreaterThanOrEqual(RECT.top);
@@ -209,7 +212,7 @@ it("AC5: dragSteps 为 3 时先移到起点，再发 3 次中间 mouseMoved", as
 		y: 10,
 		buttons: 0,
 	});
-	expect(events[1].type).toBe("mousePressed");
+	expect(nth(events, 1).type).toBe("mousePressed");
 	expect(events.at(-1)?.type).toBe("mouseReleased");
 	const moves = events.filter(
 		(event) => event.type === "mouseMoved" && event.buttons === 1,

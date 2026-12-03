@@ -100,7 +100,8 @@ export async function call(
 		throw new ExecError(
 			errorInfo(
 				"extension_missing",
-				`no extension is polling ${new URL(status.url).host}`,
+				// 端口对不上是这条错最常见的原因，点名两侧要一致。
+				`no extension is polling ${new URL(status.url).host}; the extension and pi must use the same port`,
 			),
 		);
 	return await bridge.send(
@@ -138,7 +139,8 @@ export async function resolveTabId(
 			(item.url ?? "").toLowerCase().includes(needle) ||
 			(item.title ?? "").toLowerCase().includes(needle),
 	);
-	if (hits.length === 1) return hits[0].id;
+	const [only] = hits;
+	if (hits.length === 1 && only !== undefined) return only.id;
 	if (hits.length === 0)
 		throw new ExecError(
 			errorInfo("tab_not_found", `no tab matches "${tab}"`),

@@ -257,3 +257,23 @@ it("AC4: 挂不上调试器时抛 cdp_unavailable，不归成 page_error", async
 		"cdp_unavailable: Another debugger is already attached to the tab with id: 99.",
 	);
 });
+
+it("调试器被摘掉后把标签从缓存里清掉，下次调用重新 attach", async () => {
+	const stub = stubChrome();
+	await sendCommand(51, "Runtime.evaluate", { expression: "1" });
+
+	stub.emitDetach({ tabId: 51 }, "canceled_by_user");
+	await sendCommand(51, "Runtime.evaluate", { expression: "2" });
+
+	expect(stub.debugger?.attach).toHaveBeenCalledTimes(2);
+});
+
+it("标签关掉后把标签从缓存里清掉", async () => {
+	const stub = stubChrome();
+	await sendCommand(52, "Runtime.evaluate", { expression: "1" });
+
+	stub.emitTabRemoved(52);
+	await sendCommand(52, "Runtime.evaluate", { expression: "2" });
+
+	expect(stub.debugger?.attach).toHaveBeenCalledTimes(2);
+});

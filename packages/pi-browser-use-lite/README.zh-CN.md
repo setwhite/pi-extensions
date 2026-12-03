@@ -66,8 +66,8 @@ pi install npm:pi-browser-use-lite
 
 ```jsonc
 {
-  // 本地桥。扩展里编译了同一个端口
-  // （browser-extension/background/transport.js）：两处一起改，然后重载扩展
+  // 本地桥。扩展轮询同一个端口，值存在它自己的
+  // chrome.storage.local 的 "bridge.port" 里：两侧一起改
   "bridge": { "port": 17318 },
 
   // 会话规则
@@ -120,6 +120,14 @@ pi install npm:pi-browser-use-lite
 ```
 
 每个键都可选。范围与默认值在 `src/config/schema.ts`。
+
+**改桥的端口**。两侧必须用同一个端口。
+
+1. 改本文件的 `bridge.port`，然后重启 pi。
+2. 打开 `chrome://extensions`，点 pi-browser-use-lite 的 service worker 链接，在那控制台里跑 `chrome.storage.local.set({ "bridge.port": 18000 })`。
+3. 重载扩展。
+
+扩展在首次安装时把默认端口写进 `bridge.port`，那个键本来就在。存的值缺失或不是端口号时回落 `17318`。只改一侧，扩展就轮询一个没人监听的地址，所有工具报 `extension_missing`。
 
 ## 参考项目
 

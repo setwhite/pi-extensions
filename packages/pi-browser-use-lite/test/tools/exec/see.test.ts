@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { nth } from "../../helpers/nth.ts";
 import { CONFIG, harness, textOf } from "./harness.ts";
 
 it("refs 是默认模式，上限取配置", async () => {
@@ -16,8 +17,8 @@ it("refs 是默认模式，上限取配置", async () => {
 
 	const result = await run("chrome_see", {});
 
-	expect(sent[0].action).toBe("page.snapshot");
-	expect(sent[0].params).toMatchObject({
+	expect(nth(sent, 0).action).toBe("page.snapshot");
+	expect(nth(sent, 0).params).toMatchObject({
 		mode: "refs",
 		maxElements: CONFIG.output.maxElements,
 		textChars: CONFIG.output.textChars,
@@ -103,8 +104,8 @@ it("logs 走网络或控制台清单，不读快照", async () => {
 
 	const result = await run("chrome_see", { logs: "network", clear: true });
 
-	expect(sent[0].action).toBe("page.network.list");
-	expect(sent[0].params).toMatchObject({ clear: true });
+	expect(nth(sent, 0).action).toBe("page.network.list");
+	expect(nth(sent, 0).params).toMatchObject({ clear: true });
 	expect(textOf(result)).toBe('{"status":200,"url":"https://a"}');
 });
 
@@ -124,6 +125,6 @@ it("request_id 取单条请求详情", async () => {
 
 	await run("chrome_see", { logs: "network", request_id: "r1" });
 
-	expect(sent[0].action).toBe("page.network.get");
-	expect(sent[0].params).toMatchObject({ requestId: "r1" });
+	expect(nth(sent, 0).action).toBe("page.network.get");
+	expect(nth(sent, 0).params).toMatchObject({ requestId: "r1" });
 });

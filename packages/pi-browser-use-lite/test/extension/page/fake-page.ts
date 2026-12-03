@@ -162,17 +162,19 @@ export type SnapshotPayload = {
 export function loadSnapshotPage(options: {
 	title?: string;
 	url?: string;
-	body: FakeElement;
+	/** 传 null 模拟 `document.body === null`：XML 文档与导航换文档的那一瞬都是这样。 */
+	body: FakeElement | null;
 }) {
+	const body = options.body;
 	const document = {
 		title: options.title ?? "Test page",
-		body: options.body,
-		getElementById: (id: string) => findById(options.body, id),
+		body,
+		getElementById: (id: string) => (body === null ? null : findById(body, id)),
 		// 只认 light tree 的 `#id`：真 DOM 的 querySelector 也看不进 shadow root。
 		querySelector: (selector: string) =>
-			selector.startsWith("#")
-				? findById(options.body, selector.slice(1))
-				: null,
+			body === null || !selector.startsWith("#")
+				? null
+				: findById(body, selector.slice(1)),
 	};
 	const context: Record<string, unknown> = {
 		document,
@@ -190,7 +192,7 @@ export function loadSnapshotPage(options: {
 		}) => { url: string; title: string; element: SnapshotElement };
 	};
 	return {
-		body: options.body,
+		body,
 		collect: () => page.collect(),
 		page,
 	};

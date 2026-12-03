@@ -9,6 +9,7 @@ const transportMock = vi.hoisted(() => ({
 		stop: () => undefined,
 		done: Promise.resolve(),
 	})),
+	ensurePortDefault: vi.fn(async () => undefined),
 }));
 
 vi.mock("../../browser-extension/background/transport.js", () => transportMock);
@@ -122,6 +123,23 @@ describe("background 入口报版本", () => {
 		expect(transportMock.startTransport).toHaveBeenCalledWith(
 			expect.objectContaining({ version: "9.9.9" }),
 		);
+	});
+
+	it("首次安装写入默认端口，然后照常起轮询", async () => {
+		const chrome = stubChrome();
+
+		vi.resetModules();
+		await import(
+			new URL("../../browser-extension/background/index.js", import.meta.url)
+				.href
+		);
+		const onInstalled = chrome.runtime.onInstalled.addListener.mock
+			.calls[0]?.[0] as (() => void) | undefined;
+		if (onInstalled === undefined) throw new Error("no onInstalled listener");
+		onInstalled();
+
+		expect(transportMock.ensurePortDefault).toHaveBeenCalledTimes(1);
+		expect(transportMock.startTransport).toHaveBeenCalled();
 	});
 });
 

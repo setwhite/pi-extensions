@@ -6,6 +6,35 @@
 /** 已挂上的标签。attach 每次都要走一次 API，缓存省掉往返。 */
 const attachedTabs = new Set();
 
+/** 已经订过的那份 chrome.debugger。指到它就是为了每个 worker 只订一次。 */
+let subscribedTo;
+
+/**
+ * 标签不在的时候把缓存条目丢掉：浏览器把会话收回了（onDetach）或标签关掉了（onRemoved），
+ * 缓存里的死条目会让下一次 attach 被跳过，命令直接撞上「not attached」。
+ */
+function subscribe() {
+	const debuggerApi = globalThis.chrome?.debugger;
+	if (debuggerApi === undefined || subscribedTo === debuggerApi) return;
+	subscribedTo = debuggerApi;
+	debuggerApi.onDetach?.addListener((source) =>
+		attachedTabs.delete(source?.tabId),
+	);
+	globalThis.chrome?.tabs?.onRemoved?.addListener((tabId) =>
+		attachedTabs.delete(tabId),
+	);
+}
+
+/**
+ * 这个标签的调试器还挂着没有。放弃命令时调试器先被摘掉，
+ * 之后收尾路径不该再发 CDP：那条命令只会以 Detached 失败，把原始错误盖掉。
+ * @param {number} tabId 标签 id
+ * @returns {boolean} 是否还挂着
+ */
+export function isAttached(tabId) {
+	return attachedTabs.has(tabId);
+}
+
 /**
  * 我们主动摘过几次调试器。摘下之后残留的 CDP 调用会报 Detached，
  * 那不是会话丢了，别自愈重挂——那会把已经放弃的命令重新跑起来。
@@ -44,6 +73,7 @@ const TRANSIENT_ATTACH =
  */
 export async function attach(tabId) {
 	requireDebugger();
+	subscribe();
 	if (attachedTabs.has(tabId)) return;
 	await detachStaleTarget(tabId);
 	try {

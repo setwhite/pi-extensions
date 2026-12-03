@@ -3,7 +3,7 @@ import { dispatch } from "./dispatch.js";
 import { forgetPrefixes } from "./ledger.js";
 import { WINDOW_KEY_PREFIX } from "./tabs.js";
 import { OWNED_KEY_PREFIX, TARGET_KEY_PREFIX } from "./target.js";
-import { startTransport } from "./transport.js";
+import { ensurePortDefault, startTransport } from "./transport.js";
 
 const POLL_ALARM_NAME = "pi-browser-use:poll";
 const POLL_ALARM_MINUTES = 0.5;
@@ -39,6 +39,12 @@ function onWake() {
 	startPolling();
 }
 
+/** 刚装上：先把默认端口写进 storage，用户打开就知道该改哪个键。不等它写完就起轮询。 */
+function onInstalled() {
+	void ensurePortDefault();
+	onWake();
+}
+
 /** 浏览器刚启动：上一次的台账一律作废——标签 id 与窗口 id 都可能被重新分配。 */
 async function onBrowserStart() {
 	try {
@@ -61,7 +67,7 @@ function onPollAlarm(alarm) {
 }
 
 chrome.webNavigation.onCommitted.addListener(onCommitted);
-chrome.runtime.onInstalled.addListener(onWake);
+chrome.runtime.onInstalled.addListener(onInstalled);
 chrome.runtime.onStartup.addListener(onBrowserStart);
 chrome.alarms.onAlarm.addListener(onPollAlarm);
 armPollAlarm();

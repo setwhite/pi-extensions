@@ -21,8 +21,10 @@ it("扩展抛出的错误前缀都是错误表里的类别", () => {
 		if (!file.endsWith(".js")) continue;
 		const source = readFileSync(`${ROOT}${file}`, "utf-8");
 		for (const match of source.matchAll(/new Error\(\s*[`'"]([a-z_]+): /g)) {
-			found.push(match[1]);
-			if (!isErrorClass(match[1])) offenders.push(`${file}: ${match[1]}`);
+			const name = match[1];
+			if (name === undefined) continue;
+			found.push(name);
+			if (!isErrorClass(name)) offenders.push(`${file}: ${name}`);
 		}
 	}
 	// 一个都没扫到说明约定变了，这条测试就白测了。

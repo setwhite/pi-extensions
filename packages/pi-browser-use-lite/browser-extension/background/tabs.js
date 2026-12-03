@@ -1,4 +1,4 @@
-import { sendCommand } from "./input/debugger.js";
+import { isAttached, sendCommand } from "./input/debugger.js";
 import { readRecord, removeRecord, writeRecord } from "./ledger.js";
 
 /** 台账里存会话窗口 id 的键前缀，后面接 sessionKey。 */
@@ -89,12 +89,24 @@ export async function navigateTab({ tabId, url, initScript, timeoutMs } = {}) {
 		load.cancel();
 		throw error;
 	} finally {
-		if (identifier !== undefined)
-			await sendCommand(tabId, "Page.removeScriptToEvaluateOnNewDocument", {
-				identifier,
-			});
+		if (identifier !== undefined) await removeInitScript(tabId, identifier);
 	}
 	return formatTab(await chrome.tabs.get(tabId));
+}
+
+/**
+ * 摘掉本次导航的 init script。调试器已经被摘掉时不再发：
+ * 那条命令只会以 Detached 失败，把导航真正的失败原因盖掉。
+ */
+async function removeInitScript(tabId, identifier) {
+	if (!isAttached(tabId)) return;
+	try {
+		await sendCommand(tabId, "Page.removeScriptToEvaluateOnNewDocument", {
+			identifier,
+		});
+	} catch {
+		// 收尾失败不改变这次导航的结论：脚本跟着文档一起走，不会留在下一个页面上。
+	}
 }
 
 /** 等标签加载完成。监听先挂上再导航，避免错过 complete。cancel 可重复调用。 */

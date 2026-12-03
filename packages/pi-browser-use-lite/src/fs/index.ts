@@ -23,6 +23,7 @@ const SCREENSHOT = /\.(?:png|jpeg)$/i;
 
 /**
  * 给这批图腾出保留位再写。多张图各占一个保留位。
+ * 保留位比这一批少时整批照写：先清掉旧图腾出全部空位，本批一张不丢。
  * @returns {Promise<string[]>} 落盘的绝对路径，与 `images` 同序，写完都还在
  */
 export async function saveScreenshots({
@@ -35,32 +36,26 @@ export async function saveScreenshots({
 	if (images.length === 0) throw new Error("bad_args: no images to save");
 	if (!Number.isInteger(keepNewest) || keepNewest < 0)
 		throw new Error("bad_args: keepNewest must be a non-negative integer");
-	if (images.length > keepNewest)
-		throw new Error(
-			`bad_args: keepNewest ${keepNewest} cannot hold ${images.length} images`,
-		);
 	const target = expandHome(dir);
 	await mkdir(target, { recursive: true });
 	const suffix = format === "jpeg" ? ".jpeg" : ".png";
 	const base = `screenshot-${stamp}`;
-	const paths = images.map((_image, index) =>
-		join(
+	const files = images.map((image, index) => ({
+		path: join(
 			target,
 			images.length === 1
 				? `${base}${suffix}`
 				: `${base}-${index + 1}of${images.length}${suffix}`,
 		),
-	);
+		data: Buffer.from(image.data, "base64"),
+	}));
+	// 保留位不够这一批时按 0 腾位：旧图全清，本批整批留下。
 	await pruneScreenshots({
 		dir: target,
-		keepNewest: keepNewest - images.length,
+		keepNewest: Math.max(0, keepNewest - images.length),
 	});
-	await Promise.all(
-		images.map((image, index) =>
-			writeFile(paths[index], Buffer.from(image.data, "base64")),
-		),
-	);
-	return paths;
+	await Promise.all(files.map((file) => writeFile(file.path, file.data)));
+	return files.map((file) => file.path);
 }
 
 /**

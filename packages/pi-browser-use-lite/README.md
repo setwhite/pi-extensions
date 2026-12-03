@@ -66,8 +66,8 @@ A wrong type or an unknown key fails startup and names every bad field at once. 
 
 ```jsonc
 {
-  // The local bridge. The extension has the same port compiled in
-  // (browser-extension/background/transport.js): change both, then reload the extension
+  // The local bridge. The extension polls the same port, kept in its own
+  // chrome.storage.local under "bridge.port": change both sides together
   "bridge": { "port": 17318 },
 
   // Session rules
@@ -120,6 +120,14 @@ A wrong type or an unknown key fails startup and names every bad field at once. 
 ```
 
 Every key is optional. `src/config/schema.ts` holds the ranges and the defaults.
+
+**Changing the bridge port.** Both sides must use the same port.
+
+1. Set `bridge.port` in this file, then restart pi.
+2. Open `chrome://extensions`, click the service worker link on pi-browser-use-lite and run `chrome.storage.local.set({ "bridge.port": 18000 })` in that console.
+3. Reload the extension.
+
+The extension writes the default port to `bridge.port` on first install, so the key is already there. When the stored value is missing or not a port number, the extension falls back to `17318`. Change only one side and the extension polls an address nothing listens on, so every tool fails with `extension_missing`.
 
 ## Credits
 

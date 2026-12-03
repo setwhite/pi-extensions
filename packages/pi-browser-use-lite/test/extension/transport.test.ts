@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
 import { Bridge } from "../../src/bridge/index.ts";
-import { HOST_VERSION } from "../../src/config/index.ts";
+import { DEFAULTS, HOST_VERSION } from "../../src/config/index.ts";
 import {
 	BridgeError,
 	EXTENSION_VERSION_HEADER,
@@ -32,10 +32,18 @@ const {
 	startTransport,
 	VERSION_HEADER,
 	HOST_VERSION_HEADER: EXTENSION_HOST_VERSION_HEADER,
+	DEFAULT_PORT,
+	PORT_KEY,
+	resolveBridgeUrl,
+	ensurePortDefault,
 } = (await import(extensionUrl("transport.js"))) as {
 	startTransport: (options: TransportOptions) => Transport;
 	VERSION_HEADER: string;
 	HOST_VERSION_HEADER: string;
+	DEFAULT_PORT: number;
+	PORT_KEY: string;
+	resolveBridgeUrl: () => Promise<string>;
+	ensurePortDefault: () => Promise<void>;
 };
 const { dispatch } = (await import(extensionUrl("dispatch.js"))) as {
 	dispatch: (action: string, params?: Record<string, unknown>) => unknown;
@@ -91,6 +99,21 @@ async function startStubBridge(
 	const port =
 		typeof address === "object" && address !== null ? address.port : 0;
 	return { url: `http://127.0.0.1:${port}`, requests };
+}
+
+/**
+ * 往桩的 storage.local 里写值。桩把存储方法声明成 Mock，直接调用过不了类型检查。
+ * @param {ReturnType<typeof stubChrome>} chrome 桩
+ * @param {Record<string, unknown>} values 要写的键值
+ */
+function writeLocal(
+	chrome: ReturnType<typeof stubChrome>,
+	values: Record<string, unknown>,
+): Promise<void> {
+	const set = chrome.storage.local.set as unknown as (
+		values: Record<string, unknown>,
+	) => Promise<void>;
+	return set(values);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -342,6 +365,71 @@ it("AC6: 握手报的版本与宿主不同，后续 send 以 extension_version �
 	expect(rejection?.message).toContain("9.9.9");
 	expect(rejection?.message).toContain(HOST_VERSION);
 	expect(bridge.status().queuedCommands).toBe(0);
+});
+
+it("桥的端口默认值与宿主一致，端口存在 storage.local 的 bridge.port 里", async () => {
+	stubChrome();
+
+	expect(DEFAULT_PORT).toBe(DEFAULTS.bridge.port);
+	expect(PORT_KEY).toBe("bridge.port");
+	// 没有存过端口时直接用默认值。
+	expect(await resolveBridgeUrl()).toBe(`http://127.0.0.1:${DEFAULT_PORT}`);
+});
+
+it("端口按 storage 里的值拼地址", async () => {
+	const chrome = stubChrome();
+	await writeLocal(chrome, { [PORT_KEY]: 18_000 });
+
+	expect(await resolveBridgeUrl()).toBe("http://127.0.0.1:18000");
+});
+
+it("storage 读失败或值不合法时回落默认端口", async () => {
+	const chrome = stubChrome();
+
+	for (const stored of ["18000", 0, 70_000, 18_000.5, null]) {
+		await writeLocal(chrome, { [PORT_KEY]: stored });
+		expect(await resolveBridgeUrl()).toBe(`http://127.0.0.1:${DEFAULT_PORT}`);
+	}
+
+	chrome.storage.local.get.mockRejectedValueOnce(new Error("storage is gone"));
+	expect(await resolveBridgeUrl()).toBe(`http://127.0.0.1:${DEFAULT_PORT}`);
+});
+
+it("首次安装写入默认端口，已有值不覆盖，写不进也不抛错", async () => {
+	const chrome = stubChrome();
+
+	await ensurePortDefault();
+	expect(chrome.storage.local.set).toHaveBeenCalledWith({
+		[PORT_KEY]: DEFAULT_PORT,
+	});
+	expect(await resolveBridgeUrl()).toBe(`http://127.0.0.1:${DEFAULT_PORT}`);
+
+	// 用户已经改过端口：安装流程不再动它。
+	await writeLocal(chrome, { [PORT_KEY]: 18_001 });
+	chrome.storage.local.set.mockClear();
+	await ensurePortDefault();
+	expect(chrome.storage.local.set).not.toHaveBeenCalled();
+	expect(await resolveBridgeUrl()).toBe("http://127.0.0.1:18001");
+
+	// 写不进只留在控制台，轮询照常按默认值起。
+	chrome.storage.local.set.mockRejectedValueOnce(new Error("quota"));
+	await expect(ensurePortDefault()).resolves.toBeUndefined();
+});
+
+it("没给 url 时按 storage 里的端口轮询", async () => {
+	const stub = await startStubBridge([]);
+	const chrome = stubChrome({ version: HOST_VERSION });
+	await writeLocal(chrome, { [PORT_KEY]: Number(new URL(stub.url).port) });
+
+	transports.push(
+		startTransport({
+			pollIntervalMs: 20,
+			version: HOST_VERSION,
+			dispatch: () => undefined,
+		}),
+	);
+
+	await waitFor(() => stub.requests.some((item) => item.path === "/next"));
 });
 
 it("扩展与桥用同一个版本头名", () => {
