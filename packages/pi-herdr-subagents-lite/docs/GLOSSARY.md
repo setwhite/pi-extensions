@@ -7,17 +7,19 @@
 | **herdr** | 终端 workspace / tab / pane / agent 宿主，本包唯一的进程托管方 | 不是 pi 扩展 |
 | **Socket** | herdr 的本地 NDJSON 接口，入口是 `HERDR_SOCKET_PATH` | 不是 CLI，也不是 HTTP |
 | **run** | 一个子代理从 spawn 到结算的记录，`id` 在父会话内唯一 | 不是 herdr 的 agent 定义 |
-| **id** | `^[a-z][a-z0-9_-]{0,31}$`，同时是 herdr agent name、tab label 与 run 目录名 | 不是 profile 名 |
+| **id** | `^[a-z][a-z0-9_-]{0,31}$`，同时是 herdr agent name 与 tab label，父会话内唯一 | 不是 profile 名，也不是目录名 |
+| **runKey** | 每次 spawn 生成的目录名：`<13 位毫秒时间戳>-<8 位 base36 随机串>-<id>`，`runs/<runKey>/` 与 `sessions/<runKey>/` 都按它拼 | 不是 id 的别名，也不进模型面 |
 | **子代理** | 深度 >= 1 的 pi 进程，禁止再派生 | 不是同进程的 conversation |
 | **深度** | `PI_SUBAGENT_DEPTH`。0 是主代理，>= 1 是子代理，进程级身份 | 不是 TTY 猜测，也不是父进程名 |
 | **启动就绪** | herdr 托管 agent 的 `interactive_ready`；只有 `agent.get` 会推进，spawn 后按 100ms 轮询到它就绪再 prompt | 不是 `agent_status`，也不是 pane 出现 |
-| **run 目录** | `<agent-dir>/pi-herdr-subagents-lite/runs/<id>/`，放 `result.json`、`questions.json`，必要时 `output.md` | 不是父 session 文件所在目录，也不放子会话 |
-| **sessions 目录** | `<agent-dir>/pi-herdr-subagents-lite/sessions/<id>/session.jsonl`，只给人调试 | 不是 run 目录的子目录 |
+| **run 目录** | `<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/`，放 `result.json`、`questions.json`，必要时 `output.md` | 不是父 session 文件所在目录，也不放子会话 |
+| **sessions 目录** | `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，只给人调试 | 不是 run 目录的子目录 |
 | **result.json** | 子侧唯一的完成信号：`{seq, state, text?, questions?, output?}`，`seq` 单调递增 | 不是终端输出，也不是 session 文件 |
 | **questions.json** | 待答问题的标记文件，`request_input` 写、父侧回答前删；只要它在，`turn_end` 也写 `needs_input` | 不是第二个结果文件，父侧不读它 |
 | **结算** | 父侧读完 `result.json` 后改状态、按需关 pane、合并投递 | 不是子进程退出 |
 | **合并窗口** | `aggregateWindowMs` 内多个结算合成一条消息 | 不是自定义消息队列 |
-| **投递** | 用宿主原生 `followUp` 把结算推回主代理 | 不是工具的同步返回值 |
+| **outbox** | `<dataDir>/outbox.json`：待投递结算的落盘暂存，所有会话共用一份，条目带 `sessionId`，投递成功后只清本会话的 | 不是 run 状态表，也不在 run 目录里 |
+| **投递** | 宿主空闲时把 outbox 里的结算整批交给 `sendMessage` 推回主代理 | 不是工具的同步返回值，也不是宿主 `followUp` 队列代管 |
 | **槽位** | `maxConcurrent` 的一个名额，只有 `starting` / `running` / `interrupting` 占槽 | 不是 herdr 的 pane 数 |
 | **run 状态** | `starting` / `running` / `interrupting` / `needs_input` / `done` / `failed` / `cancelled` | 不是 herdr 的 `agent_status` |
 | **steer** | 给已有 run 追加消息。运行中先打断再投递 | 不是 spawn |

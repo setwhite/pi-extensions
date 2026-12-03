@@ -16,7 +16,7 @@
 - `inspect` 的每一项只有 `{id, status, cwd, worktree?}`。
 - 服务层的 `Spawned` 与 `RunView` 照常带 `sessionFile`、`runDir`、`paneId`：它们是本包其他代码的返回值，不是模型面。留字段不等于放行，模型面只由 `face.ts` 决定。
 - `Envelope.paths` 只有 `{worktree?, output?}`；都为空时不渲染路径段。
-- 需要定位文件的人按目录约定找：`<agent-dir>/pi-herdr-subagents-lite/runs/<id>/`。
+- 需要定位文件的人按目录约定找：`<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/`，runKey 以 id 结尾（[DEC-0075](0075-child-session-outside-run-dir.md)）。
 
 ## 保留
 
@@ -28,10 +28,10 @@
 
 本决策关掉的是「顺手就能读」，不是围栏。删完字段后仍有三条路：
 
-1. run 目录由 id 推导，不传也能猜出 `<agent-dir>/pi-herdr-subagents-lite/runs/<id>/`。
+1. run 目录名带随机串，光看 id 猜不出来；要读仍可以在 `runs/` 下按 id 后缀找到它。
 2. `bash` 里直接调 `herdr agent list` / 读 pane，绕开本扩展。
 
-原来还有一条：`output.md` 与 `session.jsonl` 同住 `runs/<id>/`，父代理 `ls` 一下就能看到会话。这条已由 [DEC-0075](0075-child-session-outside-run-dir.md) 关掉——会话搬到 `sessions/<id>/`，与产物分家。
+原来还有一条：`output.md` 与 `session.jsonl` 同住 `runs/<id>/`，父代理 `ls` 一下就能看到会话。这条已由 [DEC-0075](0075-child-session-outside-run-dir.md) 关掉——会话搬到 `sessions/<runKey>/`，与产物分家。
 
 原来还有一条：herdr 的报错原文经 `errorText` 原样进模型面，可能带 pane id 或本机路径。这条已关闭——`errorText` 把 pane id 抹成 `<pane>`、绝对路径抹成 `<path>`，只留错误码和形状。
 

@@ -1,6 +1,6 @@
 # 决策
 
-当前设计（v2）：子代理是 herdr tab 里的常驻 pi 子进程，深度上限 1。模型面是 `subagent`（`spawn` / `steer` / `inspect` / `stop`），子侧只有 `request_input`。完成靠 `result.json`，投递靠原生 `followUp`。当前代码见 [ARCHITECTURE](../ARCHITECTURE.md)，契约见 [v2 契约](../specs/0002_v2_architecture_spec.md)。
+当前设计（v2）：子代理是 herdr tab 里的常驻 pi 子进程，深度上限 1。模型面是 `subagent`（`spawn` / `steer` / `inspect` / `stop`），子侧只有 `request_input`。完成靠 `result.json`，投递靠落盘 outbox 加 `agent_settled` 时机（[DEC-0077](0077-outbox-before-delivery.md)）。当前代码见 [ARCHITECTURE](../ARCHITECTURE.md)，契约见 [v2 契约](../specs/0002_v2_architecture_spec.md)。
 
 v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留为历史记录，其中被 v2 移除的部分见[契约 §3](../specs/0002_v2_architecture_spec.md)；DEC-0061 的路径约束经 [DEC-0074](0074-model-face-without-paths.md) 在 v2 恢复。
 
@@ -49,6 +49,7 @@ v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留
 - [0030](0030-async-only.md) 只做异步交付
 - [0031](0031-crash-recovery.md) 死亡不自动重启，send 可重启
 - [0036](0036-result-pipeline.md) 结果投递路径
+- [0077](0077-outbox-before-delivery.md) 结算先落盘 outbox，只在空闲时交给宿主，不靠 followUp 队列
 - [0052](0052-completion-snapshot.md) 完成检测用 agent list 快照。已由 0062 / 0064 取代
 
 ## 终止与存活
@@ -95,4 +96,4 @@ v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留
 - [0059](0059-skill-lookup.md) skills 白名单按名字查 pi 的发现集
 - [0061](0061-no-session-path.md) 模型面不带 session 路径与 pane id。路径部分经 DEC-0074 在 v2 恢复
 - [0074](0074-model-face-without-paths.md) 模型面只给结果，不给路径
-- [0075](0075-child-session-outside-run-dir.md) 子会话与 run 产物分家，会话不进父代理能列到的目录
+- [0075](0075-child-session-outside-run-dir.md) 子会话与 run 产物分家，目录名用每次 spawn 生成的 runKey

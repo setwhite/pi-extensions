@@ -1,59 +1,141 @@
 import { describe, expect, it } from "vitest";
-import { deliverEnvelopes } from "../../src/extension/deliver.ts";
-import { fakePi } from "../support/fake-pi.ts";
+import { alpha, beta, deliveryEnv, POLICY } from "../support/delivery-env.ts";
 
-describe("deliverEnvelopes", () => {
-  it("sends one aggregated follow-up", () => {
-    const { pi, messages } = fakePi();
+describe("createDelivery", () => {
+	it("merges a batch into one message", async () => {
+		const { delivery, messages } = deliveryEnv();
 
-    deliverEnvelopes(pi, [
-      { id: "alpha", status: "done", summary: "did it", paths: {} },
-      {
-        id: "beta",
-        status: "needs_input",
-        questions: [{ question: "which branch?", options: ["main", "next"] }],
-        paths: {},
-      },
-    ]);
+		await delivery.stage([alpha, beta]);
 
-    expect(messages).toHaveLength(1);
-    expect(messages[0]?.options).toEqual({ triggerTurn: true, deliverAs: "followUp" });
-    const content = messages[0]?.message.content ?? "";
-    expect(content).toContain("[subagent alpha] done");
-    expect(content).toContain("? which branch? [main | next]");
-  });
+		expect(messages).toHaveLength(1);
+		expect(messages[0]?.options).toEqual({
+			triggerTurn: true,
+			deliverAs: "followUp",
+		});
+		const content = messages[0]?.message.content ?? "";
+		expect(content).toContain("[subagent alpha] done");
+		expect(content).toContain("? which branch? [main | next]");
+	});
 
-  it("keeps session and run paths out of the model face", () => {
-    const { pi, messages } = fakePi();
+	it("keeps session and run paths out of the model face", async () => {
+		const { delivery, messages } = deliveryEnv();
 
-    deliverEnvelopes(pi, [{ id: "alpha", status: "done", summary: "did it", paths: {} }]);
+		await delivery.stage([alpha]);
 
-    const content = messages[0]?.message.content ?? "";
-    expect(content).not.toContain("session:");
-    expect(content).not.toContain(".jsonl");
-    expect(content).not.toContain("/runs");
-  });
+		const content = messages[0]?.message.content ?? "";
+		expect(content).not.toContain("session:");
+		expect(content).not.toContain(".jsonl");
+		expect(content).not.toContain("/runs");
+	});
 
-  it("mentions the spilled full text", () => {
-    const { pi, messages } = fakePi();
+	it("mentions the spilled full text", async () => {
+		const { delivery, messages } = deliveryEnv();
 
-    deliverEnvelopes(pi, [
-      {
-        id: "alpha",
-        status: "done",
-        summary: "head",
-        truncated: true,
-        paths: { output: "/runs/alpha/output.md" },
-      },
-    ]);
+		await delivery.stage([
+			{
+				id: "alpha",
+				status: "done",
+				summary: "head",
+				truncated: true,
+				paths: { output: "/runs/alpha/output.md" },
+			},
+		]);
 
-    expect(messages[0]?.message.content).toContain("full text: /runs/alpha/output.md");
-  });
+		expect(messages[0]?.message.content).toContain(
+			"full text: /runs/alpha/output.md",
+		);
+	});
 
-  it("sends nothing for an empty batch", () => {
-    const { pi, messages } = fakePi();
-    deliverEnvelopes(pi, []);
+	it("sends nothing for an empty batch", async () => {
+		const { delivery, messages, outbox } = deliveryEnv();
 
-    expect(messages).toEqual([]);
-  });
+		await delivery.stage([]);
+
+		expect(messages).toEqual([]);
+		expect(await outbox.read(POLICY)).toEqual([]);
+	});
+
+	it("only writes the outbox while the agent is busy", async () => {
+		const harnessed = deliveryEnv({ busy: true });
+
+		await harnessed.delivery.stage([alpha, beta]);
+
+		expect(harnessed.messages).toEqual([]);
+		expect(
+			(await harnessed.outbox.read(POLICY)).map((entry) => entry.envelope.id),
+		).toEqual(["alpha", "beta"]);
+
+		harnessed.setBusy(false);
+		await harnessed.delivery.flush();
+
+		expect(harnessed.messages).toHaveLength(1);
+		expect(harnessed.messages[0]?.message.content).toContain(
+			"[subagent alpha] done",
+		);
+		expect(await harnessed.outbox.read(POLICY)).toEqual([]);
+	});
+
+	it("keeps the entries when sendMessage throws and delivers them once", async () => {
+		const { delivery, messages, outbox } = deliveryEnv({ failSends: 1 });
+
+		await expect(delivery.stage([alpha])).rejects.toThrow("send failed");
+		expect(messages).toEqual([]);
+		expect(await outbox.read(POLICY)).toHaveLength(1);
+
+		await delivery.flush();
+
+		expect(messages).toHaveLength(1);
+		expect(await outbox.read(POLICY)).toEqual([]);
+	});
+
+	it("keeps both entries when two settlements land at once", async () => {
+		const harnessed = deliveryEnv({ busy: true });
+
+		await Promise.all([
+			harnessed.delivery.stage([alpha]),
+			harnessed.delivery.stage([beta]),
+		]);
+
+		expect(
+			(await harnessed.outbox.read(POLICY)).map((entry) => entry.envelope.id),
+		).toEqual(["alpha", "beta"]);
+
+		harnessed.setBusy(false);
+		await harnessed.delivery.flush();
+
+		expect(harnessed.messages).toHaveLength(1);
+		expect(harnessed.messages[0]?.message.content).toContain(
+			"[subagent beta] needs_input",
+		);
+		expect(await harnessed.outbox.read(POLICY)).toEqual([]);
+	});
+
+	it("delivers one settlement exactly once across repeated flushes", async () => {
+		const { delivery, messages, outbox } = deliveryEnv();
+
+		await delivery.stage([alpha]);
+		await delivery.flush();
+		await delivery.flush();
+
+		expect(messages).toHaveLength(1);
+		expect(await outbox.read(POLICY)).toEqual([]);
+	});
+
+	it("never sends the same settlement twice when clearing the outbox fails", async () => {
+		const harnessed = deliveryEnv({ busy: true });
+		await harnessed.delivery.stage([alpha]);
+		harnessed.setBusy(false);
+		harnessed.breakWrites(true);
+
+		await expect(harnessed.delivery.flush()).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+		expect(harnessed.messages).toHaveLength(1);
+
+		harnessed.breakWrites(false);
+		await harnessed.delivery.flush();
+
+		expect(harnessed.messages).toHaveLength(1);
+		expect(await harnessed.outbox.read(POLICY)).toEqual([]);
+	});
 });

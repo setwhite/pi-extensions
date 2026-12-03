@@ -9,7 +9,7 @@
 ## 特性
 
 - 子代理是独立 pi 进程，跑在 herdr tab 里，人随时可以接管那个 pane。
-- `spawn` 立即返回。子代理结算后答案作为一条 `followUp` 消息回来。`aggregateWindowMs` 内的多条结算合并成一条，超长答案落到 `output.md`。
+- `spawn` 立即返回。子代理结算后答案作为一条消息回来。结算先落到 `<dataDir>/outbox.json`，只在主会话空闲时交给 pi，所以进行中的回合既不会丢消息，也不会重复投递（DEC-0077）。`aggregateWindowMs` 内的多条结算合并成一条，超长答案落到 `output.md`。
 - 深度上限为 1。子代理只注册 `request_input`，不能再派生子代理。
 - 子代理的提问写进 `result.json`，不在自己 pane 里弹对话框。主代理要么用 `steer` 回答，要么把几个子代理的问题合并成一次 `ask` 问你。
 - `worktree: true` 给子代理独立 checkout，并行写代码不会互相踩。
@@ -94,7 +94,7 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 
 ### 文件位置
 
-`<agent-dir>/pi-herdr-subagents-lite/runs/<id>/` 下放 `result.json`、`questions.json`，答案过长时还有 `output.md`。子会话另放 `<agent-dir>/pi-herdr-subagents-lite/sessions/<id>/session.jsonl`，这样交给父代理的路径永远指不到会话正文。两棵树都在会话启动时按 `runRetentionMs` 清理。
+`<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` 下放 `result.json`、`questions.json`，答案过长时还有 `output.md`。子会话另放 `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，这样交给父代理的路径永远指不到会话正文。`runKey` 每次 spawn 重新生成（`<毫秒时间戳>-<8 位 base36>-<id>`）：同名 id 在另一个父会话或并行 spawn 里各占各的目录，旧 `result.json` 到不了新 run。两棵树都在会话启动时按 `runRetentionMs` 清理。
 
 ## 参考项目
 

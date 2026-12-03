@@ -12,7 +12,8 @@ await client.startAgent({ name: "alpha", paneId: "w1:p2", args: ["--session", "/
 ~~~
 
 - 传输是逐行 JSON：`{id, method, params}` 进，`{id, result}` 或 `{id, error}` 出。
-- Windows 上 `HERDR_SOCKET_PATH` 只是管道名，`socketEndpoint` 补 `\\\\.\\pipe\\\\` 前缀；Unix 直接用路径。
+- Windows 上 `HERDR_SOCKET_PATH` 只是管道名，`socketEndpoint` 补 `\\\\.\\pipe\\\\` 前缀，值已带该前缀时原样返回；Unix 直接用路径。
+- `Transport.request` 的 `options.signal` 与 `waitAgent` 的可选 `signal` 参数接受 `AbortSignal`：abort 立刻销毁在途 socket，按 `herdr_aborted` 收尾，不等超时。
 - herdr 每回完一条请求就关连接，所以客户端一请求一连接；`close()` 只销毁还在途的 socket。
 - `closePane` 把 `pane_not_found` 当成功，关 pane 天然幂等。
 

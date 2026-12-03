@@ -1,31 +1,64 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
-export function runDirOf(runsDir: string, id: string): string {
-  return join(runsDir, id);
+const SHORT_ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
+const SHORT_ID_LENGTH = 8;
+const TIMESTAMP_WIDTH = 13;
+
+export interface RunKeyInput {
+	id: string;
+	/** 毫秒时间戳；补零到定宽，保证字典序等于先后顺序。 */
+	now: number;
+	/** 短随机串的来源：同毫秒内的并行 spawn 靠它分开目录。 */
+	random: () => number;
+}
+
+function shortIdOf(random: () => number): string {
+	let token = "";
+	for (let index = 0; index < SHORT_ID_LENGTH; index++) {
+		const pick = Math.floor(random() * SHORT_ID_ALPHABET.length);
+		token +=
+			SHORT_ID_ALPHABET[
+				Math.min(Math.max(pick, 0), SHORT_ID_ALPHABET.length - 1)
+			];
+	}
+	return token;
+}
+
+/**
+ * 每次 spawn 一个唯一目录名：`<毫秒时间戳>-<短随机串>-<id>`。
+ * 目录名只由 runKey 决定：同名 id 在别的父会话或并行 spawn 里不会再共用目录与会话。
+ */
+export function runKeyOf(input: RunKeyInput): string {
+	const stamp = `${Math.trunc(input.now)}`.padStart(TIMESTAMP_WIDTH, "0");
+	return `${stamp}-${shortIdOf(input.random)}-${input.id}`;
+}
+
+export function runDirOf(runsDir: string, runKey: string): string {
+	return join(runsDir, runKey);
 }
 
 /** 会话与产物分家：产物目录会被交给父代理，会话不能住在同一棵树下。 */
-export function sessionDirOf(sessionsDir: string, id: string): string {
-  return join(sessionsDir, id);
+export function sessionDirOf(sessionsDir: string, runKey: string): string {
+	return join(sessionsDir, runKey);
 }
 
 export function sessionFileOf(sessionDir: string): string {
-  return join(sessionDir, "session.jsonl");
+	return join(sessionDir, "session.jsonl");
 }
 
 export function resultPath(runDir: string): string {
-  return join(runDir, "result.json");
+	return join(runDir, "result.json");
 }
 
 export function questionsPath(runDir: string): string {
-  return join(runDir, "questions.json");
+	return join(runDir, "questions.json");
 }
 
 export function outputPath(runDir: string): string {
-  return join(runDir, "output.md");
+	return join(runDir, "output.md");
 }
 
 export async function ensureDir(dir: string): Promise<void> {
-  await mkdir(dir, { recursive: true });
+	await mkdir(dir, { recursive: true });
 }

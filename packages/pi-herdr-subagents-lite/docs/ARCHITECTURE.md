@@ -18,11 +18,11 @@
 | 模块 | 职责 | 文件 |
 |---|---|---|
 | `index.ts` | composition root：从环境变量取身份、构造真实依赖、导出扩展 | — |
-| [`config`](modules/config.md) | 配置读取与严格校验，agent 目录与 runs 目录布局 | `index.ts` `types.ts` `paths.ts` `reader.ts` |
+| [`config`](modules/config.md) | 配置读取与严格校验，agent 目录、runs / sessions 与 outbox 路径布局 | `index.ts` `types.ts` `paths.ts` `reader.ts` |
 | [`herdr`](modules/herdr.md) | herdr 本地 Socket 客户端：NDJSON 传输 + 11 个命令的窄接口 | `index.ts` `types.ts` `parse.ts` `socket.ts` `endpoint.ts` |
-| [`run`](modules/run.md) | run 生命周期：纯函数判定、内存状态表、spawn / steer / stop / 结算 | `index.ts` 加 16 个职责文件 |
+| [`run`](modules/run.md) | run 生命周期：纯函数判定、内存状态表、spawn / steer / stop / 结算 | `index.ts` 加 17 个职责文件 |
 | [`tool`](modules/tool.md) | 模型面：主子两套参数 schema、文案、错误渲染 | `index.ts` `schema.ts` `input.ts` `text.ts` |
-| [`extension`](modules/extension.md) | 深度分流装配、子侧落盘、结算投递、收尾清理 | `index.ts` `main.ts` `child.ts` `deliver.ts` `types.ts` |
+| [`extension`](modules/extension.md) | 深度分流装配、子侧落盘、结算投递、收尾清理 | `index.ts` `main.ts` `child.ts` `deliver.ts` `outbox.ts` `types.ts` |
 
 入口不是模块。它在加载时读一次 `PI_SUBAGENT_DEPTH`、`PI_SUBAGENT_RUN_DIR`、`HERDR_SOCKET_PATH`，把值注入 `createExtension`。
 
@@ -43,6 +43,7 @@ run -> herdr
 
 - 只能沿箭头依赖，禁止反向 import。`config`、`herdr` 是叶子。
 - `config` 只认 Node fs/os/path，不 import pi；配置错误只有一条带字段名的 Error。
+- `node:fs/promises` 只出现在 `run` 的落盘文件与 `extension/outbox.ts`：结算先落盘的读写就在这两处。
 - `herdr` 只认 Node net，不知道 run、工具与状态机。
 - `run` 不 import pi。`extension` 不构造真实 Socket。只有 `index.ts` 把环境变量、Socket 客户端与 pi 装配到一起。
 - 宿主包 `@earendil-works/pi-coding-agent` 只做 type-only import。`typebox` 只在 `tool/schema.ts` 与 `tool/input.ts`。
@@ -55,10 +56,11 @@ run -> herdr
 | seam | 用法 | 覆盖 |
 |---|---|---|
 | `run/rules.ts` | 纯函数，表驱动，零 mock | id 校验、状态迁移、槽位、信封截断 |
-| `createRunService` + fake `HerdrClient` + 临时 runs 目录 | 注入 fake client，手动 resolve `agent.wait`，真实 fs 写 `result.json` | spawn、steer 打断与超时兜底、stop 幂等、done 自动关 pane、worktree 回滚、pane 消失兜底、无 result 兜底 |
-| `createTransport` / `createHerdrClient` + 假本地 Socket | 真实 named pipe / UDS 上跑假服务端，逐行 JSON-RPC | 结果帧、错误码、超时、断线重连、命令参数映射 |
-| fake pi 扩展 API | `test/support/fake-pi.ts` 记录注册与投递，手动触发事件 | 深度分流、`turn_end` 落盘、`request_input`、`deliverAs: followUp` 投递、收尾关 pane |
-| `loadConfig` / `writeChildResult` / `pruneRuns` | 临时目录 + 真实 fs | 默认值、严格校验、seq 单调、原子替换、超限落盘、过期清理 |
+| `createRunService` + fake `HerdrClient` + 临时 runs 目录 | 注入 fake client，手动 resolve `agent.wait`，真实 fs 写 `result.json` | spawn、steer 打断与超时兜底、stop 幂等、done 自动关 pane、worktree 回滚、pane 消失兜底、无 result 兜底、收尾不投递、长等 abort |
+| `createTransport` / `createHerdrClient` + 假本地 Socket | 真实 named pipe / UDS 上跑假服务端，逐行 JSON-RPC | 结果帧、错误码、超时、断线重连、abort 销毁 socket、命令参数映射 |
+| fake pi 扩展 API | `test/support/fake-pi.ts` 记录注册与投递，手动触发事件 | 深度分流、`turn_end` 落盘、`request_input`、忙时只落盘 / 空闲才投递、收尾关 pane |
+| `createDelivery` + 真实 outbox + 假 pi | `test/support/delivery-env.ts` 拨忙闲、写盘失败与会话身份 | 忙时只写 outbox、投递失败保留条目、重复 flush 只投一次、两个会话共用一份 outbox 各投自己的 |
+| `loadConfig` / `writeChildResult` / `writeAtomic` / `pruneRuns` | 临时目录 + 真实 fs | 默认值、严格校验、seq 单调、并发临时名、EPERM/EBUSY 退避、原子替换、超限落盘、过期清理 |
 
 mock 只有两处：注入的 `HerdrClient`、fake pi 扩展 API。不 mock 模块内部，不 mock Node fs。真实 herdr 行为变化时，先补[研究记录](research/README.md)再改代码。
 
@@ -78,6 +80,6 @@ mock 只有两处：注入的 `HerdrClient`、fake pi 扩展 API。不 mock 模�
 
 ## 6. 约束
 
-- 扩展本体零 UI 渲染、零自定义队列；状态展示交给 herdr 侧边栏。唯一的轮询是启动就绪（100ms `agent.get`，30 秒预算，DEC-0073）。
+- 扩展本体零 UI 渲染、零内存队列；状态展示交给 herdr 侧边栏。待投递的结算落在 `<dataDir>/outbox.json`，由 `agent_settled` / `session_start` 触发投递，只投 `sessionId` 等于当前会话的条目（DEC-0077）。唯一的轮询是启动就绪（100ms `agent.get`，30 秒预算，DEC-0073）。
 - 不往主会话每轮注入上下文快照（保护前缀 KV Cache）。
 - 交付前 QA 跑 `pnpm check`，组成见 `package.json`。

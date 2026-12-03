@@ -2,6 +2,17 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 未发布
+
+- 修：同一个 id 在不同会话里复用时，会读到上一次的 run 目录与会话文件。现在 `runs/` 与 `sessions/` 都用 `<时间戳>-<短随机>-<id>` 作键，两棵树同键且仍是单层（DEC-0075）。
+- 修：`steer` 与 `spawn` 的竞态。被 `stop` 打断后不再把消息投进已关闭的 pane，也不再留下半成品记录。
+- 修：父会话关闭后，不再把排队中的结算投递到已结束的会话。
+- 修：`waitAgent` 支持取消。`stop` 或关闭会话时立刻断开长连接，不再挂到 herdr 超时。
+- 修：运行产物改为原子写，临时文件名带 pid 与序号，`EPERM` / `EBUSY` 重试；`output.md` 同样原子落盘。
+- 修：`PI_CODING_AGENT_DIR` 为空串时回落默认目录；Windows 管道名前缀不再重复拼接。
+- 修：子代理完成通知不再依赖宿主的 followUp 内存队列。父代理忙时那条队列会丢消息、延迟 8 分钟以上、或重复投递。现在结算先写 `<dataDir>/outbox.json`，只在空闲（`agent_settled` / `session_start`）且已无在跑回合时整批投递，`sendMessage` 失败留待下次重试（DEC-0077）。
+- 修：outbox 按会话分账。多个 pi 会话共享同一份文件时，一个会话只投递并清除自己的通知，不会把别人的通知送错会话。
+
 ## 0.13.3 — 2026-11-30
 
 - 修：子代理 tab 现在总是开在调用方所在的 herdr workspace。此前 `tab create` 不带 `workspace_id`，herdr 会把 tab 放进它当前聚焦的 workspace，于是从 A 项目发出的子代理会出现在 B 项目的 tab 栏里（[DEC-0022](docs/decisions/0022-tab-placement.md)）。

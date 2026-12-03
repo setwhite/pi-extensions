@@ -9,7 +9,7 @@ Run each subagent as a separate pi process in its own herdr tab. One tool, four 
 ## Features
 
 - A subagent is a separate pi process in a herdr tab, so a human can take the pane over at any time.
-- `spawn` returns at once. When the child settles, its answer arrives as one `followUp` message. Settlements inside `aggregateWindowMs` merge into one message, and an oversize answer spills to `output.md`.
+- `spawn` returns at once. When the child settles, its answer arrives as one message. The settlement is written to `<dataDir>/outbox.json` first and handed to pi only while the main session is idle, so a turn in progress can neither drop it nor deliver it twice (DEC-0077). Settlements inside `aggregateWindowMs` merge into one message, and an oversize answer spills to `output.md`.
 - Depth is capped at one. A child registers only `request_input`; it cannot spawn grandchildren.
 - A child's question is recorded in `result.json`, never shown as a dialog in its pane. The parent either answers with `steer` or batches several children's questions into one `ask` call for you.
 - `worktree: true` gives a child its own checkout, so parallel writers never fight over the repository.
@@ -94,7 +94,7 @@ Error codes: `invalid_id`, `duplicate_id`, `unknown_id`, `max_concurrent`, `not_
 
 ### Where files land
 
-`<agent-dir>/pi-herdr-subagents-lite/runs/<id>/` holds `result.json`, `questions.json` and, when the answer is long, `output.md`. The child session lives apart, at `<agent-dir>/pi-herdr-subagents-lite/sessions/<id>/session.jsonl`, so a path handed to the parent agent never leads to the transcript. Both trees are pruned at session start once older than `runRetentionMs`.
+`<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` holds `result.json`, `questions.json` and, when the answer is long, `output.md`. The child session lives apart, at `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`, so a path handed to the parent agent never leads to the transcript. `runKey` is generated per spawn (`<ms timestamp>-<8 base36 chars>-<id>`): the same id in another parent session or a parallel spawn gets its own directories, so an old `result.json` never reaches a new run. Both trees are pruned at session start once older than `runRetentionMs`.
 
 ## Credits
 

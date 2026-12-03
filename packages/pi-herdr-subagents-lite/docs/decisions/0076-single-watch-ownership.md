@@ -12,5 +12,5 @@
 
 ## 代价
 
-- 被 `wake` 抢先的那条 `agent.wait` 请求仍在 socket 上，直到 herdr 状态变化或 pane 被关才收尾；一个 run 因此可能短暂并行两条长请求。
+- watcher 每轮把 `AbortController.signal` 传给 `agent.wait`；被 `wake`、打断截止时刻或 stop / closeChildren 抢先时在 `finally` 立刻 abort，销毁在途 socket，不再把旧长等挂到超时。
 - `RunRecord` 多出 `interruptDeadline` 与 `wake` 两个字段；state.ts 的状态集合本身没变。

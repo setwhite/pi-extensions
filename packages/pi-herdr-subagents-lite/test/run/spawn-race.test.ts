@@ -1,0 +1,68 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanupRuns, setupRun } from "../support/run-env.ts";
+
+afterEach(async () => {
+	await cleanupRuns();
+});
+
+describe("spawn race", () => {
+	it("rolls back a spawn stopped while the tab is being created", async () => {
+		const { service, fake } = setupRun();
+		const release = fake.holdNext("createTab");
+		const pending = service
+			.spawn({ id: "alpha", objective: "x" })
+			.catch((error: Error) => error);
+		await vi.waitFor(() => expect(fake.calls).toContain("createTab"));
+
+		await expect(service.stop("alpha")).resolves.toEqual({
+			id: "alpha",
+			status: "cancelled",
+		});
+		release();
+
+		await expect(pending).resolves.toMatchObject({ code: "cancelled" });
+		// 晚一步建出来的 pane 必须关掉，不能留在侧边栏里继续跑。
+		expect(fake.closedPanes).toEqual(["w1:p1"]);
+		expect(fake.pendingWaits()).toBe(0);
+		expect(service.inspect("alpha")).toEqual([]);
+		service.shutdown();
+	});
+
+	it("rolls back a spawn caught by closeChildren", async () => {
+		const { service, fake } = setupRun();
+		const release = fake.holdNext("startAgent");
+		const pending = service
+			.spawn({ id: "alpha", objective: "x" })
+			.catch((error: Error) => error);
+		await vi.waitFor(() => expect(fake.calls).toContain("startAgent"));
+
+		await expect(service.closeChildren()).resolves.toEqual({ failed: [] });
+		release();
+
+		await expect(pending).resolves.toMatchObject({ code: "cancelled" });
+		expect(fake.closedPanes).toEqual(["w1:p1"]);
+		expect(fake.prompts).toEqual([]);
+		expect(fake.pendingWaits()).toBe(0);
+		service.shutdown();
+	});
+
+	it("never prompts a run that was cancelled before the pane was ready", async () => {
+		const { service, fake } = setupRun();
+		const release = fake.holdNext("getAgent");
+		const pending = service
+			.spawn({ id: "alpha", objective: "late prompt" })
+			.catch((error: Error) => error);
+		await vi.waitFor(() => expect(fake.calls).toContain("getAgent"));
+
+		await expect(service.stop("alpha")).resolves.toEqual({
+			id: "alpha",
+			status: "cancelled",
+		});
+		release();
+
+		await expect(pending).resolves.toMatchObject({ code: "cancelled" });
+		expect(fake.prompts).toEqual([]);
+		expect(fake.closedPanes).toEqual(["w1:p1"]);
+		service.shutdown();
+	});
+});
