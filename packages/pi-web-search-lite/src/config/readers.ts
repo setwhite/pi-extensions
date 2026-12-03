@@ -6,7 +6,11 @@
 
 import type { Errors, Raw } from "./schema.ts";
 
-export function asObject(value: unknown, path: string, errors: Errors): Raw | undefined {
+export function asObject(
+	value: unknown,
+	path: string,
+	errors: Errors,
+): Raw | undefined {
 	if (value === undefined) return undefined;
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		errors.push(`${path}: expected an object`);
@@ -38,9 +42,14 @@ export function readEnum<T extends string>(
 	errors: Errors,
 ): T {
 	if (value === undefined) return fallback;
-	if (typeof value === "string" && (allowed as readonly string[]).includes(value))
+	if (
+		typeof value === "string" &&
+		(allowed as readonly string[]).includes(value)
+	)
 		return value as T;
-	errors.push(`${path}: expected one of ${allowed.join(" / ")}, got ${JSON.stringify(value)}`);
+	errors.push(
+		`${path}: expected one of ${allowed.join(" / ")}, got ${JSON.stringify(value)}`,
+	);
 	return fallback;
 }
 
@@ -58,16 +67,27 @@ export function readBoolean(
 	return value;
 }
 
-export function optionalString(value: unknown, path: string, errors: Errors): string | undefined {
+export function optionalString(
+	value: unknown,
+	path: string,
+	errors: Errors,
+): string | undefined {
 	if (value === undefined) return undefined;
 	if (typeof value !== "string" || value.trim() === "") {
-		errors.push(`${path}: expected a non-empty string, got ${JSON.stringify(value)}`);
+		errors.push(
+			`${path}: expected a non-empty string, got ${JSON.stringify(value)}`,
+		);
 		return undefined;
 	}
 	return value;
 }
 
-export function readString(value: unknown, fallback: string, path: string, errors: Errors): string {
+export function readString(
+	value: unknown,
+	fallback: string,
+	path: string,
+	errors: Errors,
+): string {
 	return optionalString(value, path, errors) ?? fallback;
 }
 
@@ -82,13 +102,19 @@ export function optionalClearableString(
 ): string | undefined {
 	if (value === undefined) return undefined;
 	if (typeof value !== "string" || (value !== "" && value.trim() === "")) {
-		errors.push(`${path}: expected a string ("" clears it), got ${JSON.stringify(value)}`);
+		errors.push(
+			`${path}: expected a string ("" clears it), got ${JSON.stringify(value)}`,
+		);
 		return undefined;
 	}
 	return value;
 }
 
-export function readStringArray(value: unknown, path: string, errors: Errors): string[] {
+export function readStringArray(
+	value: unknown,
+	path: string,
+	errors: Errors,
+): string[] {
 	if (!Array.isArray(value)) {
 		errors.push(`${path}: expected an array of strings`);
 		return [];
@@ -124,7 +150,9 @@ export function readNullableNumber(
 ): number | null {
 	if (value === undefined || value === null) return null;
 	if (typeof value !== "number" || !Number.isFinite(value)) {
-		errors.push(`${path}: expected a number or null, got ${JSON.stringify(value)}`);
+		errors.push(
+			`${path}: expected a number or null, got ${JSON.stringify(value)}`,
+		);
 		return null;
 	}
 	return Math.max(min, Math.floor(value));

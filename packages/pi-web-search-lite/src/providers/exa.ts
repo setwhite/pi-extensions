@@ -23,7 +23,10 @@ export function createExaProvider(runtime: ProviderRuntime): SearchProvider {
 		async search({ query, maxResults, signal }): Promise<SearchResult[]> {
 			const { data } = await runtime.http.fetchJson<ExaResponse>(endpoint, {
 				method: "POST",
-				headers: { "x-api-key": runtime.apiKey, "content-type": "application/json" },
+				headers: {
+					"x-api-key": runtime.apiKey,
+					"content-type": "application/json",
+				},
 				body: JSON.stringify({
 					query,
 					numResults: maxResults,
@@ -34,7 +37,11 @@ export function createExaProvider(runtime: ProviderRuntime): SearchProvider {
 
 			const results: SearchResult[] = [];
 			for (const item of data.results ?? []) {
-				const mapped = toSearchResult({ title: item.title, url: item.url, snippet: item.text });
+				const mapped = toSearchResult({
+					title: item.title,
+					url: item.url,
+					snippet: item.text,
+				});
 				if (mapped) results.push(mapped);
 			}
 			return results;

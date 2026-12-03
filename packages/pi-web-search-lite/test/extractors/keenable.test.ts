@@ -4,7 +4,9 @@ import type { ExtractorContext } from "../../src/extractors/types.ts";
 import { createHttpClient } from "../../src/http/index.ts";
 import { startTrackedStubServer } from "../stub.ts";
 
-function makeContext(overrides: Partial<ExtractorContext> = {}): ExtractorContext {
+function makeContext(
+	overrides: Partial<ExtractorContext> = {},
+): ExtractorContext {
 	return {
 		http: createHttpClient({
 			timeoutMs: 5_000,
@@ -24,14 +26,24 @@ describe("keenable extractor", () => {
 			body: JSON.stringify({ url: target, title: "标题", content: "# 正文" }),
 		}));
 
-		const page = await createKeenableExtractor(stub.base).extract(target, makeContext());
+		const page = await createKeenableExtractor(stub.base).extract(
+			target,
+			makeContext(),
+		);
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("GET");
 		// live=true：默认只给索引副本（未索引的 URL 报错），提取器要的是源站最新正文
-		expect(request.url).toBe(`/v1/fetch?url=${encodeURIComponent(target)}&live=true`);
+		expect(request.url).toBe(
+			`/v1/fetch?url=${encodeURIComponent(target)}&live=true`,
+		);
 		expect(request.headers["x-api-key"]).toBe("keen-key");
-		expect(page).toMatchObject({ url: target, title: "标题", content: "# 正文" });
+		expect(page).toMatchObject({
+			url: target,
+			title: "标题",
+			content: "# 正文",
+		});
 	});
 
 	it("没有 content 时抛错", async () => {
@@ -40,14 +52,17 @@ describe("keenable extractor", () => {
 		}));
 
 		await expect(
-			createKeenableExtractor(stub.base).extract("https://example.com/a", makeContext()),
+			createKeenableExtractor(stub.base).extract(
+				"https://example.com/a",
+				makeContext(),
+			),
 		).rejects.toThrow(/content/);
 	});
 
 	it("缺 key 时 unavailableReason 给出两个配置位置", () => {
-		const reason = createKeenableExtractor("http://127.0.0.1:1").unavailableReason(
-			makeContext({ apiKeys: {} }),
-		);
+		const reason = createKeenableExtractor(
+			"http://127.0.0.1:1",
+		).unavailableReason(makeContext({ apiKeys: {} }));
 
 		expect(reason).toContain("KEENABLE_API_KEY");
 		expect(reason).toContain("config.apiKeys.keenable");
@@ -55,7 +70,9 @@ describe("keenable extractor", () => {
 
 	it("有 key 时可用", () => {
 		expect(
-			createKeenableExtractor("http://127.0.0.1:1").unavailableReason(makeContext()),
+			createKeenableExtractor("http://127.0.0.1:1").unavailableReason(
+				makeContext(),
+			),
 		).toBeNull();
 	});
 });

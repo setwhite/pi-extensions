@@ -1,6 +1,16 @@
 # CHANGELOG
 
-本文件记录已发布版本的用户可见变更。更细的过程见 git log。0.x 期间破坏性变更走 minor 号，条目里标 **BREAKING**。
+本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。0.x 期间破坏性变更走 minor 号，条目里标 **BREAKING**。
+
+## 未发布
+
+- 修：`fetch` 的 `raw` 参数不再被标成必填，schema 的 `required` 只剩 `["url"]`。
+- 修：GitHub 子目录链接按 `<path>/` 的目录边界过滤整仓递归列表，`src` 不再命中 `srcs`，标题补上子目录。
+- 修：GitHub compare 链接两侧按 `/` 分段编码，含 `..` 段的地址判为不匹配，回落到普通抓取。
+- 修：`gh` 探测不再把超时、取消、非 `ENOENT`/`EACCES` 的失败当成「未安装」并写进缓存。只有确定结论才缓存。
+- 改：取消时改为抛 `AbortError`，不再返回 `skipped`。
+- 修：超大错误响应不再被判成 `response_too_large`。4xx/5xx 的正文最多读 64 KiB 后截断，直接报 `http_status` 与状态码。
+- 修：SSRF 检查补上 IPv6 组播 `ff00::/8` 与 IPv4-translated `::ffff:0:0/96`，两类都按不可访问处理。
 
 ## 0.15.0 — 2026-11-30
 

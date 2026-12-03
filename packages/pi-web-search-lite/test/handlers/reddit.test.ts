@@ -7,13 +7,20 @@ const BASE = "https://redlib.nadeko.net";
 const POST =
 	"https://www.reddit.com/r/PiCodingAgent/comments/1ue3hsb/pi_herdr_and_gondolin_combo_has_been_a_great/";
 
-function context(overrides: Partial<NonNullable<HandlerContext["reddit"]>> = {}): HandlerContext {
-	return baseContext({ reddit: { enabled: true, baseUrl: BASE, ...overrides } });
+function context(
+	overrides: Partial<NonNullable<HandlerContext["reddit"]>> = {},
+): HandlerContext {
+	return baseContext({
+		reddit: { enabled: true, baseUrl: BASE, ...overrides },
+	});
 }
 
 describe("reddit handler：只换域名", () => {
 	it("帖子页 path 与 query 照抄，并带上原 URL", async () => {
-		const outcome = await runPageHandlers(new URL(`${POST}?sort=top&t=week`), context());
+		const outcome = await runPageHandlers(
+			new URL(`${POST}?sort=top&t=week`),
+			context(),
+		);
 
 		expect(outcome.result).toBeNull();
 		expect(outcome.skips).toEqual([]);
@@ -36,7 +43,9 @@ describe("reddit handler：只换域名", () => {
 	])("命中 %s", async (input) => {
 		const outcome = await runPageHandlers(new URL(input), context());
 
-		expect(outcome.rewrite?.url).toBe(input.replace(/^https:\/\/(?:[^/]+)/, BASE));
+		expect(outcome.rewrite?.url).toBe(
+			input.replace(/^https:\/\/(?:[^/]+)/, BASE),
+		);
 	});
 
 	it("baseUrl 带子路径时前缀保留", async () => {
@@ -51,7 +60,10 @@ describe("reddit handler：只换域名", () => {
 	});
 
 	it("丢掉锚点", async () => {
-		const outcome = await runPageHandlers(new URL(`${POST}#comment-abc`), context());
+		const outcome = await runPageHandlers(
+			new URL(`${POST}#comment-abc`),
+			context(),
+		);
 
 		expect(outcome.rewrite?.url).not.toContain("#");
 	});
@@ -70,7 +82,10 @@ describe("reddit handler：只换域名", () => {
 	});
 
 	it("enabled 为 false 时只留一条 skip 说明", async () => {
-		const outcome = await runPageHandlers(new URL(POST), context({ enabled: false }));
+		const outcome = await runPageHandlers(
+			new URL(POST),
+			context({ enabled: false }),
+		);
 
 		expect(outcome.result).toBeNull();
 		expect(outcome.rewrite).toBeUndefined();

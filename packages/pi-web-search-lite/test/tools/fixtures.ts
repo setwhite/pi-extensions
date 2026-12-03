@@ -34,7 +34,10 @@ export interface ConfigOverrides {
 	context?: Partial<ContextSettings>;
 	search?: Partial<SearchSettings>;
 	fetch?: Partial<FetchSettings>;
-	handlers?: { github?: Partial<GitHubHandlerSettings>; reddit?: Partial<RedditHandlerSettings> };
+	handlers?: {
+		github?: Partial<GitHubHandlerSettings>;
+		reddit?: Partial<RedditHandlerSettings>;
+	};
 	spillRoot?: string;
 }
 
@@ -47,7 +50,11 @@ export function makeConfig(overrides: ConfigOverrides = {}): ResolvedConfig {
 	return {
 		...base,
 		// 测试不落真实 home：默认写到本进程专属的临时根，用例按需覆盖
-		spillRoot: join(tmpdir(), "pi-web-search-lite-test-spill", String(process.pid)),
+		spillRoot: join(
+			tmpdir(),
+			"pi-web-search-lite-test-spill",
+			String(process.pid),
+		),
 		...overrides,
 		apiKeys: { ...base.apiKeys, ...overrides.apiKeys },
 		tools: { ...base.tools, ...overrides.tools },
@@ -79,10 +86,15 @@ export interface FakeHttp extends HttpClient {
 }
 
 /** 记录每次调用并按 handler 回复的 HttpClient 桩。 */
-export function fakeHttp(handler: (url: string, body: string | undefined) => StubReply): FakeHttp {
+export function fakeHttp(
+	handler: (url: string, body: string | undefined) => StubReply,
+): FakeHttp {
 	const calls: HttpCall[] = [];
 	const client: HttpClient = {
-		async fetchText(url: string, request?: HttpRequest): Promise<HttpTextResult> {
+		async fetchText(
+			url: string,
+			request?: HttpRequest,
+		): Promise<HttpTextResult> {
 			calls.push({ method: "text", url, body: request?.body });
 			const reply = handler(url, request?.body);
 			return {
@@ -92,7 +104,10 @@ export function fakeHttp(handler: (url: string, body: string | undefined) => Stu
 				text: reply.text,
 			};
 		},
-		async fetchJson<T>(url: string, request?: HttpRequest): Promise<HttpJsonResult<T>> {
+		async fetchJson<T>(
+			url: string,
+			request?: HttpRequest,
+		): Promise<HttpJsonResult<T>> {
 			calls.push({ method: "json", url, body: request?.body });
 			const reply = handler(url, request?.body);
 			return {
@@ -107,8 +122,13 @@ export function fakeHttp(handler: (url: string, body: string | undefined) => Stu
 }
 
 /** 取工具结果里的第一段文本。 */
-export function firstText(result: { content: Array<{ type: string }> }): string {
-	return (result.content[0] as { type: string; text?: string } | undefined)?.text ?? "";
+export function firstText(result: {
+	content: Array<{ type: string }>;
+}): string {
+	return (
+		(result.content[0] as { type: string; text?: string } | undefined)?.text ??
+		""
+	);
 }
 
 /** 断言 promise 抛错并返回错误对象。 */

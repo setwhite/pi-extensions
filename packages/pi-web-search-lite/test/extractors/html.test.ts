@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { extractTitle, htmlExtractor, htmlToText } from "../../src/extractors/html.ts";
+import {
+	extractTitle,
+	htmlExtractor,
+	htmlToText,
+} from "../../src/extractors/html.ts";
 import type { ExtractorContext } from "../../src/extractors/types.ts";
 import { createHttpClient } from "../../src/http/index.ts";
 import { startTrackedStubServer } from "../stub.ts";
@@ -65,7 +69,9 @@ describe("htmlToText", () => {
 	});
 
 	it("定义列表等块级标签也产生换行", () => {
-		expect(htmlToText("<dl><dt>术语</dt><dd>解释</dd></dl>")).toBe("术语\n解释");
+		expect(htmlToText("<dl><dt>术语</dt><dd>解释</dd></dl>")).toBe(
+			"术语\n解释",
+		);
 	});
 
 	it("非法码点（NUL / 孤立代理）被丢弃", () => {
@@ -80,7 +86,9 @@ describe("htmlToText", () => {
 	});
 
 	it("正文整个都在被剥标签里时退回未剥版本", () => {
-		expect(htmlToText("<nav>Only content here</nav>")).toBe("Only content here");
+		expect(htmlToText("<nav>Only content here</nav>")).toBe(
+			"Only content here",
+		);
 	});
 });
 
@@ -91,7 +99,10 @@ describe("htmlExtractor", () => {
 			body: FIXTURE,
 		}));
 
-		const page = await htmlExtractor.extract(`${stub.base}/page`, makeContext());
+		const page = await htmlExtractor.extract(
+			`${stub.base}/page`,
+			makeContext(),
+		);
 
 		expect(page.url).toBe(`${stub.base}/page`);
 		expect(page.title).toBe("示例 & 标题");
@@ -104,8 +115,8 @@ describe("htmlExtractor", () => {
 			body: "%PDF-1.4",
 		}));
 
-		await expect(htmlExtractor.extract(`${stub.base}/file.pdf`, makeContext())).rejects.toThrow(
-			/unsupported content type/,
-		);
+		await expect(
+			htmlExtractor.extract(`${stub.base}/file.pdf`, makeContext()),
+		).rejects.toThrow(/unsupported content type/);
 	});
 });

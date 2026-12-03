@@ -12,7 +12,13 @@ export type GitHubTarget =
 	| { kind: "blob"; owner: string; repo: string; ref: string; path: string }
 	| { kind: "tree"; owner: string; repo: string; ref: string; path: string }
 	| { kind: "issue"; owner: string; repo: string; number: number }
-	| { kind: "pull"; owner: string; repo: string; number: number; files: boolean }
+	| {
+			kind: "pull";
+			owner: string;
+			repo: string;
+			number: number;
+			files: boolean;
+	  }
 	| { kind: "release"; owner: string; repo: string; tag: string }
 	| { kind: "commit"; owner: string; repo: string; sha: string }
 	| { kind: "compare"; owner: string; repo: string; spec: string }
@@ -175,12 +181,16 @@ export const githubHandler: PageHandler = {
 	async run(url, ctx) {
 		const settings = ctx.github;
 		if (!settings.enabled) {
-			return skip("handlers.github.enabled is false; GitHub-specific handling skipped");
+			return skip(
+				"handlers.github.enabled is false; GitHub-specific handling skipped",
+			);
 		}
 		const target = parseGitHubUrl(url);
 		// 形状不认就在探测前放弃：一次探测要起两个子进程
 		if (!target) {
-			return skip("this GitHub page type has no gh route; the extractor chain takes over");
+			return skip(
+				"this GitHub page type has no gh route; the extractor chain takes over",
+			);
 		}
 
 		const exec = ctx.execGh ?? execGh;
@@ -207,7 +217,8 @@ export const githubHandler: PageHandler = {
 			}
 			if (!result.ok) {
 				// 首条命令失败 = 整个 handler 放弃；附加内容（如 README）失败则忽略
-				if (index === 0) return skip(`gh ${step.args[0]} failed: ${shortDetail(result)}`);
+				if (index === 0)
+					return skip(`gh ${step.args[0]} failed: ${shortDetail(result)}`);
 				break;
 			}
 			outputs.push(result.stdout);
@@ -215,7 +226,9 @@ export const githubHandler: PageHandler = {
 
 		// gh 的 stdout 是文本通道：二进制过一遍 utf8 只剩乱码，交给链反而可能拿到东西
 		if (target.kind === "blob" && looksBinary(outputs[0] ?? "")) {
-			return skip("binary file; gh returns text only, so the extractor chain takes over");
+			return skip(
+				"binary file; gh returns text only, so the extractor chain takes over",
+			);
 		}
 
 		const page = renderTarget(target, outputs, settings.maxChars);
@@ -242,17 +255,19 @@ export function parseGitHubUrl(url: URL): GitHubTarget | null {
 			return null;
 		}
 	}
-	if (segments.length < 2) return null;
+	const [owner, repoRaw] = segments;
+	if (owner === undefined || repoRaw === undefined) return null;
 
-	const owner = segments[0];
-	const repo = segments[1].replace(/\.git$/, "");
+	const repo = repoRaw.replace(/\.git$/, "");
 	if (!isOwner(owner) || !isRepo(repo)) return null;
 	if (segments.length === 2) {
-		return RESERVED_FIRST_SEGMENTS.has(owner.toLowerCase()) ? null : { kind: "repo", owner, repo };
+		return RESERVED_FIRST_SEGMENTS.has(owner.toLowerCase())
+			? null
+			: { kind: "repo", owner, repo };
 	}
 
 	const slug = { owner, repo };
-	switch (segments[2].toLowerCase()) {
+	switch (segments[2]?.toLowerCase()) {
 		case "blob": {
 			if (segments.length < 5) return null;
 			const ref = safeRef(segments[3]);
@@ -276,11 +291,13 @@ export function parseGitHubUrl(url: URL): GitHubTarget | null {
 			if (segments.length < 4 || segments.length > 5) return null;
 			const number = positiveInt(segments[3]);
 			if (number === null) return null;
-			if (segments.length === 5 && segments[4].toLowerCase() !== "files") return null;
+			if (segments.length === 5 && segments[4]?.toLowerCase() !== "files")
+				return null;
 			return { kind: "pull", ...slug, number, files: segments.length === 5 };
 		}
 		case "releases": {
-			if (segments.length < 5 || segments[3].toLowerCase() !== "tag") return null;
+			if (segments.length < 5 || segments[3]?.toLowerCase() !== "tag")
+				return null;
 			// tag 与 blob/tree 的 ref 同过 safeRef：控制字符（如 %00）进了 gh 参数会被 execFile 拒，报错文案来自 Node 而非本层
 			const tag = safeRef(segments.slice(4).join("/"));
 			return tag === null ? null : { kind: "release", ...slug, tag };
@@ -288,18 +305,22 @@ export function parseGitHubUrl(url: URL): GitHubTarget | null {
 		case "commit": {
 			if (segments.length !== 4) return null;
 			const sha = segments[3];
-			return /^[0-9a-fA-F]{7,40}$/.test(sha) ? { kind: "commit", ...slug, sha } : null;
+			if (sha === undefined) return null;
+			return /^[0-9a-fA-F]{7,40}$/.test(sha)
+				? { kind: "commit", ...slug, sha }
+				: null;
 		}
 		case "compare": {
 			if (segments.length < 4) return null;
-			// ref 里可以有斜杠，切分点拿不到，所以整段拼回来；`...` 两侧都必须非空
+			// ref 里可以有斜杠，切分点拿不到，所以整段拼回来
 			const spec = segments.slice(3).join("/");
-			const sides = spec.split("...");
-			if (sides.length !== 2 || sides[0] === "" || sides[1] === "" || /\s/.test(spec)) return null;
-			return safeRef(spec) === null ? null : { kind: "compare", ...slug, spec };
+			// safeRef 挡控制字符与超长；两侧与 `..` 由 isCompareSpec 判
+			if (safeRef(spec) === null || !isCompareSpec(spec)) return null;
+			return { kind: "compare", ...slug, spec };
 		}
 		case "actions": {
-			if (segments.length !== 5 || segments[3].toLowerCase() !== "runs") return null;
+			if (segments.length !== 5 || segments[3]?.toLowerCase() !== "runs")
+				return null;
 			const id = positiveInt(segments[4]);
 			return id === null ? null : { kind: "run", ...slug, id };
 		}
@@ -395,14 +416,41 @@ function planSteps(target: GitHubTarget): GhStep[] {
 						},
 					];
 		case "commit":
-			return [{ args: ["api", `repos/${repoSlug}/commits/${target.sha}`, "--jq", COMMIT_JQ] }];
+			return [
+				{
+					args: [
+						"api",
+						`repos/${repoSlug}/commits/${target.sha}`,
+						"--jq",
+						COMMIT_JQ,
+					],
+				},
+			];
 		case "compare":
-			return [{ args: ["api", `repos/${repoSlug}/compare/${target.spec}`, "--jq", COMPARE_JQ] }];
+			return [
+				{
+					args: [
+						"api",
+						`repos/${repoSlug}/compare/${encodeCompareSpec(target.spec)}`,
+						"--jq",
+						COMPARE_JQ,
+					],
+				},
+			];
 		case "run":
 			return [
 				{ args: ["run", "view", String(target.id), "--repo", repoSlug] },
 				// 只有失败步骤的日志值得看；成功的 run 上这条会失败，恰好被「附加步骤失败就忽略」吃掉
-				{ args: ["run", "view", String(target.id), "--repo", repoSlug, "--log-failed"] },
+				{
+					args: [
+						"run",
+						"view",
+						String(target.id),
+						"--repo",
+						repoSlug,
+						"--log-failed",
+					],
+				},
 			];
 		case "release":
 			// tag 取自 URL 末段，可能以 - 开头；gh 走 pflag，-- 之后一律当位置参数，所以 flag 全排在它前面
@@ -423,8 +471,13 @@ function planSteps(target: GitHubTarget): GhStep[] {
 	}
 }
 
-function isUnknownFieldError(result: { stderr: string; error?: string }): boolean {
-	return /unknown (?:json )?field|UnknownField/i.test(`${result.stderr}\n${result.error ?? ""}`);
+function isUnknownFieldError(result: {
+	stderr: string;
+	error?: string;
+}): boolean {
+	return /unknown (?:json )?field|UnknownField/i.test(
+		`${result.stderr}\n${result.error ?? ""}`,
+	);
 }
 
 /** 二进制过 utf8 解码会留下 NUL 或替换字符；正文里出现它们就说明这个文件不能当文本读。 */
@@ -437,16 +490,43 @@ function skip(reason: string): HandlerSkip {
 }
 
 function isOwner(value: string): boolean {
-	return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value) && !value.includes("--");
+	return (
+		/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value) &&
+		!value.includes("--")
+	);
 }
 
 function isRepo(value: string): boolean {
 	return /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(value);
 }
 
+/**
+ * `base...head` 的两侧都必须非空、不含 `..`：git 的 ref 名本来就禁 `..`，
+ * 出现就是路径穿越（URL 里的 `%2E%2E` 解码后正是这样），交给提取器链。
+ * 空白不在这里拦：它进不了 ref，但按段编码后也不会再破坏 URL。
+ */
+function isCompareSpec(spec: string): boolean {
+	const sides = spec.split("...");
+	if (sides.length !== 2) return false;
+	const [base, head] = sides;
+	if (base === undefined || head === undefined) return false;
+	return (
+		base !== "" && head !== "" && !base.includes("..") && !head.includes("..")
+	);
+}
+
+/** basehead 是单个 API 路径段：两侧各自按 `/` 分段编码，`#`、`?`、空格与中文才不会截断 URL。 */
+function encodeCompareSpec(spec: string): string {
+	return spec
+		.split("...")
+		.map((side) => side.split("/").map(encodeURIComponent).join("/"))
+		.join("...");
+}
+
 function safeRef(segment: string | undefined): string | null {
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: 这里就是要拦控制字符（含 NUL），不是误写
-	if (!segment || segment.length > 1024 || /[\0-\x1f\x7f]/.test(segment)) return null;
+	if (!segment || segment.length > 1024 || /[\0-\x1f\x7f]/.test(segment))
+		return null;
 	return segment;
 }
 

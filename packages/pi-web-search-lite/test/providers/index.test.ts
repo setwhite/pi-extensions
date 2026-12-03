@@ -18,8 +18,10 @@ const REPO_ROOT = join(import.meta.dirname, "..", "..");
 function packageSourceFiles(): Array<{ path: string; text: string }> {
 	const walk = (dir: string): string[] =>
 		readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-			if (entry.name === "node_modules" || entry.name.startsWith(".")) return [];
-			if (entry.isDirectory()) return entry.name === "test" ? [] : walk(join(dir, entry.name));
+			if (entry.name === "node_modules" || entry.name.startsWith("."))
+				return [];
+			if (entry.isDirectory())
+				return entry.name === "test" ? [] : walk(join(dir, entry.name));
 			return entry.name.endsWith(".ts") ? [join(dir, entry.name)] : [];
 		});
 	return walk(REPO_ROOT).map((path) => ({
@@ -35,14 +37,18 @@ describe("createSearchProvider", () => {
 			userAgent: "pi-web-search-lite/test",
 		});
 		for (const id of PROVIDER_IDS) {
-			expect(createSearchProvider(id, { http, apiKey: "test-key" }).id).toBe(id);
+			expect(createSearchProvider(id, { http, apiKey: "test-key" }).id).toBe(
+				id,
+			);
 		}
 	});
 });
 
 describe("resolveProviderId", () => {
 	it("优先级：WEB_SEARCH_PROVIDER > config.provider（默认值在配置层，本层不回落）", () => {
-		expect(resolveProviderId("tavily", { WEB_SEARCH_PROVIDER: "exa" })).toBe("exa");
+		expect(resolveProviderId("tavily", { WEB_SEARCH_PROVIDER: "exa" })).toBe(
+			"exa",
+		);
 		expect(resolveProviderId("brave", {})).toBe("brave");
 	});
 
@@ -88,7 +94,9 @@ describe("resolveApiKey", () => {
 			expect(error).toBeInstanceOf(ProviderError);
 			expect((error as ProviderError).type).toBe("missing_api_key");
 			expect((error as ProviderError).message).toContain("BRAVE_API_KEY");
-			expect((error as ProviderError).message).toContain("config.apiKeys.brave");
+			expect((error as ProviderError).message).toContain(
+				"config.apiKeys.brave",
+			);
 		}
 	});
 
@@ -106,7 +114,9 @@ describe("resolveApiKey", () => {
 			} catch (error) {
 				expect(error).toBeInstanceOf(ProviderError);
 				expect((error as ProviderError).message).toContain(envName);
-				expect((error as ProviderError).message).toContain(`config.apiKeys.${id}`);
+				expect((error as ProviderError).message).toContain(
+					`config.apiKeys.${id}`,
+				);
 			}
 		}
 	});

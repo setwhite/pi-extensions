@@ -4,7 +4,9 @@ import type { ExtractorContext } from "../../src/extractors/types.ts";
 import { createHttpClient } from "../../src/http/index.ts";
 import { startTrackedStubServer } from "../stub.ts";
 
-function makeContext(overrides: Partial<ExtractorContext> = {}): ExtractorContext {
+function makeContext(
+	overrides: Partial<ExtractorContext> = {},
+): ExtractorContext {
 	return {
 		http: createHttpClient({
 			timeoutMs: 5_000,
@@ -21,7 +23,9 @@ describe("exa extractor", () => {
 	it("请求形状：POST /contents，x-api-key，body { ids, text.maxCharacters }", async () => {
 		const stub = await startTrackedStubServer(() => ({
 			body: JSON.stringify({
-				results: [{ url: "https://example.com/a", title: "标题", text: "正文" }],
+				results: [
+					{ url: "https://example.com/a", title: "标题", text: "正文" },
+				],
 			}),
 		}));
 
@@ -31,6 +35,7 @@ describe("exa extractor", () => {
 		);
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("POST");
 		expect(request.url).toBe("/contents");
 		expect(request.headers["x-api-key"]).toBe("exa-key");
@@ -39,7 +44,11 @@ describe("exa extractor", () => {
 			ids: ["https://example.com/a"],
 			text: { maxCharacters: 1_234 },
 		});
-		expect(page).toMatchObject({ url: "https://example.com/a", title: "标题", content: "正文" });
+		expect(page).toMatchObject({
+			url: "https://example.com/a",
+			title: "标题",
+			content: "正文",
+		});
 	});
 
 	it("没有 text 时抛错", async () => {
@@ -48,7 +57,10 @@ describe("exa extractor", () => {
 		}));
 
 		await expect(
-			createExaExtractor(stub.base).extract("https://example.com/a", makeContext()),
+			createExaExtractor(stub.base).extract(
+				"https://example.com/a",
+				makeContext(),
+			),
 		).rejects.toThrow(/text/);
 	});
 
@@ -62,6 +74,8 @@ describe("exa extractor", () => {
 	});
 
 	it("有 key 时可用", () => {
-		expect(createExaExtractor("http://127.0.0.1:1").unavailableReason(makeContext())).toBeNull();
+		expect(
+			createExaExtractor("http://127.0.0.1:1").unavailableReason(makeContext()),
+		).toBeNull();
 	});
 });

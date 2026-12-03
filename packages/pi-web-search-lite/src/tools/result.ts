@@ -49,7 +49,8 @@ export async function finalizeContent(
 		maxBytes: clampToHost(options.maxInlineChars, DEFAULT_MAX_BYTES),
 		maxLines: clampToHost(options.maxInlineLines, DEFAULT_MAX_LINES),
 	});
-	if (!result.truncated) return { content: text, truncated: false, fullOutputPath: undefined };
+	if (!result.truncated)
+		return { content: text, truncated: false, fullOutputPath: undefined };
 
 	let fullOutputPath: string | undefined;
 	let spillFailure: string | undefined;
@@ -70,11 +71,18 @@ export async function finalizeContent(
 				? `Full output not written: ${spillFailure}`
 				: "Not written to a temp file (context.spillToFile is false).",
 	];
-	return { content: `${result.content}\n\n${notes.join("\n")}`, truncated: true, fullOutputPath };
+	return {
+		content: `${result.content}\n\n${notes.join("\n")}`,
+		truncated: true,
+		fullOutputPath,
+	};
 }
 
 /** 组装宿主工具结果：文本进模型上下文，结构化数据只进 details。 */
-export function buildToolResult<T>(text: string, details: T): AgentToolResult<T> {
+export function buildToolResult<T>(
+	text: string,
+	details: T,
+): AgentToolResult<T> {
 	return { content: [{ type: "text", text }], details };
 }
 
@@ -85,13 +93,17 @@ const UNSCOPED_SESSION = "unscoped";
 export const SPILL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** 写全文并返回路径；同会话同毫秒再写一次时靠序号找空位，不覆盖已回填的路径。 */
-async function writeSpill(text: string, options: FinalizeOptions): Promise<string> {
+async function writeSpill(
+	text: string,
+	options: FinalizeOptions,
+): Promise<string> {
 	const dir = join(options.spillRoot, sessionSegment(options.sessionId));
 	await mkdir(dir, { recursive: true });
 	const stem = options.fileStem ?? "output";
 	const stamp = Math.floor((options.now ?? Date.now)());
 	for (let attempt = 1; attempt <= SPILL_NAME_ATTEMPTS; attempt += 1) {
-		const name = attempt === 1 ? `${stem}-${stamp}.md` : `${stem}-${stamp}-${attempt}.md`;
+		const name =
+			attempt === 1 ? `${stem}-${stamp}.md` : `${stem}-${stamp}-${attempt}.md`;
 		const target = join(dir, name);
 		try {
 			// wx：同名文件已存在就抛 EEXIST
@@ -131,7 +143,8 @@ export async function pruneSpillRoot(
 	for (const name of names) {
 		const path = join(root, name);
 		const info = await stat(path).catch(() => undefined);
-		if (info === undefined || !info.isDirectory() || info.mtimeMs >= cutoff) continue;
+		if (info === undefined || !info.isDirectory() || info.mtimeMs >= cutoff)
+			continue;
 		await rm(path, { recursive: true, force: true }).catch(() => undefined);
 	}
 }

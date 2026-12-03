@@ -3,13 +3,22 @@
  * 直取正文（github 调 `gh`）、只把 URL 换个域名（reddit 换 redlib）交给链、或带上原因顺延（透明顺延，不是静默降级）。
  */
 
-import type { GitHubHandlerSettings, RedditHandlerSettings } from "../config/index.ts";
+import type {
+	GitHubHandlerSettings,
+	RedditHandlerSettings,
+} from "../config/index.ts";
 
 export interface GhExecResult {
 	ok: boolean;
 	stdout: string;
 	stderr: string;
 	error?: string;
+	/** 子进程的 errno：`ENOENT` / `EACCES` 是「gh 不在」的定论，其它（如 `ETIMEDOUT`）只是瞬时故障。 */
+	code?: string;
+	/** 因调用方的 AbortSignal 中断：不算执行失败，执行器据此拒绝。 */
+	aborted?: boolean;
+	/** 子进程被信号杀掉（超时即属此类）：不能当成「gh 不在」。 */
+	killed?: boolean;
 }
 
 export interface GhRunOptions {
@@ -53,7 +62,11 @@ export interface HandlerRewrite {
 	url: string;
 }
 
-export type HandlerOutcome = HandlerSuccess | HandlerSkip | HandlerRewrite | null;
+export type HandlerOutcome =
+	| HandlerSuccess
+	| HandlerSkip
+	| HandlerRewrite
+	| null;
 
 export interface HandlerContext {
 	github: GitHubHandlerSettings;

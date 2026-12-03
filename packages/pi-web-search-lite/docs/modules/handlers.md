@@ -4,6 +4,11 @@
 
 支持的 URL 形态、gh 命令计划与字段回退、改写与跳过的规则都在源码里。URL 解析由 `test/handlers/github-url.test.ts` 钉住。
 
+## tree 与 compare 的两个坑
+
+- `tree` 的 gh 命令取整仓递归列表，子目录靠渲染层按 `<path>/` 前缀裁到目录边界（`src` 不会命中 `srcs`）。标题补上子目录，否则子目录页看起来像仓库根。由 `test/handlers/github/tree.test.ts` 钉住。
+- `compare` 的 basehead 在 REST 里是单个路径段：URL 解码后拿到的 `#`、`?`、空格与中文必须逐段 `encodeURIComponent` 再拼回，斜杠仍作路径分隔（实测原样与 `%2F` 两种写法都能过 API）。任一侧含 `..` 段判为不命中，交给提取器链：git 的 ref 名禁止 `..`，出现即路径穿越。由 `test/handlers/github/compare.test.ts` 钉住。
+
 ## 已知 URL 局限（MVP 有意不处理）
 
 - 分支名含 `/`：`/O/R/blob/feat/x/file.ts` 会被解析成 `ref=feat`、`path=x/file.ts`。gh 请求的其实是错误路径。请求失败后返回 `skipped`，顺延到提取器链。`tree` 同理。
@@ -20,6 +25,7 @@
 ## 平台差异与坑
 
 - `gh` 缺失或未登录时透传子进程错误，文案含平台细节（如 `spawn gh ENOENT`）。排查以实际平台输出为准。
-- 可用性探测按 `command` 进程内缓存一次。`auth` 结论缓存，传输层故障不缓存，下次重新探测。gh 子进程继承宿主环境，因此也继承 pi 写进 `process.env` 的 `HTTP(S)_PROXY`；扩展自己不注入、不复核代理（[DEC-0015](../decisions/0015-proxy-follows-pi.md)）。改 `command` 或 `timeoutMs` 后要 `/reload`。
+- 可用性探测按 `command` 进程内缓存一次，但只有定论才进缓存。`gh --version` 失败时看子进程的 `code`：`ENOENT` / `EACCES` 说明没装或不可执行，归 not-found 并缓存；超时（子进程被 `killed`）与其它退出码都可能瞬时恢复，归传输层故障、不缓存、下次重探。`auth` 的未登录结论照旧缓存。gh 子进程继承宿主环境，因此也继承 pi 写进 `process.env` 的 `HTTP(S)_PROXY`；扩展自己不注入、不复核代理（[DEC-0015](../decisions/0015-proxy-follows-pi.md)）。改 `command` 或 `timeoutMs` 后要 `/reload`。
+- 调用方取消（`AbortSignal`）不属于上面三类：`execGh` 以 `AbortError` 拒绝并向上抛，探测入口在起子进程之前就拒绝，异常路径还会清掉这条缓存。取消因此不会被记成 not-found，也不会锁死本会话的 GitHub 处理。
 - 代理在中间时，gh 的结论会失真：实测代理不通时它能报出 `The token in keyring is invalid.`，把网络故障说成凭据失效。旧版靠直连复核拆穿它，现在没有复核，这类误报会作为 skip 原因直接出现。好在不缓存：网络恢复后下一次会重探。
 - 网络故障不是「未登录」。只认明确的未登录证据，其余记 `gh cannot reach GitHub` 且不进缓存。否则一次网络故障会让本会话所有 GitHub 链接都不走 gh。

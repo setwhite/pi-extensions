@@ -4,7 +4,12 @@
  * - key 已由配置层把 `API_KEY_ENV_KEYS` 环境变量合并进 `config.apiKeys`，这里只做存在性检查。
  */
 
-import { API_KEY_ENV_KEYS, type ApiKeyId, PROVIDER_IDS, type ProviderId } from "../config/index.ts";
+import {
+	API_KEY_ENV_KEYS,
+	type ApiKeyId,
+	PROVIDER_IDS,
+	type ProviderId,
+} from "../config/index.ts";
 import { createBraveProvider } from "./brave.ts";
 import { createDeepSeekProvider } from "./deepseek.ts";
 import { createExaProvider } from "./exa.ts";
@@ -38,7 +43,8 @@ export function resolveProviderId(
 	env: NodeJS.ProcessEnv = process.env,
 ): ProviderId {
 	const candidate = env[SEARCH_PROVIDER_ENV_KEY]?.trim() || configProvider;
-	if ((PROVIDER_IDS as readonly string[]).includes(candidate)) return candidate as ProviderId;
+	if ((PROVIDER_IDS as readonly string[]).includes(candidate))
+		return candidate as ProviderId;
 	throw new ProviderError(
 		"unknown_provider",
 		`unknown provider "${candidate}"; valid values: ${PROVIDER_IDS.join(", ")}. Check the ${SEARCH_PROVIDER_ENV_KEY} env var or the config.provider field.`,
@@ -46,7 +52,10 @@ export function resolveProviderId(
 }
 
 /** 取选中 provider 的 key；缺失时报错并写明两个配置位置。提取器不走这条路径（缺 key 在链里的语义是跳过，见 `docs/modules/extractors.md`）。 */
-export function resolveApiKey(id: ProviderId, apiKeys: Partial<Record<ApiKeyId, string>>): string {
+export function resolveApiKey(
+	id: ProviderId,
+	apiKeys: Partial<Record<ApiKeyId, string>>,
+): string {
 	const apiKey = apiKeys[id]?.trim();
 	if (apiKey) return apiKey;
 	throw new ProviderError(
@@ -55,7 +64,10 @@ export function resolveApiKey(id: ProviderId, apiKeys: Partial<Record<ApiKeyId, 
 	);
 }
 
-export function createSearchProvider(id: ProviderId, runtime: ProviderRuntime): SearchProvider {
+export function createSearchProvider(
+	id: ProviderId,
+	runtime: ProviderRuntime,
+): SearchProvider {
 	switch (id) {
 		case "tavily":
 			return createTavilyProvider(runtime);

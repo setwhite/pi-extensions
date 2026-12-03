@@ -39,7 +39,9 @@ function asHandled(outcome: HandlerOutcome): HandlerSuccess {
 function handlerSourceFiles(): Array<{ path: string; text: string }> {
 	const walk = (dir: string): string[] =>
 		readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-			entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)],
+			entry.isDirectory()
+				? walk(join(dir, entry.name))
+				: [join(dir, entry.name)],
 		);
 	return walk(join(import.meta.dirname, "..", "..", "src", "handlers"))
 		.filter((path) => path.endsWith(".ts"))
@@ -59,7 +61,13 @@ describe("github handler：gh 不可用", () => {
 
 	it("gh 不在 PATH 时返回 skipped 并给出原因，且不发起任何 HTTP 请求", async () => {
 		const stub = ghStub({
-			version: { ok: false, stdout: "", stderr: "", error: "spawn gh ENOENT" },
+			version: {
+				ok: false,
+				stdout: "",
+				stderr: "",
+				error: "spawn gh ENOENT",
+				code: "ENOENT",
+			},
 		});
 
 		const skip = asSkip(
@@ -97,39 +105,6 @@ describe("github handler：gh 不可用", () => {
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 
-	it("探测期间被中断的失败结果不进缓存", async () => {
-		const controller = new AbortController();
-		let authProbes = 0;
-		const exec: GhExecutor = async (_command, args, options) => {
-			if (args[0] === "--version") return ok("gh version 2.60.0");
-			if (args[0] === "auth") {
-				authProbes += 1;
-				if (options.signal?.aborted)
-					return { ok: false, stdout: "", stderr: "", error: "The operation was aborted" };
-				return ok("Logged in");
-			}
-			return ok(JSON.stringify(ISSUE));
-		};
-
-		controller.abort();
-		const first = asSkip(
-			await githubHandler.run(
-				new URL("https://github.com/o/r/issues/7"),
-				baseContext({ execGh: exec, signal: controller.signal }),
-			),
-		);
-		const second = asHandled(
-			await githubHandler.run(
-				new URL("https://github.com/o/r/issues/7"),
-				baseContext({ execGh: exec }),
-			),
-		);
-
-		expect(first.reason).toContain("cannot reach GitHub");
-		expect(second.title).toContain("#7");
-		expect(authProbes).toBe(2);
-	});
-
 	it("可用性探测只执行一次，后续调用走缓存", async () => {
 		const stub = ghStub({ reply: () => ok(JSON.stringify(ISSUE)) });
 		const ctx = baseContext({ execGh: stub.exec });
@@ -137,17 +112,29 @@ describe("github handler：gh 不可用", () => {
 		await githubHandler.run(new URL("https://github.com/o/r/issues/7"), ctx);
 		await githubHandler.run(new URL("https://github.com/o/r/issues/7"), ctx);
 
-		expect(stub.calls.map((args) => args[0])).toEqual(["--version", "auth", "issue", "issue"]);
+		expect(stub.calls.map((args) => args[0])).toEqual([
+			"--version",
+			"auth",
+			"issue",
+			"issue",
+		]);
 	});
 
 	it("handlers.github.enabled 为 false 时不探测也不执行", async () => {
 		const stub = ghStub();
 		const ctx: HandlerContext = baseContext({
 			execGh: stub.exec,
-			github: { enabled: false, command: "gh", timeoutMs: 10_000, maxChars: 150_000 },
+			github: {
+				enabled: false,
+				command: "gh",
+				timeoutMs: 10_000,
+				maxChars: 150_000,
+			},
 		});
 
-		const skip = asSkip(await githubHandler.run(new URL("https://github.com/o/r"), ctx));
+		const skip = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
 
 		expect(skip.reason).toContain("enabled");
 		expect(stub.calls).toEqual([]);
@@ -169,8 +156,12 @@ describe("github handler：探测失败", () => {
 		};
 		const ctx = baseContext({ execGh: exec });
 
-		const first = asSkip(await githubHandler.run(new URL("https://github.com/o/r"), ctx));
-		const second = asSkip(await githubHandler.run(new URL("https://github.com/o/r"), ctx));
+		const first = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
+		const second = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
 
 		expect(first.reason).toContain("cannot reach GitHub");
 		expect(first.reason).not.toContain("not authenticated");
@@ -189,11 +180,194 @@ describe("github handler：探测失败", () => {
 		});
 		const ctx = baseContext({ execGh: stub.exec });
 
-		const first = asSkip(await githubHandler.run(new URL("https://github.com/o/r"), ctx));
+		const first = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
 		await githubHandler.run(new URL("https://github.com/o/r"), ctx);
 
 		expect(first.reason).toContain("not authenticated");
 		expect(stub.calls.map((args) => args[0])).toEqual(["--version", "auth"]);
+	});
+
+	it("ENOENT 是定论：归 not-found 并缓存，第二次不再探测", async () => {
+		const stub = ghStub({
+			version: {
+				ok: false,
+				stdout: "",
+				stderr: "",
+				error: "spawn gh ENOENT",
+				code: "ENOENT",
+			},
+		});
+		const ctx = baseContext({ execGh: stub.exec });
+
+		const first = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
+		const second = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
+
+		expect(first.reason).toContain("gh command not found (gh)");
+		expect(first.reason).toContain(
+			"Install GitHub CLI or change handlers.github.command.",
+		);
+		expect(second.reason).toBe(first.reason);
+		expect(stub.calls.map((args) => args[0])).toEqual(["--version"]);
+	});
+
+	it("EACCES 也是定论：归 not-found 并缓存", async () => {
+		const stub = ghStub({
+			version: {
+				ok: false,
+				stdout: "",
+				stderr: "",
+				error: "spawn gh EACCES",
+				code: "EACCES",
+			},
+		});
+		const ctx = baseContext({ execGh: stub.exec });
+
+		const first = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
+		const second = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
+
+		expect(first.reason).toContain("gh command not found (gh)");
+		expect(first.reason).toContain("spawn gh EACCES");
+		expect(second.reason).toBe(first.reason);
+		expect(stub.calls.map((args) => args[0])).toEqual(["--version"]);
+	});
+
+	it("超时被杀不算 not-found：归传输层故障且不缓存", async () => {
+		const stub = ghStub({
+			version: {
+				ok: false,
+				stdout: "",
+				stderr: "",
+				error: "Command failed: gh --version",
+				code: "ETIMEDOUT",
+				killed: true,
+			},
+		});
+		const ctx = baseContext({ execGh: stub.exec });
+
+		const first = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
+		const second = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
+
+		expect(first.reason).toContain("gh --version timed out after 10000ms (gh)");
+		expect(first.reason).toContain("handlers.github.timeoutMs");
+		expect(first.reason).not.toContain("not found");
+		expect(second.reason).toBe(first.reason);
+		expect(stub.calls.map((args) => args[0])).toEqual([
+			"--version",
+			"--version",
+		]);
+	});
+
+	it("其它退出码也不算 not-found：归传输层故障且不缓存", async () => {
+		const stub = ghStub({
+			version: {
+				ok: false,
+				stdout: "",
+				stderr: "runtime failure: exec format error",
+				code: "EINVAL",
+			},
+		});
+		const ctx = baseContext({ execGh: stub.exec });
+
+		const first = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
+		const second = asSkip(
+			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		);
+
+		expect(first.reason).toContain(
+			"gh --version failed (gh): runtime failure: exec format error",
+		);
+		expect(first.reason).not.toContain("not found");
+		expect(second.reason).toBe(first.reason);
+		expect(stub.calls.map((args) => args[0])).toEqual([
+			"--version",
+			"--version",
+		]);
+	});
+});
+
+describe("github handler：取消", () => {
+	it("signal 已取消时抛 AbortError，不起子进程也不写缓存", async () => {
+		const controller = new AbortController();
+		const stub = ghStub({ reply: () => ok(JSON.stringify(ISSUE)) });
+		controller.abort();
+
+		await expect(
+			githubHandler.run(
+				new URL("https://github.com/o/r/issues/7"),
+				baseContext({ execGh: stub.exec, signal: controller.signal }),
+			),
+		).rejects.toMatchObject({ name: "AbortError" });
+		expect(stub.calls).toEqual([]);
+
+		// 缓存没被写坏或写脏：下一次没取消的调用照常走通
+		const handled = asHandled(
+			await githubHandler.run(
+				new URL("https://github.com/o/r/issues/7"),
+				baseContext({ execGh: stub.exec }),
+			),
+		);
+		expect(handled.title).toContain("#7");
+	});
+
+	it("探测途中被取消：向上抛并清掉这条缓存，下一次重新探测", async () => {
+		const controller = new AbortController();
+		let versionProbes = 0;
+		let authProbes = 0;
+		const exec: GhExecutor = async (_command, args) => {
+			if (args[0] === "--version") {
+				versionProbes += 1;
+				if (versionProbes === 1) {
+					controller.abort();
+					return {
+						ok: false,
+						stdout: "",
+						stderr: "",
+						error: "The operation was aborted",
+						code: "ABORT_ERR",
+						aborted: true,
+					};
+				}
+				return ok("gh version 2.60.0");
+			}
+			if (args[0] === "auth") {
+				authProbes += 1;
+				return ok("Logged in");
+			}
+			return ok(JSON.stringify(ISSUE));
+		};
+
+		await expect(
+			githubHandler.run(
+				new URL("https://github.com/o/r/issues/7"),
+				baseContext({ execGh: exec, signal: controller.signal }),
+			),
+		).rejects.toMatchObject({ name: "AbortError" });
+
+		const handled = asHandled(
+			await githubHandler.run(
+				new URL("https://github.com/o/r/issues/7"),
+				baseContext({ execGh: exec }),
+			),
+		);
+		expect(handled.title).toContain("#7");
+		expect(versionProbes).toBe(2);
+		expect(authProbes).toBe(1);
 	});
 });
 
@@ -210,8 +384,12 @@ describe("github handler：gh 可用", () => {
 		expect(result.title).toContain("#7");
 		expect(result.content).toContain("打开设置页就白屏。");
 		expect(result.content).toContain("@bob");
-		expect(stub.calls[2]).toEqual(expect.arrayContaining(["issue", "view", "7", "--repo", "o/r"]));
-		expect(stub.calls.some((args) => args.includes("clone") || args.includes("git"))).toBe(false);
+		expect(stub.calls[2]).toEqual(
+			expect.arrayContaining(["issue", "view", "7", "--repo", "o/r"]),
+		);
+		expect(
+			stub.calls.some((args) => args.includes("clone") || args.includes("git")),
+		).toBe(false);
 		const offenders = handlerSourceFiles()
 			.filter((file) => /\bnode:fs\b|from\s+["']fs["']/.test(file.text))
 			.map((file) => file.path);
@@ -286,7 +464,9 @@ describe("github handler：gh 可用", () => {
 
 describe("github handler：commit / compare / actions run", () => {
 	it("commit：投影在 gh 侧完成，正文原样当结果", async () => {
-		const stub = ghStub({ reply: () => ok("- Author: alice <a@b>\n- Date: 2026-01-01") });
+		const stub = ghStub({
+			reply: () => ok("- Author: alice <a@b>\n- Date: 2026-01-01"),
+		});
 		const result = asHandled(
 			await githubHandler.run(
 				new URL("https://github.com/o/r/commit/58fddbe"),
@@ -294,7 +474,10 @@ describe("github handler：commit / compare / actions run", () => {
 			),
 		);
 
-		expect(stub.calls[2]?.slice(0, 2)).toEqual(["api", "repos/o/r/commits/58fddbe"]);
+		expect(stub.calls[2]?.slice(0, 2)).toEqual([
+			"api",
+			"repos/o/r/commits/58fddbe",
+		]);
 		expect(stub.calls[2]).toContain("--jq");
 		expect(result.title).toBe("o/r@58fddbe");
 		expect(result.content).toContain("Author: alice");
@@ -309,7 +492,10 @@ describe("github handler：commit / compare / actions run", () => {
 			),
 		);
 
-		expect(stub.calls[2]?.slice(0, 2)).toEqual(["api", "repos/o/r/compare/main...feature/x"]);
+		expect(stub.calls[2]?.slice(0, 2)).toEqual([
+			"api",
+			"repos/o/r/compare/main...feature/x",
+		]);
 		expect(result.title).toBe("o/r main...feature/x");
 	});
 
@@ -317,7 +503,12 @@ describe("github handler：commit / compare / actions run", () => {
 		const stub = ghStub({
 			reply: (args) =>
 				args.includes("--log-failed")
-					? { ok: false, stdout: "", stderr: "no failed steps", error: "exit 1" }
+					? {
+							ok: false,
+							stdout: "",
+							stderr: "no failed steps",
+							error: "exit 1",
+						}
 					: ok("JOBS\nX test in 30s"),
 		});
 		const result = asHandled(
@@ -327,8 +518,21 @@ describe("github handler：commit / compare / actions run", () => {
 			),
 		);
 
-		expect(stub.calls[2]).toEqual(["run", "view", "42652602921", "--repo", "o/r"]);
-		expect(stub.calls[3]).toEqual(["run", "view", "42652602921", "--repo", "o/r", "--log-failed"]);
+		expect(stub.calls[2]).toEqual([
+			"run",
+			"view",
+			"42652602921",
+			"--repo",
+			"o/r",
+		]);
+		expect(stub.calls[3]).toEqual([
+			"run",
+			"view",
+			"42652602921",
+			"--repo",
+			"o/r",
+			"--log-failed",
+		]);
 		expect(result.content).toBe("JOBS\nX test in 30s");
 	});
 
@@ -359,20 +563,26 @@ describe("github handler：commit / compare / actions run", () => {
 
 describe("looksUnauthenticated", () => {
 	it("认明确的未登录，不认网络故障", () => {
-		expect(looksUnauthenticated("You are not logged into any GitHub hosts.")).toBe(true);
+		expect(
+			looksUnauthenticated("You are not logged into any GitHub hosts."),
+		).toBe(true);
 		expect(looksUnauthenticated("HTTP 401: Bad credentials")).toBe(true);
 		// 实测代理不通时的原话：形状像认证失败，所以带代理的探测结果不能当定论
 		expect(looksUnauthenticated("The token in keyring is invalid.")).toBe(true);
 		expect(
-			looksUnauthenticated("error connecting to api.github.com: check your internet connection"),
+			looksUnauthenticated(
+				"error connecting to api.github.com: check your internet connection",
+			),
 		).toBe(false);
-		expect(looksUnauthenticated("dial tcp 140.82.112.6:443: i/o timeout")).toBe(false);
+		expect(looksUnauthenticated("dial tcp 140.82.112.6:443: i/o timeout")).toBe(
+			false,
+		);
 		expect(looksUnauthenticated("The operation was aborted")).toBe(false);
 	});
 });
 
 describe("execGh", () => {
-	it("命令不存在时归一化为 ok: false，并带 ENOENT", async () => {
+	it("命令不存在时归一化为 ok: false，并保留 code", async () => {
 		const result = await execGh("gh-definitely-missing-xyz", ["--version"], {
 			timeoutMs: 5_000,
 			maxBuffer: GH_MAX_BUFFER,
@@ -380,7 +590,38 @@ describe("execGh", () => {
 		});
 
 		expect(result.ok).toBe(false);
+		expect(result.code).toBe("ENOENT");
+		expect(result.aborted).toBeUndefined();
 		expect(`${result.error ?? ""}${result.stderr}`).toMatch(/ENOENT/i);
+	});
+
+	it("超时被杀时把 killed 带出来", async () => {
+		const result = await execGh(
+			process.execPath,
+			["-e", "setTimeout(() => {}, 5000)"],
+			{
+				timeoutMs: 50,
+				maxBuffer: GH_MAX_BUFFER,
+				env: {},
+			},
+		);
+
+		expect(result.ok).toBe(false);
+		expect(result.killed).toBe(true);
+	});
+
+	it("signal 已取消时以 AbortError 拒绝，不启动子进程", async () => {
+		const controller = new AbortController();
+		controller.abort();
+
+		await expect(
+			execGh(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], {
+				timeoutMs: 5_000,
+				maxBuffer: GH_MAX_BUFFER,
+				env: {},
+				signal: controller.signal,
+			}),
+		).rejects.toMatchObject({ name: "AbortError" });
 	});
 });
 

@@ -14,7 +14,9 @@ interface KeenableFetchResponse {
 	content?: string;
 }
 
-export function createKeenableExtractor(baseUrl = KEENABLE_API_BASE): Extractor {
+export function createKeenableExtractor(
+	baseUrl = KEENABLE_API_BASE,
+): Extractor {
 	return {
 		id: "keenable",
 		unavailableReason: (ctx) =>
@@ -24,10 +26,13 @@ export function createKeenableExtractor(baseUrl = KEENABLE_API_BASE): Extractor 
 		async extract(url, ctx: ExtractorContext): Promise<ExtractedContent> {
 			const apiKey = ctx.apiKeys.keenable?.trim() ?? "";
 			const endpoint = `${baseUrl}/v1/fetch?url=${encodeURIComponent(url)}&live=true`;
-			const { data } = await ctx.http.fetchJson<KeenableFetchResponse>(endpoint, {
-				headers: { "x-api-key": apiKey },
-				signal: ctx.signal,
-			});
+			const { data } = await ctx.http.fetchJson<KeenableFetchResponse>(
+				endpoint,
+				{
+					headers: { "x-api-key": apiKey },
+					signal: ctx.signal,
+				},
+			);
 
 			if (!data.content) throw new Error("response has no content");
 			return { url: data.url ?? url, title: data.title, content: data.content };

@@ -7,7 +7,11 @@ function parse(url: string) {
 
 describe("parseGitHubUrl 命中支持的页面", () => {
 	it("仓库首页", () => {
-		expect(parse("https://github.com/o/r")).toEqual({ kind: "repo", owner: "o", repo: "r" });
+		expect(parse("https://github.com/o/r")).toEqual({
+			kind: "repo",
+			owner: "o",
+			repo: "r",
+		});
 	});
 
 	it("blob：ref + path", () => {
@@ -88,26 +92,34 @@ describe("parseGitHubUrl 命中支持的页面", () => {
 	});
 
 	it("query 与锚点被忽略，仍命中", () => {
-		expect(parse("https://github.com/o/r/issues/7?foo=1#issuecomment-9")).toMatchObject({
+		expect(
+			parse("https://github.com/o/r/issues/7?foo=1#issuecomment-9"),
+		).toMatchObject({
 			kind: "issue",
 			number: 7,
 		});
-		expect(parse("https://github.com/o/r/blob/main/README.md?plain=1#L3")).toMatchObject({
+		expect(
+			parse("https://github.com/o/r/blob/main/README.md?plain=1#L3"),
+		).toMatchObject({
 			kind: "blob",
 			path: "README.md",
 		});
 	});
 
 	it("commit：7 到 40 位十六进制 sha", () => {
-		expect(parse("https://github.com/o/r/commit/58fddbe2d1509daf83e2df02f6c004f34e072ce6")).toEqual(
-			{
-				kind: "commit",
-				owner: "o",
-				repo: "r",
-				sha: "58fddbe2d1509daf83e2df02f6c004f34e072ce6",
-			},
-		);
-		expect(parse("https://github.com/o/r/commit/58fddbe")).toMatchObject({ kind: "commit" });
+		expect(
+			parse(
+				"https://github.com/o/r/commit/58fddbe2d1509daf83e2df02f6c004f34e072ce6",
+			),
+		).toEqual({
+			kind: "commit",
+			owner: "o",
+			repo: "r",
+			sha: "58fddbe2d1509daf83e2df02f6c004f34e072ce6",
+		});
+		expect(parse("https://github.com/o/r/commit/58fddbe")).toMatchObject({
+			kind: "commit",
+		});
 	});
 
 	it("compare：... 两侧都非空，ref 里的斜杠拼回来", () => {
@@ -117,7 +129,9 @@ describe("parseGitHubUrl 命中支持的页面", () => {
 			repo: "r",
 			spec: "main...dev",
 		});
-		expect(parse("https://github.com/o/r/compare/main...feature%2Fx?expand=1")).toMatchObject({
+		expect(
+			parse("https://github.com/o/r/compare/main...feature%2Fx?expand=1"),
+		).toMatchObject({
 			spec: "main...feature/x",
 		});
 	});

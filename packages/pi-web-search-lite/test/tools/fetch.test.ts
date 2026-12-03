@@ -2,7 +2,10 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EXTRACTOR_IDS, type ExtractorId } from "../../src/config/index.ts";
-import type { ExtractedContent, Extractor } from "../../src/extractors/index.ts";
+import type {
+	ExtractedContent,
+	Extractor,
+} from "../../src/extractors/index.ts";
 import { resetGhProbeCache } from "../../src/handlers/github/gh.ts";
 import type { GhExecutor } from "../../src/handlers/index.ts";
 import { createFetchTool, executeFetch } from "../../src/tools/fetch.ts";
@@ -31,10 +34,9 @@ function countingExtractors() {
 			return { url, title: `${id} 标题`, content: "提取正文".repeat(60) };
 		},
 	});
-	const extractors = Object.fromEntries(EXTRACTOR_IDS.map((id) => [id, make(id)])) as Record<
-		ExtractorId,
-		Extractor
-	>;
+	const extractors = Object.fromEntries(
+		EXTRACTOR_IDS.map((id) => [id, make(id)]),
+	) as Record<ExtractorId, Extractor>;
 	return { extractors, calls: () => calls };
 }
 
@@ -61,7 +63,9 @@ describe("executeFetch：handler 与提取器链", () => {
 	it("命中 handler 时提取器链与 HTTP 都不被调用", async () => {
 		const counted = countingExtractors();
 		const http = fakeHttp(() => ({ text: "不该被请求" }));
-		const stub = ghStub({ reply: () => ({ ok: true, stdout: JSON.stringify(ISSUE), stderr: "" }) });
+		const stub = ghStub({
+			reply: () => ({ ok: true, stdout: JSON.stringify(ISSUE), stderr: "" }),
+		});
 
 		const result = await executeFetch(
 			makeConfig(),
@@ -86,7 +90,13 @@ describe("executeFetch：handler 与提取器链", () => {
 		}));
 
 		const stub = ghStub({
-			version: { ok: false, stdout: "", stderr: "", error: "spawn gh ENOENT" },
+			version: {
+				ok: false,
+				stdout: "",
+				stderr: "",
+				error: "spawn gh ENOENT",
+				code: "ENOENT",
+			},
 		});
 		const result = await executeFetch(
 			makeConfig(),
@@ -131,12 +141,19 @@ describe("executeFetch：reddit URL 改写", () => {
 			text: `<html><head><title>redlib 页面</title></head><body><p>${"正文段落".repeat(60)}</p></body></html>`,
 		}));
 
-		const result = await executeFetch(makeConfig(), { url: REDDIT_POST }, undefined, { http });
+		const result = await executeFetch(
+			makeConfig(),
+			{ url: REDDIT_POST },
+			undefined,
+			{ http },
+		);
 
 		expect(http.calls.map((call) => call.url)).toEqual([
 			"https://redlib.nadeko.net/r/rust/comments/1abc/title/",
 		]);
-		expect(result.details.url).toBe("https://redlib.nadeko.net/r/rust/comments/1abc/title/");
+		expect(result.details.url).toBe(
+			"https://redlib.nadeko.net/r/rust/comments/1abc/title/",
+		);
 		expect(result.details.rewrittenFrom).toBe(REDDIT_POST);
 		expect(firstText(result)).toContain(`Rewritten from: ${REDDIT_POST}`);
 	});
@@ -156,7 +173,9 @@ describe("executeFetch：reddit URL 改写", () => {
 		expect(http.calls.map((call) => call.url)).toEqual([REDDIT_POST]);
 		expect(result.details.rewrittenFrom).toBeUndefined();
 		expect(firstText(result)).not.toContain("Rewritten from:");
-		expect(result.details.handlerSkips?.[0]).toContain("handlers.reddit.enabled");
+		expect(result.details.handlerSkips?.[0]).toContain(
+			"handlers.reddit.enabled",
+		);
 	});
 
 	it("baseUrl 指向内网时拒绝，且不发请求", async () => {
@@ -164,7 +183,9 @@ describe("executeFetch：reddit URL 改写", () => {
 
 		const error = await rejectionOf(
 			executeFetch(
-				makeConfig({ handlers: { reddit: { baseUrl: "http://127.0.0.1:8080" } } }),
+				makeConfig({
+					handlers: { reddit: { baseUrl: "http://127.0.0.1:8080" } },
+				}),
 				{ url: REDDIT_POST },
 				undefined,
 				{ http },
@@ -184,7 +205,10 @@ describe("executeFetch：raw 与安全", () => {
 			ghCalls += 1;
 			return { ok: false, stdout: "", stderr: "", error: "spawn gh ENOENT" };
 		};
-		const http = fakeHttp(() => ({ text: "RAW <b>BODY</b>", contentType: "text/plain" }));
+		const http = fakeHttp(() => ({
+			text: "RAW <b>BODY</b>",
+			contentType: "text/plain",
+		}));
 
 		const result = await executeFetch(
 			makeConfig({ fetch: { allowRaw: true } }),
@@ -225,7 +249,12 @@ describe("executeFetch：raw 与安全", () => {
 		const http = fakeHttp(() => ({ text: "不该被请求" }));
 
 		const error = await rejectionOf(
-			executeFetch(makeConfig(), { url: "http://127.0.0.1:8080/x" }, undefined, { http }),
+			executeFetch(
+				makeConfig(),
+				{ url: "http://127.0.0.1:8080/x" },
+				undefined,
+				{ http },
+			),
 		);
 
 		expect(error.message).toMatch(/私有|回环|link-local/);
@@ -236,15 +265,30 @@ describe("executeFetch：raw 与安全", () => {
 		const properties = (tool: { parameters: unknown }) =>
 			Object.keys((tool.parameters as { properties: object }).properties);
 
-		expect(properties(createFetchTool(makeConfig({ fetch: { allowRaw: true } })))).toContain("raw");
-		expect(properties(createFetchTool(makeConfig({ fetch: { allowRaw: false } })))).not.toContain(
-			"raw",
-		);
+		expect(
+			properties(createFetchTool(makeConfig({ fetch: { allowRaw: true } }))),
+		).toContain("raw");
+		expect(
+			properties(createFetchTool(makeConfig({ fetch: { allowRaw: false } }))),
+		).not.toContain("raw");
+	});
+
+	it("allowRaw 为 true 时 raw 是可选属性，required 只列 url", () => {
+		const schema = createFetchTool(makeConfig({ fetch: { allowRaw: true } }))
+			.parameters as {
+			properties: Record<string, unknown>;
+			required?: string[];
+		};
+
+		expect(schema.properties.raw).toBeDefined();
+		expect(schema.required).toEqual(["url"]);
 	});
 
 	it("工具名取 config.tools.web_fetch.name", () => {
 		const tool = createFetchTool(
-			makeConfig({ tools: { web_fetch: { enabled: true, name: "fetch_page" } } }),
+			makeConfig({
+				tools: { web_fetch: { enabled: true, name: "fetch_page" } },
+			}),
 		);
 
 		expect(tool.name).toBe("fetch_page");
@@ -258,7 +302,13 @@ describe("executeFetch：截断与失败", () => {
 		}));
 
 		const result = await executeFetch(
-			makeConfig({ context: { maxInlineChars: 4_000, maxInlineLines: 100, spillToFile: true } }),
+			makeConfig({
+				context: {
+					maxInlineChars: 4_000,
+					maxInlineLines: 100,
+					spillToFile: true,
+				},
+			}),
 			{
 				url: "https://example.com/long",
 			},
@@ -282,9 +332,13 @@ describe("executeFetch：截断与失败", () => {
 		const http = fakeHttp(() => ({ text: "<html><body>太短</body></html>" }));
 
 		// 显式带上 provider 提取器，才能同时覆盖「无 key 跳过」与「失败顺延」两种原因汇总。
-		const config = makeConfig({ fetch: { extractors: ["html", "tavily", "exa"] } });
+		const config = makeConfig({
+			fetch: { extractors: ["html", "tavily", "exa"] },
+		});
 		const error = await rejectionOf(
-			executeFetch(config, { url: "https://example.com/short" }, undefined, { http }),
+			executeFetch(config, { url: "https://example.com/short" }, undefined, {
+				http,
+			}),
 		);
 
 		expect(error.message).toContain("all extractors failed");

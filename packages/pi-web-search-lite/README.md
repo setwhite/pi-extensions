@@ -34,8 +34,8 @@ A wrong type, a wrong enum value or an unknown key fails startup and names the f
 
 ```json
 {
-  "provider": "exa",
-  "apiKeys": { "exa": "your-key" }
+	"provider": "exa",
+	"apiKeys": { "exa": "your-key" }
 }
 ```
 
@@ -45,80 +45,82 @@ You can also set keys in environment variables (`TAVILY_API_KEY` / `BRAVE_API_KE
 
 ```jsonc
 {
-  // Search provider: tavily | brave | exa | firecrawl | perplexity | parallel | keenable | deepseek. Override with the WEB_SEARCH_PROVIDER env var
-  "provider": "tavily",
-  // API keys: fill in the ones you need, or use environment variables (they win over the file)
-  // Env vars: TAVILY_API_KEY / BRAVE_API_KEY / EXA_API_KEY / FIRECRAWL_API_KEY / PERPLEXITY_API_KEY / PARALLEL_API_KEY / KEENABLE_API_KEY / DEEPSEEK_API_KEY / JINA_API_KEY
-  "apiKeys": {
-    "tavily": "tvly-your-key",
-    "brave": "your-key",
-    "exa": "your-key",
-    "firecrawl": "fc-your-key",
-    "perplexity": "pplx-your-key",
-    "parallel": "your-key",
-    "keenable": "keen_your-key",
-    "deepseek": "sk-your-key",
-    "jina": "jina-your-key"
-  },
+	// Search provider: tavily | brave | exa | firecrawl | perplexity | parallel | keenable | deepseek. Override with the WEB_SEARCH_PROVIDER env var
+	"provider": "tavily",
+	// API keys: fill in the ones you need, or use environment variables (they win over the file)
+	// Env vars: TAVILY_API_KEY / BRAVE_API_KEY / EXA_API_KEY / FIRECRAWL_API_KEY / PERPLEXITY_API_KEY / PARALLEL_API_KEY / KEENABLE_API_KEY / DEEPSEEK_API_KEY / JINA_API_KEY
+	"apiKeys": {
+		"tavily": "tvly-your-key",
+		"brave": "your-key",
+		"exa": "your-key",
+		"firecrawl": "fc-your-key",
+		"perplexity": "pplx-your-key",
+		"parallel": "your-key",
+		"keenable": "keen_your-key",
+		"deepseek": "sk-your-key",
+		"jina": "jina-your-key"
+	},
 
-  // Per-request timeout in milliseconds
-  "timeoutMs": 30000,
-  // Outbound User-Agent: defaults to "<package>/<version>" when omitted
-  "userAgent": "my-agent/1.0",
+	// Per-request timeout in milliseconds
+	"timeoutMs": 30000,
+	// Outbound User-Agent: defaults to "<package>/<version>" when omitted
+	"userAgent": "my-agent/1.0",
 
-  // Tool switches and renaming. Rename to avoid a clash with other extensions
-  "tools": {
-    "web_search": { "enabled": true, "name": "web_search" },
-    "web_fetch": { "enabled": true, "name": "web_fetch" }
-  },
-  // eager: tools always in context; deferred: discovered on demand via the host's tool_search, saving context
-  "activation": "eager",
+	// Tool switches and renaming. Rename to avoid a clash with other extensions
+	"tools": {
+		"web_search": { "enabled": true, "name": "web_search" },
+		"web_fetch": { "enabled": true, "name": "web_fetch" }
+	},
+	// eager: tools always in context; deferred: discovered on demand via the host's tool_search, saving context
+	"activation": "eager",
 
-  // Override the built-in prompts. Omit to keep the built-in single-line English text. Fields per tool (web_search / web_fetch):
-  //   description        tool description, part of the tool-search corpus. English recommended. "" = clear it
-  //   promptSnippet      the one-line entry in the tool list. Not sent by default. "" = omit it from the list
-  //   promptGuidelines   rules appended to the system prompt guidelines, array of strings. [] = add none
-  "guidance": {
-    "web_search": {
-      "description": "Search the web; returns titles, URLs and snippets.",
-      "promptSnippet": "Search the web",
-      "promptGuidelines": ["web_search: cite sources as [Title](URL) links."]
-    },
-    "web_fetch": {
-      "description": "Extract content of URL.",
-      "promptSnippet": "Extract URL text",
-      "promptGuidelines": ["web_fetch: use to get full text of a URL, e.g. docs or URLs found by web_search."]
-    }
-  },
-  // The last gate before the model. Content beyond either cap is truncated. null = host defaults. Values above the host caps have no effect
-  "context": {
-    "maxInlineChars": null,  // byte cap (lower bound 1000. Smaller values are raised to 1000)
-    "maxInlineLines": null,  // line cap (lower bound 50)
-    "spillToFile": true      // on truncation, write the full text to <agent dir>/pi-web-search-lite/spill/<session>/web-{search,fetch}-<timestamp>.md and return the path for read. false = the full text is dropped. Session directories untouched for 7 days are removed at startup
-  },
-  // Search results: how many by default, and the ceiling
-  "search": { "defaultMaxResults": 5, "maxResultsLimit": 10 },
-  // Fetching: extractors form a chain. They are tried in order and the first usable body wins. A missing key, an error or a body under minChars falls through
-  // Recommended order html → your provider → jina: html and jina need no key. tavily / exa / firecrawl / parallel / keenable / deepseek are both search providers and extractors
-  "fetch": {
-    "extractors": ["html", "jina"],
-    "minChars": 200,
-    "allowRaw": false,               // enables the raw argument (raw response, skipping the handler and the extractor chain)
-    "maxCharsPerPage": 150000        // per-page body cap (GitHub handler excluded)
-  },
-  // Dedicated pages go to the matching handler first. github uses the gh output as is. reddit only swaps the host and hands off to the extractor chain. A skip (failure or disabled) falls through, and the reason goes to details.handlerSkips
-  "handlers": {
-    "github": {
-      "enabled": true,     // false = never touch gh. GitHub URLs take the extractor chain
-      "command": "gh",     // executed via execFile, no shell: an executable only (PATH name or absolute path), no arguments. .cmd/.bat fails on Windows
-      "timeoutMs": 30000,  // per gh subprocess. The availability probe is cached per command inside the process, so /reload after a change
-      "maxChars": 150000   // cap after the gh output is rendered to markdown
-    },
-    "reddit": {
-      "enabled": true,    // false = no host substitution. reddit URLs take the extractor chain as-is. Turn it off if you do not want links handed to a third-party instance
-      "baseUrl": "https://redlib.nadeko.net"  // reddit only swaps the host (the path is copied) for a redlib instance. The extractor chain still fetches the text. Point it at your own instance. Subpaths are fine
-    }
-  }
+	// Override the built-in prompts. Omit to keep the built-in single-line English text. Fields per tool (web_search / web_fetch):
+	//   description        tool description, part of the tool-search corpus. English recommended. "" = clear it
+	//   promptSnippet      the one-line entry in the tool list. Not sent by default. "" = omit it from the list
+	//   promptGuidelines   rules appended to the system prompt guidelines, array of strings. [] = add none
+	"guidance": {
+		"web_search": {
+			"description": "Search the web; returns titles, URLs and snippets.",
+			"promptSnippet": "Search the web",
+			"promptGuidelines": ["web_search: cite sources as [Title](URL) links."]
+		},
+		"web_fetch": {
+			"description": "Extract content of URL.",
+			"promptSnippet": "Extract URL text",
+			"promptGuidelines": [
+				"web_fetch: use to get full text of a URL, e.g. docs or URLs found by web_search."
+			]
+		}
+	},
+	// The last gate before the model. Content beyond either cap is truncated. null = host defaults. Values above the host caps have no effect
+	"context": {
+		"maxInlineChars": null, // byte cap (lower bound 1000. Smaller values are raised to 1000)
+		"maxInlineLines": null, // line cap (lower bound 50)
+		"spillToFile": true // on truncation, write the full text to <agent dir>/pi-web-search-lite/spill/<session>/web-{search,fetch}-<timestamp>.md and return the path for read. false = the full text is dropped. Session directories untouched for 7 days are removed at startup
+	},
+	// Search results: how many by default, and the ceiling
+	"search": { "defaultMaxResults": 5, "maxResultsLimit": 10 },
+	// Fetching: extractors form a chain. They are tried in order and the first usable body wins. A missing key, an error or a body under minChars falls through
+	// Recommended order html → your provider → jina: html and jina need no key. tavily / exa / firecrawl / parallel / keenable / deepseek are both search providers and extractors
+	"fetch": {
+		"extractors": ["html", "jina"],
+		"minChars": 200,
+		"allowRaw": false, // enables the raw argument (raw response, skipping the handler and the extractor chain)
+		"maxCharsPerPage": 150000 // per-page body cap (GitHub handler excluded)
+	},
+	// Dedicated pages go to the matching handler first. github uses the gh output as is. reddit only swaps the host and hands off to the extractor chain. A skip (failure or disabled) falls through, and the reason goes to details.handlerSkips
+	"handlers": {
+		"github": {
+			"enabled": true, // false = never touch gh. GitHub URLs take the extractor chain
+			"command": "gh", // executed via execFile, no shell: an executable only (PATH name or absolute path), no arguments. .cmd/.bat fails on Windows
+			"timeoutMs": 30000, // per gh subprocess. The availability probe is cached per command inside the process, so /reload after a change
+			"maxChars": 150000 // cap after the gh output is rendered to markdown
+		},
+		"reddit": {
+			"enabled": true, // false = no host substitution. reddit URLs take the extractor chain as-is. Turn it off if you do not want links handed to a third-party instance
+			"baseUrl": "https://redlib.nadeko.net" // reddit only swaps the host (the path is copied) for a redlib instance. The extractor chain still fetches the text. Point it at your own instance. Subpaths are fine
+		}
+	}
 }
 ```
 
@@ -135,22 +137,22 @@ The model calls both tools directly. No extra command is needed.
 
 ## Credits
 
-| Project | Borrowed |
-|---|---|
-| [nicobailon/pi-web-access](https://github.com/nicobailon/pi-web-access) | The extractor chain and the dedicated page handlers |
-| [juicesharp/rpiv-mono · rpiv-web-tools](https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-web-tools) | The thin provider layer and the prompt surface |
+| Project                                                                                                            | Borrowed                                            |
+| ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| [nicobailon/pi-web-access](https://github.com/nicobailon/pi-web-access)                                            | The extractor chain and the dedicated page handlers |
+| [juicesharp/rpiv-mono · rpiv-web-tools](https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-web-tools) | The thin provider layer and the prompt surface      |
 
 Both projects are open source. This extension builds on them; thanks to the authors.
 
 ## Docs
 
-| Document | Content |
-|---|---|
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules and dependency direction |
-| [GLOSSARY](docs/GLOSSARY.md) | Terms |
-| [Modules](docs/modules/) | Trade-offs and traps per module |
-| [Decisions](docs/decisions/) | Choices and what the extension does not do |
-| [CHANGELOG.md](CHANGELOG.md) | Release notes |
+| Document                             | Content                                    |
+| ------------------------------------ | ------------------------------------------ |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules and dependency direction           |
+| [GLOSSARY](docs/GLOSSARY.md)         | Terms                                      |
+| [Modules](docs/modules/)             | Trade-offs and traps per module            |
+| [Decisions](docs/decisions/)         | Choices and what the extension does not do |
+| [CHANGELOG.md](CHANGELOG.md)         | Release notes                              |
 
 ## License
 

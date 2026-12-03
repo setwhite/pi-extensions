@@ -22,20 +22,29 @@ interface FirecrawlResponse {
 
 /** 语法错误或配额问题会以 200 + `success: false` 返回，不能当空结果处理。 */
 function assertSucceeded(data: FirecrawlResponse): void {
-	if (data.success === false) throw new Error(`search failed: ${data.error ?? "unknown error"}`);
+	if (data.success === false)
+		throw new Error(`search failed: ${data.error ?? "unknown error"}`);
 }
 
-export function createFirecrawlProvider(runtime: ProviderRuntime): SearchProvider {
+export function createFirecrawlProvider(
+	runtime: ProviderRuntime,
+): SearchProvider {
 	const endpoint = `${runtime.baseUrl ?? FIRECRAWL_BASE_URL}/v2/search`;
 	return {
 		id: "firecrawl",
 		async search({ query, maxResults, signal }): Promise<SearchResult[]> {
-			const { data } = await runtime.http.fetchJson<FirecrawlResponse>(endpoint, {
-				method: "POST",
-				headers: { authorization: `Bearer ${runtime.apiKey}`, "content-type": "application/json" },
-				body: JSON.stringify({ query, limit: maxResults, sources: ["web"] }),
-				signal,
-			});
+			const { data } = await runtime.http.fetchJson<FirecrawlResponse>(
+				endpoint,
+				{
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${runtime.apiKey}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ query, limit: maxResults, sources: ["web"] }),
+					signal,
+				},
+			);
 			assertSucceeded(data);
 
 			const items = data.data?.web ?? [];

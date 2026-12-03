@@ -12,7 +12,10 @@ import type {
 
 export * from "./types.ts";
 
-export const PAGE_HANDLERS: readonly PageHandler[] = [githubHandler, redditHandler];
+export const PAGE_HANDLERS: readonly PageHandler[] = [
+	githubHandler,
+	redditHandler,
+];
 
 export interface HandlerRunResult {
 	result: HandlerSuccess | null;
@@ -22,13 +25,17 @@ export interface HandlerRunResult {
 }
 
 /** 接管即返回；只改写则按改写后的 URL 继续；跳过就记下原因再试下一个（透明顺延）。 */
-export async function runPageHandlers(url: URL, ctx: HandlerContext): Promise<HandlerRunResult> {
+export async function runPageHandlers(
+	url: URL,
+	ctx: HandlerContext,
+): Promise<HandlerRunResult> {
 	const skips: HandlerSkip[] = [];
 	for (const handler of PAGE_HANDLERS) {
 		if (!handler.match(url)) continue;
 		const outcome = await handler.run(url, ctx);
 		if (outcome?.kind === "handled") return { result: outcome, skips };
-		if (outcome?.kind === "rewrite") return { result: null, skips, rewrite: outcome };
+		if (outcome?.kind === "rewrite")
+			return { result: null, skips, rewrite: outcome };
 		if (outcome?.kind === "skipped") skips.push(outcome);
 	}
 	return { result: null, skips };

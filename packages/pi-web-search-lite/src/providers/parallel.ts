@@ -18,22 +18,30 @@ interface ParallelResponse {
 	results?: Array<{ title?: string; url?: string; excerpts?: string[] }>;
 }
 
-export function createParallelProvider(runtime: ProviderRuntime): SearchProvider {
+export function createParallelProvider(
+	runtime: ProviderRuntime,
+): SearchProvider {
 	const endpoint = `${runtime.baseUrl ?? PARALLEL_BASE_URL}/v1/search`;
 	return {
 		id: "parallel",
 		async search({ query, maxResults, signal }): Promise<SearchResult[]> {
-			const { data } = await runtime.http.fetchJson<ParallelResponse>(endpoint, {
-				method: "POST",
-				headers: { "x-api-key": runtime.apiKey, "content-type": "application/json" },
-				// 只发 search_queries：工具层的 query 是检索式；objective 要自包含的自然语言目标
-				body: JSON.stringify({
-					mode: PARALLEL_SEARCH_MODE,
-					search_queries: [query],
-					advanced_settings: { max_results: maxResults },
-				}),
-				signal,
-			});
+			const { data } = await runtime.http.fetchJson<ParallelResponse>(
+				endpoint,
+				{
+					method: "POST",
+					headers: {
+						"x-api-key": runtime.apiKey,
+						"content-type": "application/json",
+					},
+					// 只发 search_queries：工具层的 query 是检索式；objective 要自包含的自然语言目标
+					body: JSON.stringify({
+						mode: PARALLEL_SEARCH_MODE,
+						search_queries: [query],
+						advanced_settings: { max_results: maxResults },
+					}),
+					signal,
+				},
+			);
 
 			const results: SearchResult[] = [];
 			for (const item of data.results ?? []) {

@@ -7,7 +7,11 @@
 
 import { Text } from "@earendil-works/pi-tui";
 import type { FetchDetails, FetchParams } from "./fetch.ts";
-import type { AgentToolResult, Theme, ToolRenderResultOptions } from "./result.ts";
+import type {
+	AgentToolResult,
+	Theme,
+	ToolRenderResultOptions,
+} from "./result.ts";
 import type { SearchDetails, SearchParams } from "./search.ts";
 
 /** 只用到主题的 fg / bold；收窄后测试注入假 Theme 不必构造整个 Theme。 */
@@ -36,16 +40,19 @@ export function renderSearchResult(
 
 	const details = result.details;
 	// 宿主对抛错的工具生成 details = {} 的结果；不能只看类型，必须按形状判定
-	if (typeof details?.count !== "number") return renderFailure(result, options, theme);
+	if (typeof details?.count !== "number")
+		return renderFailure(result, options, theme);
 
 	let text = theme.fg("success", `✓ ${details.count} results`);
 	text += theme.fg("muted", ` (${details.provider})`);
 	if (details.truncated) text += theme.fg("warning", TRUNCATED_MARK);
 	if (options.expanded) {
 		const shown = details.results.slice(0, SEARCH_PREVIEW_LIMIT);
-		for (const item of shown) text += `\n${PREVIEW_INDENT}${theme.fg("dim", `• ${item.title}`)}`;
+		for (const item of shown)
+			text += `\n${PREVIEW_INDENT}${theme.fg("dim", `• ${item.title}`)}`;
 		const rest = details.results.length - shown.length;
-		if (rest > 0) text += `\n${PREVIEW_INDENT}${theme.fg("muted", `… ${rest} more`)}`;
+		if (rest > 0)
+			text += `\n${PREVIEW_INDENT}${theme.fg("muted", `… ${rest} more`)}`;
 	}
 	return createText(text);
 }
@@ -53,7 +60,8 @@ export function renderSearchResult(
 export function renderFetchCall(args: unknown, theme: RenderTheme): Text {
 	// 流式工具调用期间宿主可能传入不完整参数（{} 或部分字段），一律按需读取
 	const url = readString((args as Partial<FetchParams> | undefined)?.url);
-	const text = theme.fg("toolTitle", theme.bold("Web Fetch ")) + theme.fg("accent", url);
+	const text =
+		theme.fg("toolTitle", theme.bold("Web Fetch ")) + theme.fg("accent", url);
 	return createText(text);
 }
 
@@ -65,9 +73,12 @@ export function renderFetchResult(
 	if (options.isPartial) return createText(theme.fg("warning", "Fetching…"));
 
 	const details = result.details;
-	if (typeof details?.url !== "string") return renderFailure(result, options, theme);
+	if (typeof details?.url !== "string")
+		return renderFailure(result, options, theme);
 
-	let text = theme.fg("success", "✓ Fetched: ") + theme.fg("muted", details.title || details.url);
+	let text =
+		theme.fg("success", "✓ Fetched: ") +
+		theme.fg("muted", details.title || details.url);
 	text += theme.fg("muted", ` (${details.source})`);
 	if (details.truncated) text += theme.fg("warning", TRUNCATED_MARK);
 	if (options.expanded) text += renderContentPreview(result, theme);
@@ -82,20 +93,29 @@ function renderFailure(
 ): Text {
 	const lines = firstText(result).split("\n");
 	const shown = options.expanded ? lines : lines.slice(0, 1);
-	const head = shown[0]?.trim() === "" || shown[0] === undefined ? FAILURE_FALLBACK : shown[0];
+	const head =
+		shown[0]?.trim() === "" || shown[0] === undefined
+			? FAILURE_FALLBACK
+			: shown[0];
 
 	let text = theme.fg("error", `✗ ${head}`);
-	for (const line of shown.slice(1)) text += `\n${PREVIEW_INDENT}${theme.fg("error", line)}`;
+	for (const line of shown.slice(1))
+		text += `\n${PREVIEW_INDENT}${theme.fg("error", line)}`;
 	return createText(text);
 }
 
-function renderContentPreview(result: AgentToolResult<unknown>, theme: RenderTheme): string {
+function renderContentPreview(
+	result: AgentToolResult<unknown>,
+	theme: RenderTheme,
+): string {
 	const lines = firstText(result).split("\n");
 	const shown = lines.slice(0, FETCH_PREVIEW_LINES);
 	let text = "";
-	for (const line of shown) text += `\n${PREVIEW_INDENT}${theme.fg("dim", line)}`;
+	for (const line of shown)
+		text += `\n${PREVIEW_INDENT}${theme.fg("dim", line)}`;
 	const rest = lines.length - shown.length;
-	if (rest > 0) text += `\n${PREVIEW_INDENT}${theme.fg("muted", `… ${rest} more lines`)}`;
+	if (rest > 0)
+		text += `\n${PREVIEW_INDENT}${theme.fg("muted", `… ${rest} more lines`)}`;
 	return text;
 }
 

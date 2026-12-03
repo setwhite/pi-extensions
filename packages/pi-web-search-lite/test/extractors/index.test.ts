@@ -1,11 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtractorId } from "../../src/config/index.ts";
-import { EXTRACTORS, ExtractError, extractWithChain } from "../../src/extractors/index.ts";
-import type { ExtractedContent, Extractor, ExtractorContext } from "../../src/extractors/types.ts";
+import {
+	EXTRACTORS,
+	ExtractError,
+	extractWithChain,
+} from "../../src/extractors/index.ts";
+import type {
+	ExtractedContent,
+	Extractor,
+	ExtractorContext,
+} from "../../src/extractors/types.ts";
 import type { HttpClient } from "../../src/http/index.ts";
 import { createHttpClient, HttpError } from "../../src/http/index.ts";
 
-function baseContext(overrides: Partial<ExtractorContext> = {}): ExtractorContext {
+function baseContext(
+	overrides: Partial<ExtractorContext> = {},
+): ExtractorContext {
 	return {
 		http: createHttpClient({
 			timeoutMs: 5_000,
@@ -39,7 +49,9 @@ function fake(id: ExtractorId, spec: FakeSpec) {
 	return { extractor, calls: () => calls };
 }
 
-function table(...items: Array<{ extractor: Extractor }>): Record<ExtractorId, Extractor> {
+function table(
+	...items: Array<{ extractor: Extractor }>
+): Record<ExtractorId, Extractor> {
 	const result = { ...EXTRACTORS };
 	for (const item of items) result[item.extractor.id] = item.extractor;
 	return result;
@@ -75,13 +87,20 @@ describe("extractWithChain", () => {
 		const http = { fetchJson, fetchText } as unknown as HttpClient;
 
 		const error = await failureOf(
-			extractWithChain("https://example.com/a", ["tavily"], baseContext({ http })),
+			extractWithChain(
+				"https://example.com/a",
+				["tavily"],
+				baseContext({ http }),
+			),
 		);
 
 		expect(error).toBeInstanceOf(ExtractError);
 		expect(fetchJson).not.toHaveBeenCalled();
 		expect(fetchText).not.toHaveBeenCalled();
-		expect(error.attempts[0]).toMatchObject({ extractor: "tavily", status: "skipped" });
+		expect(error.attempts[0]).toMatchObject({
+			extractor: "tavily",
+			status: "skipped",
+		});
 		expect(error.attempts[0]?.reason).toContain("TAVILY_API_KEY");
 	});
 

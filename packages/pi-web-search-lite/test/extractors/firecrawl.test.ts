@@ -4,7 +4,9 @@ import type { ExtractorContext } from "../../src/extractors/types.ts";
 import { createHttpClient } from "../../src/http/index.ts";
 import { startTrackedStubServer } from "../stub.ts";
 
-function makeContext(overrides: Partial<ExtractorContext> = {}): ExtractorContext {
+function makeContext(
+	overrides: Partial<ExtractorContext> = {},
+): ExtractorContext {
 	return {
 		http: createHttpClient({
 			timeoutMs: 5_000,
@@ -22,7 +24,10 @@ describe("firecrawl extractor", () => {
 		const stub = await startTrackedStubServer(() => ({
 			body: JSON.stringify({
 				success: true,
-				data: { markdown: "正文", metadata: { title: "标题", sourceURL: "https://example.com/a" } },
+				data: {
+					markdown: "正文",
+					metadata: { title: "标题", sourceURL: "https://example.com/a" },
+				},
 			}),
 		}));
 
@@ -32,6 +37,7 @@ describe("firecrawl extractor", () => {
 		);
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("POST");
 		expect(request.url).toBe("/v2/scrape");
 		expect(request.headers.authorization).toBe("Bearer fc-key");
@@ -40,12 +46,19 @@ describe("firecrawl extractor", () => {
 			url: "https://example.com/a",
 			formats: ["markdown"],
 		});
-		expect(page).toEqual({ url: "https://example.com/a", title: "标题", content: "正文" });
+		expect(page).toEqual({
+			url: "https://example.com/a",
+			title: "标题",
+			content: "正文",
+		});
 	});
 
 	it("metadata 缺 sourceURL 时沿用入参 url", async () => {
 		const stub = await startTrackedStubServer(() => ({
-			body: JSON.stringify({ success: true, data: { markdown: "正文", metadata: {} } }),
+			body: JSON.stringify({
+				success: true,
+				data: { markdown: "正文", metadata: {} },
+			}),
 		}));
 
 		const page = await createFirecrawlExtractor(stub.base).extract(
@@ -53,7 +66,11 @@ describe("firecrawl extractor", () => {
 			makeContext(),
 		);
 
-		expect(page).toEqual({ url: "https://example.com/a", title: undefined, content: "正文" });
+		expect(page).toEqual({
+			url: "https://example.com/a",
+			title: undefined,
+			content: "正文",
+		});
 	});
 
 	it("success 为 false 或没有 markdown 时抛错", async () => {
@@ -65,17 +82,23 @@ describe("firecrawl extractor", () => {
 		}));
 
 		await expect(
-			createFirecrawlExtractor(failed.base).extract("https://example.com/a", makeContext()),
+			createFirecrawlExtractor(failed.base).extract(
+				"https://example.com/a",
+				makeContext(),
+			),
 		).rejects.toThrow(/crawl failed|markdown/);
 		await expect(
-			createFirecrawlExtractor(empty.base).extract("https://example.com/a", makeContext()),
+			createFirecrawlExtractor(empty.base).extract(
+				"https://example.com/a",
+				makeContext(),
+			),
 		).rejects.toThrow(/markdown/);
 	});
 
 	it("缺 key 时 unavailableReason 给出两个配置位置", () => {
-		const reason = createFirecrawlExtractor("http://127.0.0.1:1").unavailableReason(
-			makeContext({ apiKeys: {} }),
-		);
+		const reason = createFirecrawlExtractor(
+			"http://127.0.0.1:1",
+		).unavailableReason(makeContext({ apiKeys: {} }));
 
 		expect(reason).toContain("FIRECRAWL_API_KEY");
 		expect(reason).toContain("config.apiKeys.firecrawl");
@@ -83,7 +106,9 @@ describe("firecrawl extractor", () => {
 
 	it("有 key 时可用", () => {
 		expect(
-			createFirecrawlExtractor("http://127.0.0.1:1").unavailableReason(makeContext()),
+			createFirecrawlExtractor("http://127.0.0.1:1").unavailableReason(
+				makeContext(),
+			),
 		).toBeNull();
 	});
 });

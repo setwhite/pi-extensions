@@ -81,7 +81,9 @@ describe("renderSearchCall", () => {
 	it("显示加粗标题与查询词", () => {
 		const { theme, calls } = makeTheme();
 
-		const plain = line(renderSearchCall({ query: "pi coding agent", max_results: 5 }, theme));
+		const plain = line(
+			renderSearchCall({ query: "pi coding agent", max_results: 5 }, theme),
+		);
 		expect(plain).toBe('Web Search "pi coding agent"');
 		expect(calls[0]).toEqual({ color: "toolTitle", text: "Web Search " });
 	});
@@ -95,7 +97,10 @@ describe("renderSearchCall", () => {
 describe("renderSearchResult", () => {
 	it("折叠：成功行给条数与 provider，展开才列出标题", () => {
 		const { theme, calls } = makeTheme();
-		const result: AgentToolResult<SearchDetails> = { content: [], details: searchDetails() };
+		const result: AgentToolResult<SearchDetails> = {
+			content: [],
+			details: searchDetails(),
+		};
 
 		const collapsed = line(
 			renderSearchResult(result, { expanded: false, isPartial: false }, theme),
@@ -104,7 +109,9 @@ describe("renderSearchResult", () => {
 		expect(collapsed).not.toContain("结果甲");
 		expect(calls[0]).toEqual({ color: "success", text: "✓ 2 results" });
 
-		const expanded = line(renderSearchResult(result, { expanded: true, isPartial: false }, theme));
+		const expanded = line(
+			renderSearchResult(result, { expanded: true, isPartial: false }, theme),
+		);
 		expect(expanded).toContain("• 结果甲");
 		expect(expanded).toContain("• 结果乙");
 	});
@@ -121,7 +128,9 @@ describe("renderSearchResult", () => {
 			details: searchDetails({ results, count: 7 }),
 		};
 
-		const text = line(renderSearchResult(result, { expanded: true, isPartial: false }, theme));
+		const text = line(
+			renderSearchResult(result, { expanded: true, isPartial: false }, theme),
+		);
 		expect(text).toContain("• t4");
 		expect(text).not.toContain("• t5");
 		expect(text).toContain("… 2 more");
@@ -135,7 +144,13 @@ describe("renderSearchResult", () => {
 		};
 
 		expect(
-			line(renderSearchResult(result, { expanded: false, isPartial: false }, theme)),
+			line(
+				renderSearchResult(
+					result,
+					{ expanded: false, isPartial: false },
+					theme,
+				),
+			),
 		).toContain(" (truncated)");
 	});
 
@@ -159,7 +174,11 @@ describe("renderSearchResult", () => {
 			'provider "tavily" is missing an API key: set the TAVILY_API_KEY env var.\nSecond line detail';
 
 		const collapsed = line(
-			renderSearchResult(failure(message), { expanded: false, isPartial: false }, theme),
+			renderSearchResult(
+				failure(message),
+				{ expanded: false, isPartial: false },
+				theme,
+			),
 		);
 		expect(collapsed).toContain(
 			'✗ provider "tavily" is missing an API key: set the TAVILY_API_KEY env var.',
@@ -169,7 +188,11 @@ describe("renderSearchResult", () => {
 		expect(calls[0]?.color).toBe("error");
 
 		const expanded = line(
-			renderSearchResult(failure(message), { expanded: true, isPartial: false }, theme),
+			renderSearchResult(
+				failure(message),
+				{ expanded: true, isPartial: false },
+				theme,
+			),
 		);
 		expect(expanded).toContain("Second line detail");
 	});
@@ -205,19 +228,25 @@ describe("renderFetchCall", () => {
 describe("renderFetchResult", () => {
 	it("折叠：成功行给标题；展开才预览正文前 15 行", () => {
 		const { theme, calls } = makeTheme();
-		const body = Array.from({ length: 20 }, (_, index) => `第${index}行`).join("\n");
+		const body = Array.from({ length: 20 }, (_, index) => `第${index}行`).join(
+			"\n",
+		);
 		const result: AgentToolResult<FetchDetails> = {
 			content: [{ type: "text", text: body }],
 			details: fetchDetails(),
 		};
 
-		const collapsed = line(renderFetchResult(result, { expanded: false, isPartial: false }, theme));
+		const collapsed = line(
+			renderFetchResult(result, { expanded: false, isPartial: false }, theme),
+		);
 		expect(collapsed).toBe("✓ Fetched: Example Domain (html)");
 		expect(collapsed).not.toContain("第0行");
 		expect(calls[0]).toEqual({ color: "success", text: "✓ Fetched: " });
 		expect(calls).toContainEqual({ color: "muted", text: " (html)" });
 
-		const expanded = line(renderFetchResult(result, { expanded: true, isPartial: false }, theme));
+		const expanded = line(
+			renderFetchResult(result, { expanded: true, isPartial: false }, theme),
+		);
 		expect(expanded).toContain("第0行");
 		expect(expanded).toContain("第14行");
 		expect(expanded).not.toContain("第15行");
@@ -237,9 +266,15 @@ describe("renderFetchResult", () => {
 				content: [],
 				details: fetchDetails({ source }),
 			};
-			expect(line(renderFetchResult(result, { expanded: false, isPartial: false }, theme))).toBe(
-				expected,
-			);
+			expect(
+				line(
+					renderFetchResult(
+						result,
+						{ expanded: false, isPartial: false },
+						theme,
+					),
+				),
+			).toBe(expected);
 		}
 	});
 
@@ -250,7 +285,9 @@ describe("renderFetchResult", () => {
 			details: fetchDetails(),
 		};
 
-		const text = line(renderFetchResult(result, { expanded: true, isPartial: false }, theme));
+		const text = line(
+			renderFetchResult(result, { expanded: true, isPartial: false }, theme),
+		);
 		expect(text).not.toContain("more lines");
 	});
 
@@ -261,9 +298,11 @@ describe("renderFetchResult", () => {
 			details: fetchDetails({ truncated: true }),
 		};
 
-		expect(line(renderFetchResult(result, { expanded: false, isPartial: false }, theme))).toBe(
-			"✓ Fetched: Example Domain (html) (truncated)",
-		);
+		expect(
+			line(
+				renderFetchResult(result, { expanded: false, isPartial: false }, theme),
+			),
+		).toBe("✓ Fetched: Example Domain (html) (truncated)");
 	});
 
 	it("执行中显示进行中状态", () => {
@@ -285,10 +324,16 @@ describe("renderFetchResult", () => {
 		const message =
 			"all extractors failed to produce usable content (3 tried):\n- html: failed (network error)";
 		const text = line(
-			renderFetchResult(failure(message), { expanded: false, isPartial: false }, theme),
+			renderFetchResult(
+				failure(message),
+				{ expanded: false, isPartial: false },
+				theme,
+			),
 		);
 
-		expect(text).toContain("✗ all extractors failed to produce usable content (3 tried):");
+		expect(text).toContain(
+			"✗ all extractors failed to produce usable content (3 tried):",
+		);
 		expect(text).not.toContain("✓");
 		expect(text).not.toContain("- html: failed (network error)");
 	});
@@ -298,7 +343,10 @@ describe("失败判定：宿主真实形状", () => {
 	it("两个工具遇到 details: {} 都走失败分支，不显示 ✓", () => {
 		const { theme } = makeTheme();
 		// 宿主 createErrorToolResult 产出的形状：details 为空对象，错误全文在 content
-		const result = { content: [{ type: "text" as const, text: "boom" }], details: {} };
+		const result = {
+			content: [{ type: "text" as const, text: "boom" }],
+			details: {},
+		};
 
 		const search = line(
 			renderSearchResult(

@@ -27,7 +27,8 @@ export const redditHandler: PageHandler = {
 			return {
 				kind: "skipped",
 				handler: "reddit",
-				reason: "handlers.reddit.enabled is false; Reddit host substitution skipped",
+				reason:
+					"handlers.reddit.enabled is false; Reddit host substitution skipped",
 			};
 		}
 		return {

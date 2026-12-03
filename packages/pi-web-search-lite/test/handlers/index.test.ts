@@ -4,7 +4,10 @@ import { baseContext } from "./fixtures.ts";
 
 describe("runPageHandlers", () => {
 	it("非 github URL 不匹配，无 skips", async () => {
-		const outcome = await runPageHandlers(new URL("https://example.com/page"), baseContext());
+		const outcome = await runPageHandlers(
+			new URL("https://example.com/page"),
+			baseContext(),
+		);
 
 		expect(outcome).toEqual({ result: null, skips: [] });
 	});
@@ -16,7 +19,10 @@ describe("runPageHandlers", () => {
 			},
 		});
 
-		const outcome = await runPageHandlers(new URL("https://github.com/o/r/discussions/3"), ctx);
+		const outcome = await runPageHandlers(
+			new URL("https://github.com/o/r/discussions/3"),
+			ctx,
+		);
 
 		expect(outcome.result).toBeNull();
 		expect(outcome.skips).toHaveLength(1);
@@ -35,10 +41,18 @@ describe("runPageHandlers", () => {
 
 	it("github URL 但 handler 禁用时回落到链并带原因", async () => {
 		const ctx = baseContext({
-			github: { enabled: false, command: "gh", timeoutMs: 10_000, maxChars: 150_000 },
+			github: {
+				enabled: false,
+				command: "gh",
+				timeoutMs: 10_000,
+				maxChars: 150_000,
+			},
 		});
 
-		const outcome = await runPageHandlers(new URL("https://github.com/o/r"), ctx);
+		const outcome = await runPageHandlers(
+			new URL("https://github.com/o/r"),
+			ctx,
+		);
 
 		expect(outcome.result).toBeNull();
 		expect(outcome.skips).toHaveLength(1);

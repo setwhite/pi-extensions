@@ -12,11 +12,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MAX_BYTES } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import { finalizeContent, pruneSpillRoot, SPILL_MAX_AGE_MS } from "../../src/tools/result.ts";
+import {
+	finalizeContent,
+	pruneSpillRoot,
+	SPILL_MAX_AGE_MS,
+} from "../../src/tools/result.ts";
 
 const roots: string[] = [];
 afterEach(() => {
-	for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+	for (const dir of roots.splice(0))
+		rmSync(dir, { recursive: true, force: true });
 });
 
 function makeRoot(): string {
@@ -37,13 +42,20 @@ describe("finalizeContent", () => {
 			spillRoot: root,
 		});
 
-		expect(outcome).toEqual({ content: "短文本", truncated: false, fullOutputPath: undefined });
+		expect(outcome).toEqual({
+			content: "短文本",
+			truncated: false,
+			fullOutputPath: undefined,
+		});
 		expect(readdirSync(root)).toEqual([]);
 	});
 
 	it("按 maxInlineLines 截断，写到 <root>/<session>/<stem>-<stamp>.md", async () => {
 		const root = makeRoot();
-		const text = Array.from({ length: 500 }, (_, index) => `第 ${index} 行`).join("\n");
+		const text = Array.from(
+			{ length: 500 },
+			(_, index) => `第 ${index} 行`,
+		).join("\n");
 
 		const outcome = await finalizeContent(text, {
 			maxInlineChars: null,
@@ -56,7 +68,9 @@ describe("finalizeContent", () => {
 		});
 
 		expect(outcome.truncated).toBe(true);
-		expect(outcome.fullOutputPath).toBe(join(root, "session-1", `web-fetch-${NOW}.md`));
+		expect(outcome.fullOutputPath).toBe(
+			join(root, "session-1", `web-fetch-${NOW}.md`),
+		);
 		expect(outcome.content).toContain("[... output truncated:");
 		expect(outcome.content).toContain(outcome.fullOutputPath ?? "");
 		expect(readFileSync(outcome.fullOutputPath ?? "", "utf-8")).toBe(text);
@@ -77,10 +91,18 @@ describe("finalizeContent", () => {
 		const first = await finalizeContent("甲".repeat(2_000), options);
 		const second = await finalizeContent("乙".repeat(2_000), options);
 
-		expect(first.fullOutputPath).toBe(join(root, "session-1", `web-search-${NOW}.md`));
-		expect(second.fullOutputPath).toBe(join(root, "session-1", `web-search-${NOW}-2.md`));
-		expect(readFileSync(first.fullOutputPath ?? "", "utf-8")).toBe("甲".repeat(2_000));
-		expect(readFileSync(second.fullOutputPath ?? "", "utf-8")).toBe("乙".repeat(2_000));
+		expect(first.fullOutputPath).toBe(
+			join(root, "session-1", `web-search-${NOW}.md`),
+		);
+		expect(second.fullOutputPath).toBe(
+			join(root, "session-1", `web-search-${NOW}-2.md`),
+		);
+		expect(readFileSync(first.fullOutputPath ?? "", "utf-8")).toBe(
+			"甲".repeat(2_000),
+		);
+		expect(readFileSync(second.fullOutputPath ?? "", "utf-8")).toBe(
+			"乙".repeat(2_000),
+		);
 	});
 
 	it.each(["../escape", "..", ".", "有中文", "x".repeat(65)])(
@@ -97,7 +119,9 @@ describe("finalizeContent", () => {
 				now: () => NOW,
 			});
 
-			expect(outcome.fullOutputPath).toBe(join(root, "unscoped", `output-${NOW}.md`));
+			expect(outcome.fullOutputPath).toBe(
+				join(root, "unscoped", `output-${NOW}.md`),
+			);
 		},
 	);
 
@@ -136,12 +160,15 @@ describe("finalizeContent", () => {
 	});
 
 	it("配置上限超过宿主上限时按宿主上限截断", async () => {
-		const outcome = await finalizeContent("x".repeat(DEFAULT_MAX_BYTES + 1_000), {
-			maxInlineChars: 100_000_000,
-			maxInlineLines: 1_000_000,
-			spillToFile: false,
-			spillRoot: makeRoot(),
-		});
+		const outcome = await finalizeContent(
+			"x".repeat(DEFAULT_MAX_BYTES + 1_000),
+			{
+				maxInlineChars: 100_000_000,
+				maxInlineLines: 1_000_000,
+				spillToFile: false,
+				spillRoot: makeRoot(),
+			},
+		);
 
 		expect(outcome.truncated).toBe(true);
 		expect(outcome.content.length).toBeLessThan(DEFAULT_MAX_BYTES);
@@ -172,6 +199,8 @@ describe("pruneSpillRoot", () => {
 	});
 
 	it("根不存在时安静返回", async () => {
-		await expect(pruneSpillRoot(join(makeRoot(), "nope"))).resolves.toBeUndefined();
+		await expect(
+			pruneSpillRoot(join(makeRoot(), "nope")),
+		).resolves.toBeUndefined();
 	});
 });

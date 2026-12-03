@@ -2,7 +2,11 @@
 
 import { type TSchema, Type } from "typebox";
 import type { ExtractorId, ResolvedConfig } from "../config/index.ts";
-import { type ExtractedPage, type Extractor, extractWithChain } from "../extractors/index.ts";
+import {
+	type ExtractedPage,
+	type Extractor,
+	extractWithChain,
+} from "../extractors/index.ts";
 import { type GhExecutor, runPageHandlers } from "../handlers/index.ts";
 import { createHttpClient, type HttpClient } from "../http/index.ts";
 import { assertPublicUrl } from "../ssrf/index.ts";
@@ -89,7 +93,9 @@ export async function executeFetch(
 			visibleChars: envelope.content.length,
 			truncated: envelope.truncated,
 			handlerSkips: [],
-			...(envelope.fullOutputPath ? { fullOutputPath: envelope.fullOutputPath } : {}),
+			...(envelope.fullOutputPath
+				? { fullOutputPath: envelope.fullOutputPath }
+				: {}),
 		});
 	}
 
@@ -103,7 +109,9 @@ export async function executeFetch(
 		(skip) => `${skip.handler} handler skipped: ${skip.reason}`,
 	);
 	// 只改 URL 的 handler（reddit → redlib）交出目标地址；改写后的地址重跑一遍 SSRF 检查
-	const chainTarget = handlerRun.rewrite ? assertPublicUrl(handlerRun.rewrite.url) : target;
+	const chainTarget = handlerRun.rewrite
+		? assertPublicUrl(handlerRun.rewrite.url)
+		: target;
 	const rewrittenFrom = handlerRun.rewrite?.from;
 
 	let page: {
@@ -168,7 +176,9 @@ export async function executeFetch(
 		truncated: page.truncated || envelope.truncated,
 		handlerSkips,
 		...(rewrittenFrom ? { rewrittenFrom } : {}),
-		...(envelope.fullOutputPath ? { fullOutputPath: envelope.fullOutputPath } : {}),
+		...(envelope.fullOutputPath
+			? { fullOutputPath: envelope.fullOutputPath }
+			: {}),
 	});
 }
 
@@ -178,14 +188,18 @@ export function createFetchTool(
 ): ToolDefinition<TSchema, FetchDetails> {
 	const properties: Record<string, TSchema> = {
 		url: Type.String({
-			description: "http(s) URL to fetch; private and loopback addresses are rejected",
+			description:
+				"http(s) URL to fetch; private and loopback addresses are rejected",
 		}),
 	};
 	if (config.fetch.allowRaw) {
-		properties.raw = Type.Boolean({
-			description:
-				"true = return the raw response body, skipping the GitHub handler and the extractor chain",
-		});
+		// 必须包 Optional：否则 typebox 把它列进 required，模型会以为 raw 是必填
+		properties.raw = Type.Optional(
+			Type.Boolean({
+				description:
+					"true = return the raw response body, skipping the GitHub handler and the extractor chain",
+			}),
+		);
 	}
 	const guidance = config.guidance.web_fetch ?? {};
 	// 默认 guidelines 前缀与跨工具引用都取配置的工具名，改名后不失效；description 保持英文

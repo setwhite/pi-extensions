@@ -4,7 +4,9 @@ import type { ExtractorContext } from "../../src/extractors/types.ts";
 import { createHttpClient } from "../../src/http/index.ts";
 import { startTrackedStubServer } from "../stub.ts";
 
-function makeContext(overrides: Partial<ExtractorContext> = {}): ExtractorContext {
+function makeContext(
+	overrides: Partial<ExtractorContext> = {},
+): ExtractorContext {
 	return {
 		http: createHttpClient({
 			timeoutMs: 5_000,
@@ -29,12 +31,17 @@ describe("deepseek extractor", () => {
 		);
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("POST");
 		expect(request.url).toBe("/v1/tools/fetch");
 		expect(request.headers.authorization).toBe("Bearer sk-deepseek");
 		expect(request.headers["content-type"]).toBe("application/json");
 		expect(JSON.parse(request.body)).toEqual({ url: "https://example.com/a" });
-		expect(page).toMatchObject({ url: "https://example.com/a", title: "标题", content: "# 正文" });
+		expect(page).toMatchObject({
+			url: "https://example.com/a",
+			title: "标题",
+			content: "# 正文",
+		});
 	});
 
 	it("没有 content 时抛错", async () => {
@@ -43,14 +50,17 @@ describe("deepseek extractor", () => {
 		}));
 
 		await expect(
-			createDeepSeekExtractor(stub.base).extract("https://example.com/a", makeContext()),
+			createDeepSeekExtractor(stub.base).extract(
+				"https://example.com/a",
+				makeContext(),
+			),
 		).rejects.toThrow(/content/);
 	});
 
 	it("缺 key 时 unavailableReason 给出两个配置位置", () => {
-		const reason = createDeepSeekExtractor("http://127.0.0.1:1").unavailableReason(
-			makeContext({ apiKeys: {} }),
-		);
+		const reason = createDeepSeekExtractor(
+			"http://127.0.0.1:1",
+		).unavailableReason(makeContext({ apiKeys: {} }));
 
 		expect(reason).toContain("DEEPSEEK_API_KEY");
 		expect(reason).toContain("config.apiKeys.deepseek");
@@ -58,7 +68,9 @@ describe("deepseek extractor", () => {
 
 	it("有 key 时可用", () => {
 		expect(
-			createDeepSeekExtractor("http://127.0.0.1:1").unavailableReason(makeContext()),
+			createDeepSeekExtractor("http://127.0.0.1:1").unavailableReason(
+				makeContext(),
+			),
 		).toBeNull();
 	});
 });

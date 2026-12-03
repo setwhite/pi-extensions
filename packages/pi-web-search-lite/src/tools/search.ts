@@ -39,7 +39,10 @@ export interface SearchDetails {
 }
 
 /** clamp 到 1–search.maxResultsLimit；缺省或非法值退回 search.defaultMaxResults。 */
-export function clampMaxResults(requested: number | undefined, config: ResolvedConfig): number {
+export function clampMaxResults(
+	requested: number | undefined,
+	config: ResolvedConfig,
+): number {
 	const value = Number.isFinite(requested)
 		? Math.trunc(requested as number)
 		: config.search.defaultMaxResults;
@@ -61,10 +64,15 @@ export async function executeSearch(
 			timeoutMs: config.timeoutMs,
 			userAgent: config.userAgent,
 		});
-	const provider = overrides.provider ?? createSearchProvider(providerId, { http, apiKey });
+	const provider =
+		overrides.provider ?? createSearchProvider(providerId, { http, apiKey });
 	const maxResults = clampMaxResults(params.max_results, config);
 
-	const results = await provider.search({ query: params.query, maxResults, signal });
+	const results = await provider.search({
+		query: params.query,
+		maxResults,
+		signal,
+	});
 
 	const header = `web_search: ${results.length} results (provider: ${providerId}, max_results: ${maxResults})`;
 	const body =
@@ -92,7 +100,9 @@ export async function executeSearch(
 		count: results.length,
 		results,
 		truncated: envelope.truncated,
-		...(envelope.fullOutputPath ? { fullOutputPath: envelope.fullOutputPath } : {}),
+		...(envelope.fullOutputPath
+			? { fullOutputPath: envelope.fullOutputPath }
+			: {}),
 	});
 }
 
@@ -130,13 +140,27 @@ export function createSearchTool(
 	return {
 		name: toolName,
 		label: "Web Search",
-		description: guidance.description ?? "Search the web; returns titles, URLs and snippets.",
+		description:
+			guidance.description ??
+			"Search the web; returns titles, URLs and snippets.",
 		parameters,
 		...guidanceFields,
 		renderCall: renderSearchCall,
 		renderResult: renderSearchResult,
-		async execute(_toolCallId, params: Static<typeof parameters>, signal, _onUpdate, ctx) {
-			return executeSearch(config, params, signal, overrides, ctx.sessionManager.getSessionId());
+		async execute(
+			_toolCallId,
+			params: Static<typeof parameters>,
+			signal,
+			_onUpdate,
+			ctx,
+		) {
+			return executeSearch(
+				config,
+				params,
+				signal,
+				overrides,
+				ctx.sessionManager.getSessionId(),
+			);
 		},
 	};
 }

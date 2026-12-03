@@ -15,9 +15,14 @@ interface PackageJson {
 }
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
-const pkg: PackageJson = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf-8"));
+const pkg: PackageJson = JSON.parse(
+	readFileSync(join(repoRoot, "package.json"), "utf-8"),
+);
 
-const tracked = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf-8" })
+const tracked = execFileSync("git", ["ls-files"], {
+	cwd: repoRoot,
+	encoding: "utf-8",
+})
 	.split("\n")
 	.filter(Boolean)
 	.map((path) => path.replaceAll("\\", "/"));
@@ -28,7 +33,9 @@ const shipped = (path: string): boolean =>
 
 /** 开发期专用、不进包：test/ 等目录，以及根目录下的 *.config.ts（vitest 的两份配置）。 */
 const development = (path: string): boolean =>
-	["test/", "scripts/", "docs/", "assets/"].some((prefix) => path.startsWith(prefix)) ||
+	["test/", "scripts/", "docs/", "assets/"].some((prefix) =>
+		path.startsWith(prefix),
+	) ||
 	(!path.includes("/") && path.endsWith(".config.ts"));
 
 describe("发布物", () => {
@@ -41,14 +48,16 @@ describe("发布物", () => {
 
 	it("test/ 与 docs/ 不进包", () => {
 		const leaked = tracked.filter(
-			(file) => (file.startsWith("test/") || file.startsWith("docs/")) && shipped(file),
+			(file) =>
+				(file.startsWith("test/") || file.startsWith("docs/")) && shipped(file),
 		);
 		expect(leaked).toEqual([]);
 	});
 
 	it("files 的每一项都命中至少一个文件", () => {
 		const empty = pkg.files.filter(
-			(entry) => !tracked.some((file) => file === entry || file.startsWith(`${entry}/`)),
+			(entry) =>
+				!tracked.some((file) => file === entry || file.startsWith(`${entry}/`)),
 		);
 		expect(empty).toEqual([]);
 	});
@@ -58,7 +67,10 @@ describe("发布物", () => {
 	});
 
 	it("pi.extensions 指向的入口存在且随包发布", () => {
-		const entry = pkg.pi.extensions[0].replace("./", "");
+		const [relativeEntry] = pkg.pi.extensions;
+		if (relativeEntry === undefined)
+			throw new Error("package.json 的 pi.extensions 为空");
+		const entry = relativeEntry.replace("./", "");
 		expect(tracked).toContain(entry);
 		expect(shipped(entry)).toBe(true);
 	});

@@ -41,7 +41,10 @@ export function renderTarget(
 			};
 			break;
 		case "tree":
-			page = { title: `${target.owner}/${target.repo}@${target.ref}`, content: renderTree(first) };
+			page = {
+				title: treeTitle(target),
+				content: renderTree(first, target.path),
+			};
 			break;
 		case "issue":
 			page = renderIssue(target, first);
@@ -61,7 +64,10 @@ export function renderTarget(
 			};
 			break;
 		case "compare":
-			page = { title: `${target.owner}/${target.repo} ${target.spec}`, content: first.trim() };
+			page = {
+				title: `${target.owner}/${target.repo} ${target.spec}`,
+				content: first.trim(),
+			};
 			break;
 		case "run":
 			page = {
@@ -116,14 +122,25 @@ function renderBlob(path: string, raw: string): string {
 	return `# ${path}\n\n\`\`\`text\n${raw.trimEnd()}\n\`\`\``;
 }
 
-function renderTree(raw: string): string {
+/** tree 页的 URL 可能带子目录；列表来自整仓递归接口，标题里补上子目录才不会看成仓库根。 */
+function treeTitle(target: Extract<GitHubTarget, { kind: "tree" }>): string {
+	const root = `${target.owner}/${target.repo}@${target.ref}`;
+	return target.path === "" ? root : `${root}/${target.path}`;
+}
+
+function renderTree(raw: string, path: string): string {
+	// 整仓列表按目录边界裁到子目录：前缀带 `/`，避免 src/ 命中 srcs/
+	const prefix = path === "" ? "" : `${path}/`;
 	const entries = raw
 		.split("\n")
 		.map((line) => line.trim())
-		.filter((line) => line !== "");
+		.filter((line) => line !== "" && line.startsWith(prefix));
 	const lines = ["```text", ...entries.slice(0, TREE_MAX_ENTRIES), "```"];
 	if (entries.length > TREE_MAX_ENTRIES) {
-		lines.push("", `(${entries.length} entries, showing first ${TREE_MAX_ENTRIES})`);
+		lines.push(
+			"",
+			`(${entries.length} entries, showing first ${TREE_MAX_ENTRIES})`,
+		);
 	}
 	return lines.join("\n");
 }
@@ -175,7 +192,12 @@ function renderPull(
 		`# ${heading}`,
 		"",
 		...meta([
-			["State", str(data.state) === undefined ? undefined : `${str(data.state)}${draft}`],
+			[
+				"State",
+				str(data.state) === undefined
+					? undefined
+					: `${str(data.state)}${draft}`,
+			],
 			["Author", authorLine(data.author)],
 			["Branch", branchLine(data.headRefName, data.baseRefName)],
 			["Changes", changes],
@@ -205,7 +227,11 @@ function renderRelease(
 	const tag = str(data.tagName) ?? target.tag;
 	const name = str(data.name);
 	const state =
-		data.isDraft === true ? "draft" : data.isPrerelease === true ? "pre-release" : "published";
+		data.isDraft === true
+			? "draft"
+			: data.isPrerelease === true
+				? "pre-release"
+				: "published";
 	const lines = [
 		name && name !== tag ? `# ${tag} (${name})` : `# ${tag}`,
 		"",
@@ -291,7 +317,9 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 function str(value: unknown): string | undefined {
-	return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+	return typeof value === "string" && value.trim() !== ""
+		? value.trim()
+		: undefined;
 }
 
 function num(value: unknown): number | undefined {

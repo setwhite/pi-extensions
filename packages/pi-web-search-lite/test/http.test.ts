@@ -1,5 +1,9 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+	createServer,
+	type IncomingMessage,
+	type ServerResponse,
+} from "node:http";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpClient, HttpError } from "../src/http/index.ts";
 import { SsrfError } from "../src/ssrf/index.ts";
 import { listenEphemeral } from "./stub.ts";
@@ -43,7 +47,9 @@ async function startHangingStub(): Promise<Stub> {
 	});
 }
 
-function makeClient(options: { timeoutMs?: number; maxResponseBytes?: number } = {}) {
+function makeClient(
+	options: { timeoutMs?: number; maxResponseBytes?: number } = {},
+) {
 	return createHttpClient({
 		timeoutMs: options.timeoutMs ?? 5_000,
 		userAgent: UA,
@@ -91,7 +97,11 @@ describe("http：请求形状与响应", () => {
 				req.on("end", () => {
 					res.writeHead(200, { "content-type": "application/json" });
 					res.end(
-						JSON.stringify({ method: req.method, contentType: req.headers["content-type"], body }),
+						JSON.stringify({
+							method: req.method,
+							contentType: req.headers["content-type"],
+							body,
+						}),
 					);
 				});
 			}),
@@ -155,7 +165,10 @@ describe("http：响应体上限与解码", () => {
 	it("Content-Length 超限时直接抛 response_too_large，不读体", async () => {
 		const stub = track(
 			await startStub((_req, res) => {
-				res.writeHead(200, { "content-type": "text/plain", "content-length": "2000" });
+				res.writeHead(200, {
+					"content-type": "text/plain",
+					"content-length": "2000",
+				});
 				res.end("x".repeat(2000));
 			}),
 		);
@@ -187,9 +200,78 @@ describe("http：响应体上限与解码", () => {
 			}),
 		);
 
-		const result = await makeClient({ maxResponseBytes: 1000 }).fetchText(`${stub.base}/ok`);
+		const result = await makeClient({ maxResponseBytes: 1000 }).fetchText(
+			`${stub.base}/ok`,
+		);
 
 		expect(result.text).toBe("hello");
+	});
+
+	it("超大 404 判 http_status 而不是 response_too_large，正文按小上限截断", async () => {
+		const body = "x".repeat(200_000);
+		const stub = track(
+			await startStub((_req, res) => {
+				res.on("error", () => undefined);
+				res.writeHead(404, {
+					"content-type": "text/plain",
+					"content-length": String(body.length),
+				});
+				res.end(body);
+			}),
+		);
+
+		const error = await makeClient({ maxResponseBytes: 1000 })
+			.fetchText(`${stub.base}/big-missing`)
+			.catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(HttpError);
+		expect((error as HttpError).type).toBe("http_status");
+		expect((error as HttpError).status).toBe(404);
+		// 错误正文只用于诊断：留下开头，但不整页缓冲
+		expect((error as HttpError).body?.length).toBeGreaterThan(0);
+		expect((error as HttpError).body?.length).toBeLessThan(body.length);
+	});
+
+	it("同样体积的 200 仍判 response_too_large", async () => {
+		const body = "x".repeat(200_000);
+		const stub = track(
+			await startStub((_req, res) => {
+				res.on("error", () => undefined);
+				res.writeHead(200, {
+					"content-type": "text/plain",
+					"content-length": String(body.length),
+				});
+				res.end(body);
+			}),
+		);
+
+		await expect(
+			makeClient({ maxResponseBytes: 1000 }).fetchText(`${stub.base}/big-ok`),
+		).rejects.toMatchObject({ type: "response_too_large" });
+	});
+
+	it("超大 4xx 读够上限就断开连接，不把整页拖回来", async () => {
+		let socketClosed = false;
+		const stub = track(
+			await startStub((_req, res) => {
+				res.on("error", () => undefined);
+				res.writeHead(404, { "content-type": "text/plain" });
+				// 一直往连接里灌：客户端不主动取消就会拖到超时
+				const timer = setInterval(() => res.write("x".repeat(8 * 1024)), 1);
+				res.on("close", () => {
+					socketClosed = true;
+					clearInterval(timer);
+				});
+			}),
+		);
+
+		const error = await makeClient({ maxResponseBytes: 1000, timeoutMs: 2_000 })
+			.fetchText(`${stub.base}/flood-missing`)
+			.catch((caught: unknown) => caught);
+
+		expect((error as HttpError).type).toBe("http_status");
+		expect((error as HttpError).status).toBe(404);
+		await vi.waitFor(() => expect(socketClosed).toBe(true));
 	});
 
 	it("带 BOM 的 JSON 仍能解析，与 response.text() 口径一致", async () => {
@@ -200,7 +282,9 @@ describe("http：响应体上限与解码", () => {
 			}),
 		);
 
-		const result = await makeClient().fetchJson<{ ok: boolean }>(`${stub.base}/bom`);
+		const result = await makeClient().fetchJson<{ ok: boolean }>(
+			`${stub.base}/bom`,
+		);
 
 		expect(result.data).toEqual({ ok: true });
 	});
@@ -217,6 +301,34 @@ describe("http：超时与中断", () => {
 		expect(error).toBeInstanceOf(HttpError);
 		expect((error as HttpError).type).toBe("timeout");
 		expect((error as HttpError).message).toContain(`${stub.base}/slow`);
+	});
+
+	it("读体中途断链归一化为 network，且释放 reader 不留悬挂句柄", async () => {
+		let pulls = 0;
+		const stream = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				pulls += 1;
+				// 第一片正常送达，第二片模拟对端断链
+				if (pulls === 1)
+					controller.enqueue(new TextEncoder().encode("partial"));
+				else controller.error(new Error("socket hang up"));
+			},
+		});
+		const client = createHttpClient({
+			timeoutMs: 5_000,
+			userAgent: UA,
+			fetchImpl: async () => new Response(stream, { status: 200 }),
+		});
+
+		const error = await client
+			.fetchText("http://first.test/broken")
+			.catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(HttpError);
+		expect((error as HttpError).type).toBe("network");
+		expect((error as HttpError).message).toContain("socket hang up");
+		// reader 已取消并解锁：流不再被占用，底层连接才能回收
+		expect(stream.locked).toBe(false);
 	});
 
 	it("调用方 AbortSignal 中断抛归一化 abort 错误", async () => {
@@ -299,14 +411,19 @@ describe("http：跨源重定向的认证头", () => {
 			// 注入传输层：不需要 DNS，也不用真代理就能造出跨源跳转
 			fetchImpl: async (input, init) => {
 				const url = String(input);
-				calls.push({ url, headers: { ...(init?.headers as Record<string, string>) } });
+				calls.push({
+					url,
+					headers: { ...(init?.headers as Record<string, string>) },
+				});
 				if (url === "http://first.test/start") {
 					return new Response(null, {
 						status: 302,
 						headers: { location: "http://second.test/next" },
 					});
 				}
-				return new Response("ok", { headers: { "content-type": "text/plain" } });
+				return new Response("ok", {
+					headers: { "content-type": "text/plain" },
+				});
 			},
 		});
 

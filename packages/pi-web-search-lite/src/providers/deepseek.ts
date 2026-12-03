@@ -13,20 +13,33 @@ import {
 export const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 
 interface DeepSeekResponse {
-	results?: Array<{ title?: string; url?: string; summary?: string; snippet?: string }>;
+	results?: Array<{
+		title?: string;
+		url?: string;
+		summary?: string;
+		snippet?: string;
+	}>;
 }
 
-export function createDeepSeekProvider(runtime: ProviderRuntime): SearchProvider {
+export function createDeepSeekProvider(
+	runtime: ProviderRuntime,
+): SearchProvider {
 	const endpoint = `${runtime.baseUrl ?? DEEPSEEK_BASE_URL}/v1/tools/search`;
 	return {
 		id: "deepseek",
 		async search({ query, maxResults, signal }): Promise<SearchResult[]> {
-			const { data } = await runtime.http.fetchJson<DeepSeekResponse>(endpoint, {
-				method: "POST",
-				headers: { authorization: `Bearer ${runtime.apiKey}`, "content-type": "application/json" },
-				body: JSON.stringify({ query, count: maxResults }),
-				signal,
-			});
+			const { data } = await runtime.http.fetchJson<DeepSeekResponse>(
+				endpoint,
+				{
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${runtime.apiKey}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ query, count: maxResults }),
+					signal,
+				},
+			);
 
 			const results: SearchResult[] = [];
 			for (const item of data.results ?? []) {

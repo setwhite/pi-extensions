@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderId } from "../../src/config/index.ts";
-import type { SearchOptions, SearchProvider, SearchResult } from "../../src/providers/index.ts";
+import type {
+	SearchOptions,
+	SearchProvider,
+	SearchResult,
+} from "../../src/providers/index.ts";
 import { createSearchTool, executeSearch } from "../../src/tools/search.ts";
 import { firstText, makeConfig, rejectionOf } from "./fixtures.ts";
 
@@ -38,7 +42,9 @@ describe("executeSearch", () => {
 		});
 
 		const fallback = fakeProvider("tavily");
-		await executeSearch(config, { query: "q" }, undefined, { provider: fallback.provider });
+		await executeSearch(config, { query: "q" }, undefined, {
+			provider: fallback.provider,
+		});
 
 		expect(capped.seen[0]?.maxResults).toBe(10);
 		expect(fallback.seen[0]?.maxResults).toBe(5);
@@ -47,7 +53,9 @@ describe("executeSearch", () => {
 	it("信封含 provider、标题、URL 与摘要，details 结构化", async () => {
 		const { provider } = fakeProvider("tavily", RESULTS);
 
-		const result = await executeSearch(config, { query: "pi" }, undefined, { provider });
+		const result = await executeSearch(config, { query: "pi" }, undefined, {
+			provider,
+		});
 
 		const text = firstText(result);
 		expect(text).toContain("tavily");
@@ -64,10 +72,15 @@ describe("executeSearch", () => {
 
 	it("WEB_SEARCH_PROVIDER 覆盖 config.provider", async () => {
 		const { provider } = fakeProvider("exa", RESULTS);
-		const envConfig = makeConfig({ provider: "tavily", apiKeys: { exa: "exa-key" } });
+		const envConfig = makeConfig({
+			provider: "tavily",
+			apiKeys: { exa: "exa-key" },
+		});
 		vi.stubEnv("WEB_SEARCH_PROVIDER", "exa");
 
-		const result = await executeSearch(envConfig, { query: "q" }, undefined, { provider });
+		const result = await executeSearch(envConfig, { query: "q" }, undefined, {
+			provider,
+		});
 
 		expect(result.details.provider).toBe("exa");
 	});
@@ -76,7 +89,9 @@ describe("executeSearch", () => {
 		const { provider } = fakeProvider("tavily", RESULTS);
 
 		const error = await rejectionOf(
-			executeSearch(makeConfig({ apiKeys: {} }), { query: "q" }, undefined, { provider }),
+			executeSearch(makeConfig({ apiKeys: {} }), { query: "q" }, undefined, {
+				provider,
+			}),
 		);
 
 		expect(error.message).toContain("TAVILY_API_KEY");
@@ -86,7 +101,9 @@ describe("executeSearch", () => {
 	it("无结果时仍返回成功信封", async () => {
 		const { provider } = fakeProvider("tavily", []);
 
-		const result = await executeSearch(config, { query: "空" }, undefined, { provider });
+		const result = await executeSearch(config, { query: "空" }, undefined, {
+			provider,
+		});
 
 		expect(firstText(result)).toContain("No results returned");
 		expect(result.details.count).toBe(0);
@@ -94,11 +111,16 @@ describe("executeSearch", () => {
 
 	it("工具名来自配置，参数 schema 只有 query 与 max_results", () => {
 		const tool = createSearchTool(
-			makeConfig({ tools: { web_search: { enabled: true, name: "find_web" } } }),
+			makeConfig({
+				tools: { web_search: { enabled: true, name: "find_web" } },
+			}),
 		);
 
 		expect(tool.name).toBe("find_web");
-		expect(Object.keys(tool.parameters.properties).sort()).toEqual(["max_results", "query"]);
+		expect(Object.keys(tool.parameters.properties).sort()).toEqual([
+			"max_results",
+			"query",
+		]);
 		expect(JSON.stringify(tool.parameters)).not.toContain("anyOf");
 	});
 });

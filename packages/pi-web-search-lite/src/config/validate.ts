@@ -60,7 +60,8 @@ import {
 
 /** 已搬走的键：直接给迁移路径，别只说 unknown key。 */
 const MOVED_KEYS: Record<string, string> = {
-	proxy: "proxy: moved to pi settings (httpProxy); outbound HTTP now follows pi's proxy setting",
+	proxy:
+		"proxy: moved to pi settings (httpProxy); outbound HTTP now follows pi's proxy setting",
 };
 
 /** 空字符串环境变量视为未设置（不报错，回退文件值）。 */
@@ -68,7 +69,11 @@ function envNonEmpty(value: string | undefined): string | undefined {
 	return value !== undefined && value.trim() !== "" ? value : undefined;
 }
 
-export function buildConfig(raw: Raw, env: NodeJS.ProcessEnv, errors: Errors): ResolvedConfig {
+export function buildConfig(
+	raw: Raw,
+	env: NodeJS.ProcessEnv,
+	errors: Errors,
+): ResolvedConfig {
 	checkUnknownKeys(
 		raw,
 		[
@@ -95,10 +100,27 @@ export function buildConfig(raw: Raw, env: NodeJS.ProcessEnv, errors: Errors): R
 		);
 	}
 	return {
-		provider: readEnum(raw.provider, PROVIDER_IDS, DEFAULT_PROVIDER, "provider", errors),
+		provider: readEnum(
+			raw.provider,
+			PROVIDER_IDS,
+			DEFAULT_PROVIDER,
+			"provider",
+			errors,
+		),
 		apiKeys: readApiKeys(raw.apiKeys, env, errors),
-		timeoutMs: readNumber(raw.timeoutMs, DEFAULT_TIMEOUT_MS, "timeoutMs", errors, RANGES.timeoutMs),
-		userAgent: readString(raw.userAgent, DEFAULT_USER_AGENT, "userAgent", errors),
+		timeoutMs: readNumber(
+			raw.timeoutMs,
+			DEFAULT_TIMEOUT_MS,
+			"timeoutMs",
+			errors,
+			RANGES.timeoutMs,
+		),
+		userAgent: readString(
+			raw.userAgent,
+			DEFAULT_USER_AGENT,
+			"userAgent",
+			errors,
+		),
 		tools,
 		activation: readEnum(
 			raw.activation,
@@ -133,12 +155,25 @@ function readApiKeys(
 	return keys;
 }
 
-function readTools(value: unknown, errors: Errors): Record<ToolId, ToolSettings> {
+function readTools(
+	value: unknown,
+	errors: Errors,
+): Record<ToolId, ToolSettings> {
 	const raw = asObject(value, "tools", errors) ?? {};
 	checkUnknownKeys(raw, TOOL_IDS, "tools", errors);
 	const tools = {
-		web_search: readToolSettings(raw.web_search, "tools.web_search", "web_search", errors),
-		web_fetch: readToolSettings(raw.web_fetch, "tools.web_fetch", "web_fetch", errors),
+		web_search: readToolSettings(
+			raw.web_search,
+			"tools.web_search",
+			"web_search",
+			errors,
+		),
+		web_fetch: readToolSettings(
+			raw.web_fetch,
+			"tools.web_fetch",
+			"web_fetch",
+			errors,
+		),
 	};
 	if (tools.web_search.name === tools.web_fetch.name) {
 		errors.push(
@@ -166,26 +201,50 @@ function readToolSettings(
 			errors.push(`${path}.name: "${name}" is reserved by the host`);
 		}
 	}
-	return { enabled: readBoolean(raw.enabled, true, `${path}.enabled`, errors), name };
+	return {
+		enabled: readBoolean(raw.enabled, true, `${path}.enabled`, errors),
+		name,
+	};
 }
 
-function readGuidance(value: unknown, errors: Errors): Partial<Record<ToolId, GuidanceFields>> {
+function readGuidance(
+	value: unknown,
+	errors: Errors,
+): Partial<Record<ToolId, GuidanceFields>> {
 	const raw = asObject(value, "guidance", errors);
 	if (raw === undefined) return {};
 	checkUnknownKeys(raw, TOOL_IDS, "guidance", errors);
 	const guidance: Partial<Record<ToolId, GuidanceFields>> = {};
 	for (const id of TOOL_IDS) {
-		if (raw[id] !== undefined) guidance[id] = readGuidanceFields(raw[id], `guidance.${id}`, errors);
+		if (raw[id] !== undefined)
+			guidance[id] = readGuidanceFields(raw[id], `guidance.${id}`, errors);
 	}
 	return guidance;
 }
 
-function readGuidanceFields(value: unknown, path: string, errors: Errors): GuidanceFields {
+function readGuidanceFields(
+	value: unknown,
+	path: string,
+	errors: Errors,
+): GuidanceFields {
 	const raw = asObject(value, path, errors) ?? {};
-	checkUnknownKeys(raw, ["description", "promptSnippet", "promptGuidelines"], path, errors);
+	checkUnknownKeys(
+		raw,
+		["description", "promptSnippet", "promptGuidelines"],
+		path,
+		errors,
+	);
 	const fields: GuidanceFields = {};
-	const description = optionalClearableString(raw.description, `${path}.description`, errors);
-	const snippet = optionalClearableString(raw.promptSnippet, `${path}.promptSnippet`, errors);
+	const description = optionalClearableString(
+		raw.description,
+		`${path}.description`,
+		errors,
+	);
+	const snippet = optionalClearableString(
+		raw.promptSnippet,
+		`${path}.promptSnippet`,
+		errors,
+	);
 	if (description !== undefined) fields.description = description;
 	if (snippet !== undefined) fields.promptSnippet = snippet;
 	if (raw.promptGuidelines !== undefined) {
@@ -200,7 +259,12 @@ function readGuidanceFields(value: unknown, path: string, errors: Errors): Guida
 
 function readContext(value: unknown, errors: Errors): ContextSettings {
 	const raw = asObject(value, "context", errors) ?? {};
-	checkUnknownKeys(raw, ["maxInlineChars", "maxInlineLines", "spillToFile"], "context", errors);
+	checkUnknownKeys(
+		raw,
+		["maxInlineChars", "maxInlineLines", "spillToFile"],
+		"context",
+		errors,
+	);
 	return {
 		maxInlineChars: readNullableNumber(
 			raw.maxInlineChars,
@@ -214,13 +278,23 @@ function readContext(value: unknown, errors: Errors): ContextSettings {
 			errors,
 			MAX_INLINE_LINES_MIN,
 		),
-		spillToFile: readBoolean(raw.spillToFile, true, "context.spillToFile", errors),
+		spillToFile: readBoolean(
+			raw.spillToFile,
+			true,
+			"context.spillToFile",
+			errors,
+		),
 	};
 }
 
 function readSearch(value: unknown, errors: Errors): SearchSettings {
 	const raw = asObject(value, "search", errors) ?? {};
-	checkUnknownKeys(raw, ["defaultMaxResults", "maxResultsLimit"], "search", errors);
+	checkUnknownKeys(
+		raw,
+		["defaultMaxResults", "maxResultsLimit"],
+		"search",
+		errors,
+	);
 	const maxResultsLimit = readNumber(
 		raw.maxResultsLimit,
 		DEFAULT_MAX_RESULTS_LIMIT,
@@ -240,7 +314,12 @@ function readSearch(value: unknown, errors: Errors): SearchSettings {
 
 function readFetch(value: unknown, errors: Errors): FetchSettings {
 	const raw = asObject(value, "fetch", errors) ?? {};
-	checkUnknownKeys(raw, ["extractors", "minChars", "allowRaw", "maxCharsPerPage"], "fetch", errors);
+	checkUnknownKeys(
+		raw,
+		["extractors", "minChars", "allowRaw", "maxCharsPerPage"],
+		"fetch",
+		errors,
+	);
 	return {
 		extractors: readExtractors(raw.extractors, errors),
 		minChars: readNumber(
@@ -263,7 +342,10 @@ function readFetch(value: unknown, errors: Errors): FetchSettings {
 }
 
 function isExtractorId(value: unknown): value is ExtractorId {
-	return typeof value === "string" && (EXTRACTOR_IDS as readonly string[]).includes(value);
+	return (
+		typeof value === "string" &&
+		(EXTRACTOR_IDS as readonly string[]).includes(value)
+	);
 }
 
 function readExtractors(value: unknown, errors: Errors): ExtractorId[] {
@@ -302,7 +384,12 @@ function readHandlers(
 	checkUnknownKeys(reddit, ["enabled", "baseUrl"], "handlers.reddit", errors);
 	return {
 		github: {
-			enabled: readBoolean(github.enabled, true, "handlers.github.enabled", errors),
+			enabled: readBoolean(
+				github.enabled,
+				true,
+				"handlers.github.enabled",
+				errors,
+			),
 			command: readString(
 				github.command,
 				DEFAULT_HANDLER_COMMAND,
@@ -325,7 +412,12 @@ function readHandlers(
 			),
 		},
 		reddit: {
-			enabled: readBoolean(reddit.enabled, true, "handlers.reddit.enabled", errors),
+			enabled: readBoolean(
+				reddit.enabled,
+				true,
+				"handlers.reddit.enabled",
+				errors,
+			),
 			baseUrl: readBaseUrl(reddit.baseUrl, errors),
 		},
 	};
@@ -343,7 +435,9 @@ function readBaseUrl(value: unknown, errors: Errors): string {
 			`handlers.reddit.baseUrl: only http/https URLs are supported, got ${url.protocol}//`,
 		);
 	} catch {
-		errors.push(`handlers.reddit.baseUrl: not a valid URL, got ${JSON.stringify(value)}`);
+		errors.push(
+			`handlers.reddit.baseUrl: not a valid URL, got ${JSON.stringify(value)}`,
+		);
 	}
 	return DEFAULT_REDDIT_BASE_URL;
 }

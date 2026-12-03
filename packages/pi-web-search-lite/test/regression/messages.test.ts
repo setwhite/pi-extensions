@@ -36,7 +36,8 @@ function skipReason(availability: GhAvailability): string {
 
 afterEach(() => {
 	resetGhProbeCache();
-	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	for (const dir of dirs.splice(0))
+		rmSync(dir, { recursive: true, force: true });
 });
 
 describe("回归：错误文案", () => {
@@ -82,7 +83,9 @@ describe("回归：错误文案", () => {
 			timeoutMs: 5_000,
 		});
 
-		expect(skipReason(availability)).toContain("gh command not found (gh-missing-xyz)");
+		expect(skipReason(availability)).toContain(
+			"gh command not found (gh-missing-xyz)",
+		);
 		expect(skipReason(availability)).toContain(
 			"Install GitHub CLI or change handlers.github.command.",
 		);
@@ -90,7 +93,12 @@ describe("回归：错误文案", () => {
 
 	it("gh 未登录时提示先登录", async () => {
 		const stub = ghStub({
-			auth: { ok: false, stdout: "", stderr: "HTTP 401: Bad credentials", error: "" },
+			auth: {
+				ok: false,
+				stdout: "",
+				stderr: "HTTP 401: Bad credentials",
+				error: "",
+			},
 		});
 
 		const availability = await checkGhAvailable("gh-probe-fake", {
@@ -108,7 +116,8 @@ describe("回归：错误文案", () => {
 			auth: {
 				ok: false,
 				stdout: "",
-				stderr: "error connecting to api.github.com: check your internet connection",
+				stderr:
+					"error connecting to api.github.com: check your internet connection",
 				error: "",
 			},
 		});

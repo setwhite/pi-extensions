@@ -12,6 +12,7 @@ function fakeServer(ports: number[]): ListenableServer & { closed: number } {
 		address() {
 			const port = ports[Math.min(index, ports.length - 1)];
 			index += 1;
+			if (port === undefined) throw new Error("fakeServer 没有给定端口");
 			return { address: "127.0.0.1", family: "IPv4", port };
 		},
 		close(onClose?: (error?: Error) => void) {

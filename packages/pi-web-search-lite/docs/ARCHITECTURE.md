@@ -6,16 +6,16 @@
 
 源码全部在 `src/` 下，模块以目录为单位。下表只写职责边界。
 
-| 模块 | 职责 | 模块文档 |
-|---|---|---|
-| `src/index.ts` | 读配置，按 `tools.*` / `activation` / `guidance.*` 注册两个工具。deferred 时在 `session_start` 激活内置 `tool_search`；宿主没有 `tool_search` 时，激活自身工具并 `console.warn`。只做扩展入口，不导出可复用 API | — |
-| `src/config/` | 加载、校验、clamp 配置文件，校验 provider 取值，合并 key 来源（env 优先）。不碰网络 | [config.md](modules/config.md) |
-| `src/http/` | 扩展自身出站 HTTP 的唯一出口：超时、UA、`AbortSignal`、错误归一化。代理由宿主的全局 fetch 负责，本模块不碰。不认 provider 语义 | [http.md](modules/http.md) |
-| `src/ssrf/` | 抓取前的静态 URL 判定：协议、主机名、字面量 IP，不做端口白名单。不解析 DNS、不发请求 | [ssrf.md](modules/ssrf.md) |
-| `src/providers/` | 把一次查询翻译成某搜索 API 的请求与统一结果形状。不认识提取器与工具层 | [providers.md](modules/providers.md) |
-| `src/handlers/` | 识别专用页面 URL。github 产出已清洗正文，自带 `gh` 子进程；reddit 只换域名后交给链。不命中返回 `null`，跳过返回 `skipped` | [handlers.md](modules/handlers.md) |
-| `src/extractors/` | 按配置顺序尝试多个正文提取器，失败时汇总原因。不关心 URL 是普通页还是专用页 | [extractors.md](modules/extractors.md) |
-| `src/tools/` | 编排以上模块，产出模型可读的 `content` 与渲染用 `details`。`render.ts` 负责 TUI 调用行与结果行，`result.ts` 是宿主能力的唯一 import 点 | [tools.md](modules/tools.md) |
+| 模块              | 职责                                                                                                                                                                                                            | 模块文档                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `src/index.ts`    | 读配置，按 `tools.*` / `activation` / `guidance.*` 注册两个工具。deferred 时在 `session_start` 激活内置 `tool_search`；宿主没有 `tool_search` 时，激活自身工具并 `console.warn`。只做扩展入口，不导出可复用 API | —                                      |
+| `src/config/`     | 加载、校验、clamp 配置文件，校验 provider 取值，合并 key 来源（env 优先）。不碰网络                                                                                                                             | [config.md](modules/config.md)         |
+| `src/http/`       | 扩展自身出站 HTTP 的唯一出口：超时、UA、`AbortSignal`、错误归一化。代理由宿主的全局 fetch 负责，本模块不碰。不认 provider 语义                                                                                  | [http.md](modules/http.md)             |
+| `src/ssrf/`       | 抓取前的静态 URL 判定：协议、主机名、字面量 IP，不做端口白名单。不解析 DNS、不发请求                                                                                                                            | [ssrf.md](modules/ssrf.md)             |
+| `src/providers/`  | 把一次查询翻译成某搜索 API 的请求与统一结果形状。不认识提取器与工具层                                                                                                                                           | [providers.md](modules/providers.md)   |
+| `src/handlers/`   | 识别专用页面 URL。github 产出已清洗正文，自带 `gh` 子进程；reddit 只换域名后交给链。不命中返回 `null`，跳过返回 `skipped`                                                                                       | [handlers.md](modules/handlers.md)     |
+| `src/extractors/` | 按配置顺序尝试多个正文提取器，失败时汇总原因。不关心 URL 是普通页还是专用页                                                                                                                                     | [extractors.md](modules/extractors.md) |
+| `src/tools/`      | 编排以上模块，产出模型可读的 `content` 与渲染用 `details`。`render.ts` 负责 TUI 调用行与结果行，`result.ts` 是宿主能力的唯一 import 点                                                                          | [tools.md](modules/tools.md)           |
 
 ## 2. 依赖方向
 
@@ -60,13 +60,13 @@ tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/r
 
 ## 4. 文档职责（防止重复）
 
-| 文件 | 只写 | 不写 |
-|---|---|---|
-| 根 `README.md`（英文）/ `README.zh-CN.md`（中文镜像） | 是什么、功能、安装、配置、用法、参考项目、文档指针 | 选型理由、模块签名、开发命令 |
-| `CHANGELOG.md` | 各发布版本的用户可见变更 | 契约与理由 |
-| `docs/decisions/`（一条一文件） | 背景、决定了什么、为什么、不做什么 | 字段表、契约细节 |
-| `docs/ARCHITECTURE.md` | 模块划分、依赖方向、目录 / 测试 / 文档约定 | 模块内部签名与字段 |
-| `docs/GLOSSARY.md` | 本扩展特有术语的唯一命名来源 | 实现细节 |
-| `docs/modules/<模块>.md` | 该模块的取舍、坑与指针 | 其它模块的内容。代码或测试已表达的 API、契约、默认值 |
+| 文件                                                  | 只写                                               | 不写                                                 |
+| ----------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------- |
+| 根 `README.md`（英文）/ `README.zh-CN.md`（中文镜像） | 是什么、功能、安装、配置、用法、参考项目、文档指针 | 选型理由、模块签名、开发命令                         |
+| `CHANGELOG.md`                                        | 各发布版本的用户可见变更                           | 契约与理由                                           |
+| `docs/decisions/`（一条一文件）                       | 背景、决定了什么、为什么、不做什么                 | 字段表、契约细节                                     |
+| `docs/ARCHITECTURE.md`                                | 模块划分、依赖方向、目录 / 测试 / 文档约定         | 模块内部签名与字段                                   |
+| `docs/GLOSSARY.md`                                    | 本扩展特有术语的唯一命名来源                       | 实现细节                                             |
+| `docs/modules/<模块>.md`                              | 该模块的取舍、坑与指针                             | 其它模块的内容。代码或测试已表达的 API、契约、默认值 |
 
 内容归属冲突时以本表裁决。跨文档只允许指针，不允许复述内容。

@@ -47,7 +47,11 @@ export async function extractWithChain(
 			// unavailableReason 也纳入 try：自定义提取器在这里抛错同样记因顺延，不绕过汇总
 			const unavailable = extractor.unavailableReason(ctx);
 			if (unavailable !== null) {
-				attempts.push({ extractor: id, status: "skipped", reason: unavailable });
+				attempts.push({
+					extractor: id,
+					status: "skipped",
+					reason: unavailable,
+				});
 				continue;
 			}
 			const result = await extractor.extract(url, ctx);

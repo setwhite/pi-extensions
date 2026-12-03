@@ -34,17 +34,25 @@ export const htmlExtractor: Extractor = {
 export function extractTitle(html: string): string | undefined {
 	const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
 	if (!match) return undefined;
-	const title = collapse(decodeEntities(match[1].replace(/<[^>]*>/g, " ")));
+	const rawTitle = match[1];
+	if (rawTitle === undefined) return undefined;
+	const title = collapse(decodeEntities(rawTitle.replace(/<[^>]*>/g, " ")));
 	return title === "" ? undefined : title;
 }
 
 export function htmlToText(html: string): string {
 	const withoutNoise = html
 		.replace(/<!--[\s\S]*?-->/g, " ")
-		.replace(/<(script|style|noscript|head|title|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+		.replace(
+			/<(script|style|noscript|head|title|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+			" ",
+		)
 		.replace(/<(?:meta|link)\b[^>]*\/?>/gi, " ");
 	// 导航、页脚、侧栏的函数名与版权声明都是噪音。整页正文正好全在这些标签里时退回未剥版本。
-	const withoutChrome = withoutNoise.replace(/<(nav|footer|aside)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+	const withoutChrome = withoutNoise.replace(
+		/<(nav|footer|aside)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+		" ",
+	);
 	const cleaned = renderFragment(withoutChrome);
 	return cleaned === "" ? renderFragment(withoutNoise) : cleaned;
 }
@@ -66,14 +74,22 @@ const NAMED_ENTITIES: Record<string, string> = {
 
 function decodeEntities(text: string): string {
 	return text
-		.replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) => codePoint(Number.parseInt(hex, 16)))
-		.replace(/&#(\d+);/g, (_match, dec: string) => codePoint(Number.parseInt(dec, 10)))
-		.replace(/&([a-z]+);/gi, (match, name: string) => NAMED_ENTITIES[name.toLowerCase()] ?? match);
+		.replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) =>
+			codePoint(Number.parseInt(hex, 16)),
+		)
+		.replace(/&#(\d+);/g, (_match, dec: string) =>
+			codePoint(Number.parseInt(dec, 10)),
+		)
+		.replace(
+			/&([a-z]+);/gi,
+			(match, name: string) => NAMED_ENTITIES[name.toLowerCase()] ?? match,
+		);
 }
 
 /** 非法码点（0、代理区、超界）返回空串：宁可丢字，也不往正文里塞 NUL / 孤立代理。 */
 function codePoint(value: number): string {
-	if (value <= 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return "";
+	if (value <= 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
+		return "";
 	try {
 		return String.fromCodePoint(value);
 	} catch {

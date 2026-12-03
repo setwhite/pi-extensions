@@ -34,8 +34,8 @@ pi install npm:pi-web-search-lite
 
 ```json
 {
-  "provider": "exa",
-  "apiKeys": { "exa": "你的key" }
+	"provider": "exa",
+	"apiKeys": { "exa": "你的key" }
 }
 ```
 
@@ -45,80 +45,82 @@ key 也可以放在环境变量中：`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_A
 
 ```jsonc
 {
-  // 搜索源：tavily | brave | exa | firecrawl | perplexity | parallel | keenable | deepseek。可用 WEB_SEARCH_PROVIDER 环境变量覆盖
-  "provider": "tavily",
-  // API key：需要哪个源就填哪个键。也可以改用环境变量，环境变量优先
-  // 环境变量名：TAVILY_API_KEY / BRAVE_API_KEY / EXA_API_KEY / FIRECRAWL_API_KEY / PERPLEXITY_API_KEY / PARALLEL_API_KEY / KEENABLE_API_KEY / DEEPSEEK_API_KEY / JINA_API_KEY
-  "apiKeys": {
-    "tavily": "tvly-你的key",
-    "brave": "你的key",
-    "exa": "你的key",
-    "firecrawl": "fc-你的key",
-    "perplexity": "pplx-你的key",
-    "parallel": "你的key",
-    "keenable": "keen_你的key",
-    "deepseek": "sk-你的key",
-    "jina": "jina-你的key"
-  },
+	// 搜索源：tavily | brave | exa | firecrawl | perplexity | parallel | keenable | deepseek。可用 WEB_SEARCH_PROVIDER 环境变量覆盖
+	"provider": "tavily",
+	// API key：需要哪个源就填哪个键。也可以改用环境变量，环境变量优先
+	// 环境变量名：TAVILY_API_KEY / BRAVE_API_KEY / EXA_API_KEY / FIRECRAWL_API_KEY / PERPLEXITY_API_KEY / PARALLEL_API_KEY / KEENABLE_API_KEY / DEEPSEEK_API_KEY / JINA_API_KEY
+	"apiKeys": {
+		"tavily": "tvly-你的key",
+		"brave": "你的key",
+		"exa": "你的key",
+		"firecrawl": "fc-你的key",
+		"perplexity": "pplx-你的key",
+		"parallel": "你的key",
+		"keenable": "keen_你的key",
+		"deepseek": "sk-你的key",
+		"jina": "jina-你的key"
+	},
 
-  // 单次请求的超时（毫秒）
-  "timeoutMs": 30000,
-  // 出站 User-Agent。不写则自动用「包名/版本」。写了就按写的发
-  "userAgent": "my-agent/1.0",
+	// 单次请求的超时（毫秒）
+	"timeoutMs": 30000,
+	// 出站 User-Agent。不写则自动用「包名/版本」。写了就按写的发
+	"userAgent": "my-agent/1.0",
 
-  // 工具开关与改名。改成别的名字可避开与其它扩展重名
-  "tools": {
-    "web_search": { "enabled": true, "name": "web_search" },
-    "web_fetch": { "enabled": true, "name": "web_fetch" }
-  },
-  // eager：工具常驻上下文。deferred：由宿主 tool_search 按需发现，更省上下文
-  "activation": "eager",
+	// 工具开关与改名。改成别的名字可避开与其它扩展重名
+	"tools": {
+		"web_search": { "enabled": true, "name": "web_search" },
+		"web_fetch": { "enabled": true, "name": "web_fetch" }
+	},
+	// eager：工具常驻上下文。deferred：由宿主 tool_search 按需发现，更省上下文
+	"activation": "eager",
 
-  // 覆盖内置提示词。不配就用内置的英文单行。每个工具（web_search / web_fetch）可覆盖三个字段：
-  //   description        工具描述。会进入工具检索的语料，建议英文。"" = 清空
-  //   promptSnippet      工具列表里的一行短语。默认不发。"" = 不在工具列表里显示
-  //   promptGuidelines   系统提示 Guidelines 区的规则，字符串数组。[] = 不追加
-  "guidance": {
-    "web_search": {
-      "description": "Search the web; returns titles, URLs and snippets.",
-      "promptSnippet": "Search the web",
-      "promptGuidelines": ["web_search: cite sources as [Title](URL) links."]
-    },
-    "web_fetch": {
-      "description": "Extract content of URL.",
-      "promptSnippet": "Extract URL text",
-      "promptGuidelines": ["web_fetch: use to get full text of a URL, e.g. docs or URLs found by web_search."]
-    }
-  },
-  // 真正进模型的那道闸。内容超过任一上限就截断。null = 用宿主默认上限。写大于宿主上限的值不生效
-  "context": {
-    "maxInlineChars": null,  // 按字节截断（下限 1000。写小了会被抬到 1000）
-    "maxInlineLines": null,  // 按行截断（下限 50）
-    "spillToFile": true      // 截断时把完整文本写到 <agent dir>/pi-web-search-lite/spill/<会话>/web-{search,fetch}-<时间戳>.md，路径回填进结果供 read 续读。false = 全文丢弃。7 天没动过的会话目录在启动时删掉
-  },
-  // 搜索条数：不传时给多少、最多允许多少
-  "search": { "defaultMaxResults": 5, "maxResultsLimit": 10 },
-  // 抓取：extractors 是提取器链。按顺序挨个试，第一个能用的胜出。缺 key、报错、正文太短都顺延下一个
-  // 推荐顺序 html → 你的 provider → jina：html 与 jina 不需要 key。tavily / exa / firecrawl / parallel / keenable / deepseek 六家既是搜索源也是提取器
-  "fetch": {
-    "extractors": ["html", "jina"],
-    "minChars": 200,
-    "allowRaw": false,               // 打开后 web_fetch 才会多出 raw 参数（返回原始响应，跳过 handler 与提取器链）
-    "maxCharsPerPage": 150000        // 单页正文上限（不含 GitHub handler）
-  },
-  // 专用页面优先交给对应 handler。github 直接用 gh 的输出。reddit 只换域名后交给提取器链。跳过（失败或关掉）时透明顺延，原因记在 details.handlerSkips
-  "handlers": {
-    "github": {
-      "enabled": true,     // false = 完全不碰 gh。GitHub URL 走提取器链
-      "command": "gh",     // execFile 直连、不经 shell：只能写可执行文件（PATH 名或绝对路径），不能带参数。Windows 上 .cmd/.bat 会失败
-      "timeoutMs": 30000,  // 每个 gh 子进程的超时。可用性探测按 command 在进程内缓存，改完要 /reload
-      "maxChars": 150000   // gh 输出渲染成 markdown 后的截断上限
-    },
-    "reddit": {
-      "enabled": true,    // false = 不换域名。reddit URL 原样走提取器链。不想把链接交给第三方实例就关掉
-      "baseUrl": "https://redlib.nadeko.net"  // reddit 只换域名（path 照抄）交给 redlib 实例，正文仍由提取器链抓。可填自建实例，带子路径也行
-    }
-  }
+	// 覆盖内置提示词。不配就用内置的英文单行。每个工具（web_search / web_fetch）可覆盖三个字段：
+	//   description        工具描述。会进入工具检索的语料，建议英文。"" = 清空
+	//   promptSnippet      工具列表里的一行短语。默认不发。"" = 不在工具列表里显示
+	//   promptGuidelines   系统提示 Guidelines 区的规则，字符串数组。[] = 不追加
+	"guidance": {
+		"web_search": {
+			"description": "Search the web; returns titles, URLs and snippets.",
+			"promptSnippet": "Search the web",
+			"promptGuidelines": ["web_search: cite sources as [Title](URL) links."]
+		},
+		"web_fetch": {
+			"description": "Extract content of URL.",
+			"promptSnippet": "Extract URL text",
+			"promptGuidelines": [
+				"web_fetch: use to get full text of a URL, e.g. docs or URLs found by web_search."
+			]
+		}
+	},
+	// 真正进模型的那道闸。内容超过任一上限就截断。null = 用宿主默认上限。写大于宿主上限的值不生效
+	"context": {
+		"maxInlineChars": null, // 按字节截断（下限 1000。写小了会被抬到 1000）
+		"maxInlineLines": null, // 按行截断（下限 50）
+		"spillToFile": true // 截断时把完整文本写到 <agent dir>/pi-web-search-lite/spill/<会话>/web-{search,fetch}-<时间戳>.md，路径回填进结果供 read 续读。false = 全文丢弃。7 天没动过的会话目录在启动时删掉
+	},
+	// 搜索条数：不传时给多少、最多允许多少
+	"search": { "defaultMaxResults": 5, "maxResultsLimit": 10 },
+	// 抓取：extractors 是提取器链。按顺序挨个试，第一个能用的胜出。缺 key、报错、正文太短都顺延下一个
+	// 推荐顺序 html → 你的 provider → jina：html 与 jina 不需要 key。tavily / exa / firecrawl / parallel / keenable / deepseek 六家既是搜索源也是提取器
+	"fetch": {
+		"extractors": ["html", "jina"],
+		"minChars": 200,
+		"allowRaw": false, // 打开后 web_fetch 才会多出 raw 参数（返回原始响应，跳过 handler 与提取器链）
+		"maxCharsPerPage": 150000 // 单页正文上限（不含 GitHub handler）
+	},
+	// 专用页面优先交给对应 handler。github 直接用 gh 的输出。reddit 只换域名后交给提取器链。跳过（失败或关掉）时透明顺延，原因记在 details.handlerSkips
+	"handlers": {
+		"github": {
+			"enabled": true, // false = 完全不碰 gh。GitHub URL 走提取器链
+			"command": "gh", // execFile 直连、不经 shell：只能写可执行文件（PATH 名或绝对路径），不能带参数。Windows 上 .cmd/.bat 会失败
+			"timeoutMs": 30000, // 每个 gh 子进程的超时。可用性探测按 command 在进程内缓存，改完要 /reload
+			"maxChars": 150000 // gh 输出渲染成 markdown 后的截断上限
+		},
+		"reddit": {
+			"enabled": true, // false = 不换域名。reddit URL 原样走提取器链。不想把链接交给第三方实例就关掉
+			"baseUrl": "https://redlib.nadeko.net" // reddit 只换域名（path 照抄）交给 redlib 实例，正文仍由提取器链抓。可填自建实例，带子路径也行
+		}
+	}
 }
 ```
 
@@ -135,22 +137,22 @@ key 也可以放在环境变量中：`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_A
 
 ## 参考项目
 
-| 项目 | 借鉴内容 |
-|---|---|
-| [nicobailon/pi-web-access](https://github.com/nicobailon/pi-web-access) | 提取器链、专用页面 handler 的思路 |
-| [juicesharp/rpiv-mono · rpiv-web-tools](https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-web-tools) | 薄 provider 层、提示词配置面 |
+| 项目                                                                                                               | 借鉴内容                          |
+| ------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| [nicobailon/pi-web-access](https://github.com/nicobailon/pi-web-access)                                            | 提取器链、专用页面 handler 的思路 |
+| [juicesharp/rpiv-mono · rpiv-web-tools](https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-web-tools) | 薄 provider 层、提示词配置面      |
 
 两个项目都是开源的。本扩展建在它们之上，谢谢作者。
 
 ## 文档
 
-| 文档 | 内容 |
-|---|---|
+| 文档                                 | 内容               |
+| ------------------------------------ | ------------------ |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块划分与依赖方向 |
-| [GLOSSARY](docs/GLOSSARY.md) | 术语表 |
-| [Modules](docs/modules/) | 每个模块的取舍与坑 |
-| [决策](docs/decisions/) | 选型与「不做什么」 |
-| [CHANGELOG.md](CHANGELOG.md) | 发布记录 |
+| [GLOSSARY](docs/GLOSSARY.md)         | 术语表             |
+| [Modules](docs/modules/)             | 每个模块的取舍与坑 |
+| [决策](docs/decisions/)              | 选型与「不做什么」 |
+| [CHANGELOG.md](CHANGELOG.md)         | 发布记录           |
 
 ## License
 

@@ -18,14 +18,21 @@ export function createTavilyProvider(runtime: ProviderRuntime): SearchProvider {
 		async search({ query, maxResults, signal }): Promise<SearchResult[]> {
 			const { data } = await runtime.http.fetchJson<TavilyResponse>(endpoint, {
 				method: "POST",
-				headers: { authorization: `Bearer ${runtime.apiKey}`, "content-type": "application/json" },
+				headers: {
+					authorization: `Bearer ${runtime.apiKey}`,
+					"content-type": "application/json",
+				},
 				body: JSON.stringify({ query, max_results: maxResults }),
 				signal,
 			});
 
 			const results: SearchResult[] = [];
 			for (const item of data.results ?? []) {
-				const mapped = toSearchResult({ title: item.title, url: item.url, snippet: item.content });
+				const mapped = toSearchResult({
+					title: item.title,
+					url: item.url,
+					snippet: item.content,
+				});
 				if (mapped) results.push(mapped);
 			}
 			return results;

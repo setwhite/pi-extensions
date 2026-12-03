@@ -1,20 +1,67 @@
 import { describe, expect, it } from "vitest";
 import type { GitHubTarget } from "../../src/handlers/github/index.ts";
-import { renderTarget, truncateText } from "../../src/handlers/github/render.ts";
+import {
+	renderTarget,
+	truncateText,
+} from "../../src/handlers/github/render.ts";
 import { ISSUE, PULL, RELEASE, REPO } from "./fixtures.ts";
 
 const MAX = 150_000;
 
 const repo: GitHubTarget = { kind: "repo", owner: "o", repo: "r" };
-const blob: GitHubTarget = { kind: "blob", owner: "o", repo: "r", ref: "main", path: "src/a.ts" };
-const tree: GitHubTarget = { kind: "tree", owner: "o", repo: "r", ref: "main", path: "" };
+const blob: GitHubTarget = {
+	kind: "blob",
+	owner: "o",
+	repo: "r",
+	ref: "main",
+	path: "src/a.ts",
+};
+const tree: GitHubTarget = {
+	kind: "tree",
+	owner: "o",
+	repo: "r",
+	ref: "main",
+	path: "",
+};
 const issue: GitHubTarget = { kind: "issue", owner: "o", repo: "r", number: 7 };
-const pull: GitHubTarget = { kind: "pull", owner: "o", repo: "r", number: 12, files: false };
-const pullFiles: GitHubTarget = { kind: "pull", owner: "o", repo: "r", number: 12, files: true };
-const release: GitHubTarget = { kind: "release", owner: "o", repo: "r", tag: "v0.2.0" };
-const commit: GitHubTarget = { kind: "commit", owner: "o", repo: "r", sha: "58fddbe2d150" };
-const compare: GitHubTarget = { kind: "compare", owner: "o", repo: "r", spec: "main...dev" };
-const run: GitHubTarget = { kind: "run", owner: "o", repo: "r", id: 42652602921 };
+const pull: GitHubTarget = {
+	kind: "pull",
+	owner: "o",
+	repo: "r",
+	number: 12,
+	files: false,
+};
+const pullFiles: GitHubTarget = {
+	kind: "pull",
+	owner: "o",
+	repo: "r",
+	number: 12,
+	files: true,
+};
+const release: GitHubTarget = {
+	kind: "release",
+	owner: "o",
+	repo: "r",
+	tag: "v0.2.0",
+};
+const commit: GitHubTarget = {
+	kind: "commit",
+	owner: "o",
+	repo: "r",
+	sha: "58fddbe2d150",
+};
+const compare: GitHubTarget = {
+	kind: "compare",
+	owner: "o",
+	repo: "r",
+	spec: "main...dev",
+};
+const run: GitHubTarget = {
+	kind: "run",
+	owner: "o",
+	repo: "r",
+	id: 42652602921,
+};
 
 describe("renderTarget", () => {
 	it("仓库首页：信息 + README", () => {
@@ -111,7 +158,10 @@ describe("renderTarget：jq 输出直出", () => {
 
 describe("truncateText", () => {
 	it("不超限时原样返回", () => {
-		expect(truncateText("hello", 100)).toEqual({ content: "hello", truncated: false });
+		expect(truncateText("hello", 100)).toEqual({
+			content: "hello",
+			truncated: false,
+		});
 	});
 
 	it("超限时截断并附原文长度", () => {

@@ -1,4 +1,8 @@
-import type { GhExecResult, GhExecutor, HandlerContext } from "../../src/handlers/types.ts";
+import type {
+	GhExecResult,
+	GhExecutor,
+	HandlerContext,
+} from "../../src/handlers/types.ts";
 
 export const ISSUE = {
 	title: "崩溃：设置页空白",
@@ -11,7 +15,13 @@ export const ISSUE = {
 	labels: [{ name: "bug" }, { name: "p1" }],
 	assignees: [{ login: "bob" }],
 	milestone: null,
-	comments: [{ author: { login: "bob" }, createdAt: "2026-01-03T00:00:00Z", body: "我也遇到了" }],
+	comments: [
+		{
+			author: { login: "bob" },
+			createdAt: "2026-01-03T00:00:00Z",
+			body: "我也遇到了",
+		},
+	],
 	body: "打开设置页就白屏。",
 	url: "https://github.com/o/r/issues/7",
 };
@@ -60,7 +70,11 @@ export const REPO = {
 	homepageUrl: null,
 };
 
-const OK_VERSION: GhExecResult = { ok: true, stdout: "gh version 2.60.0", stderr: "" };
+const OK_VERSION: GhExecResult = {
+	ok: true,
+	stdout: "gh version 2.60.0",
+	stderr: "",
+};
 const OK_AUTH: GhExecResult = { ok: true, stdout: "Logged in", stderr: "" };
 
 export interface GhStubOptions {
@@ -76,7 +90,10 @@ export interface GhStubOptions {
  * 假 gh 执行器：吃掉 `--version` 与 `auth status` 两次可用性探测，业务命令交给 reply。
  * 记录全部调用 —— `calls[0]` / `calls[1]` 是探测，`calls[2]` 起是业务。
  */
-export function ghStub(options: GhStubOptions = {}): { exec: GhExecutor; calls: string[][] } {
+export function ghStub(options: GhStubOptions = {}): {
+	exec: GhExecutor;
+	calls: string[][];
+} {
 	const calls: string[][] = [];
 	const exec: GhExecutor = async (_command, args) => {
 		calls.push(args);
@@ -94,9 +111,16 @@ export function ghStub(options: GhStubOptions = {}): { exec: GhExecutor; calls: 
 	return { exec, calls };
 }
 
-export function baseContext(overrides: Partial<HandlerContext> = {}): HandlerContext {
+export function baseContext(
+	overrides: Partial<HandlerContext> = {},
+): HandlerContext {
 	return {
-		github: { enabled: true, command: "gh", timeoutMs: 10_000, maxChars: 150_000 },
+		github: {
+			enabled: true,
+			command: "gh",
+			timeoutMs: 10_000,
+			maxChars: 150_000,
+		},
 		reddit: { enabled: true, baseUrl: "https://redlib.nadeko.net" },
 		...overrides,
 	};

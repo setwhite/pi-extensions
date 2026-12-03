@@ -4,7 +4,9 @@ import type { ExtractorContext } from "../../src/extractors/types.ts";
 import { createHttpClient } from "../../src/http/index.ts";
 import { startTrackedStubServer } from "../stub.ts";
 
-function makeContext(overrides: Partial<ExtractorContext> = {}): ExtractorContext {
+function makeContext(
+	overrides: Partial<ExtractorContext> = {},
+): ExtractorContext {
 	return {
 		http: createHttpClient({
 			timeoutMs: 5_000,
@@ -20,7 +22,9 @@ function makeContext(overrides: Partial<ExtractorContext> = {}): ExtractorContex
 describe("tavily extractor", () => {
 	it("请求形状：POST /extract，Bearer 认证，body { urls: [url] }", async () => {
 		const stub = await startTrackedStubServer(() => ({
-			body: JSON.stringify({ results: [{ url: "https://example.com/a", raw_content: "正文" }] }),
+			body: JSON.stringify({
+				results: [{ url: "https://example.com/a", raw_content: "正文" }],
+			}),
 		}));
 
 		const page = await createTavilyExtractor(stub.base).extract(
@@ -29,12 +33,18 @@ describe("tavily extractor", () => {
 		);
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("POST");
 		expect(request.url).toBe("/extract");
 		expect(request.headers.authorization).toBe("Bearer tvly-key");
 		expect(request.headers["content-type"]).toBe("application/json");
-		expect(JSON.parse(request.body)).toEqual({ urls: ["https://example.com/a"] });
-		expect(page).toMatchObject({ url: "https://example.com/a", content: "正文" });
+		expect(JSON.parse(request.body)).toEqual({
+			urls: ["https://example.com/a"],
+		});
+		expect(page).toMatchObject({
+			url: "https://example.com/a",
+			content: "正文",
+		});
 	});
 
 	it("failed_results 非空时抛错", async () => {
@@ -45,28 +55,40 @@ describe("tavily extractor", () => {
 		}));
 
 		await expect(
-			createTavilyExtractor(stub.base).extract("https://example.com/a", makeContext()),
+			createTavilyExtractor(stub.base).extract(
+				"https://example.com/a",
+				makeContext(),
+			),
 		).rejects.toThrow("无法访问");
 	});
 
 	it("没有 raw_content 时抛错", async () => {
-		const stub = await startTrackedStubServer(() => ({ body: JSON.stringify({ results: [{}] }) }));
+		const stub = await startTrackedStubServer(() => ({
+			body: JSON.stringify({ results: [{}] }),
+		}));
 
 		await expect(
-			createTavilyExtractor(stub.base).extract("https://example.com/a", makeContext()),
+			createTavilyExtractor(stub.base).extract(
+				"https://example.com/a",
+				makeContext(),
+			),
 		).rejects.toThrow(/raw_content/);
 	});
 
 	it("缺 key 时 unavailableReason 给出两个配置位置", () => {
-		const reason = createTavilyExtractor("http://127.0.0.1:1").unavailableReason(
-			makeContext({ apiKeys: {} }),
-		);
+		const reason = createTavilyExtractor(
+			"http://127.0.0.1:1",
+		).unavailableReason(makeContext({ apiKeys: {} }));
 
 		expect(reason).toContain("TAVILY_API_KEY");
 		expect(reason).toContain("config.apiKeys.tavily");
 	});
 
 	it("有 key 时可用", () => {
-		expect(createTavilyExtractor("http://127.0.0.1:1").unavailableReason(makeContext())).toBeNull();
+		expect(
+			createTavilyExtractor("http://127.0.0.1:1").unavailableReason(
+				makeContext(),
+			),
+		).toBeNull();
 	});
 });

@@ -3,7 +3,11 @@
  * 不解析 DNS、不发任何请求；`http/` 也复用这里的回环判定做代理绕过。
  */
 
-export type SsrfErrorType = "invalid_url" | "blocked_protocol" | "blocked_host" | "blocked_ip";
+export type SsrfErrorType =
+	| "invalid_url"
+	| "blocked_protocol"
+	| "blocked_host"
+	| "blocked_ip";
 
 /** 结构化 SSRF 错误；模型可见文案由 tools/ 组装。 */
 export class SsrfError extends Error {
@@ -39,9 +43,14 @@ export function assertPublicUrl(input: string): URL {
 	}
 
 	const host = normalizeHostname(url.hostname);
-	if (host === "") throw new SsrfError("invalid_url", input, "missing host name");
+	if (host === "")
+		throw new SsrfError("invalid_url", input, "missing host name");
 	if (isLocalName(host))
-		throw new SsrfError("blocked_host", input, `blocked host (localhost or .local): ${host}`);
+		throw new SsrfError(
+			"blocked_host",
+			input,
+			`blocked host (localhost or .local): ${host}`,
+		);
 	if (isBlockedIp(host))
 		throw new SsrfError(
 			"blocked_ip",
@@ -62,7 +71,11 @@ function normalizeHostname(hostname: string): string {
 }
 
 function isLocalName(host: string): boolean {
-	return host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local");
+	return (
+		host === "localhost" ||
+		host.endsWith(".localhost") ||
+		host.endsWith(".local")
+	);
 }
 
 function isBlockedIp(host: string): boolean {
@@ -74,13 +87,20 @@ function isBlockedIp(host: string): boolean {
 	if (isAllZero(v6)) return true; // ::
 	if (isAllZero(v6.slice(0, 15)) && v6[15] === 1) return true; // ::1
 	if (isMappedIpv4(v6)) return isBlockedIpv4(v6.slice(12)); // ::ffff:a.b.c.d
-	if ((v6[0] & 0xfe) === 0xfc) return true; // fc00::/7 唯一本地地址
-	if (v6[0] === 0xfe && (v6[1] & 0xc0) === 0x80) return true; // fe80::/10 link-local
+	if (isTranslatedIpv4(v6)) return isBlockedIpv4(v6.slice(12)); // ::ffff:0:a.b.c.d
+	const [first, second] = v6;
+	// parseIpv6 只返回 16 字节；缺字节说明解析异常，按未命中处理
+	if (first === undefined || second === undefined) return false;
+	if ((first & 0xfe) === 0xfc) return true; // fc00::/7 唯一本地地址
+	if (first === 0xfe && (second & 0xc0) === 0x80) return true; // fe80::/10 link-local
+	if (first === 0xff) return true; // ff00::/8 组播：不是可抓取的单个主机
 	return false;
 }
 
 function isBlockedIpv4(bytes: number[]): boolean {
 	const [a, b] = bytes;
+	// 四个字节都必填：缺字节无法判定，按未命中处理（与逐项比较 undefined 的结果一致）
+	if (a === undefined || b === undefined) return false;
 	return (
 		a === 0 || // 0.0.0.0/8 未指定
 		a === 127 || // 127.0.0.0/8 回环
@@ -113,17 +133,24 @@ function parseIpv6(host: string): number[] | undefined {
 	// 合法的 IPv6 最多一个 "::"；多出来的按非法处理，别拿错位结果当有效地址
 	if (halves.length > 2) return undefined;
 	const [head, tail] = halves;
+	// split 至少返回一个元素；head 缺失即非法输入
+	if (head === undefined) return undefined;
 	const headParts =
 		tail === undefined
 			? expandTrailing(head === "" ? [] : head.split(":"))
 			: head === ""
 				? []
 				: head.split(":");
-	const tailParts = tail === undefined || tail === "" ? [] : expandTrailing(tail.split(":"));
+	const tailParts =
+		tail === undefined || tail === "" ? [] : expandTrailing(tail.split(":"));
 	const missing = 8 - headParts.length - tailParts.length;
 	if (tail === undefined ? missing !== 0 : missing < 1) return undefined;
 
-	const parts = [...headParts, ...new Array<string>(missing).fill("0"), ...tailParts];
+	const parts = [
+		...headParts,
+		...new Array<string>(missing).fill("0"),
+		...tailParts,
+	];
 	const bytes: number[] = [];
 	for (const part of parts) {
 		if (!/^[0-9a-f]{1,4}$/.test(part)) return undefined;
@@ -139,15 +166,29 @@ function expandTrailing(parts: string[]): string[] {
 	if (last === undefined || !last.includes(".")) return parts;
 	const v4 = parseIpv4(last);
 	if (!v4) return parts; // 交给后续正则报非法
+	const [a, b, c, d] = v4;
+	if (a === undefined || b === undefined || c === undefined || d === undefined)
+		return parts;
 	return [
 		...parts.slice(0, -1),
-		((v4[0] << 8) | v4[1]).toString(16),
-		((v4[2] << 8) | v4[3]).toString(16),
+		((a << 8) | b).toString(16),
+		((c << 8) | d).toString(16),
 	];
 }
 
 function isMappedIpv4(v6: number[]): boolean {
 	return v6[10] === 0xff && v6[11] === 0xff && isAllZero(v6.slice(0, 10));
+}
+
+/** ::ffff:0:0:0/96（IPv4-translated，RFC 2765 已废弃）：前 80 位为 0，第 81–96 位为 ffff。 */
+function isTranslatedIpv4(v6: number[]): boolean {
+	return (
+		isAllZero(v6.slice(0, 8)) &&
+		v6[8] === 0xff &&
+		v6[9] === 0xff &&
+		v6[10] === 0x00 &&
+		v6[11] === 0x00
+	);
 }
 
 function isAllZero(bytes: number[]): boolean {

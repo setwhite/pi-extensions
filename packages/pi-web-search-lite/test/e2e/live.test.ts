@@ -7,7 +7,11 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { API_KEY_ENV_KEYS, loadConfig, PROVIDER_IDS } from "../../src/config/index.ts";
+import {
+	API_KEY_ENV_KEYS,
+	loadConfig,
+	PROVIDER_IDS,
+} from "../../src/config/index.ts";
 import { createHttpClient } from "../../src/http/index.ts";
 import { createSearchProvider } from "../../src/providers/index.ts";
 
@@ -25,16 +29,25 @@ const QUERY = "pi coding agent";
 
 describe("provider 真链路", () => {
 	for (const id of PROVIDER_IDS) {
-		it.skipIf(apiKeyFor(id) === "")(`${id}：live 搜索的响应仍能被映射`, async () => {
-			const provider = createSearchProvider(id, { http, apiKey: apiKeyFor(id) });
-			const results = await provider.search({ query: QUERY, maxResults: 3 });
+		it.skipIf(apiKeyFor(id) === "")(
+			`${id}：live 搜索的响应仍能被映射`,
+			async () => {
+				const provider = createSearchProvider(id, {
+					http,
+					apiKey: apiKeyFor(id),
+				});
+				const results = await provider.search({ query: QUERY, maxResults: 3 });
 
-			expect(results.length, `${id} 返回 0 条，可能改了字段名或鉴权`).toBeGreaterThan(0);
-			for (const result of results) {
-				expect(result.url).toMatch(/^https?:\/\//);
-				expect(result.title.length).toBeGreaterThan(0);
-			}
-		});
+				expect(
+					results.length,
+					`${id} 返回 0 条，可能改了字段名或鉴权`,
+				).toBeGreaterThan(0);
+				for (const result of results) {
+					expect(result.url).toMatch(/^https?:\/\//);
+					expect(result.title.length).toBeGreaterThan(0);
+				}
+			},
+		);
 	}
 });
 

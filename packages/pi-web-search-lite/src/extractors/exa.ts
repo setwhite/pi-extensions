@@ -22,13 +22,20 @@ export function createExaExtractor(baseUrl = EXA_API_BASE): Extractor {
 			const { data } = await ctx.http.fetchJson<ExaContentsResponse>(endpoint, {
 				method: "POST",
 				headers: { "x-api-key": apiKey, "content-type": "application/json" },
-				body: JSON.stringify({ ids: [url], text: { maxCharacters: ctx.maxCharsPerPage } }),
+				body: JSON.stringify({
+					ids: [url],
+					text: { maxCharacters: ctx.maxCharsPerPage },
+				}),
 				signal: ctx.signal,
 			});
 
 			const result = data.results?.[0];
 			if (!result?.text) throw new Error("response has no text");
-			return { url: result.url ?? url, title: result.title, content: result.text };
+			return {
+				url: result.url ?? url,
+				title: result.title,
+				content: result.text,
+			};
 		},
 	};
 }

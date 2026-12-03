@@ -8,7 +8,9 @@ interface DeepSeekFetchResponse {
 	content?: string;
 }
 
-export function createDeepSeekExtractor(baseUrl = DEEPSEEK_API_BASE): Extractor {
+export function createDeepSeekExtractor(
+	baseUrl = DEEPSEEK_API_BASE,
+): Extractor {
 	const endpoint = `${baseUrl}/v1/tools/fetch`;
 	return {
 		id: "deepseek",
@@ -18,12 +20,18 @@ export function createDeepSeekExtractor(baseUrl = DEEPSEEK_API_BASE): Extractor 
 				: `not configured (${API_KEY_ENV_KEYS.deepseek} env var or config.apiKeys.deepseek)`,
 		async extract(url, ctx: ExtractorContext): Promise<ExtractedContent> {
 			const apiKey = ctx.apiKeys.deepseek?.trim() ?? "";
-			const { data } = await ctx.http.fetchJson<DeepSeekFetchResponse>(endpoint, {
-				method: "POST",
-				headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-				body: JSON.stringify({ url }),
-				signal: ctx.signal,
-			});
+			const { data } = await ctx.http.fetchJson<DeepSeekFetchResponse>(
+				endpoint,
+				{
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${apiKey}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ url }),
+					signal: ctx.signal,
+				},
+			);
 
 			if (!data.content) throw new Error("response has no content");
 			return { url, title: data.title, content: data.content };

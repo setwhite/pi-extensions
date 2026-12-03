@@ -16,21 +16,33 @@ interface PerplexityResponse {
 	results?: Array<{ title?: string; url?: string; snippet?: string }>;
 }
 
-export function createPerplexityProvider(runtime: ProviderRuntime): SearchProvider {
+export function createPerplexityProvider(
+	runtime: ProviderRuntime,
+): SearchProvider {
 	const endpoint = `${runtime.baseUrl ?? PERPLEXITY_BASE_URL}/search`;
 	return {
 		id: "perplexity",
 		async search({ query, maxResults, signal }): Promise<SearchResult[]> {
-			const { data } = await runtime.http.fetchJson<PerplexityResponse>(endpoint, {
-				method: "POST",
-				headers: { authorization: `Bearer ${runtime.apiKey}`, "content-type": "application/json" },
-				body: JSON.stringify({ query, max_results: maxResults }),
-				signal,
-			});
+			const { data } = await runtime.http.fetchJson<PerplexityResponse>(
+				endpoint,
+				{
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${runtime.apiKey}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ query, max_results: maxResults }),
+					signal,
+				},
+			);
 
 			const results: SearchResult[] = [];
 			for (const item of data.results ?? []) {
-				const mapped = toSearchResult({ title: item.title, url: item.url, snippet: item.snippet });
+				const mapped = toSearchResult({
+					title: item.title,
+					url: item.url,
+					snippet: item.snippet,
+				});
 				if (mapped) results.push(mapped);
 			}
 			return results;

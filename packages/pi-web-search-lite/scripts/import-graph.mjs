@@ -14,7 +14,15 @@ export const edges = {
 	providers: ["config", "http", "providers"],
 	extractors: ["config", "http", "extractors"],
 	handlers: ["config", "handlers"],
-	tools: ["config", "http", "ssrf", "providers", "extractors", "handlers", "tools"],
+	tools: [
+		"config",
+		"http",
+		"ssrf",
+		"providers",
+		"extractors",
+		"handlers",
+		"tools",
+	],
 };
 
 /** 只允许出现在指定位置的依赖；typeOnlyIn 里的文件必须写成 `import type`。 */

@@ -13,11 +13,14 @@ function makeProvider(baseUrl: string) {
 
 describe("deepseek provider", () => {
 	it("请求形状：POST /v1/tools/search，Bearer 认证，body 为 { query, count }", async () => {
-		const stub = await startTrackedStubServer(() => ({ body: JSON.stringify({ results: [] }) }));
+		const stub = await startTrackedStubServer(() => ({
+			body: JSON.stringify({ results: [] }),
+		}));
 
 		await makeProvider(stub.base).search({ query: "pi agent", maxResults: 3 });
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("POST");
 		expect(request.url).toBe("/v1/tools/search");
 		expect(request.headers.authorization).toBe("Bearer sk-deepseek-test");
@@ -41,7 +44,10 @@ describe("deepseek provider", () => {
 			}),
 		}));
 
-		const results = await makeProvider(stub.base).search({ query: "q", maxResults: 5 });
+		const results = await makeProvider(stub.base).search({
+			query: "q",
+			maxResults: 5,
+		});
 
 		expect(results).toEqual([
 			{ title: "First", url: "https://a.test/1", snippet: "long summary" },
@@ -50,10 +56,12 @@ describe("deepseek provider", () => {
 	});
 
 	it("results 缺失时返回空数组", async () => {
-		const stub = await startTrackedStubServer(() => ({ body: JSON.stringify({}) }));
+		const stub = await startTrackedStubServer(() => ({
+			body: JSON.stringify({}),
+		}));
 
-		await expect(makeProvider(stub.base).search({ query: "q", maxResults: 5 })).resolves.toEqual(
-			[],
-		);
+		await expect(
+			makeProvider(stub.base).search({ query: "q", maxResults: 5 }),
+		).resolves.toEqual([]);
 	});
 });

@@ -13,30 +13,44 @@ function makeProvider(baseUrl: string) {
 
 describe("perplexity provider", () => {
 	it("请求形状：POST /search，Bearer 认证，body 只带 query 与 max_results", async () => {
-		const stub = await startTrackedStubServer(() => ({ body: JSON.stringify({ results: [] }) }));
+		const stub = await startTrackedStubServer(() => ({
+			body: JSON.stringify({ results: [] }),
+		}));
 
 		await makeProvider(stub.base).search({ query: "pi agent", maxResults: 3 });
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("POST");
 		expect(request.url).toBe("/search");
 		expect(request.headers.authorization).toBe("Bearer pplx-test-key");
 		expect(request.headers["content-type"]).toBe("application/json");
-		expect(JSON.parse(request.body)).toEqual({ query: "pi agent", max_results: 3 });
+		expect(JSON.parse(request.body)).toEqual({
+			query: "pi agent",
+			max_results: 3,
+		});
 	});
 
 	it("响应映射：snippet 原样折叠，缺 title 用 url，缺 url 丢弃", async () => {
 		const stub = await startTrackedStubServer(() => ({
 			body: JSON.stringify({
 				results: [
-					{ title: " First ", url: "https://a.test/1", snippet: " one\n two ", date: "2026-01-01" },
+					{
+						title: " First ",
+						url: "https://a.test/1",
+						snippet: " one\n two ",
+						date: "2026-01-01",
+					},
 					{ url: "https://b.test/2" },
 					{ title: "no url", snippet: "dropped" },
 				],
 			}),
 		}));
 
-		const results = await makeProvider(stub.base).search({ query: "q", maxResults: 5 });
+		const results = await makeProvider(stub.base).search({
+			query: "q",
+			maxResults: 5,
+		});
 
 		expect(results).toEqual([
 			{ title: "First", url: "https://a.test/1", snippet: "one two" },
@@ -45,10 +59,12 @@ describe("perplexity provider", () => {
 	});
 
 	it("results 缺失时返回空数组", async () => {
-		const stub = await startTrackedStubServer(() => ({ body: JSON.stringify({}) }));
+		const stub = await startTrackedStubServer(() => ({
+			body: JSON.stringify({}),
+		}));
 
-		await expect(makeProvider(stub.base).search({ query: "q", maxResults: 5 })).resolves.toEqual(
-			[],
-		);
+		await expect(
+			makeProvider(stub.base).search({ query: "q", maxResults: 5 }),
+		).resolves.toEqual([]);
 	});
 });

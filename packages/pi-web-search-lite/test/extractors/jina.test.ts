@@ -4,7 +4,9 @@ import type { ExtractorContext } from "../../src/extractors/types.ts";
 import { createHttpClient } from "../../src/http/index.ts";
 import { startTrackedStubServer } from "../stub.ts";
 
-function makeContext(overrides: Partial<ExtractorContext> = {}): ExtractorContext {
+function makeContext(
+	overrides: Partial<ExtractorContext> = {},
+): ExtractorContext {
 	return {
 		http: createHttpClient({
 			timeoutMs: 5_000,
@@ -33,11 +35,16 @@ describe("jina extractor", () => {
 		);
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("GET");
 		expect(request.url).toBe("/https://example.com/a");
 		expect(request.headers.accept).toBe("application/json");
 		expect(request.headers.authorization).toBeUndefined();
-		expect(page).toEqual({ url: "https://example.com/a", title: "标题", content: "正文" });
+		expect(page).toEqual({
+			url: "https://example.com/a",
+			title: "标题",
+			content: "正文",
+		});
 	});
 
 	it("有 key 时带上 Bearer 认证（付费档更高配额）", async () => {
@@ -54,7 +61,9 @@ describe("jina extractor", () => {
 			makeContext({ apiKeys: { jina: "jina-key" } }),
 		);
 
-		expect(stub.requests[0].headers.authorization).toBe("Bearer jina-key");
+		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
+		expect(request.headers.authorization).toBe("Bearer jina-key");
 	});
 
 	it("data 缺 url 时沿用入参 url", async () => {
@@ -67,7 +76,11 @@ describe("jina extractor", () => {
 			makeContext(),
 		);
 
-		expect(page).toEqual({ url: "https://example.com/a", title: undefined, content: "正文" });
+		expect(page).toEqual({
+			url: "https://example.com/a",
+			title: undefined,
+			content: "正文",
+		});
 	});
 
 	it("code 非 200 或没有 content 时抛错", async () => {
@@ -79,14 +92,24 @@ describe("jina extractor", () => {
 		}));
 
 		await expect(
-			createJinaExtractor(failed.base).extract("https://example.com/a", makeContext()),
+			createJinaExtractor(failed.base).extract(
+				"https://example.com/a",
+				makeContext(),
+			),
 		).rejects.toThrow(/451|blocked/);
 		await expect(
-			createJinaExtractor(empty.base).extract("https://example.com/a", makeContext()),
+			createJinaExtractor(empty.base).extract(
+				"https://example.com/a",
+				makeContext(),
+			),
 		).rejects.toThrow(/content/);
 	});
 
 	it("无 key 也可用：unavailableReason 恒为 null", () => {
-		expect(createJinaExtractor("http://127.0.0.1:1").unavailableReason(makeContext())).toBeNull();
+		expect(
+			createJinaExtractor("http://127.0.0.1:1").unavailableReason(
+				makeContext(),
+			),
+		).toBeNull();
 	});
 });

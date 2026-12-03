@@ -19,6 +19,14 @@ API、错误类型与逐条契约在 `src/http/index.ts`，由 `test/http.test.t
 
 `HttpClientOptions.fetchImpl` 只给单测用：重定向、超时、中断、认证头摘除都靠它造场景，不打真实网络。缺省值就是 `globalThis.fetch`。
 
+## 先看状态码再读体
+
+读体上限不再是一把尺子量到底：2xx 按响应体上限严格流式读，超限就停；4xx/5xx 的正文只用于诊断，按小上限截断读取（取错误正文上限与配置的响应体上限中更小的那个）。
+
+坑：若先按统一上限缓冲再判断状态码，超大错误页会先撞上体积上限，把真正的原因（状态码）盖成体积错误，调用方拿不到 404 / 503 这类信息。
+
+读体失败（断链、超时、调用方中断）照旧走同一套归一化，不因状态码被吞成 `http_status`。无论超限、截断还是读体异常，退出前都要取消并解锁 reader，否则底层连接一直挂着。
+
 ## 错误文案
 
 `describeCause` 依赖 undici 的 cause 链形状：外层固定 `fetch failed`，里层带 code（`ECONNREFUSED` / `ENOTFOUND` / `UND_ERR_PRX_CONN` / `bad port`）。这份 undici 随 pi 走，本包不再钉版本。

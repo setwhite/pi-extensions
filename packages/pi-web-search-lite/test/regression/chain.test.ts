@@ -18,7 +18,8 @@ const UA = "pi-web-search-lite/regression";
 const spillDirs: string[] = [];
 
 afterEach(() => {
-	for (const dir of spillDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	for (const dir of spillDirs.splice(0))
+		rmSync(dir, { recursive: true, force: true });
 });
 
 /** 真实客户端；只把 `example.test` 这层名字换成桩地址，SSRF 校验仍按原 URL 走。 */
@@ -40,7 +41,11 @@ describe("回归：web_search 全链路", () => {
 		const stub = await startTrackedStubServer(() => ({
 			body: JSON.stringify({
 				results: [
-					{ title: "Pi 文档", url: "https://example.test/docs", content: "  正文   段落  " },
+					{
+						title: "Pi 文档",
+						url: "https://example.test/docs",
+						content: "  正文   段落  ",
+					},
 				],
 			}),
 		}));
@@ -51,21 +56,35 @@ describe("回归：web_search 全链路", () => {
 			baseUrl: stub.base,
 		});
 
-		const result = await executeSearch(config, { query: "pi agent" }, undefined, { provider });
+		const result = await executeSearch(
+			config,
+			{ query: "pi agent" },
+			undefined,
+			{ provider },
+		);
 
 		expect(result.details).toMatchObject({
 			provider: "tavily",
 			query: "pi agent",
 			count: 1,
 			truncated: false,
-			results: [{ title: "Pi 文档", url: "https://example.test/docs", snippet: "正文 段落" }],
+			results: [
+				{
+					title: "Pi 文档",
+					url: "https://example.test/docs",
+					snippet: "正文 段落",
+				},
+			],
 		});
 		expect(firstText(result)).toContain("Pi 文档");
 		const sent = stub.requests[0];
 		expect(sent?.method).toBe("POST");
 		expect(sent?.url).toBe("/search");
 		expect(sent?.headers.authorization).toBe("Bearer tvly-test");
-		expect(JSON.parse(sent?.body ?? "{}")).toEqual({ query: "pi agent", max_results: 5 });
+		expect(JSON.parse(sent?.body ?? "{}")).toEqual({
+			query: "pi agent",
+			max_results: 5,
+		});
 	});
 });
 
@@ -82,9 +101,14 @@ describe("回归：web_fetch 全链路", () => {
 			fetch: { extractors: ["html"], minChars: 0 },
 		});
 
-		const result = await executeFetch(config, { url: "http://example.test/article" }, undefined, {
-			http: client(stub.base),
-		});
+		const result = await executeFetch(
+			config,
+			{ url: "http://example.test/article" },
+			undefined,
+			{
+				http: client(stub.base),
+			},
+		);
 
 		expect(stub.requests[0]?.url).toBe("/article");
 		expect(result.details.source).toBe("html");

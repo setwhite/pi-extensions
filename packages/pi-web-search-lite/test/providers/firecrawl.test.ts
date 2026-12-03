@@ -20,11 +20,16 @@ describe("firecrawl provider", () => {
 		await makeProvider(stub.base).search({ query: "pi agent", maxResults: 4 });
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("POST");
 		expect(request.url).toBe("/v2/search");
 		expect(request.headers.authorization).toBe("Bearer fc-test-key");
 		expect(request.headers["content-type"]).toBe("application/json");
-		expect(JSON.parse(request.body)).toEqual({ query: "pi agent", limit: 4, sources: ["web"] });
+		expect(JSON.parse(request.body)).toEqual({
+			query: "pi agent",
+			limit: 4,
+			sources: ["web"],
+		});
 	});
 
 	it("响应映射：data.web[].description → snippet，缺 title 用 url，缺 url 丢弃", async () => {
@@ -33,7 +38,11 @@ describe("firecrawl provider", () => {
 				success: true,
 				data: {
 					web: [
-						{ title: "  First  ", url: "https://a.test/1", description: "  hello\n  world " },
+						{
+							title: "  First  ",
+							url: "https://a.test/1",
+							description: "  hello\n  world ",
+						},
 						{ url: "https://b.test/2" },
 						{ title: "no url", description: "dropped" },
 					],
@@ -41,7 +50,10 @@ describe("firecrawl provider", () => {
 			}),
 		}));
 
-		const results = await makeProvider(stub.base).search({ query: "q", maxResults: 5 });
+		const results = await makeProvider(stub.base).search({
+			query: "q",
+			maxResults: 5,
+		});
 
 		expect(results).toEqual([
 			{ title: "First", url: "https://a.test/1", snippet: "hello world" },
@@ -50,11 +62,13 @@ describe("firecrawl provider", () => {
 	});
 
 	it("data 缺失或为空时返回空数组", async () => {
-		const stub = await startTrackedStubServer(() => ({ body: JSON.stringify({ success: true }) }));
+		const stub = await startTrackedStubServer(() => ({
+			body: JSON.stringify({ success: true }),
+		}));
 
-		await expect(makeProvider(stub.base).search({ query: "q", maxResults: 5 })).resolves.toEqual(
-			[],
-		);
+		await expect(
+			makeProvider(stub.base).search({ query: "q", maxResults: 5 }),
+		).resolves.toEqual([]);
 	});
 
 	it("HTTP 200 但 success 为 false 时抛错，带服务端 error 文本", async () => {
@@ -63,8 +77,8 @@ describe("firecrawl provider", () => {
 			body: JSON.stringify({ success: false, error: "invalid api key" }),
 		}));
 
-		await expect(makeProvider(stub.base).search({ query: "q", maxResults: 5 })).rejects.toThrow(
-			/invalid api key/,
-		);
+		await expect(
+			makeProvider(stub.base).search({ query: "q", maxResults: 5 }),
+		).rejects.toThrow(/invalid api key/);
 	});
 });

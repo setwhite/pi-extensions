@@ -1,7 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type {
+	ExtensionAPI,
+	ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import piWebSearchLite from "../src/index.ts";
 
@@ -13,7 +16,11 @@ function useConfig(config?: unknown): void {
 	dirs.push(dir);
 	if (config !== undefined) {
 		mkdirSync(join(dir, "pi-web-search-lite"), { recursive: true });
-		writeFileSync(join(dir, "pi-web-search-lite", "config.json"), JSON.stringify(config), "utf-8");
+		writeFileSync(
+			join(dir, "pi-web-search-lite", "config.json"),
+			JSON.stringify(config),
+			"utf-8",
+		);
 	}
 	vi.stubEnv("PI_CODING_AGENT_DIR", dir);
 	// 隔离真实环境变量，保证用例只受配置文件影响
@@ -26,7 +33,8 @@ function useConfig(config?: unknown): void {
 afterEach(() => {
 	vi.unstubAllEnvs();
 	vi.restoreAllMocks();
-	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	for (const dir of dirs.splice(0))
+		rmSync(dir, { recursive: true, force: true });
 });
 
 interface FakeApiResult {
@@ -79,9 +87,14 @@ describe("index：注册与开关", () => {
 
 		piWebSearchLite(api);
 
-		expect(registered.map((tool) => tool.name)).toEqual(["web_search", "web_fetch"]);
+		expect(registered.map((tool) => tool.name)).toEqual([
+			"web_search",
+			"web_fetch",
+		]);
 		expect(
-			registered.every((tool) => tool.exposure === "direct" && tool.defaultActive === true),
+			registered.every(
+				(tool) => tool.exposure === "direct" && tool.defaultActive === true,
+			),
 		).toBe(true);
 		expect(setActiveCalls).toEqual([]);
 	});
@@ -96,12 +109,20 @@ describe("index：注册与开关", () => {
 	});
 
 	it("tools.*.name 生效", () => {
-		useConfig({ tools: { web_search: { name: "find_web" }, web_fetch: { name: "grab_page" } } });
+		useConfig({
+			tools: {
+				web_search: { name: "find_web" },
+				web_fetch: { name: "grab_page" },
+			},
+		});
 		const { api, registered } = fakeApi();
 
 		piWebSearchLite(api);
 
-		expect(registered.map((tool) => tool.name)).toEqual(["find_web", "grab_page"]);
+		expect(registered.map((tool) => tool.name)).toEqual([
+			"find_web",
+			"grab_page",
+		]);
 	});
 
 	it("占用宿主保留名时抛错", () => {
@@ -111,9 +132,13 @@ describe("index：注册与开关", () => {
 	});
 
 	it("两个工具重名时抛错", () => {
-		useConfig({ tools: { web_search: { name: "same" }, web_fetch: { name: "same" } } });
+		useConfig({
+			tools: { web_search: { name: "same" }, web_fetch: { name: "same" } },
+		});
 
-		expect(() => piWebSearchLite(fakeApi().api)).toThrow(/cannot share the same name/);
+		expect(() => piWebSearchLite(fakeApi().api)).toThrow(
+			/cannot share the same name/,
+		);
 	});
 });
 
@@ -128,7 +153,9 @@ describe("index：deferred 激活", () => {
 		piWebSearchLite(api);
 
 		expect(
-			registered.every((tool) => tool.exposure === "deferred" && tool.defaultActive === false),
+			registered.every(
+				(tool) => tool.exposure === "deferred" && tool.defaultActive === false,
+			),
 		).toBe(true);
 		expect(allToolsCalls()).toBe(0);
 		expect(setActiveCalls).toEqual([]);
@@ -139,7 +166,10 @@ describe("index：deferred 激活", () => {
 
 	it("tool_search 已在激活集时不重复调用 setActiveTools", () => {
 		useConfig({ activation: "deferred" });
-		const { api, setActiveCalls, emit } = fakeApi(["tool_search"], ["tool_search"]);
+		const { api, setActiveCalls, emit } = fakeApi(
+			["tool_search"],
+			["tool_search"],
+		);
 
 		piWebSearchLite(api);
 		emit("session_start");
@@ -150,7 +180,10 @@ describe("index：deferred 激活", () => {
 	it("宿主不提供 tool_search 时打印一行警告并直接激活两个工具", () => {
 		useConfig({ activation: "deferred" });
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		const { api, registered, setActiveCalls, emit } = fakeApi(["read"], ["read"]);
+		const { api, registered, setActiveCalls, emit } = fakeApi(
+			["read"],
+			["read"],
+		);
 
 		piWebSearchLite(api);
 		emit("session_start");
@@ -190,7 +223,9 @@ describe("index：guidance 覆盖", () => {
 	});
 
 	it("空串把 description / promptSnippet 替换为空值，guidelines 仍用默认", () => {
-		useConfig({ guidance: { web_search: { description: "", promptSnippet: "" } } });
+		useConfig({
+			guidance: { web_search: { description: "", promptSnippet: "" } },
+		});
 		const { api, registered } = fakeApi();
 
 		piWebSearchLite(api);
@@ -205,7 +240,9 @@ describe("index：guidance 覆盖", () => {
 	});
 
 	it("默认 guidelines 用配置的工具名组装（含跨工具引用）", () => {
-		useConfig({ tools: { web_search: { name: "ws" }, web_fetch: { name: "wf" } } });
+		useConfig({
+			tools: { web_search: { name: "ws" }, web_fetch: { name: "wf" } },
+		});
 		const { api, registered } = fakeApi();
 
 		piWebSearchLite(api);

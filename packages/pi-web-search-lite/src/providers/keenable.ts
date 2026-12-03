@@ -8,20 +8,33 @@ import {
 export const KEENABLE_BASE_URL = "https://api.keenable.ai";
 
 interface KeenableResponse {
-	results?: Array<{ title?: string; url?: string; snippet?: string; description?: string }>;
+	results?: Array<{
+		title?: string;
+		url?: string;
+		snippet?: string;
+		description?: string;
+	}>;
 }
 
-export function createKeenableProvider(runtime: ProviderRuntime): SearchProvider {
+export function createKeenableProvider(
+	runtime: ProviderRuntime,
+): SearchProvider {
 	const endpoint = `${runtime.baseUrl ?? KEENABLE_BASE_URL}/v1/search`;
 	return {
 		id: "keenable",
 		async search({ query, maxResults, signal }): Promise<SearchResult[]> {
-			const { data } = await runtime.http.fetchJson<KeenableResponse>(endpoint, {
-				method: "POST",
-				headers: { "x-api-key": runtime.apiKey, "content-type": "application/json" },
-				body: JSON.stringify({ query, max_results: maxResults }),
-				signal,
-			});
+			const { data } = await runtime.http.fetchJson<KeenableResponse>(
+				endpoint,
+				{
+					method: "POST",
+					headers: {
+						"x-api-key": runtime.apiKey,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ query, max_results: maxResults }),
+					signal,
+				},
+			);
 
 			const results: SearchResult[] = [];
 			for (const item of data.results ?? []) {

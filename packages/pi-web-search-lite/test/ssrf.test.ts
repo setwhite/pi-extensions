@@ -1,6 +1,10 @@
 import { createServer } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { assertPublicUrl, SsrfError, type SsrfErrorType } from "../src/ssrf/index.ts";
+import {
+	assertPublicUrl,
+	SsrfError,
+	type SsrfErrorType,
+} from "../src/ssrf/index.ts";
 import { listenEphemeral } from "./stub.ts";
 
 /** 断言 input 被拒绝且错误类型匹配。 */
@@ -23,9 +27,22 @@ describe("assertPublicUrl：放行", () => {
 		"https://8.8.8.8/",
 		"http://172.32.0.1/", // 172.32 不在 172.16–31 私有段
 		"https://[2001:4860:4860::8888]/",
+		"https://[::ffff:1.2.3.4]/", // IPv4-mapped 的外层是公网 IPv4，按内层放行
+		"https://[::ffff:0:1.2.3.4]/", // IPv4-translated 同理
 		"http://example.com./", // 末尾点（FQDN）不影响判定
 	])("接受 %s", (input) => {
 		expect(assertPublicUrl(input).href).toBe(new URL(input).href);
+	});
+
+	it("::ffff:0:0:0:1 有 5 个显式 hextet，解析落点不在 ::ffff:0:0:0/96", () => {
+		// 「::」只补 3 个 0，最终是 0000:0000:0000:ffff::1，不是 translated 前缀，按普通全局单播放行
+		expect(assertPublicUrl("http://[::ffff:0:0:0:1]/").hostname).toBe(
+			"[::ffff:0:0:0:1]",
+		);
+		// translated 前缀里内层为 0.0.0.1 的写法归一化成 ::ffff:0:0:1，见拒绝用例
+		expect(new URL("http://[::ffff:0:0.0.0.1]/").hostname).toBe(
+			"[::ffff:0:0:1]",
+		);
 	});
 });
 
@@ -39,9 +56,12 @@ describe("assertPublicUrl：拒绝", () => {
 		expectBlocked(input, "blocked_protocol");
 	});
 
-	it.each(["not a url", "http://", "https://:443/"])("拒绝无法解析的 URL：%s", (input) => {
-		expectBlocked(input, "invalid_url");
-	});
+	it.each(["not a url", "http://", "https://:443/"])(
+		"拒绝无法解析的 URL：%s",
+		(input) => {
+			expectBlocked(input, "invalid_url");
+		},
+	);
 
 	it.each([
 		"http://localhost/",
@@ -78,7 +98,14 @@ describe("assertPublicUrl：拒绝", () => {
 		"http://[::ffff:127.0.0.1]/",
 		"http://[::ffff:7f00:1]/",
 		"http://[::]/",
-	])("拒绝私有 / 回环 / link-local 字面量 IPv6：%s", (input) => {
+		"http://[fe80::]/", // fe80::/10 的下边界
+		"http://[::ffff:0:127.0.0.1]/", // IPv4-translated 内层是回环
+		"http://[::ffff:0:10.0.0.1]/", // IPv4-translated 内层是私网
+		"http://[::ffff:0:0:1]/", // IPv4-translated 内层是 0.0.0.1
+		"http://[ff00::]/", // ff00::/8 的下边界
+		"http://[ff02::1]/", // 所有节点组播
+		"http://[ff05::1:3]/", // 站点本地组播
+	])("拒绝私有 / 回环 / link-local / 组播字面量 IPv6：%s", (input) => {
 		expectBlocked(input, "blocked_ip");
 	});
 });

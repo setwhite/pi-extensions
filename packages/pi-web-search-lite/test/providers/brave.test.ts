@@ -20,6 +20,7 @@ describe("brave provider", () => {
 		await makeProvider(stub.base).search({ query: "pi agent", maxResults: 5 });
 
 		const request = stub.requests[0];
+		if (request === undefined) throw new Error("stub 没有记录到请求");
 		expect(request.method).toBe("GET");
 		const url = new URL(request.url, "http://stub");
 		expect(url.pathname).toBe("/web/search");
@@ -34,7 +35,11 @@ describe("brave provider", () => {
 			body: JSON.stringify({
 				web: {
 					results: [
-						{ title: "  First  ", url: "https://a.test/1", description: "  hello\n  world " },
+						{
+							title: "  First  ",
+							url: "https://a.test/1",
+							description: "  hello\n  world ",
+						},
 						{ url: "https://b.test/2" },
 						{ title: "no url" },
 					],
@@ -42,7 +47,10 @@ describe("brave provider", () => {
 			}),
 		}));
 
-		const results = await makeProvider(stub.base).search({ query: "q", maxResults: 5 });
+		const results = await makeProvider(stub.base).search({
+			query: "q",
+			maxResults: 5,
+		});
 
 		expect(results).toEqual([
 			{ title: "First", url: "https://a.test/1", snippet: "hello world" },
@@ -51,10 +59,12 @@ describe("brave provider", () => {
 	});
 
 	it("web.results 缺失时返回空数组", async () => {
-		const stub = await startTrackedStubServer(() => ({ body: JSON.stringify({}) }));
+		const stub = await startTrackedStubServer(() => ({
+			body: JSON.stringify({}),
+		}));
 
-		await expect(makeProvider(stub.base).search({ query: "q", maxResults: 5 })).resolves.toEqual(
-			[],
-		);
+		await expect(
+			makeProvider(stub.base).search({ query: "q", maxResults: 5 }),
+		).resolves.toEqual([]);
 	});
 });

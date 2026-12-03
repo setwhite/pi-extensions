@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultConfigPath, loadConfig } from "../src/config/index.ts";
 
-const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8")) as {
+const pkg = JSON.parse(
+	readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
+) as {
 	version: string;
 };
 
@@ -55,7 +57,11 @@ describe("loadConfig", () => {
 			},
 			activation: "eager",
 			guidance: {},
-			context: { maxInlineChars: null, maxInlineLines: null, spillToFile: true },
+			context: {
+				maxInlineChars: null,
+				maxInlineLines: null,
+				spillToFile: true,
+			},
 			search: { defaultMaxResults: 5, maxResultsLimit: 10 },
 			fetch: {
 				extractors: ["html", "jina"],
@@ -64,7 +70,12 @@ describe("loadConfig", () => {
 				maxCharsPerPage: 150_000,
 			},
 			handlers: {
-				github: { enabled: true, command: "gh", timeoutMs: 30_000, maxChars: 150_000 },
+				github: {
+					enabled: true,
+					command: "gh",
+					timeoutMs: 30_000,
+					maxChars: 150_000,
+				},
 				reddit: { enabled: true, baseUrl: "https://redlib.nadeko.net" },
 			},
 		});
@@ -73,24 +84,38 @@ describe("loadConfig", () => {
 
 	it("环境变量 API key 优先于配置文件，未覆盖的沿用文件值", () => {
 		const path = writeConfig(
-			JSON.stringify({ apiKeys: { tavily: "file-tavily", brave: "file-brave" } }),
+			JSON.stringify({
+				apiKeys: { tavily: "file-tavily", brave: "file-brave" },
+			}),
 		);
-		const config = loadConfig({ configPath: path, env: { TAVILY_API_KEY: "env-tavily" } });
+		const config = loadConfig({
+			configPath: path,
+			env: { TAVILY_API_KEY: "env-tavily" },
+		});
 
-		expect(config.apiKeys).toEqual({ tavily: "env-tavily", brave: "file-brave" });
+		expect(config.apiKeys).toEqual({
+			tavily: "env-tavily",
+			brave: "file-brave",
+		});
 	});
 
 	it("非法字段的错误同时包含配置文件绝对路径与字段路径", () => {
 		const path = writeConfig(JSON.stringify({ timeoutMs: "fast" }));
-		const message = captureError(() => loadConfig({ configPath: path, env: {} }));
+		const message = captureError(() =>
+			loadConfig({ configPath: path, env: {} }),
+		);
 
 		expect(message).toContain(path);
 		expect(message).toContain("timeoutMs");
 	});
 
 	it("嵌套非法字段报出完整字段路径", () => {
-		const path = writeConfig(JSON.stringify({ tools: { web_search: { name: 123 } } }));
-		const message = captureError(() => loadConfig({ configPath: path, env: {} }));
+		const path = writeConfig(
+			JSON.stringify({ tools: { web_search: { name: 123 } } }),
+		);
+		const message = captureError(() =>
+			loadConfig({ configPath: path, env: {} }),
+		);
 
 		expect(message).toContain(path);
 		expect(message).toContain("tools.web_search.name");
@@ -98,7 +123,9 @@ describe("loadConfig", () => {
 
 	it("handlers.reddit 可换实例，baseUrl 原样保留（含子路径）", () => {
 		const path = writeConfig(
-			JSON.stringify({ handlers: { reddit: { baseUrl: "https://example.com/redlib/" } } }),
+			JSON.stringify({
+				handlers: { reddit: { baseUrl: "https://example.com/redlib/" } },
+			}),
 		);
 
 		expect(loadConfig({ configPath: path, env: {} }).handlers.reddit).toEqual({
@@ -108,10 +135,18 @@ describe("loadConfig", () => {
 	});
 
 	it("handlers.reddit 的非法 baseUrl 与未知键都报字段路径", () => {
-		const bad = writeConfig(JSON.stringify({ handlers: { reddit: { baseUrl: "ftp://x" } } }));
-		const badMessage = captureError(() => loadConfig({ configPath: bad, env: {} }));
-		const unknown = writeConfig(JSON.stringify({ handlers: { reddit: { fallback: ["jina"] } } }));
-		const unknownMessage = captureError(() => loadConfig({ configPath: unknown, env: {} }));
+		const bad = writeConfig(
+			JSON.stringify({ handlers: { reddit: { baseUrl: "ftp://x" } } }),
+		);
+		const badMessage = captureError(() =>
+			loadConfig({ configPath: bad, env: {} }),
+		);
+		const unknown = writeConfig(
+			JSON.stringify({ handlers: { reddit: { fallback: ["jina"] } } }),
+		);
+		const unknownMessage = captureError(() =>
+			loadConfig({ configPath: unknown, env: {} }),
+		);
 
 		expect(badMessage).toContain("handlers.reddit.baseUrl");
 		expect(unknownMessage).toContain("handlers.reddit.fallback");
@@ -119,13 +154,18 @@ describe("loadConfig", () => {
 
 	it("JSON 损坏时的错误包含配置文件绝对路径", () => {
 		const path = writeConfig("{ not json");
-		const message = captureError(() => loadConfig({ configPath: path, env: {} }));
+		const message = captureError(() =>
+			loadConfig({ configPath: path, env: {} }),
+		);
 
 		expect(message).toContain(path);
 	});
 
 	it("timeoutMs 越界被 clamp 到 1_000–120_000", () => {
-		const low = loadConfig({ configPath: writeConfig(JSON.stringify({ timeoutMs: 10 })), env: {} });
+		const low = loadConfig({
+			configPath: writeConfig(JSON.stringify({ timeoutMs: 10 })),
+			env: {},
+		});
 		const high = loadConfig({
 			configPath: writeConfig(JSON.stringify({ timeoutMs: 999_999 })),
 			env: {},
@@ -141,7 +181,9 @@ describe("loadConfig", () => {
 			env: {},
 		});
 		const high = loadConfig({
-			configPath: writeConfig(JSON.stringify({ fetch: { minChars: 10_000_000 } })),
+			configPath: writeConfig(
+				JSON.stringify({ fetch: { minChars: 10_000_000 } }),
+			),
 			env: {},
 		});
 
@@ -151,16 +193,22 @@ describe("loadConfig", () => {
 
 	it("search.maxResultsLimit 越界被 clamp 到 1–20，defaultMaxResults 不超过 limit", () => {
 		const low = loadConfig({
-			configPath: writeConfig(JSON.stringify({ search: { maxResultsLimit: 0 } })),
+			configPath: writeConfig(
+				JSON.stringify({ search: { maxResultsLimit: 0 } }),
+			),
 			env: {},
 		});
 		const high = loadConfig({
-			configPath: writeConfig(JSON.stringify({ search: { maxResultsLimit: 99 } })),
+			configPath: writeConfig(
+				JSON.stringify({ search: { maxResultsLimit: 99 } }),
+			),
 			env: {},
 		});
 		const capped = loadConfig({
 			configPath: writeConfig(
-				JSON.stringify({ search: { maxResultsLimit: 3, defaultMaxResults: 50 } }),
+				JSON.stringify({
+					search: { maxResultsLimit: 3, defaultMaxResults: 50 },
+				}),
 			),
 			env: {},
 		});
@@ -172,9 +220,16 @@ describe("loadConfig", () => {
 
 	it("两个工具同时 enabled: false 时报错", () => {
 		const path = writeConfig(
-			JSON.stringify({ tools: { web_search: { enabled: false }, web_fetch: { enabled: false } } }),
+			JSON.stringify({
+				tools: {
+					web_search: { enabled: false },
+					web_fetch: { enabled: false },
+				},
+			}),
 		);
-		const message = captureError(() => loadConfig({ configPath: path, env: {} }));
+		const message = captureError(() =>
+			loadConfig({ configPath: path, env: {} }),
+		);
 
 		expect(message).toContain("web_search");
 		expect(message).toContain("web_fetch");
@@ -183,19 +238,25 @@ describe("loadConfig", () => {
 	it("工具名不合法、占用宿主保留名或重复时报错", () => {
 		const badSyntax = captureError(() =>
 			loadConfig({
-				configPath: writeConfig(JSON.stringify({ tools: { web_search: { name: "1bad" } } })),
+				configPath: writeConfig(
+					JSON.stringify({ tools: { web_search: { name: "1bad" } } }),
+				),
 				env: {},
 			}),
 		);
 		const reserved = captureError(() =>
 			loadConfig({
-				configPath: writeConfig(JSON.stringify({ tools: { web_search: { name: "read" } } })),
+				configPath: writeConfig(
+					JSON.stringify({ tools: { web_search: { name: "read" } } }),
+				),
 				env: {},
 			}),
 		);
 		const duplicated = captureError(() =>
 			loadConfig({
-				configPath: writeConfig(JSON.stringify({ tools: { web_fetch: { name: "web_search" } } })),
+				configPath: writeConfig(
+					JSON.stringify({ tools: { web_fetch: { name: "web_search" } } }),
+				),
 				env: {},
 			}),
 		);
@@ -207,7 +268,9 @@ describe("loadConfig", () => {
 
 	it("未知 provider 报错并列出合法值", () => {
 		const path = writeConfig(JSON.stringify({ provider: "google" }));
-		const message = captureError(() => loadConfig({ configPath: path, env: {} }));
+		const message = captureError(() =>
+			loadConfig({ configPath: path, env: {} }),
+		);
 
 		expect(message).toContain("tavily");
 		expect(message).toContain("brave");
@@ -220,16 +283,27 @@ describe("loadConfig", () => {
 	});
 
 	it("provider 接受 firecrawl / perplexity / parallel / keenable / deepseek", () => {
-		for (const id of ["firecrawl", "perplexity", "parallel", "keenable", "deepseek"] as const) {
+		for (const id of [
+			"firecrawl",
+			"perplexity",
+			"parallel",
+			"keenable",
+			"deepseek",
+		] as const) {
 			expect(
-				loadConfig({ configPath: writeConfig(JSON.stringify({ provider: id })), env: {} }).provider,
+				loadConfig({
+					configPath: writeConfig(JSON.stringify({ provider: id })),
+					env: {},
+				}).provider,
 			).toBe(id);
 		}
 	});
 
 	it("fetch.extractors 接受 firecrawl 与 jina，且不动默认链", () => {
 		const config = loadConfig({
-			configPath: writeConfig(JSON.stringify({ fetch: { extractors: ["jina", "firecrawl"] } })),
+			configPath: writeConfig(
+				JSON.stringify({ fetch: { extractors: ["jina", "firecrawl"] } }),
+			),
 			env: {},
 		});
 
@@ -239,12 +313,18 @@ describe("loadConfig", () => {
 	it("fetch.extractors 接受 parallel / keenable / deepseek", () => {
 		const config = loadConfig({
 			configPath: writeConfig(
-				JSON.stringify({ fetch: { extractors: ["keenable", "deepseek", "parallel"] } }),
+				JSON.stringify({
+					fetch: { extractors: ["keenable", "deepseek", "parallel"] },
+				}),
 			),
 			env: {},
 		});
 
-		expect(config.fetch.extractors).toEqual(["keenable", "deepseek", "parallel"]);
+		expect(config.fetch.extractors).toEqual([
+			"keenable",
+			"deepseek",
+			"parallel",
+		]);
 	});
 
 	it("新增 key 支持环境变量与配置文件，环境变量优先", () => {
@@ -270,7 +350,11 @@ describe("loadConfig", () => {
 	it("新增三家的 key 支持环境变量与配置文件，环境变量优先", () => {
 		const path = writeConfig(
 			JSON.stringify({
-				apiKeys: { parallel: "file-parallel", keenable: "file-keen", deepseek: "file-ds" },
+				apiKeys: {
+					parallel: "file-parallel",
+					keenable: "file-keen",
+					deepseek: "file-ds",
+				},
 			}),
 		);
 		const config = loadConfig({
@@ -291,7 +375,9 @@ describe("loadConfig", () => {
 
 	it("未知 apiKeys 键仍然报错", () => {
 		const path = writeConfig(JSON.stringify({ apiKeys: { serpapi: "k" } }));
-		const message = captureError(() => loadConfig({ configPath: path, env: {} }));
+		const message = captureError(() =>
+			loadConfig({ configPath: path, env: {} }),
+		);
 
 		expect(message).toContain("apiKeys.serpapi");
 	});
@@ -299,13 +385,17 @@ describe("loadConfig", () => {
 	it("guidance 的 description / promptSnippet 接受空串（显式清空），拒绝纯空白与 null", () => {
 		const cleared = loadConfig({
 			configPath: writeConfig(
-				JSON.stringify({ guidance: { web_search: { description: "", promptSnippet: "" } } }),
+				JSON.stringify({
+					guidance: { web_search: { description: "", promptSnippet: "" } },
+				}),
 			),
 			env: {},
 		});
 		const blank = captureError(() =>
 			loadConfig({
-				configPath: writeConfig(JSON.stringify({ guidance: { web_fetch: { description: "  " } } })),
+				configPath: writeConfig(
+					JSON.stringify({ guidance: { web_fetch: { description: "  " } } }),
+				),
 				env: {},
 			}),
 		);
@@ -318,14 +408,21 @@ describe("loadConfig", () => {
 			}),
 		);
 
-		expect(cleared.guidance.web_search).toEqual({ description: "", promptSnippet: "" });
+		expect(cleared.guidance.web_search).toEqual({
+			description: "",
+			promptSnippet: "",
+		});
 		expect(blank).toContain("guidance.web_fetch.description");
 		expect(nullSnippet).toContain("guidance.web_search.promptSnippet");
 	});
 
 	it("旧配置里的 proxy 键报错，并指向 pi 的 httpProxy", () => {
-		const path = writeConfig(JSON.stringify({ proxy: "http://127.0.0.1:7890" }));
-		const message = captureError(() => loadConfig({ configPath: path, env: {} }));
+		const path = writeConfig(
+			JSON.stringify({ proxy: "http://127.0.0.1:7890" }),
+		);
+		const message = captureError(() =>
+			loadConfig({ configPath: path, env: {} }),
+		);
 
 		expect(message).toContain("proxy");
 		expect(message).toContain("httpProxy");
@@ -334,7 +431,9 @@ describe("loadConfig", () => {
 
 describe("defaultConfigPath", () => {
 	it("优先取 PI_CODING_AGENT_DIR，其次取 ~/.pi/agent", () => {
-		const fromEnv = defaultConfigPath({ PI_CODING_AGENT_DIR: "C:\\custom\\agent" });
+		const fromEnv = defaultConfigPath({
+			PI_CODING_AGENT_DIR: "C:\\custom\\agent",
+		});
 		expect(fromEnv).toContain("custom");
 		expect(fromEnv).toContain("pi-web-search-lite");
 

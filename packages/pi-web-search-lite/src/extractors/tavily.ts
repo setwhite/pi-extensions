@@ -18,18 +18,29 @@ export function createTavilyExtractor(baseUrl = TAVILY_API_BASE): Extractor {
 				: `not configured (${API_KEY_ENV_KEYS.tavily} env var or config.apiKeys.tavily)`,
 		async extract(url, ctx: ExtractorContext): Promise<ExtractedContent> {
 			const apiKey = ctx.apiKeys.tavily?.trim() ?? "";
-			const { data } = await ctx.http.fetchJson<TavilyExtractResponse>(endpoint, {
-				method: "POST",
-				headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-				body: JSON.stringify({ urls: [url] }),
-				signal: ctx.signal,
-			});
+			const { data } = await ctx.http.fetchJson<TavilyExtractResponse>(
+				endpoint,
+				{
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${apiKey}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ urls: [url] }),
+					signal: ctx.signal,
+				},
+			);
 
 			const failed = data.failed_results?.[0];
-			if (failed) throw new Error(`extract failed: ${failed.error ?? "unknown error"}`);
+			if (failed)
+				throw new Error(`extract failed: ${failed.error ?? "unknown error"}`);
 			const result = data.results?.[0];
 			if (!result?.raw_content) throw new Error("response has no raw_content");
-			return { url: result.url ?? url, title: result.title, content: result.raw_content };
+			return {
+				url: result.url ?? url,
+				title: result.title,
+				content: result.raw_content,
+			};
 		},
 	};
 }

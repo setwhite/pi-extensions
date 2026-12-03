@@ -32,7 +32,9 @@ describe("回归：web_fetch 入口的 SSRF 黑名单", () => {
 			throw new Error("守卫失效：不应发请求");
 		});
 
-		const error = await rejectionOf(executeFetch(config, { url }, undefined, { http }));
+		const error = await rejectionOf(
+			executeFetch(config, { url }, undefined, { http }),
+		);
 
 		expect(error).toBeInstanceOf(SsrfError);
 		expect(http.calls).toEqual([]);
@@ -43,9 +45,14 @@ describe("回归：web_fetch 入口的 SSRF 黑名单", () => {
 			text: `<html><title>ok</title><body>${"内容".repeat(150)}</body></html>`,
 		}));
 
-		const result = await executeFetch(config, { url: "http://example.test/ok" }, undefined, {
-			http,
-		});
+		const result = await executeFetch(
+			config,
+			{ url: "http://example.test/ok" },
+			undefined,
+			{
+				http,
+			},
+		);
 
 		expect(http.calls[0]?.url).toBe("http://example.test/ok");
 		expect(result.details.source).toBe("html");
