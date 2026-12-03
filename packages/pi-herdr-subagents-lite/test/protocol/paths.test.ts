@@ -1,11 +1,12 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+	outputPath,
 	runDirOf,
 	runKeyOf,
 	sessionDirOf,
 	sessionFileOf,
-} from "../../src/run/paths.ts";
+} from "../../src/protocol/index.ts";
 
 /** 固定随机序列：让 runKey 的格式与排序断言不依赖真实随机源。 */
 function stubRandom(values: number[]): () => number {
@@ -64,6 +65,12 @@ describe("runKeyOf", () => {
 });
 
 describe("run layout", () => {
+	it("names each turn's output file by its result seq", () => {
+		expect(outputPath("/data/runs/key", 2)).toBe(
+			join("/data/runs/key", "output-2.md"),
+		);
+	});
+
 	it("puts the run directory and the session directory under the same key, one level deep", () => {
 		const key = runKeyOf({ id: "alpha", now: 1, random: () => 0 });
 

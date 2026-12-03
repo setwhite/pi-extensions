@@ -39,3 +39,5 @@ runKey 让每次 spawn 都从空目录与空会话起步，同一次 run 内的�
 - **`--session-dir` 指到我们的根**：pi 负责命名，但重开 pane 会新建会话（见上）。
 - **会话放在宿主 sessions 树的下层**（v1 的 [DEC-0053](0053-session-dir.md)）：那要用 cwd 算桶名，而清理时 cwd 已经不在手上，只能在 run 目录里补一份元数据。而且我们的清理不该伸进人类的会话库。
 - **按 id 再套一层父会话标识**（`runs/<父会话>/<id>/`）：要么两棵树都下沉，pruneAgedDirs 变成两级遍历；要么再补一份「谁在跑」的元数据。runKey 让两棵树都还只扫一层。
+
+后续调整见 [DEC-0082](0082-per-turn-output-file.md)。

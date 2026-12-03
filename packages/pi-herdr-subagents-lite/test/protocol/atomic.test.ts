@@ -3,7 +3,7 @@ import { readdir, readFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { writeAtomic } from "../../src/run/child-result.ts";
+import { writeAtomic } from "../../src/protocol/atomic.ts";
 
 function tempDir(): string {
 	return mkdtempSync(join(tmpdir(), "pi-herdr-atomic-"));

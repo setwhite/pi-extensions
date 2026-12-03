@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerMain } from "../../src/extension/main.ts";
+import { createPiChild } from "../../src/extension/pi-child.ts";
 import type { HerdrClient } from "../../src/herdr/index.ts";
 import { testConfig } from "./config.ts";
 import { fakeClient } from "./fake-client.ts";
@@ -16,9 +17,10 @@ export interface MainEnv {
 			| "session_start"
 			| "session_shutdown"
 			| "agent_start"
-			| "agent_settled",
+			| "agent_settled"
+			| "turn_end",
 		payload: unknown,
-	): Promise<void>;
+	): Promise<unknown[]>;
 	setSessionId(id: string): void;
 	fake: ReturnType<typeof fakeClient>;
 	root: string;
@@ -51,6 +53,7 @@ export function mainEnv(
 	registerMain(harness.pi, {
 		loadConfig: () => testConfig(overrides),
 		createClient: deps.createClient ?? (() => fake.client),
+		child: createPiChild(),
 		runsDir: () => runsDir,
 		sessionsDir: () => join(root, "sessions"),
 		outboxFile: () => outboxFile,

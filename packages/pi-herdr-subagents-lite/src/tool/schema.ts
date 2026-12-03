@@ -27,6 +27,8 @@ export interface InspectParameters {
 export interface StopParameters {
 	action: "stop";
 	id: string;
+	/** 默认 false；worktree 里可能有未合并的改动，只有显式要求才删。 */
+	removeWorktree?: boolean;
 }
 
 export type SubagentParameters =
@@ -100,6 +102,7 @@ export const parameters = Type.Unsafe<SubagentParameters>({
 			properties: {
 				action: { type: "string", const: "stop" },
 				id: ID,
+				removeWorktree: { type: "boolean" },
 			},
 			required: ["action", "id"],
 		},

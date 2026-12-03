@@ -1,6 +1,6 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { type ChildQuestion, writeChildResult } from "../run/index.ts";
+import { type ChildQuestion, writeChildResult } from "../protocol/index.ts";
 
 export interface RequestInputParameters {
 	questions: ChildQuestion[];
@@ -34,14 +34,10 @@ export type RequestInputTool = ToolDefinition<typeof inputParameters>;
 
 export interface RequestInputDeps {
 	runDir: string;
-	summaryMaxChars: number;
 }
 
 /** 子代理唯一的人工出口：问题落盘后结束回合，由主代理合并成一次 ask。 */
-export function createRequestInputTool({
-	runDir,
-	summaryMaxChars,
-}: RequestInputDeps) {
+export function createRequestInputTool({ runDir }: RequestInputDeps) {
 	return {
 		name: REQUEST_INPUT_TOOL,
 		label: "Request Input",
@@ -55,7 +51,6 @@ export function createRequestInputTool({
 			const seq = await writeChildResult(runDir, {
 				state: "needs_input",
 				questions: params.questions,
-				limit: summaryMaxChars,
 			});
 			return {
 				content: [

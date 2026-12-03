@@ -1,4 +1,4 @@
-import type { RequestInputTool, SubagentTool } from "../tool/index.ts";
+import type { SubagentTool } from "../tool/index.ts";
 
 /** 只声明用到的扩展面：事件参数保持结构化最小集，便于 pi 的事件类型赋值进来。 */
 export interface SessionContext {
@@ -25,6 +25,7 @@ export type AgentSettledHandler = (
 export type TurnEndHandler = (
 	event: {
 		type: "turn_end";
+		outcome: "completed" | "aborted" | "error";
 		message: unknown;
 		toolResults?: ReadonlyArray<{ toolName?: string }>;
 	},
@@ -40,6 +41,13 @@ export interface AgentMessage {
 	customType: string;
 	content: string;
 	display: boolean;
+	details?: unknown;
+}
+
+/** turn_end 边界返回：一条 custom_message，并强制下一轮 provider 请求。 */
+export interface TurnEndResult {
+	entries: Array<{ type: "custom_message" } & AgentMessage>;
+	continue: true;
 }
 
 export interface SendOptions {
@@ -55,6 +63,5 @@ export interface ExtensionRegistrar {
 	/** 唯一可靠的空闲信号：自动重试、压缩重试与排队续跑都跑完之后才触发。 */
 	on(event: "agent_settled", handler: AgentSettledHandler): void;
 	registerTool(tool: SubagentTool): void;
-	registerTool(tool: RequestInputTool): void;
 	sendMessage(message: AgentMessage, options?: SendOptions): void;
 }

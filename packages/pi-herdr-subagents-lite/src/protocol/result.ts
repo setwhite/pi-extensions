@@ -1,0 +1,74 @@
+import { readFile } from "node:fs/promises";
+import { resultPath } from "./paths.ts";
+import type { RunStatus } from "./status.ts";
+
+export type ChildResultState = "turn_end" | "needs_input" | "error";
+
+/** 父代理据此决定怎么处理失败：限额不能盲目重试，中止要人看一眼。 */
+export type ErrorKind = "rate_limited" | "aborted" | "error";
+
+export interface ChildQuestion {
+	question: string;
+	context?: string;
+	options?: string[];
+}
+
+export interface ChildResult {
+	seq: number;
+	state: ChildResultState;
+	text?: string;
+	questions?: ChildQuestion[];
+	/** 非空回复整段落盘的路径：`output-<seq>.md`。 */
+	output?: string;
+	errorKind?: ErrorKind;
+	errorMessage?: string;
+	at?: number;
+}
+
+export interface Envelope {
+	id: string;
+	status: RunStatus;
+	/** 投递身份：同一次 run 的同一份结果只投一次（DEC-0077）。不渲染进模型面。 */
+	runKey?: string;
+	seq?: number;
+	summary?: string;
+	truncated?: boolean;
+	/** 只放父代理要动手的路径；子会话与 run 目录一律不给模型面。 */
+	paths: { worktree?: string; output?: string };
+	questions?: ChildQuestion[];
+	/** 结构化失败分类：模型面只给分类与精简原因。 */
+	errorKind?: ErrorKind;
+	/** 软静音提醒：不改变 run 状态，也不代表完成。 */
+	notice?: "stalled";
+	silentMs?: number;
+}
+
+export async function readChildResult(
+	runDir: string,
+): Promise<ChildResult | undefined> {
+	let raw: string;
+	try {
+		raw = await readFile(resultPath(runDir), "utf8");
+	} catch {
+		return undefined;
+	}
+	try {
+		const parsed = JSON.parse(raw) as Partial<ChildResult>;
+		if (
+			typeof parsed.seq !== "number" ||
+			Number.isInteger(parsed.seq) === false
+		) {
+			return undefined;
+		}
+		if (
+			parsed.state !== "turn_end" &&
+			parsed.state !== "needs_input" &&
+			parsed.state !== "error"
+		) {
+			return undefined;
+		}
+		return parsed as ChildResult;
+	} catch {
+		return undefined;
+	}
+}

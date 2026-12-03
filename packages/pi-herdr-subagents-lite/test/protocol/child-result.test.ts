@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	clearChildQuestions,
+	outputPath,
 	readChildResult,
+	resultPath,
 	writeChildResult,
-} from "../../src/run/index.ts";
-import { outputPath, resultPath } from "../../src/run/paths.ts";
+} from "../../src/protocol/index.ts";
 
 function tempDir(): string {
 	return mkdtempSync(join(tmpdir(), "pi-herdr-result-"));
@@ -18,14 +19,13 @@ describe("child result file", () => {
 	it("bumps the sequence on every write", async () => {
 		const dir = tempDir();
 
-		expect(
-			await writeChildResult(dir, { state: "turn_end", text: "a", limit: 10 }),
-		).toBe(1);
+		expect(await writeChildResult(dir, { state: "turn_end", text: "a" })).toBe(
+			1,
+		);
 		expect(
 			await writeChildResult(dir, {
 				state: "needs_input",
 				questions: [{ question: "q" }],
-				limit: 10,
 			}),
 		).toBe(2);
 
@@ -42,16 +42,11 @@ describe("child result file", () => {
 			{ question: "which branch?", options: ["main", "next"] },
 		];
 
-		await writeChildResult(dir, { state: "needs_input", questions, limit: 10 });
-		await writeChildResult(dir, {
-			state: "turn_end",
-			text: "Ending turn.",
-			limit: 10,
-		});
+		await writeChildResult(dir, { state: "needs_input", questions });
+		await writeChildResult(dir, { state: "turn_end", text: "Ending turn." });
 		await writeChildResult(dir, {
 			state: "turn_end",
 			text: "Ending turn again.",
-			limit: 10,
 		});
 
 		expect(await readChildResult(dir)).toMatchObject({
@@ -68,10 +63,9 @@ describe("child result file", () => {
 		await writeChildResult(dir, {
 			state: "needs_input",
 			questions: [{ question: "q" }],
-			limit: 10,
 		});
 		await clearChildQuestions(dir);
-		await writeChildResult(dir, { state: "turn_end", text: "done", limit: 10 });
+		await writeChildResult(dir, { state: "turn_end", text: "done" });
 
 		expect(await readChildResult(dir)).toMatchObject({
 			seq: 2,
@@ -80,19 +74,34 @@ describe("child result file", () => {
 		});
 	});
 
-	it("spills text past the limit and records the path", async () => {
+	it("writes one output file per non-empty turn, short or long", async () => {
 		const dir = tempDir();
-		const text = "y".repeat(50);
 
-		await writeChildResult(dir, { state: "turn_end", text, limit: 10 });
+		await writeChildResult(dir, { state: "turn_end", text: "short" });
+		await writeChildResult(dir, {
+			state: "turn_end",
+			text: "y".repeat(50),
+		});
 
-		expect(await readFile(outputPath(dir), "utf8")).toBe(text);
+		expect(await readFile(outputPath(dir, 1), "utf8")).toBe("short");
+		expect(await readFile(outputPath(dir, 2), "utf8")).toBe("y".repeat(50));
 		expect(await readChildResult(dir)).toMatchObject({
-			output: outputPath(dir),
+			seq: 2,
+			output: outputPath(dir, 2),
 		});
 	});
 
-	it("writes the spilled output through the same atomic rename", async () => {
+	it("does not write an output file for an empty reply", async () => {
+		const dir = tempDir();
+
+		await writeChildResult(dir, { state: "turn_end", text: "   " });
+
+		expect((await readdir(dir)).sort()).toEqual(["result.json"]);
+		expect(await readChildResult(dir)).toMatchObject({ seq: 1 });
+		expect((await readChildResult(dir))?.output).toBeUndefined();
+	});
+
+	it("writes the output through the same atomic rename", async () => {
 		const dir = tempDir();
 		const renamed: string[] = [];
 		const io = {
@@ -106,19 +115,35 @@ describe("child result file", () => {
 		await writeChildResult(dir, {
 			state: "turn_end",
 			text: "z".repeat(50),
-			limit: 10,
 			io,
 		});
 
-		expect(renamed).toContain(outputPath(dir));
-		expect(await readFile(outputPath(dir), "utf8")).toBe("z".repeat(50));
+		expect(renamed).toContain(outputPath(dir, 1));
+		expect(await readFile(outputPath(dir, 1), "utf8")).toBe("z".repeat(50));
+	});
+
+	it("records a structured error instead of an empty done", async () => {
+		const dir = tempDir();
+
+		await writeChildResult(dir, {
+			state: "error",
+			errorKind: "rate_limited",
+			errorMessage: "429 Too Many Requests",
+		});
+
+		expect(await readChildResult(dir)).toMatchObject({
+			seq: 1,
+			state: "error",
+			errorKind: "rate_limited",
+			errorMessage: "429 Too Many Requests",
+		});
 	});
 
 	it("leaves no temporary file behind", async () => {
 		const dir = tempDir();
-		await writeChildResult(dir, { state: "turn_end", text: "a", limit: 10 });
+		await writeChildResult(dir, { state: "turn_end", text: "a" });
 
-		expect((await readdir(dir)).sort()).toEqual(["result.json"]);
+		expect((await readdir(dir)).sort()).toEqual(["output-1.md", "result.json"]);
 		expect(await readFile(resultPath(dir), "utf8")).toContain('"seq":1');
 	});
 

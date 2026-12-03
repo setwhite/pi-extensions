@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { createRequestInputTool } from "../../src/tool/input.ts";
 import { parameters } from "../../src/tool/schema.ts";
 import { toolText } from "../../src/tool/text.ts";
 import { testConfig } from "../support/config.ts";
@@ -79,25 +78,6 @@ describe("tool text", () => {
 	it("tells the parent how to answer needs_input", () => {
 		expect(text.promptGuidelines.join("\n")).toMatch(
 			/on needs_input, steer the answer if known/i,
-		);
-	});
-});
-
-describe("request_input text", () => {
-	const tool = createRequestInputTool({
-		runDir: "/runs/alpha",
-		summaryMaxChars: 2000,
-	});
-
-	it("keeps one guideline", () => {
-		expect(tool.promptGuidelines).toEqual([
-			"request_input: use this instead of asking in prose; the orchestrator relays human answers.",
-		]);
-	});
-
-	it("keeps the description", () => {
-		expect(tool.description).toBe(
-			"Ask the orchestrator a question, then end your turn and wait for the answer.",
 		);
 	});
 });

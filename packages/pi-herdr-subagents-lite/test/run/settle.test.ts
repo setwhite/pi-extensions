@@ -1,5 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { writeChildResult } from "../../src/protocol/index.ts";
 import { cleanupRuns, setupRun, writeResult } from "../support/run-env.ts";
 
 afterEach(async () => {
@@ -27,7 +29,8 @@ describe("settle", () => {
 			runKey: expect.stringMatching(/^\d{13}-[a-z0-9]{8}-alpha$/),
 			seq: 1,
 			summary: "finished the job",
-			paths: {},
+			// 非空回复始终带本回合 output 文件指针，短回复也一样（DEC-0082）。
+			paths: { output: join(runDir, "output-1.md") },
 		});
 		expect(fake.closedPanes).toEqual(["w1:p1"]);
 		expect(service.inspect("alpha")[0]?.status).toBe("done");
@@ -61,7 +64,7 @@ describe("settle", () => {
 			seq: 1,
 			state: "turn_end",
 			text: "x".repeat(100),
-			output: join(runDir, "output.md"),
+			output: join(runDir, "output-1.md"),
 		});
 		fake.resolveWait("idle");
 
@@ -69,7 +72,57 @@ describe("settle", () => {
 		const envelope = batches[0]?.[0];
 		expect(envelope?.summary).toHaveLength(40);
 		expect(envelope?.truncated).toBe(true);
-		expect(envelope?.paths.output).toBe(join(runDir, "output.md"));
+		expect(envelope?.paths.output).toBe(join(runDir, "output-1.md"));
+		service.shutdown();
+	});
+
+	it("keeps each turn's output file when steer runs another turn", async () => {
+		const { service, fake, batches } = setupRun({ interruptGraceMs: 5000 });
+		const { runDir } = await service.spawn({ id: "alpha", objective: "x" });
+		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
+
+		await writeChildResult(runDir, { state: "turn_end", text: "first" });
+		fake.resolveWait("idle");
+		await vi.waitFor(() => expect(batches).toHaveLength(1));
+
+		await expect(service.steer("alpha", "more")).resolves.toEqual({
+			id: "alpha",
+			status: "running",
+		});
+		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
+
+		await writeChildResult(runDir, { state: "turn_end", text: "second" });
+		fake.resolveWait("idle");
+		await vi.waitFor(() => expect(batches).toHaveLength(2));
+
+		expect(await readFile(join(runDir, "output-1.md"), "utf8")).toBe("first");
+		expect(await readFile(join(runDir, "output-2.md"), "utf8")).toBe("second");
+		expect(batches[1]?.[0]?.paths.output).toBe(join(runDir, "output-2.md"));
+		service.shutdown();
+	});
+
+	it("fails a structured child error, keeps the pane, and forwards the kind", async () => {
+		const { service, fake, batches } = setupRun();
+		const { runDir } = await service.spawn({ id: "alpha", objective: "x" });
+		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
+
+		await writeResult(runDir, {
+			seq: 1,
+			state: "error",
+			errorKind: "rate_limited",
+			errorMessage: "429 Too Many Requests",
+		});
+		fake.resolveWait("idle");
+
+		await vi.waitFor(() => expect(batches).toHaveLength(1));
+		expect(batches[0]?.[0]).toMatchObject({
+			id: "alpha",
+			status: "failed",
+			errorKind: "rate_limited",
+			summary: "429 Too Many Requests",
+		});
+		expect(fake.closedPanes).toEqual([]);
+		expect(service.inspect("alpha")[0]?.status).toBe("failed");
 		service.shutdown();
 	});
 

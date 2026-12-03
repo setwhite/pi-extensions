@@ -35,6 +35,8 @@ export interface StartAgentInput {
 	name: string;
 	paneId: string;
 	args: string[];
+	/** herdr agent.start 的 agent kind；由调用方的 adapter 注入，不在这里硬编码。 */
+	kind: string;
 }
 
 /** 扩展唯一的 herdr 依赖面。run 模块只认这个接口。 */

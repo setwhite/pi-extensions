@@ -1,4 +1,4 @@
-import type { Envelope } from "./result.ts";
+import type { Envelope } from "../protocol/index.ts";
 import type { BatchState } from "./state.ts";
 
 /** 多个子代理同一窗口内的结算合并成一条投递，避免打断主代理节奏。 */

@@ -140,6 +140,7 @@ describe("herdr client", () => {
 			name: "child",
 			paneId: "w1:p2",
 			args: ["--session", "/runs/child/session.jsonl"],
+			kind: "pi",
 		});
 		expect(server.requests[0]?.params).toMatchObject({
 			name: "child",
@@ -147,6 +148,21 @@ describe("herdr client", () => {
 			pane_id: "w1:p2",
 			args: ["--session", "/runs/child/session.jsonl"],
 		});
+	});
+
+	it("forwards the injected agent kind instead of hardcoding pi", async () => {
+		const { client, server } = await clientFor(() => ({
+			result: { type: "agent_started", agent: { pane_id: "w1:p2" }, argv: [] },
+		}));
+
+		await client.startAgent({
+			name: "child",
+			paneId: "w1:p2",
+			args: [],
+			kind: "other",
+		});
+
+		expect(server.requests[0]?.params).toMatchObject({ kind: "other" });
 	});
 
 	it("reads the status out of a wait_matched frame", async () => {

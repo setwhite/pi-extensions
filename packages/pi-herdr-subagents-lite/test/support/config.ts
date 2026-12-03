@@ -9,6 +9,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
 		summaryMaxChars: 2000,
 		aggregateWindowMs: 0,
 		interruptGraceMs: 50,
+		stallWarnMs: 0,
 		closeChildrenOn: ["quit", "reload"],
 		runRetentionMs: 0,
 		...overrides,

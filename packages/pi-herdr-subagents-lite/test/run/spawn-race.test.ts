@@ -17,6 +17,7 @@ describe("spawn race", () => {
 		await expect(service.stop("alpha")).resolves.toEqual({
 			id: "alpha",
 			status: "cancelled",
+			worktreeCleanup: "not_applicable",
 		});
 		release();
 
@@ -57,6 +58,7 @@ describe("spawn race", () => {
 		await expect(service.stop("alpha")).resolves.toEqual({
 			id: "alpha",
 			status: "cancelled",
+			worktreeCleanup: "not_applicable",
 		});
 		release();
 

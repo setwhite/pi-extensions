@@ -1,5 +1,9 @@
-import { childArgs } from "./args.ts";
-import { runDirOf, runKeyOf, sessionDirOf, sessionFileOf } from "./paths.ts";
+import {
+	runDirOf,
+	runKeyOf,
+	sessionDirOf,
+	sessionFileOf,
+} from "../protocol/index.ts";
 import type { RunRecord, RunState } from "./state.ts";
 
 export interface NewRunInput {
@@ -21,8 +25,11 @@ export function buildRecord(state: RunState, input: NewRunInput): RunRecord {
 		now: state.now(),
 		random: state.random,
 	});
+	const runDir = runDirOf(state.runsDir, runKey);
 	const sessionFile = sessionFileOf(sessionDirOf(state.sessionsDir, runKey));
-	const args = childArgs({
+	const command = state.child.command({
+		id: input.id,
+		runDir,
 		sessionFile,
 		excludeTools: state.excludeTools,
 		...(input.tools === undefined ? {} : { tools: input.tools }),
@@ -36,10 +43,13 @@ export function buildRecord(state: RunState, input: NewRunInput): RunRecord {
 		status: "starting",
 		paneId: undefined,
 		sessionFile,
-		runDir: runDirOf(state.runsDir, runKey),
+		runDir,
 		cwd: input.cwd,
-		args,
+		args: command.args,
+		env: command.env,
+		kind: command.kind,
 		worktree: undefined,
+		worktreeCleanup: undefined,
 		seq: 0,
 		pendingSteer: undefined,
 		interruptDeadline: undefined,

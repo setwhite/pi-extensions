@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { type AtomicIo, type Envelope, writeAtomic } from "../run/index.ts";
+import { type AtomicIo, writeAtomic } from "./atomic.ts";
+import type { Envelope } from "./result.ts";
 
 export interface OutboxEntry {
 	/** 写入它的会话：宿主 sessionManager.getSessionId()。别的会话的条目一律不投、不清。 */
@@ -31,8 +32,10 @@ export interface OutboxStore {
 /** 条数上限只防单文件无限增长；正常积累时它远大于一个合并窗口里的结算数。 */
 export const OUTBOX_MAX_ENTRIES = 64;
 
-export function keyOf(sessionId: string, envelope: Envelope): string {
-	return `${sessionId}#${envelope.runKey ?? envelope.id}#${envelope.seq ?? 0}#${envelope.status}`;
+export function keyOf(sessionId: string, envelope: Envelope, at = 0): string {
+	const base = `${sessionId}#${envelope.runKey ?? envelope.id}#${envelope.seq ?? 0}#${envelope.status}`;
+	// 卡死提醒不推进 seq：同一个静默窗口的重复入队要去重，两个窗口却必须各投一次。
+	return envelope.notice === "stalled" ? `${base}#stall@${at}` : base;
 }
 
 export function entryOf(
@@ -42,7 +45,7 @@ export function entryOf(
 ): OutboxEntry {
 	return {
 		sessionId,
-		key: keyOf(sessionId, envelope),
+		key: keyOf(sessionId, envelope, now),
 		createdAt: now,
 		envelope,
 	};

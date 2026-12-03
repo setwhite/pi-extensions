@@ -1,36 +1,15 @@
-import type { Envelope } from "../run/index.ts";
-import type { OutboxPolicy, OutboxStore } from "./outbox.ts";
-import type { ExtensionRegistrar } from "./types.ts";
-
-export function renderEnvelope(envelope: Envelope): string {
-	const lines = [`[subagent ${envelope.id}] ${envelope.status}`];
-	if (envelope.summary !== undefined) {
-		lines.push(envelope.summary);
-	}
-	for (const question of envelope.questions ?? []) {
-		const options =
-			question.options === undefined
-				? ""
-				: ` [${question.options.join(" | ")}]`;
-		const context =
-			question.context === undefined ? "" : ` (${question.context})`;
-		lines.push(`? ${question.question}${context}${options}`);
-	}
-	const paths: string[] = [];
-	if (envelope.paths.worktree !== undefined) {
-		paths.push(`worktree: ${envelope.paths.worktree}`);
-	}
-	if (envelope.paths.output !== undefined) {
-		paths.push(`full text: ${envelope.paths.output}`);
-	}
-	if (paths.length > 0) {
-		lines.push(paths.join("\n"));
-	}
-	if (envelope.truncated === true) {
-		lines.push("(summary truncated; the full text is in the file above)");
-	}
-	return lines.join("\n");
-}
+import type {
+	Envelope,
+	OutboxEntry,
+	OutboxPolicy,
+	OutboxStore,
+} from "../protocol/index.ts";
+import { buildResultMessage } from "./result-message.ts";
+import type {
+	AgentMessage,
+	ExtensionRegistrar,
+	TurnEndResult,
+} from "./types.ts";
 
 export interface DeliveryDeps {
 	pi: ExtensionRegistrar;
@@ -46,11 +25,13 @@ export interface Delivery {
 	/** 结算入口：先落盘，再在空闲时投递。 */
 	stage(envelopes: Envelope[]): Promise<void>;
 	flush(): Promise<void>;
+	/** turn_end 忙时取走本会话的待投递结算；空则 undefined。与 flush 共用串行链。 */
+	drain(): Promise<AgentMessage | undefined>;
 }
 
 /**
- * 结算只有一个去处：空闲时整批交给宿主，忙时留在 outbox 等 agent_settled。
- * 落盘、提交、清盘整段串行，所以同一条结算不会被投第二次，也不会被并发清盘吞掉（DEC-0077）。
+ * 结算只有一个去处：空闲时整批交给宿主，忙时留在 outbox。
+ * 忙时的消费口是 turn_end 的 drain；它和 flush 共用同一条串行链，同一批只会被取走一次（DEC-0077 / DEC-0084）。
  */
 export function createDelivery(deps: DeliveryDeps): Delivery {
 	const delivered = new Set<string>();
@@ -63,38 +44,50 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 		return next;
 	}
 
+	async function pending(): Promise<OutboxEntry[]> {
+		const sessionId = deps.sessionId();
+		const entries = await deps.outbox.read(deps.policy());
+		// 别的会话的条目原样留在盘上：投进本会话就是别人的通知，清掉就是让它们永远收不到。
+		return entries.filter((entry) => entry.sessionId === sessionId);
+	}
+
 	async function deliverOnce(): Promise<void> {
 		if (deps.isBusy()) {
 			return;
 		}
-		const sessionId = deps.sessionId();
-		const entries = await deps.outbox.read(deps.policy());
+		const mine = await pending();
 		// 读盘是异步的：这期间宿主可能已经开始新回合，那就留在 outbox 等下一次 settle。
-		if (deps.isBusy()) {
-			return;
-		}
-		// 别的会话的条目原样留在盘上：投进本会话就是别人的通知，清掉就是让它们永远收不到。
-		const mine = entries.filter((entry) => entry.sessionId === sessionId);
-		if (mine.length === 0) {
+		if (deps.isBusy() || mine.length === 0) {
 			return;
 		}
 		const fresh = mine.filter((entry) => !delivered.has(entry.key));
 		if (fresh.length > 0) {
-			deps.pi.sendMessage(
-				{
-					customType: "subagent_result",
-					content: fresh
-						.map((entry) => renderEnvelope(entry.envelope))
-						.join("\n\n"),
-					display: true,
-				},
-				{ triggerTurn: true, deliverAs: "followUp" },
-			);
+			deps.pi.sendMessage(buildResultMessage(fresh), {
+				triggerTurn: true,
+				deliverAs: "followUp",
+			});
 			for (const entry of fresh) {
 				delivered.add(entry.key);
 			}
 		}
-		await deps.outbox.clear(sessionId);
+		await deps.outbox.clear(deps.sessionId());
+	}
+
+	async function drainOnce(): Promise<AgentMessage | undefined> {
+		const mine = await pending();
+		const fresh = mine.filter((entry) => !delivered.has(entry.key));
+		if (fresh.length === 0) {
+			if (mine.length > 0) {
+				await deps.outbox.clear(deps.sessionId());
+			}
+			return undefined;
+		}
+		const message = buildResultMessage(fresh);
+		await deps.outbox.clear(deps.sessionId());
+		for (const entry of fresh) {
+			delivered.add(entry.key);
+		}
+		return message;
 	}
 
 	return {
@@ -110,5 +103,26 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 		flush() {
 			return serialize(deliverOnce);
 		},
+		drain() {
+			return serialize(drainOnce);
+		},
+	};
+}
+
+/** turn_end 边界：忙时不进宿主队列，直接把待投递结算插进当前工具循环。 */
+export async function turnEndResult(
+	delivery: Delivery,
+	outcome: "completed" | "aborted" | "error",
+): Promise<TurnEndResult | undefined> {
+	if (outcome === "aborted") {
+		return undefined;
+	}
+	const message = await delivery.drain();
+	if (message === undefined) {
+		return undefined;
+	}
+	return {
+		entries: [{ type: "custom_message", ...message }],
+		continue: true,
 	};
 }

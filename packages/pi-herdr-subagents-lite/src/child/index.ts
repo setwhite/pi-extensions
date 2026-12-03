@@ -1,0 +1,71 @@
+import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { errorText, writeChildResult } from "../protocol/index.ts";
+import { childFailure } from "./error.ts";
+import { createRequestInputTool } from "./tool.ts";
+import type { ChildRegistrar, ChildTurnEndEvent } from "./types.ts";
+
+export interface ChildOptions {
+	runDir: string | undefined;
+	/** 深度 1 护栏：子侧永远不注册 spawn，深度不足时干脆什么都不注册。 */
+	depth: number;
+}
+
+export function textOf(message: unknown): string {
+	const content = (message as { content?: unknown } | undefined)?.content;
+	if (!Array.isArray(content)) {
+		return "";
+	}
+	const parts: string[] = [];
+	for (const block of content) {
+		const record = block as { type?: unknown; text?: unknown };
+		if (record.type === "text" && typeof record.text === "string") {
+			parts.push(record.text);
+		}
+	}
+	return parts.join("\n").trim();
+}
+
+function stopReasonOf(message: unknown): string | undefined {
+	const value = (message as { stopReason?: unknown } | undefined)?.stopReason;
+	return typeof value === "string" ? value : undefined;
+}
+
+function errorMessageOf(message: unknown): string | undefined {
+	const value = (message as { errorMessage?: unknown } | undefined)
+		?.errorMessage;
+	return typeof value === "string" ? value : undefined;
+}
+
+/** 子代理侧：只注册提问工具，并在每个回合结束同步落盘。 */
+export function registerChild(pi: ChildRegistrar, options: ChildOptions): void {
+	const { runDir, depth } = options;
+	if (runDir === undefined || runDir === "" || depth < 1) {
+		return;
+	}
+	pi.registerTool(createRequestInputTool({ runDir }));
+
+	pi.on("turn_end", async (event: ChildTurnEndEvent, ctx) => {
+		try {
+			const failure = childFailure(
+				event.outcome,
+				stopReasonOf(event.message),
+				errorMessageOf(event.message),
+			);
+			await writeChildResult(runDir, {
+				state: failure === undefined ? "turn_end" : "error",
+				text: textOf(event.message),
+				...(failure === undefined ? {} : failure),
+			});
+		} catch (error) {
+			ctx.ui.notify(
+				`subagent result not written: ${errorText(error)}`,
+				"error",
+			);
+		}
+	});
+}
+
+/** 独立子入口：根入口只在深度侧调用它，主侧代码不会跟着加载。 */
+export function createChildExtension(options: ChildOptions): ExtensionFactory {
+	return (pi) => registerChild(pi as unknown as ChildRegistrar, options);
+}

@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readChildResult } from "../../src/run/index.ts";
+import { readChildResult } from "../../src/protocol/index.ts";
 import { useE2e } from "./fixture.ts";
 import { prereqs } from "./prereq.ts";
 import { waitFor } from "./process.ts";

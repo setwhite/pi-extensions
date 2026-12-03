@@ -1,6 +1,8 @@
 import type { Config } from "../config/index.ts";
 import type { HerdrClient } from "../herdr/index.ts";
+import { createOutbox, OUTBOX_MAX_ENTRIES } from "../protocol/index.ts";
 import {
+	type ChildLaunch,
 	createRunService,
 	type EnvelopeHandler,
 	errorText,
@@ -8,13 +10,13 @@ import {
 	type RunService,
 } from "../run/index.ts";
 import { createSubagentTool } from "../tool/index.ts";
-import { createDelivery } from "./deliver.ts";
-import { createOutbox, OUTBOX_MAX_ENTRIES } from "./outbox.ts";
+import { createDelivery, turnEndResult } from "./deliver.ts";
 import type { ExtensionRegistrar } from "./types.ts";
 
 export interface MainDeps {
 	loadConfig(): Config;
 	createClient(): HerdrClient;
+	child: ChildLaunch;
 	runsDir(): string;
 	sessionsDir(): string;
 	/** 结算落盘位置：<dataDir>/outbox.json，重启后从这里补投。 */
@@ -58,6 +60,9 @@ export function registerMain(pi: ExtensionRegistrar, deps: MainDeps): void {
 		busy = true;
 	});
 
+	// 忙时 turn_end 直接插进当前工具循环；空闲与边界兜底仍走 sendMessage。
+	pi.on("turn_end", (event) => turnEndResult(delivery, event.outcome));
+
 	pi.on("agent_settled", async () => {
 		busy = false;
 		await delivery.flush();
@@ -82,6 +87,7 @@ export function registerMain(pi: ExtensionRegistrar, deps: MainDeps): void {
 			client = deps.createClient();
 			service = createRunService({
 				client,
+				child: deps.child,
 				runsDir,
 				sessionsDir,
 				maxConcurrent: config.maxConcurrent,
@@ -89,7 +95,10 @@ export function registerMain(pi: ExtensionRegistrar, deps: MainDeps): void {
 				summaryMaxChars: config.summaryMaxChars,
 				aggregateWindowMs: config.aggregateWindowMs,
 				interruptGraceMs: config.interruptGraceMs,
-				workspaceId: deps.workspaceId,
+				stallWarnMs: config.stallWarnMs,
+				...(deps.workspaceId === undefined
+					? {}
+					: { workspaceId: deps.workspaceId }),
 				onProblem: (message) => ctx.ui.notify(message, "error"),
 			});
 			const deliver: EnvelopeHandler = (batch) => {

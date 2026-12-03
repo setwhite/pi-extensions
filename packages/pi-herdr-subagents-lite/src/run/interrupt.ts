@@ -1,6 +1,6 @@
+import { readChildResult } from "../protocol/index.ts";
 import { errorText } from "./errors.ts";
 import { closePaneOf, ensurePane, promptWhenReady } from "./pane.ts";
-import { readChildResult } from "./result.ts";
 import { failRun } from "./settle.ts";
 import {
 	clearInterrupt,
@@ -63,6 +63,11 @@ export async function submitPending(
 	record.status = "running";
 	record.generation += 1;
 	const generation = record.generation;
+	// 等就绪期间 stop / 重开 / 新 steer 都可能抢先：每拍都要能退出，不能空等 30 秒预算。
+	const stale = (): boolean =>
+		record.generation !== generation ||
+		record.status === "cancelled" ||
+		state.stopped;
 	// 被打断的半截回合也会写 result.json；先吃掉它的 seq，下一条消息的结算才不会被旧内容冒充。
 	const interruptedTurn = await readChildResult(record.runDir);
 	if (interruptedTurn !== undefined && interruptedTurn.seq > record.seq) {
@@ -76,7 +81,7 @@ export async function submitPending(
 		return;
 	}
 	try {
-		await promptWhenReady(state, targetOf(record), message);
+		await promptWhenReady(state, targetOf(record), message, stale);
 	} catch (error) {
 		if (
 			record.generation !== generation ||
@@ -108,6 +113,10 @@ export async function reopenAndSubmit(
 	clearInterrupt(record);
 	record.generation += 1;
 	const generation = record.generation;
+	const stale = (): boolean =>
+		record.generation !== generation ||
+		record.status === "cancelled" ||
+		state.stopped;
 	await closePaneOf(state, record);
 	try {
 		await ensurePane(state, record);
@@ -124,7 +133,7 @@ export async function reopenAndSubmit(
 		}
 		record.status = "running";
 		if (message !== undefined) {
-			await promptWhenReady(state, targetOf(record), message);
+			await promptWhenReady(state, targetOf(record), message, stale);
 		}
 	} catch (error) {
 		await failRun(state, record, `${reason}: ${errorText(error)}`);

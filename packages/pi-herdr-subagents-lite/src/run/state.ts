@@ -1,12 +1,9 @@
 import type { HerdrClient } from "../herdr/index.ts";
-import type { Envelope } from "./result.ts";
-import { occupiesSlot, type RunStatus } from "./rules.ts";
+import type { Envelope, RunStatus } from "../protocol/index.ts";
+import type { ChildLaunch } from "./child.ts";
+import { occupiesSlot } from "./rules.ts";
 
-export interface ChildQuestion {
-	question: string;
-	context?: string;
-	options?: string[];
-}
+export type WorktreeCleanup = "removed" | "kept" | "failed" | "not_applicable";
 
 export interface RunWorktree {
 	workspaceId: string;
@@ -28,9 +25,13 @@ export interface RunRecord {
 	sessionFile: string;
 	runDir: string;
 	cwd: string;
-	/** 重开 pane 时复用同一套 pi 启动参数。 */
+	/** 重开 pane 时复用同一套子进程启动说明。 */
 	args: string[];
+	env: Record<string, string>;
+	kind: string;
 	worktree: RunWorktree | undefined;
+	/** stop(removeWorktree) 的结果；重开 pane 不会改它。 */
+	worktreeCleanup: WorktreeCleanup | undefined;
 	/** 已消费的 result.json 序号，防读到上一回合的数据。 */
 	seq: number;
 	pendingSteer: string | undefined;
@@ -41,10 +42,24 @@ export interface RunRecord {
 	generation: number;
 }
 
+/** 控制面按需读取的运行视图；投影到模型面由 face.ts 决定。 */
+export interface RunView {
+	id: string;
+	runKey: string;
+	status: RunStatus;
+	cwd: string;
+	paneId?: string;
+	sessionFile: string;
+	runDir: string;
+	worktree?: string;
+}
+
 export type EnvelopeHandler = (envelopes: Envelope[]) => void;
 
 export interface RunDeps {
 	client: HerdrClient;
+	/** 子进程命令由主壳注入：Core 不拼 pi 的 argv / env / kind。 */
+	child: ChildLaunch;
 	runsDir: string;
 	sessionsDir: string;
 	maxConcurrent: number;
@@ -53,6 +68,8 @@ export interface RunDeps {
 	aggregateWindowMs: number;
 	emptyResultGraceMs: number;
 	interruptGraceMs: number;
+	/** 0 表示关闭卡死软提醒。 */
+	stallWarnMs: number;
 	/** 调用方所在的 herdr workspace；不在 herdr 里时为空，交给 herdr 自己挑。 */
 	workspaceId?: string;
 	onProblem: (message: string) => void;

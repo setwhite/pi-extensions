@@ -18,9 +18,10 @@
   - 根主代理启动时不带 `PI_SUBAGENT_DEPTH`，视为深度 0。
   - 父进程通过 `herdr` 原生环境透传（`--env` / Socket `env` 字段）在创建子 pane 时显式注入 `PI_SUBAGENT_DEPTH=1`、`PI_SUBAGENT_ID=<id>` 与 `PI_SUBAGENT_RUN_DIR=<runsDir>/<runKey>`，跨 Unix 与 Windows 无需拼接 Shell 命令。
   - 禁止通过猜 TTY、猜父进程名或猜运行模式推断主子身份。
-- 按深度分流注册工具
-  - `PI_SUBAGENT_DEPTH === 0`: 注册主代理控制面工具 `subagent`（`spawn`、`steer`、`inspect`、`stop`）。
-  - `PI_SUBAGENT_DEPTH >= 1`: 不注册 `subagent`（物理禁嵌套），改注册极简提问工具 `request_input`，并在 `turn_end` 同步写出结果文件。
+- 入口分流（根入口 `src/index.ts`，DEC-0078）
+  - `PI_SUBAGENT_DEPTH === 0`: 动态加载 `extension`，注册主代理控制面工具 `subagent`（`spawn`、`steer`、`inspect`、`stop`）。
+  - `PI_SUBAGENT_DEPTH >= 1`: 动态加载 `child`，只注册极简提问工具 `request_input`，并在 `turn_end` 同步写出结果文件。物理禁嵌套。
+  - 深度只作深度 1 护栏，子侧身份仍是 `PI_SUBAGENT_RUN_DIR`。子侧模块不 import `herdr`、`run`、`tool`、`extension`，主侧模块也不进子进程。
 - 屏蔽子代理弹窗且零改动 `ask`
   - `pi-ask-question-lite` 不做任何修改。
   - `spawn` 通过 `pi` 的 `--exclude-tools` 启动参数按配置 `excludeTools`（默认 `["ask"]`）剔除 `ask` 工具，从源头防止子代理在子 pane 内弹窗打断人类。`--tools` 会整体替换工具集，不能用来剔除。
@@ -45,19 +46,28 @@
   - 不做跨会话状态持久化与认领: 父会话 `/reload` 或 `--resume` 后始终从空内存表起步，按 `closeChildrenOn` 清理旧子 pane，消除跨会话状态漂移。唯一的磁盘状态是待投递结算的 outbox，它是投递暂存而非 run 状态表（[DEC-0077](../decisions/0077-outbox-before-delivery.md)）。
 - 子侧极简结构化落盘与零竞态时序
   - 不使用 `agent.read` 抓取终端滚动行，也不拦截工具轨迹猜测改动文件清单（真实改动由主代理按需用 `git status` 核验）。
-  - 时序保证: `herdr` 的 Pi 集成（`herdr-agent-state.ts`）监听 `agent_end` 后上报 `idle`，而 `pi` 的 `turn_end` 严格先于 `agent_end` 同步触发。子侧扩展在 `turn_end` 与 `request_input` 时同步原子写入 `<runsDir>/<runKey>/result.json`（带单调递增 `seq`，原文超 `summaryMaxChars` 时按需落盘 `output.md` 附路径），父侧收到 Socket `idle` 事件时 `result.json` 必然已落盘完成，并以 `seq` 校验防止读到旧回合数据。
-- 模块删留与单向依赖
+  - 时序保证: `herdr` 的 Pi 集成（`herdr-agent-state.ts`）监听 `agent_end` 后上报 `idle`，而 `pi` 的 `turn_end` 严格先于 `agent_end` 同步触发。子侧入口在 `turn_end` 与 `request_input` 时同步原子写入 `<runsDir>/<runKey>/result.json`（带单调递增 `seq`；非空回复一律落盘 `output-<seq>.md` 并在信封带绝对路径，内联摘要仍按 `summaryMaxChars` 截断；回合为错误或中止时写 `errorKind` 与精简原因），父侧收到 Socket `idle` 事件时 `result.json` 必然已落盘完成，并以 `seq` 校验防止读到旧回合数据。
+- 模块删留、三层与单向依赖
   - 整块删除: `src/inbox/`、`src/session-file/`、`src/profile/`、`src/turn/`；单调用方薄包装直接内联。
   - 扩展本体零 UI 渲染（状态展示全交给 `herdr` 侧边栏），零每轮前置上下文注入（100% 保护主会话 KV Cache）。
-  - 最终仅保留 5 个核心模块加组合根 `src/index.ts`: `src/config/`、`src/herdr/`、`src/run/`、`src/tool/`、`src/extension/`。
+  - 三层按宿主依赖划，不拆 workspace：Core（`config`、`herdr`、`protocol`、`run`）零 pi、零 `typebox`、零第三方运行时依赖；pi 薄壳（`tool`、`extension`）是唯一碰宿主扩展 API 的地方；子侧入口 `child` 只依赖 `protocol`。
+  - `protocol` 承担宿主无关的协议层：run 路径、原子写、`result.json` / `questions.json` / `output-<seq>.md` 读写、`Envelope` / `ChildResult` 类型、outbox 队列。
+  - `run` 只留状态机与编排，另加三个边界：`face.ts`（模型面白名单投影）、`child.ts`（`kind` / `args` / `env` 由调用方注入）、`task.ts`（`resolveCwd` / `promptText`）。pi 的 argv 与 `PI_*` 环境变量在 `extension/pi-child.ts`。
+  - 边界由 `scripts/import-graph.mjs` 与 `test/boundary.test.ts` 机器强制（[DEC-0078](../decisions/0078-three-layer-boundaries.md)）。
 
 ```text
+index -> child
 index -> extension
 index -> config
 index -> herdr
+child -> protocol
 extension -> tool
+extension -> protocol
 extension -> run
+extension -> herdr
 tool -> run
+tool -> protocol
+run -> protocol
 run -> herdr
 ```
 
@@ -91,6 +101,8 @@ export type SubagentParameters =
   | {
       action: "stop";
       id: string;
+      /** 默认 false。显式 true 且该 run 关联了 worktree 时，关 pane 后回收并回报清理结果。 */
+      removeWorktree?: boolean;
     };
 ```
 
@@ -107,7 +119,7 @@ export interface RequestInputParameters {
 ```
 
 - Separate Before Serializing 约束
-  - 落盘隔离: 每次 spawn 生成唯一 `runKey`（`<13 位毫秒时间戳>-<8 位 base36 随机串>-<id>`），每个子代理独占目录 `<runsDir>/<runKey>/`（存放 `result.json`、`questions.json` 及超长时按需生成的 `output.md`），子会话另放 `<sessionsDir>/<runKey>/session.jsonl`，绝不多个子代理共写同一汇总文件，也绝不让会话与产物同目录（[DEC-0075](../decisions/0075-child-session-outside-run-dir.md)）。同名 id 在不同父会话或并行 spawn 中不从同一目录起步。
+  - 落盘隔离: 每次 spawn 生成唯一 `runKey`（`<13 位毫秒时间戳>-<8 位 base36 随机串>-<id>`），每个子代理独占目录 `<runsDir>/<runKey>/`（存放 `result.json`、`questions.json` 与每回合的 `output-<seq>.md`），子会话另放 `<sessionsDir>/<runKey>/session.jsonl`，绝不多个子代理共写同一汇总文件，也绝不让会话与产物同目录（[DEC-0075](../decisions/0075-child-session-outside-run-dir.md)）。同名 id 在不同父会话或并行 spawn 中不从同一目录起步。
   - 代码写隔离: 只读调研或确定不重叠的任务可共享 `cwd`；并发可写同一仓库时首选传 `worktree: true`，直接调用 `herdr` 的 `worktree.create` 创建独立 checkout 作为子代理 `cwd`，并在完工信封中返回路径由主代理决定合并或清理。
 - 命名、Pane 策略与状态机
   - `id` 校验: 必须匹配 `^[a-z][a-z0-9_-]{0,31}$`，在当前父会话内唯一；重名直接返回 `duplicate_id`。
@@ -128,17 +140,20 @@ export interface RequestInputParameters {
 - Compact Return Envelope
   - 父侧读取 `result.json` 后装配精简信封推给主代理:
     - `id` 与 `status`: 来自运行记录与结果文件。
-    - `summary`: 子代理最后一轮最终回复，超过 `summaryMaxChars` 时硬截断并附 `output.md` 路径。
-    - `paths`: `worktree` 路径与截断时的 `output.md` 路径（若有）。子会话与 run 目录不进模型面（[DEC-0074](../decisions/0074-model-face-without-paths.md)）。
+    - `summary`: 子代理最后一轮最终回复，按 `summaryMaxChars` 硬截断；短回复的摘要与下面的路径并存。
+    - `paths`: `worktree` 路径；非空回复始终带该回合 `output-<seq>.md` 的绝对路径（[DEC-0082](../decisions/0082-per-turn-output-file.md)）。子会话与 run 目录不进模型面（[DEC-0074](../decisions/0074-model-face-without-paths.md)）。
     - `questions`: 来自 `request_input` 工具调用参数，100% 结构化。
+    - `errorKind` 与精简原因: `state: "error"` 时透传 `rate_limited` / `aborted` / `error`，父代理据此决定要不要重试（[DEC-0080](../decisions/0080-structured-child-error.md)）。
+    - `notice: "stalled"` 与 `silentMs`: 软静音提醒信封，只提醒不结算，不改变 run 状态（[DEC-0079](../decisions/0079-stall-warning.md)）。
+    - `worktreeCleanup`: `stop` 的结果之一：`removed` / `kept` / `failed` / `not_applicable`（[DEC-0081](../decisions/0081-stop-worktree-cleanup.md)）。
 - Unified Human Questioning
   - 子代理调用 `request_input` 时，工具将结构化问题同步写入 `result.json` 并返回确认文本提示结束本轮等待父代理答复，进入 `needs_input`。
   - 控制面经 `aggregateWindowMs` 合并多个子代理的待答问题推给主代理。
   - 主代理能凭全局语境拍板则直接 `steer` 回复；必须人类确认则合并成一次 `ask` 调用（题干前标 `[id]` 来源），由现有 `pi-ask-question-lite` 渲染表单并触发 `herdr:blocked`，人类一次答完后主代理分别 `steer` 分发续跑。
 - Non-Intrusive Delivery
-  - 结算结果经 `aggregateWindowMs` 合并后先落盘 `<dataDir>/outbox.json`（原子替换；条目带 `sessionId` + `runKey` + `seq` + `status` 身份、`createdAt`、保留期与条数上限），再在空闲时把本会话待投递信封合并成一条 `subagent_result`。
+  - 结算结果经 `aggregateWindowMs` 合并后先落盘 `<dataDir>/outbox.json`（原子替换；条目带 `sessionId` + `runKey` + `seq` + `status` 身份、`createdAt`、保留期与条数上限），再按忙闲投递：忙时由 `turn_end` 把本会话待投递信封合并成一条 `custom_message` 注入当前循环，空闲时合并成一条 `subagent_result` 交给 `sendMessage`。
   - outbox 是所有 pi 会话共用的一份文件：`sessionId` 取自 `session_start` 的 `ctx.sessionManager.getSessionId()`，flush 只投、只清本会话的条目，别的会话的条目原样留在盘上。
-  - 空闲由 `busy` 标志判定：`agent_start` 置真，`agent_settled` 与 `session_start` 置假并 flush。`sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })` 只在 `!busy` 且本会话有条目时调用，成功返回后立即清本会话条目；抛错保留条目等下一次 flush。一条结算只交给宿主一次，没有「入队 + 之后重投」的双路径（[DEC-0077](../decisions/0077-outbox-before-delivery.md)）。
+  - 空闲由 `busy` 标志判定：`agent_start` 置真，`agent_settled` 与 `session_start` 置假并 flush。忙时 `turn_end` 调 `drain` 取走本会话条目，返回一条 `custom_message` 与 `continue: true`；`outcome: "aborted"` 的回合不注入。空闲时 `sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })` 才调用。`drain` 与 `flush` 共用串行链和消息构造，成功返回后立即清本会话条目；读写失败保留条目等下一次入口重试。一条结算只交给宿主一次，没有「入队 + 之后重投」的双路径（[DEC-0077](../decisions/0077-outbox-before-delivery.md)、[DEC-0084](../decisions/0084-turn-end-injection.md)）。
 
 ## 6. 失败模式与边界契约（Failure Modes）
 
@@ -150,7 +165,11 @@ export interface RequestInputParameters {
 - 会话收尾清理: 父进程触发 `session_shutdown` 且原因命中 `closeChildrenOn` 时，批量调用 `pane.close` 清理所有仍在运行的子 pane；收尾前先摘掉投递口、取消合并窗口并丢弃 pending，不向已关闭的会话再写。已进 outbox 的结算不在收尾里投，留给下一次 `session_start` 补投。
 - 异常退出兜底: 子 pane 意外关闭时在途 `agent.wait` 回 `agent_not_running` / `agent_not_found`，父侧收口为 `failed` 并释放槽位，不依赖超时定时器。
 - 长等取消: stop、closeChildren 与会话收尾唤醒 watcher 后，在途 `agent.wait` 立即 abort 并销毁 socket，不把旧长等挂到超时。
-- 原子落盘: 结果文件（`result.json` / `questions.json` / `output.md`）统一用唯一临时文件原子替换，Windows 上 `rename` 遇 `EPERM` / `EBUSY` 有限退避重试。
+- 子侧结构化错误: 回合 `outcome` 为 `aborted` / `error` 时，`result.json` 写 `state: "error"` 与 `errorKind`（`rate_limited` / `aborted` / `error`）加精简 `errorMessage`；父侧据此结算 `failed`、保留 pane、把分类与原因透传给主代理。不做自动切模型或自动重试（[DEC-0080](../decisions/0080-structured-child-error.md)）。
+- 卡死软提醒: `stallWarnMs` 作 `agent.wait` 的原生 `timeout_ms`。herdr 超时回 `error code: "timeout"`，客户端按窗口到期处理，投递一次 `notice: "stalled"` 后立刻重新挂 wait；不杀 pane、不改变运行态、不中断后续监听，每个静默窗口一次，`steer` 续跑重置计时（[DEC-0079](../decisions/0079-stall-warning.md)）。
+- 就绪等待取消: 等 `interactive_ready` 期间收到 `stop` / `shutdown` 立即退出，不空等 30 秒预算；取消优先于就绪，退出的路径自行关掉刚建的 pane（[DEC-0083](../decisions/0083-cancellable-readiness-wait.md)）。
+- worktree 清理: `done` / `failed` / 默认 `stop` 绝不自动删 worktree。只有显式 `stop({ id, removeWorktree: true })` 且记录里有 `workspaceId` 时，关 pane 后调 `worktree.remove` 并回报 `worktreeCleanup`；`workspaceId` 不进模型面（[DEC-0081](../decisions/0081-stop-worktree-cleanup.md)）。
+- 原子落盘: 结果文件（`result.json` / `questions.json` / `output-<seq>.md`）与 outbox 统一用唯一临时文件原子替换，Windows 上 `rename` 遇 `EPERM` / `EBUSY` 有限退避重试。
 
 ## 7. 配置与测试 Seam
 
@@ -162,13 +181,17 @@ export interface RequestInputParameters {
   - `summaryMaxChars`: 整数，默认 `2000`。
   - `aggregateWindowMs`: 整数，默认 `500`。
   - `interruptGraceMs`: 整数，默认 `3000`。
+  - `stallWarnMs`: 整数，默认 `900000`（15 分钟），范围 `0..86400000`，`0` 表示关闭卡死提醒；作 `agent.wait` 的原生 `timeout_ms`（[DEC-0079](../decisions/0079-stall-warning.md)）。
   - `closeChildrenOn`: 字符串数组，默认 `["quit", "reload"]`。
   - `runRetentionMs`: 整数，默认 30 天，会话启动时清理过期 `<runsDir>/<runKey>/` 与 `<sessionsDir>/<runKey>/` 目录。
 - 测试 Seam
   - 纯函数判定（`run` 内部纯模块）: 零 mock 表驱动测试，覆盖 `id` 校验、状态合法迁移、并发槽位与超长信封截断。
   - `run` 流程编排: 注入 fake `HerdrClient` 与临时目录，覆盖 `spawn`、`steer`（含 `interrupting` 竞争与超时兜底）、`stop` 幂等、`done` 自动关 pane、`worktree` 回滚与意外关 pane 兜底。
   - `herdr`: 注入假本地 Socket 流（fake JSON-RPC 帧收发与断线模拟），覆盖全部 11 个命令的帧映射、结果与错误码、超时、一请求一连接与断线重连。
-  - `extension`: 注入 fake `pi` 扩展 API，覆盖深度分流（主侧 `subagent` 与子侧 `request_input` + `turn_end` 同步写 `result.json`）、按配置拼 `--exclude-tools`，以及忙时只落盘、`agent_settled` 后才投递、重复 flush 只投一次。
+  - `extension`: 注入 fake `pi` 扩展 API，覆盖主侧工具注册、按配置拼 `--exclude-tools`，以及忙时只落盘、`turn_end` 注入与合并、`aborted` 保留 outbox、空闲 `sendMessage`、`agent_settled` 兜底与重复消费只投一次。
+  - `protocol`: 临时目录加真实 fs，覆盖 runKey 生成、原子替换、`seq` 单调、每回合 `output-<seq>.md`、`questions.json` 保状态、outbox 去重与分会话上限。
+  - `child`: 同一套 fake `pi`，覆盖只注册 `request_input`、`turn_end` 落盘、`outcome` 为 `error` / `aborted` 时写结构化错误。
+  - 分层约束（`test/boundary.test.ts` + `scripts/import-graph.mjs`）: Core 零 pi / 零 `typebox`、子侧零主侧依赖、每模块单一出口。
   - 真机验收（`pnpm test:e2e`）: 在隔离 `herdr` session 中跑通 pane 中途被关、`request_input` 提问闭环与运行中 `steer` 打断转向；临时 agent dir 装 herdr 的 pi 集成，并断言客户端调用顺序 `startAgent` → `getAgent` → `prompt`。
 
 ## 8. 分阶段落地路径
@@ -200,6 +223,8 @@ export interface RequestInputParameters {
 | `agent.start` 返回即可 prompt | 不止要等，而且光 prompt 重试永远等不到：她的托管 agent 只在 `agent.get` 里推进启动状态，`agent.list` / `agent.prompt` 都不推进（真机上必然 30 秒超时）。改为按 100ms 轮询 `agent.get` 到 `interactive_ready`，再 prompt，见 [DEC-0073](../decisions/0073-agent-get-readiness-poll.md) |
 | 宿主 `followUp` 队列能可靠暂存结算 | 不能：回合进行中结算的消息六次丢三次，还会延迟重复投递（`todo-batch2` 相隔约 8 分钟出现两次）。改为先落盘 outbox、只在空闲投递，见 [DEC-0077](../decisions/0077-outbox-before-delivery.md) |
 | `turn_end` 只在回合结束时写一次结果 | 提问后的续写回合也会写，会把 `needs_input` 盖成 `turn_end`；改由 `questions.json` 保状态，见 [DEC-0072](../decisions/0072-pending-questions-file.md) |
+| `agent.wait` 不传 `timeout_ms`，无限等 | 传了就回 `error code: "timeout"`，不是断线也不是 `wait_matched`。客户端按「静默窗口到期」处理：投一次 `stalled` 提醒后重新挂 wait，不当失败，见 [DEC-0079](../decisions/0079-stall-warning.md) |
+| `turn_end` 只取正文文本 | 遇 429 / 模型报错时没有正文，写进 `result.json` 的是空文本，父侧按 `done` 结算。改为读 `event.outcome` 与 `event.message`，写 `state: "error"` 加 `errorKind`，见 [DEC-0080](../decisions/0080-structured-child-error.md) |
 
 启动就绪是控制流级的差异，不是「等零点几秒就好」：[研究记录 0009](../research/0009-agent-start-readiness.md) 记了源码位置、CLI 与 socket 的对照，以及不能稳定复现的原因。
 

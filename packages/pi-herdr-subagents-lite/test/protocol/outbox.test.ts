@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+	type AtomicIo,
 	createOutbox,
+	type Envelope,
 	keyOf,
 	type OutboxPolicy,
 	parseOutbox,
-} from "../../src/extension/outbox.ts";
-import type { AtomicIo, Envelope } from "../../src/run/index.ts";
+} from "../../src/protocol/index.ts";
 
 const SESSION = "session-a";
 const OTHER = "session-b";
@@ -46,6 +47,24 @@ describe("outbox", () => {
 		expect((await outbox.read(policy())).map((entry) => entry.key)).toEqual([
 			keyOf(SESSION, alpha),
 		]);
+	});
+
+	it("keeps each stalled window apart without a new seq", async () => {
+		const { outbox } = tempOutbox();
+		const stall = envelope({
+			status: "running",
+			notice: "stalled",
+			silentMs: 30,
+		});
+
+		await outbox.add(SESSION, [stall], policy({ now: 1_000 }));
+		await outbox.add(
+			SESSION,
+			[{ ...stall, silentMs: 60 }],
+			policy({ now: 2_000 }),
+		);
+
+		expect(await outbox.read(policy({ now: 2_000 }))).toHaveLength(2);
 	});
 
 	it("keeps two settlements of the same run apart", async () => {

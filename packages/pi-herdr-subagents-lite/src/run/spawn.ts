@@ -1,10 +1,10 @@
-import { childEnv, promptText, resolveCwd } from "./args.ts";
+import { ensureDir, sessionDirOf } from "../protocol/index.ts";
 import { errorText, ToolError } from "./errors.ts";
 import { closePaneOf, promptWhenReady } from "./pane.ts";
-import { ensureDir, sessionDirOf } from "./paths.ts";
 import { buildRecord } from "./record.ts";
 import { checkStart, type RunStatus, type StartVerdict } from "./rules.ts";
 import { type RunRecord, type RunState, slottedCount } from "./state.ts";
+import { promptText, resolveCwd } from "./task.ts";
 import { watch } from "./watch.ts";
 
 export interface SpawnInput {
@@ -68,7 +68,7 @@ async function prepareWorktree(
 	const paneId = await state.client.splitPane({
 		paneId: created.paneId,
 		cwd: created.path,
-		env: childEnv({ id: record.id, runDir: record.runDir }),
+		env: record.env,
 	});
 	record.paneId = paneId;
 	await state.client.closePane(created.paneId);
@@ -126,7 +126,7 @@ export async function spawn(
 			record.paneId = await state.client.createTab({
 				cwd: record.cwd,
 				label: record.id,
-				env: childEnv({ id: record.id, runDir: record.runDir }),
+				env: record.env,
 				workspaceId: state.workspaceId,
 			});
 		}
@@ -141,6 +141,7 @@ export async function spawn(
 			name: record.id,
 			paneId,
 			args: record.args,
+			kind: record.kind,
 		});
 		if (stopped()) {
 			throw new SpawnStopped();

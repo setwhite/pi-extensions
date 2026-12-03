@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { Envelope } from "../../src/protocol/index.ts";
 import { enqueue } from "../../src/run/batch.ts";
-import type { Envelope } from "../../src/run/result.ts";
 import type { BatchState } from "../../src/run/state.ts";
 
 function batchState(overrides: Partial<BatchState> = {}): BatchState {

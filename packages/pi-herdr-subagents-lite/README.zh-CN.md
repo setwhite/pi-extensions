@@ -9,7 +9,9 @@
 ## 特性
 
 - 子代理是独立 pi 进程，跑在 herdr tab 里，人随时可以接管那个 pane。
-- `spawn` 立即返回。子代理结算后答案作为一条消息回来。结算先落到 `<dataDir>/outbox.json`，只在主会话空闲时交给 pi，所以进行中的回合既不会丢消息，也不会重复投递（DEC-0077）。`aggregateWindowMs` 内的多条结算合并成一条，超长答案落到 `output.md`。
+- `spawn` 立即返回。子代理结算后答案作为一条消息回来。结算先落到 `<dataDir>/outbox.json`。主会话忙时，下一次 `turn_end` 把它注入正在跑的工具循环；空闲时立即交给 pi。忙时路径不进 followUp 内存队列；空闲时仍用 `sendMessage` 立即唤醒，不会丢消息或重复投递（DEC-0077、DEC-0084）。`aggregateWindowMs` 内的多条结算合并成一条。每回合的非空回复一律写进 `output-<seq>.md`，一回合一个文件；结算消息带这个路径，内联摘要仍按 `summaryMaxChars` 截断。
+- 子代理静默不等于卡死。`stallWarnMs` 是 `agent.wait` 长请求的原生超时：到点收到一条 `stalled` 提醒，带当前状态与已静默时长。pane 照常跑，run 状态不变，wait 接着重新挂上。每个静默窗口只提醒一次，`steer` 续跑重置计时。
+- 子代理遇到 HTTP 429、rate limit 或 quota，或者自己中止回合，结算为 `failed`，带 `errorKind`（`rate_limited`、`aborted`、`error`）与精简原因。pane 保留供接管，不自动换模型，也不自动重试。
 - 深度上限为 1。子代理只注册 `request_input`，不能再派生子代理。
 - 子代理的提问写进 `result.json`，不在自己 pane 里弹对话框。主代理要么用 `steer` 回答，要么把几个子代理的问题合并成一次 `ask` 问你。
 - `worktree: true` 给子代理独立 checkout，并行写代码不会互相踩。
@@ -44,12 +46,14 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
   "excludeTools": ["ask"],
   // 默认 16，范围 1..64。到上限时 spawn 与 steer 返回 max_concurrent。
   "maxConcurrent": 16,
-  // 默认 2000，范围 200..100000 字符。超出落 output.md。
+  // 默认 2000，范围 200..100000 字符。超出部分截断，全文始终在 output-<seq>.md。
   "summaryMaxChars": 2000,
   // 默认 500，范围 0..10000 毫秒。0 = 每条结果立即投递。
   "aggregateWindowMs": 500,
   // 默认 3000，范围 100..60000 毫秒。esc 后这么久还没 idle 就关 pane 重开。
   "interruptGraceMs": 3000,
+  // 默认 900000，范围 0..86400000 毫秒。0 = 关闭。运行中一直没有新回合产出时的软提醒窗口：只提醒不杀 pane，也不改状态。
+  "stallWarnMs": 900000,
   // 默认 ["quit", "reload"]。可选值：new、resume、fork、quit、reload。
   "closeChildrenOn": ["quit", "reload"],
   // 默认 2592000000（30 天），范围 0..31536000000 毫秒。0 = 不清理。
@@ -77,7 +81,7 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 
 - `steer` 对运行中的子代理先发 `esc` 打断当前回合，等它 idle 后再投递消息。
 - `inspect` 是唯一的进度查询面。不主动往上下文里塞状态。
-- `stop` 幂等，并关掉 pane。
+- `stop` 幂等，并关掉 pane。传 `{"action":"stop","id":"alpha","removeWorktree":true}` 会在关 pane 后顺手删掉 worktree，并回报 `worktreeCleanup`：`removed`、`kept`、`failed` 或 `not_applicable`。默认 `false`：`done`、`failed` 与默认 `stop` 绝不自动删 worktree，未合并的改动不会丢。
 
 ### spawn 参数
 
@@ -94,7 +98,7 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 
 ### 文件位置
 
-`<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` 下放 `result.json`、`questions.json`，答案过长时还有 `output.md`。子会话另放 `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，这样交给父代理的路径永远指不到会话正文。`runKey` 每次 spawn 重新生成（`<毫秒时间戳>-<8 位 base36>-<id>`）：同名 id 在另一个父会话或并行 spawn 里各占各的目录，旧 `result.json` 到不了新 run。两棵树都在会话启动时按 `runRetentionMs` 清理。
+`<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` 下放 `result.json`、`questions.json`，以及每回合一个 `output-<seq>.md`——只要该回合回复非空。`seq` 就是该回合 `result.json` 的序号，所以后来的 `steer` 不会覆盖前序答案；空回复不写文件。子会话另放 `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，这样交给父代理的路径永远指不到会话正文。`runKey` 每次 spawn 重新生成（`<毫秒时间戳>-<8 位 base36>-<id>`）：同名 id 在另一个父会话或并行 spawn 里各占各的目录，旧 `result.json` 到不了新 run。两棵树都在会话启动时按 `runRetentionMs` 清理。
 
 ## 参考项目
 

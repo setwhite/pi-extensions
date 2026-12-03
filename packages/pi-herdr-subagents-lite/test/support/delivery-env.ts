@@ -3,8 +3,12 @@ import { rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDelivery } from "../../src/extension/deliver.ts";
-import { createOutbox, type OutboxPolicy } from "../../src/extension/outbox.ts";
-import type { AtomicIo, Envelope } from "../../src/run/index.ts";
+import {
+	type AtomicIo,
+	createOutbox,
+	type Envelope,
+	type OutboxPolicy,
+} from "../../src/protocol/index.ts";
 import { fakePi } from "./fake-pi.ts";
 
 export const POLICY: OutboxPolicy = {

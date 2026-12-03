@@ -1,29 +1,26 @@
+import type { Envelope } from "../protocol/index.ts";
 import { discardBatch } from "./batch.ts";
-import type { Envelope } from "./result.ts";
-import type { RunStatus } from "./rules.ts";
 import { type Spawned, spawn } from "./spawn.ts";
 import {
 	type EnvelopeHandler,
 	type RunRecord,
 	type RunState,
+	type RunView,
 	wakeWatch,
 } from "./state.ts";
 import { type SteerResult, steer } from "./steer.ts";
-import { type CloseChildrenResult, closeChildren, stop } from "./stop.ts";
-
-export interface RunView {
-	id: string;
-	runKey: string;
-	status: RunStatus;
-	cwd: string;
-	paneId?: string;
-	sessionFile: string;
-	runDir: string;
-	worktree?: string;
-}
+import {
+	type CloseChildrenResult,
+	closeChildren,
+	type StopOptions,
+	type StopResult,
+	stop,
+} from "./stop.ts";
 
 export interface RunServiceDeps {
 	client: RunState["client"];
+	/** 子进程命令由主壳注入；Core 不拼 pi 的 argv / env / kind。 */
+	child: RunState["child"];
 	runsDir: string;
 	sessionsDir: string;
 	maxConcurrent: number;
@@ -31,6 +28,8 @@ export interface RunServiceDeps {
 	summaryMaxChars: number;
 	aggregateWindowMs: number;
 	interruptGraceMs: number;
+	/** 0 表示关闭卡死软提醒。 */
+	stallWarnMs: number;
 	/** 调用方所在的 herdr workspace；缺省时新 tab 落在 herdr 当前的聚焦 workspace。 */
 	workspaceId?: string;
 	/** 子代理 settle 后仍未写 result.json 的容忍窗口；只有测试会调小。 */
@@ -43,7 +42,7 @@ export interface RunServiceDeps {
 export interface RunService {
 	spawn(input: Parameters<typeof spawn>[1]): Promise<Spawned>;
 	steer(id: string, message: string): Promise<SteerResult>;
-	stop(id: string): Promise<SteerResult>;
+	stop(id: string, options?: StopOptions): Promise<StopResult>;
 	inspect(id?: string): RunView[];
 	onBatch(handler: EnvelopeHandler): void;
 	shutdown(): void;
@@ -90,7 +89,7 @@ export function createRunService(deps: RunServiceDeps): RunService {
 	return {
 		spawn: (input) => spawn(state, input),
 		steer: (id, message) => steer(state, id, message),
-		stop: (id) => stop(state, id),
+		stop: (id, options) => stop(state, id, options),
 		inspect(id) {
 			if (id === undefined) {
 				return [...state.runs.values()].map(viewOf);
@@ -119,17 +118,21 @@ export function createRunService(deps: RunServiceDeps): RunService {
 	};
 }
 
-export {
-	type AtomicIo,
-	clearChildQuestions,
-	writeAtomic,
-	writeChildResult,
-} from "./child-result.ts";
+export type { ChildQuestion, Envelope } from "../protocol/index.ts";
+export type {
+	ChildCommand,
+	ChildLaunch,
+	ChildLaunchInput,
+} from "./child.ts";
 export { errorText, ToolError } from "./errors.ts";
+export { spawnFace, steerFace, stopFace, viewFace } from "./face.ts";
 export { pruneAgedDirs } from "./prune.ts";
-export type { Envelope } from "./result.ts";
-export { readChildResult } from "./result.ts";
 export type { RunStatus } from "./rules.ts";
 export type { Spawned } from "./spawn.ts";
-export type { ChildQuestion, EnvelopeHandler } from "./state.ts";
+export type {
+	EnvelopeHandler,
+	RunView,
+	WorktreeCleanup,
+} from "./state.ts";
 export type { SteerResult } from "./steer.ts";
+export type { StopOptions, StopResult } from "./stop.ts";

@@ -1,14 +1,16 @@
-import type {
-	AgentStatus,
-	CreateTabInput,
-	HerdrClient,
-	PaneState,
-	StartAgentInput,
+import {
+	type AgentStatus,
+	type CreateTabInput,
+	type HerdrClient,
+	HerdrError,
+	type PaneState,
+	type StartAgentInput,
 } from "../../src/herdr/index.ts";
 
 type Waiter = {
 	resolve(status: AgentStatus): void;
 	reject(error: Error): void;
+	timer?: ReturnType<typeof setTimeout>;
 };
 
 export type HoldMethod =
@@ -24,9 +26,11 @@ export interface FakeClient {
 	calls: string[];
 	prompts: string[];
 	closedPanes: string[];
+	removedWorktrees: string[];
 	tabs: CreateTabInput[];
 	agents: StartAgentInput[];
 	waitTargets: string[];
+	waitTimeouts: Array<number | undefined>;
 	readyPolls: string[];
 	queueReadiness(...values: boolean[]): void;
 	/** 模拟子代理当前在 herdr 里的状态；默认 idle。 */
@@ -35,7 +39,12 @@ export interface FakeClient {
 	resolveWait(status: AgentStatus): void;
 	rejectWait(error: Error): void;
 	failNext(
-		method: "startAgent" | "prompt" | "createTab" | "splitPane",
+		method:
+			| "startAgent"
+			| "prompt"
+			| "createTab"
+			| "splitPane"
+			| "removeWorktree",
 		error: Error,
 	): void;
 	/** 把下一次调用卡在门口，返回放行函数：用来把 async 动作停在指定 await 上验证竞态。 */
@@ -46,9 +55,11 @@ export function fakeClient(): FakeClient {
 	const calls: string[] = [];
 	const prompts: string[] = [];
 	const closedPanes: string[] = [];
+	const removedWorktrees: string[] = [];
 	const tabs: CreateTabInput[] = [];
 	const agents: StartAgentInput[] = [];
 	const waitTargets: string[] = [];
+	const waitTimeouts: Array<number | undefined> = [];
 	const readyPolls: string[] = [];
 	const readiness: boolean[] = [];
 	const waiters: Waiter[] = [];
@@ -95,8 +106,10 @@ export function fakeClient(): FakeClient {
 			panes += 1;
 			return `w9:p${panes}`;
 		},
-		async removeWorktree() {
+		async removeWorktree(workspaceId) {
 			calls.push("removeWorktree");
+			guard("removeWorktree");
+			removedWorktrees.push(workspaceId);
 		},
 		async startAgent(input) {
 			calls.push("startAgent");
@@ -122,11 +135,25 @@ export function fakeClient(): FakeClient {
 		async sendKeys() {
 			calls.push("sendKeys");
 		},
-		async waitAgent(target) {
+		async waitAgent(target, _until, timeoutMs) {
 			calls.push("waitAgent");
 			waitTargets.push(target);
+			waitTimeouts.push(timeoutMs);
 			return await new Promise<AgentStatus>((resolve, reject) => {
-				waiters.push({ resolve, reject });
+				const waiter: Waiter = { resolve, reject };
+				if (timeoutMs !== undefined) {
+					waiter.timer = setTimeout(() => {
+						const index = waiters.indexOf(waiter);
+						if (index >= 0) {
+							waiters.splice(index, 1);
+						}
+						reject(
+							new HerdrError("timeout", "timed out waiting for agent status"),
+						);
+					}, timeoutMs);
+					waiter.timer.unref?.();
+				}
+				waiters.push(waiter);
 			});
 		},
 		async closePane(paneId) {
@@ -147,9 +174,11 @@ export function fakeClient(): FakeClient {
 		calls,
 		prompts,
 		closedPanes,
+		removedWorktrees,
 		tabs,
 		agents,
 		waitTargets,
+		waitTimeouts,
 		readyPolls,
 		queueReadiness(...values) {
 			readiness.push(...values);
@@ -165,6 +194,7 @@ export function fakeClient(): FakeClient {
 				throw new Error("no pending wait");
 			}
 			for (const waiter of pending) {
+				if (waiter.timer !== undefined) clearTimeout(waiter.timer);
 				waiter.resolve(status);
 			}
 		},
@@ -174,6 +204,7 @@ export function fakeClient(): FakeClient {
 				throw new Error("no pending wait");
 			}
 			for (const waiter of pending) {
+				if (waiter.timer !== undefined) clearTimeout(waiter.timer);
 				waiter.reject(error);
 			}
 		},

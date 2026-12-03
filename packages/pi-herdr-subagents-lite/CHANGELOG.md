@@ -2,6 +2,16 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 未发布 — 2026-12-04
+
+- 修：主代理连续工具调用期间，子代理结算要等到 `agent_settled` 才回，循环查 `inspect` 时一直看不到结果。现在忙时由 `turn_end` 把 outbox 里的本会话结算合成一条 `custom_message` 注入当前循环（`continue: true`），空闲仍用 `sendMessage` 唤醒；两者共用消费锁与消息构造，`aborted` 回合不注入，`agent_settled` 兜底（DEC-0084）。
+- 架构：源码收成三层——宿主无关的 `config` / `herdr` / `protocol` / `run`，pi 薄壳 `tool` / `extension`，子侧独立入口 `child`。子侧只注册 `request_input` 并在 `turn_end` 落盘，不再 import herdr 客户端与 run 状态机。根入口按 `PI_SUBAGENT_DEPTH` 只加载其中一侧，边界由 `scripts/import-graph.mjs` 与 `test/boundary.test.ts` 机器强制。仍是单包，安装方式不变。
+- 新增配置 `stallWarnMs`（默认 900000，范围 0..86400000 毫秒，`0` = 关闭）：它作为 `agent.wait` 的原生超时。到点投递一条 `stalled` 提醒，带 `id`、当前状态与已静默时长；不关 pane、不改 run 状态，接着重新挂 wait。每个静默窗口只提醒一次，`steer` 续跑重置计时。
+- 修：子代理遇 HTTP 429 / rate limit / quota，或自己中止回合时，父侧以前把空正文当 `done`。现在子侧 `turn_end` 读 `event.outcome` 与 `stopReason` / `errorMessage`，写 `state: "error"` 与 `errorKind`（`rate_limited` / `aborted` / `error`）；父侧直接结算 `failed`、保留 pane，信封带 `errorKind` 与精简原因。不自动切模型，也不自动重试。
+- `stop` 新增可选参数 `removeWorktree`（默认 `false`）：只有显式传 `true` 且该 run 关联了 worktree 时，才在关 pane 后回收它，并在结果里回报 `worktreeCleanup`：`removed` / `kept` / `failed` / `not_applicable`。`done`、`failed` 与默认 `stop` 照旧绝不删 worktree。
+- 修：非空回复改为每回合原子写 `<runDir>/output-<seq>.md`。此前 `steer` 的第二轮会覆盖 `output.md`。现在信封的 `paths.output` 对非空回复始终带本回合文件的绝对路径，内联摘要仍按 `summaryMaxChars` 截断；空回复不写文件，过期清理按 run 目录整体做，多轮文件一起清掉。
+- 修：`awaitAgentReady` 的就绪轮询接受取消信号。`spawn` / `steer` 等就绪期间收到 `stop` 或会话关闭时立即退出，不再空等 30 秒预算。`spawn` 仍是同步 `promptWhenReady`，快速失败语义不变。
+
 ## 0.13.4 — 2026-12-04
 
 - 修：同一个 id 在不同会话里复用时，会读到上一次的 run 目录与会话文件。现在 `runs/` 与 `sessions/` 都用 `<时间戳>-<短随机>-<id>` 作键，两棵树同键且仍是单层（DEC-0075）。

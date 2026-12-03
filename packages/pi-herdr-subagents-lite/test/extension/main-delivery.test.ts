@@ -2,8 +2,11 @@ import { readdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createOutbox, type OutboxPolicy } from "../../src/extension/outbox.ts";
-import type { Envelope } from "../../src/run/index.ts";
+import {
+	createOutbox,
+	type Envelope,
+	type OutboxPolicy,
+} from "../../src/protocol/index.ts";
 import { MAIN_SESSION_ID } from "../support/fake-pi.ts";
 import { mainEnv, outboxEntries } from "../support/main-env.ts";
 import { waitFor } from "../support/pump.ts";

@@ -1,9 +1,9 @@
-import type { AgentStatus } from "../herdr/index.ts";
+import { type AgentStatus, HerdrError } from "../herdr/index.ts";
+import { readChildResult } from "../protocol/index.ts";
 import { errorText } from "./errors.ts";
 import { reopenAndSubmit, submitPending } from "./interrupt.ts";
-import { readChildResult } from "./result.ts";
 import { isActive } from "./rules.ts";
-import { blockedRun, failRun, settleRun } from "./settle.ts";
+import { blockedRun, failRun, settleRun, stallRun } from "./settle.ts";
 import type { RunRecord, RunState, Wake } from "./state.ts";
 
 const SETTLED: AgentStatus[] = ["idle", "done", "blocked"];
@@ -13,7 +13,13 @@ type Outcome =
 	| { kind: "status"; status: AgentStatus }
 	| { kind: "wake" }
 	| { kind: "deadline" }
+	| { kind: "stall" }
 	| { kind: "error"; error: unknown };
+
+/** herdr 的 agent.wait 在超时回普通错误 code: "timeout"，不是断连。 */
+function isStallTimeout(error: unknown): boolean {
+	return error instanceof HerdrError && error.code === "timeout";
+}
 
 function interrupted(record: RunRecord): boolean {
 	return record.status === "interrupting";
@@ -39,16 +45,18 @@ async function waitTurn(
 	const wake = createWake();
 	record.wake = wake;
 	const controller = new AbortController();
+	const timeoutMs = state.stallWarnMs > 0 ? state.stallWarnMs : undefined;
 	const wait = state.client.waitAgent(
 		target,
 		SETTLED,
-		undefined,
+		timeoutMs,
 		controller.signal,
 	);
 	const racers: Array<Promise<Outcome>> = [
 		wait.then(
 			(status): Outcome => ({ kind: "status", status }),
-			(error): Outcome => ({ kind: "error", error }),
+			(error): Outcome =>
+				isStallTimeout(error) ? { kind: "stall" } : { kind: "error", error },
 		),
 		wake.promise.then((): Outcome => ({ kind: "wake" })),
 	];
@@ -79,6 +87,8 @@ export function watch(state: RunState, record: RunRecord): void {
 
 async function loop(state: RunState, record: RunRecord): Promise<void> {
 	let emptySince: number | undefined;
+	// 第一次提醒从 stallWarnMs 起算；之后每个窗口累加，直到子代理有新动静。
+	let silentSince: number | undefined;
 	while (isActive(record.status) && !state.stopped) {
 		const generation = record.generation;
 		const target = record.paneId;
@@ -90,8 +100,25 @@ async function loop(state: RunState, record: RunRecord): Promise<void> {
 			continue;
 		}
 		if (outcome.kind === "wake") {
+			silentSince = undefined;
 			continue;
 		}
+		if (outcome.kind === "stall") {
+			// 软提醒只发一条：不杀 pane、不改状态，下一轮循环重新挂 wait。
+			if (record.status === "running") {
+				const now = state.now();
+				const silentMs =
+					silentSince === undefined
+						? state.stallWarnMs
+						: state.stallWarnMs + Math.max(0, now - silentSince);
+				silentSince ??= now;
+				stallRun(state, record, silentMs);
+			}
+			emptySince = undefined;
+			continue;
+		}
+		// 任何非超时结果都代表子代理有动静：下一个静默窗口重新计时。
+		silentSince = undefined;
 		if (outcome.kind === "deadline") {
 			const reason = `interrupt did not settle in ${state.interruptGraceMs}ms; reopened the pane`;
 			await reopenAndSubmit(state, record, record.pendingSteer, reason);
@@ -153,6 +180,16 @@ async function loop(state: RunState, record: RunRecord): Promise<void> {
 		}
 		emptySince = undefined;
 		record.seq = result.seq;
+		if (result.state === "error") {
+			// 模型报错 / 限额 / 中止：保留 pane 供人接管，把分类交给主代理拍板。
+			await failRun(
+				state,
+				record,
+				errorText(result.errorMessage ?? "the child turn failed"),
+				result.errorKind,
+			);
+			return;
+		}
 		await settleRun(
 			state,
 			record,

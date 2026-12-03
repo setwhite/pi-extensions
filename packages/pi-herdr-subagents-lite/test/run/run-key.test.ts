@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readChildResult } from "../../src/run/index.ts";
+import { readChildResult } from "../../src/protocol/index.ts";
 import { cleanupRuns, setupRun, writeResult } from "../support/run-env.ts";
 
 afterEach(async () => {

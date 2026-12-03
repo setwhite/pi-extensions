@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RunService } from "../../src/run/index.ts";
+import type {
+	RunService,
+	StopOptions,
+	StopResult,
+} from "../../src/run/index.ts";
 import { ToolError } from "../../src/run/index.ts";
 import { createSubagentTool } from "../../src/tool/index.ts";
 import { testConfig } from "../support/config.ts";
@@ -15,7 +19,11 @@ function stubService(overrides: Partial<RunService> = {}) {
 			runDir: "/runs/1700000000000-00000000-alpha",
 		}),
 		steer: async (id) => ({ id, status: "running" }),
-		stop: async (id) => ({ id, status: "cancelled" }),
+		stop: async (id) => ({
+			id,
+			status: "cancelled",
+			worktreeCleanup: "not_applicable",
+		}),
 		inspect: () => [],
 		onBatch: () => undefined,
 		shutdown: () => undefined,
@@ -61,10 +69,13 @@ describe("subagent tool", () => {
 			id,
 			status: "running" as const,
 		}));
-		const stopped = vi.fn(async (id: string) => ({
-			id,
-			status: "cancelled" as const,
-		}));
+		const stopped = vi.fn(
+			async (id: string, _options?: StopOptions): Promise<StopResult> => ({
+				id,
+				status: "cancelled",
+				worktreeCleanup: "not_applicable",
+			}),
+		);
 		const service = stubService({ steer, stop: stopped });
 
 		await tool(service).execute("call", {
@@ -72,10 +83,21 @@ describe("subagent tool", () => {
 			id: "alpha",
 			message: "left",
 		});
-		await tool(service).execute("call", { action: "stop", id: "alpha" });
+		const stoppedResult = await tool(service).execute("call", {
+			action: "stop",
+			id: "alpha",
+			removeWorktree: true,
+		});
 
 		expect(steer).toHaveBeenCalledWith("alpha", "left");
-		expect(stopped).toHaveBeenCalledWith("alpha");
+		expect(stopped).toHaveBeenCalledWith("alpha", {
+			removeWorktree: true,
+		});
+		expect(JSON.parse(stoppedResult.content[0]?.text ?? "")).toEqual({
+			id: "alpha",
+			status: "cancelled",
+			worktreeCleanup: "not_applicable",
+		});
 	});
 
 	it("passes the inspect id through", async () => {

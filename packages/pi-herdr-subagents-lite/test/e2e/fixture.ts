@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll } from "vitest";
+import { createPiChild } from "../../src/extension/pi-child.ts";
 import {
 	type AgentStatus,
 	createHerdrClient,
@@ -86,6 +87,7 @@ export async function startE2e(): Promise<E2e> {
 		) as unknown as HerdrClient;
 		service = createRunService({
 			client: recorded,
+			child: createPiChild(),
 			runsDir,
 			sessionsDir,
 			maxConcurrent: 4,
@@ -93,6 +95,7 @@ export async function startE2e(): Promise<E2e> {
 			summaryMaxChars: 2000,
 			aggregateWindowMs: 0,
 			interruptGraceMs: 5000,
+			stallWarnMs: 0,
 			onProblem: (message) => problems.push(message),
 		});
 		service.onBatch((batch) => batches.push(batch));

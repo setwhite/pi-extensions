@@ -46,6 +46,38 @@ describe("createDelivery", () => {
 		);
 	});
 
+	it("renders the stall notice and the structured error kind", async () => {
+		const { delivery, messages } = deliveryEnv();
+
+		await delivery.stage([
+			{
+				id: "alpha",
+				status: "running",
+				notice: "stalled",
+				silentMs: 90_000,
+				paths: {},
+			},
+			{
+				id: "beta",
+				status: "failed",
+				errorKind: "rate_limited",
+				summary: "429 too many requests",
+				paths: {},
+			},
+		]);
+
+		const content = messages[0]?.message.content ?? "";
+		expect(content).toContain("[subagent alpha] running (stalled)");
+		expect(content).toContain(
+			"no new output for 90s; the pane is still open. Steer, inspect, or stop it.",
+		);
+		expect(content).toContain("[subagent beta] failed");
+		expect(content).toContain(
+			"error: rate_limited (rate limited; do not retry blindly)",
+		);
+		expect(content).toContain("429 too many requests");
+	});
+
 	it("sends nothing for an empty batch", async () => {
 		const { delivery, messages, outbox } = deliveryEnv();
 
@@ -119,6 +151,21 @@ describe("createDelivery", () => {
 
 		expect(messages).toHaveLength(1);
 		expect(await outbox.read(POLICY)).toEqual([]);
+	});
+
+	it("consumes a settlement only once across drain and flush", async () => {
+		const harnessed = deliveryEnv({ busy: true });
+		await harnessed.delivery.stage([alpha]);
+		harnessed.setBusy(false);
+
+		const [drained] = await Promise.all([
+			harnessed.delivery.drain(),
+			harnessed.delivery.flush(),
+		]);
+
+		const injected = drained === undefined ? 0 : 1;
+		expect(injected + harnessed.messages.length).toBe(1);
+		expect(await harnessed.outbox.read(POLICY)).toEqual([]);
 	});
 
 	it("never sends the same settlement twice when clearing the outbox fails", async () => {

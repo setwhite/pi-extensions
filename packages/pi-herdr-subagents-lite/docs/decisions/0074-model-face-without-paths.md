@@ -43,3 +43,5 @@
 - 把路径塞进工具结果的 `details`：本扩展 `content` 与 `details` 是同一份 payload，模型照样看得见。
 - 在文案里劝父代理别读：约束不落在机制上；路径一旦摆在消息里，读的成本低于不读。
 - 只从 `content` 删、把值留在 `details`：本扩展 `ok()` 两处同一份 payload，藏不住；今天 `details` 也没有渲染方。
+
+后续调整见 [DEC-0080](0080-structured-child-error.md)、[DEC-0081](0081-stop-worktree-cleanup.md) 与 [DEC-0082](0082-per-turn-output-file.md)。

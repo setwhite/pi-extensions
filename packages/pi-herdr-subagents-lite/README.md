@@ -9,7 +9,9 @@ Run each subagent as a separate pi process in its own herdr tab. One tool, four 
 ## Features
 
 - A subagent is a separate pi process in a herdr tab, so a human can take the pane over at any time.
-- `spawn` returns at once. When the child settles, its answer arrives as one message. The settlement is written to `<dataDir>/outbox.json` first and handed to pi only while the main session is idle, so a turn in progress can neither drop it nor deliver it twice (DEC-0077). Settlements inside `aggregateWindowMs` merge into one message, and an oversize answer spills to `output.md`.
+- `spawn` returns at once. When the child settles, its answer arrives as one message. The settlement is written to `<dataDir>/outbox.json` first. While the main session is busy, the next `turn_end` injects it into the running tool loop; while idle, it is handed to pi immediately. The busy path never enters the followUp memory queue; the idle path still uses `sendMessage` and is delivered immediately (DEC-0077, DEC-0084). Settlements inside `aggregateWindowMs` merge into one message. Every turn with a non-empty answer is written to `output-<seq>.md`, one file per turn; the settlement carries that path plus an inline summary cut at `summaryMaxChars`.
+- A silent child is not a hang. `stallWarnMs` is the native timeout of the `agent.wait` long request: when it fires you get one `stalled` notice with the current status and how long the child has been silent. The pane keeps running, the run state does not change, and the wait re-arms. Each silent window warns once; `steer` resets the clock.
+- A child that hits HTTP 429, a rate limit or a quota, or that aborts its turn, settles as `failed` with `errorKind` (`rate_limited`, `aborted` or `error`) and a trimmed reason. The pane stays for takeover, and nothing switches models or retries on its own.
 - Depth is capped at one. A child registers only `request_input`; it cannot spawn grandchildren.
 - A child's question is recorded in `result.json`, never shown as a dialog in its pane. The parent either answers with `steer` or batches several children's questions into one `ask` call for you.
 - `worktree: true` gives a child its own checkout, so parallel writers never fight over the repository.
@@ -44,12 +46,14 @@ One global file: `<agent-dir>/pi-herdr-subagents-lite/config.json`. `<agent-dir>
   "excludeTools": ["ask"],
   // Default 16, range 1..64. At the limit spawn and steer return max_concurrent.
   "maxConcurrent": 16,
-  // Default 2000, range 200..100000 characters. A longer answer spills to output.md.
+  // Default 2000, range 200..100000 characters. Longer answers are cut in the settlement; the full text stays in output-<seq>.md.
   "summaryMaxChars": 2000,
   // Default 500, range 0..10000 ms. 0 = deliver each result at once.
   "aggregateWindowMs": 500,
   // Default 3000, range 100..60000 ms. No idle after esc within this window = close the pane and reopen it.
   "interruptGraceMs": 3000,
+  // Default 900000, range 0..86400000 ms. 0 = off. Soft window for a running child that has produced no new turn: one "stalled" notice, no pane kill.
+  "stallWarnMs": 900000,
   // Default ["quit", "reload"]. Values: new, resume, fork, quit, reload.
   "closeChildrenOn": ["quit", "reload"],
   // Default 2592000000 (30 days), range 0..31536000000 ms. 0 = never prune.
@@ -77,7 +81,7 @@ The call returns at once with `{"id":"alpha","status":"running"}`. Later a `[sub
 
 - `steer` on a running child interrupts its current turn with `esc`, waits for idle, then sends the message.
 - `inspect` is the only progress query. It injects nothing into context until you ask.
-- `stop` is idempotent and closes the pane.
+- `stop` is idempotent and closes the pane. `{"action":"stop","id":"alpha","removeWorktree":true}` also deletes the worktree once the pane is closed, and reports `worktreeCleanup` as `removed`, `kept`, `failed` or `not_applicable`. The default is `false`: `done`, `failed` and a plain `stop` never delete a worktree, so unmerged work is never lost.
 
 ### spawn parameters
 
@@ -94,7 +98,7 @@ Error codes: `invalid_id`, `duplicate_id`, `unknown_id`, `max_concurrent`, `not_
 
 ### Where files land
 
-`<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` holds `result.json`, `questions.json` and, when the answer is long, `output.md`. The child session lives apart, at `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`, so a path handed to the parent agent never leads to the transcript. `runKey` is generated per spawn (`<ms timestamp>-<8 base36 chars>-<id>`): the same id in another parent session or a parallel spawn gets its own directories, so an old `result.json` never reaches a new run. Both trees are pruned at session start once older than `runRetentionMs`.
+`<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` holds `result.json`, `questions.json` and one `output-<seq>.md` per turn that produced a non-empty answer. `seq` is that turn's `result.json` sequence, so a later `steer` never overwrites an earlier answer; an empty turn writes no file. The child session lives apart, at `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`, so a path handed to the parent agent never leads to the transcript. `runKey` is generated per spawn (`<ms timestamp>-<8 base36 chars>-<id>`): the same id in another parent session or a parallel spawn gets its own directories, so an old `result.json` never reaches a new run. Both trees are pruned at session start once older than `runRetentionMs`.
 
 ## Credits
 

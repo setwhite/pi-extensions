@@ -1,13 +1,17 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import { type RunService, ToolError } from "../run/index.ts";
-import { spawnFace, steerFace, viewFace } from "./face.ts";
+import {
+	type RunService,
+	spawnFace,
+	steerFace,
+	stopFace,
+	ToolError,
+	viewFace,
+} from "../run/index.ts";
 import { parameters, type SubagentParameters } from "./schema.ts";
 import { SPAWN_NOTE, toolText } from "./text.ts";
 
 export type SubagentTool = ToolDefinition<typeof parameters>;
-export type { RequestInputTool } from "./input.ts";
-export { createRequestInputTool } from "./input.ts";
 
 function ok(payload: unknown, note?: string) {
 	const text =
@@ -61,7 +65,13 @@ export function createSubagentTool({
 					case "steer":
 						return ok(steerFace(await runs.steer(params.id, params.message)));
 					case "stop":
-						return ok(steerFace(await runs.stop(params.id)));
+						return ok(
+							stopFace(
+								await runs.stop(params.id, {
+									removeWorktree: params.removeWorktree,
+								}),
+							),
+						);
 					case "inspect":
 						return ok(runs.inspect(params.id).map(viewFace));
 				}

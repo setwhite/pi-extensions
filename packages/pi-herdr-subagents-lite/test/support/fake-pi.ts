@@ -24,7 +24,7 @@ export interface FakePi {
 			| "agent_start"
 			| "agent_settled",
 		payload: unknown,
-	): Promise<void>;
+	): Promise<unknown[]>;
 	/** 换宿主会话身份：模拟另一个 pi 会话在同一份 outbox 上跑。 */
 	setSessionId(id: string): void;
 }
@@ -70,9 +70,11 @@ export function fakePi(): FakePi {
 			sessionId = id;
 		},
 		async fire(event, payload) {
+			const results: unknown[] = [];
 			for (const handler of handlers.get(event) ?? []) {
-				await handler(payload, ctx);
+				results.push(await handler(payload, ctx));
 			}
+			return results;
 		},
 	};
 }

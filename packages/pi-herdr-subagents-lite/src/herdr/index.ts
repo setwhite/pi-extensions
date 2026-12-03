@@ -79,10 +79,10 @@ export function createHerdrClient(endpoint: string): HerdrClient {
 			);
 		},
 
-		async startAgent({ name, paneId, args }) {
+		async startAgent({ name, paneId, args, kind }) {
 			await call(
 				"agent.start",
-				{ name, kind: "pi", pane_id: paneId, args, timeout_ms: 60_000 },
+				{ name, kind, pane_id: paneId, args, timeout_ms: 60_000 },
 				{ timeoutMs: MUTATION_MS },
 			);
 		},

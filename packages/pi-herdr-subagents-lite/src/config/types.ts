@@ -15,6 +15,7 @@ export const CONFIG_KEYS = [
 	"summaryMaxChars",
 	"aggregateWindowMs",
 	"interruptGraceMs",
+	"stallWarnMs",
 	"closeChildrenOn",
 	"runRetentionMs",
 ] as const;
@@ -27,6 +28,7 @@ export interface Config {
 	summaryMaxChars: number;
 	aggregateWindowMs: number;
 	interruptGraceMs: number;
+	stallWarnMs: number;
 	closeChildrenOn: ShutdownReason[];
 	runRetentionMs: number;
 }

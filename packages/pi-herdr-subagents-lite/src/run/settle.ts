@@ -1,6 +1,11 @@
+import type { ChildResult, ErrorKind } from "../protocol/index.ts";
 import { enqueue } from "./batch.ts";
 import { closePaneOf } from "./pane.ts";
-import { buildEnvelope, type ChildResult } from "./result.ts";
+import {
+	buildEnvelope,
+	buildErrorEnvelope,
+	buildStallEnvelope,
+} from "./result.ts";
 import type { RunStatus } from "./rules.ts";
 import { clearInterrupt, type RunRecord, type RunState } from "./state.ts";
 
@@ -26,6 +31,7 @@ export async function failRun(
 	state: RunState,
 	record: RunRecord,
 	message: string,
+	errorKind?: ErrorKind,
 ): Promise<void> {
 	if (record.status === "cancelled") {
 		return;
@@ -33,9 +39,16 @@ export async function failRun(
 	record.status = "failed";
 	clearInterrupt(record);
 	state.onProblem(`${record.id}: ${message}`);
-	const envelope = buildEnvelope(record, undefined, state.summaryMaxChars);
-	envelope.summary = message;
-	enqueue(state, envelope);
+	enqueue(state, buildErrorEnvelope(record, message, errorKind));
+}
+
+/** 达到 stallWarnMs 的软提醒：不动状态、不关 pane，子代理稍后完成仍正常结算。 */
+export function stallRun(
+	state: RunState,
+	record: RunRecord,
+	silentMs: number,
+): void {
+	enqueue(state, buildStallEnvelope(record, silentMs));
 }
 
 /** 子 pane 卡在审批或提问界面：不盲发按键，直接上报，等人去那个 pane 处理。 */

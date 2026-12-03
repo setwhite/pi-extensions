@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	agentDir,
 	dataDir,
@@ -29,6 +29,7 @@ describe("loadConfig", () => {
 			summaryMaxChars: 2000,
 			aggregateWindowMs: 500,
 			interruptGraceMs: 3000,
+			stallWarnMs: 900000,
 			closeChildrenOn: ["quit", "reload"],
 			runRetentionMs: 2592000000,
 		});
@@ -92,6 +93,19 @@ describe("loadConfig", () => {
 		);
 	});
 
+	it("accepts stallWarnMs 0 and the range bounds", () => {
+		expect(loadConfig(agentDirWith({ stallWarnMs: 0 })).stallWarnMs).toBe(0);
+		expect(
+			loadConfig(agentDirWith({ stallWarnMs: 86_400_000 })).stallWarnMs,
+		).toBe(86_400_000);
+		expect(() => loadConfig(agentDirWith({ stallWarnMs: -1 }))).toThrow(
+			/stallWarnMs/,
+		);
+		expect(() => loadConfig(agentDirWith({ stallWarnMs: 86_400_001 }))).toThrow(
+			/stallWarnMs/,
+		);
+	});
+
 	it("rejects an unknown shutdown reason", () => {
 		expect(() =>
 			loadConfig(agentDirWith({ closeChildrenOn: ["quit", "explode"] })),
@@ -117,21 +131,16 @@ describe("paths", () => {
 		);
 	});
 
-	it("falls back to the default agent dir for an empty PI_CODING_AGENT_DIR", () => {
-		vi.stubEnv("PI_CODING_AGENT_DIR", "");
-		try {
-			expect(agentDir()).toBe(join(homedir(), ".pi", "agent"));
-		} finally {
-			vi.unstubAllEnvs();
-		}
+	it("falls back to the default agent dir for an empty configured value", () => {
+		expect(agentDir("", "/home/u")).toBe(join("/home/u", ".pi", "agent"));
+		expect(agentDir(undefined, "/home/u")).toBe(
+			join("/home/u", ".pi", "agent"),
+		);
 	});
 
-	it("uses PI_CODING_AGENT_DIR when it is set", () => {
-		vi.stubEnv("PI_CODING_AGENT_DIR", join("/tmp", "agent"));
-		try {
-			expect(agentDir()).toBe(join("/tmp", "agent"));
-		} finally {
-			vi.unstubAllEnvs();
-		}
+	it("uses the configured agent dir when it is set", () => {
+		expect(agentDir(join("/tmp", "agent"), "/home/u")).toBe(
+			join("/tmp", "agent"),
+		);
 	});
 });

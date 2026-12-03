@@ -1,61 +1,54 @@
-import { readFile } from "node:fs/promises";
-import { outputPath, resultPath } from "./paths.ts";
-import { type RunStatus, truncateSummary } from "./rules.ts";
-import type { ChildQuestion, RunRecord } from "./state.ts";
+import type {
+	ChildResult,
+	Envelope,
+	ErrorKind,
+	RunStatus,
+} from "../protocol/index.ts";
+import { outputPath } from "../protocol/index.ts";
+import { truncateSummary } from "./rules.ts";
 
-export type ChildResultState = "turn_end" | "needs_input";
-
-export interface ChildResult {
-	seq: number;
-	state: ChildResultState;
-	text?: string;
-	questions?: ChildQuestion[];
-	/** 子侧原文超限时落盘的全文路径。 */
-	output?: string;
-	at?: number;
-}
-
-export interface Envelope {
+/** buildEnvelope 只读记录的这几个字段：避免把整个 RunRecord 拖进纯装配函数。 */
+export interface EnvelopeSource {
 	id: string;
+	runKey: string;
 	status: RunStatus;
-	/** 投递身份：同一次 run 的同一份结果只投一次（DEC-0077）。不渲染进模型面。 */
-	runKey?: string;
-	seq?: number;
-	summary?: string;
-	truncated?: boolean;
-	/** 只放父代理要动手的路径；子会话与 run 目录一律不给模型面。 */
-	paths: { worktree?: string; output?: string };
-	questions?: ChildQuestion[];
+	runDir: string;
+	seq: number;
+	worktree?: { path: string };
 }
 
-export async function readChildResult(
-	runDir: string,
-): Promise<ChildResult | undefined> {
-	let raw: string;
-	try {
-		raw = await readFile(resultPath(runDir), "utf8");
-	} catch {
-		return undefined;
+/** 软静音提醒：不改 run 状态，也不代表完成；只带白名单字段。 */
+export function buildStallEnvelope(
+	record: EnvelopeSource,
+	silentMs: number,
+): Envelope {
+	return {
+		id: record.id,
+		status: record.status,
+		runKey: record.runKey,
+		seq: record.seq,
+		paths: {},
+		notice: "stalled",
+		silentMs,
+	};
+}
+
+/** 失败信封：保留 worktree 指针供人工接管，errorKind 告诉主代理能不能重试。 */
+export function buildErrorEnvelope(
+	record: EnvelopeSource,
+	message: string,
+	errorKind: ErrorKind | undefined,
+): Envelope {
+	const envelope = buildEnvelope(record, undefined, 0);
+	envelope.summary = message;
+	if (errorKind !== undefined) {
+		envelope.errorKind = errorKind;
 	}
-	try {
-		const parsed = JSON.parse(raw) as Partial<ChildResult>;
-		if (
-			typeof parsed.seq !== "number" ||
-			Number.isInteger(parsed.seq) === false
-		) {
-			return undefined;
-		}
-		if (parsed.state !== "turn_end" && parsed.state !== "needs_input") {
-			return undefined;
-		}
-		return parsed as ChildResult;
-	} catch {
-		return undefined;
-	}
+	return envelope;
 }
 
 export function buildEnvelope(
-	record: RunRecord,
+	record: EnvelopeSource,
 	result: ChildResult | undefined,
 	limit: number,
 ): Envelope {
@@ -74,9 +67,9 @@ export function buildEnvelope(
 	if (text !== undefined && text.trim() !== "") {
 		const { summary, truncated } = truncateSummary(text, limit);
 		envelope.summary = summary;
-		if (truncated || result?.output !== undefined) {
-			envelope.paths.output = result?.output ?? outputPath(record.runDir);
-		}
+		// 非空回复始终带本回合文件的绝对路径，短回复也能直接把指针交给下一个子代理。
+		envelope.paths.output =
+			result?.output ?? outputPath(record.runDir, result?.seq ?? record.seq);
 		if (truncated) {
 			envelope.truncated = true;
 		}

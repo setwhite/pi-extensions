@@ -1,13 +1,8 @@
-export const ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+import type { RunStatus } from "../protocol/index.ts";
 
-export type RunStatus =
-	| "starting"
-	| "running"
-	| "interrupting"
-	| "needs_input"
-	| "done"
-	| "failed"
-	| "cancelled";
+export type { RunStatus } from "../protocol/index.ts";
+
+export const ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 
 const SLOTTED: readonly RunStatus[] = ["starting", "running", "interrupting"];
 

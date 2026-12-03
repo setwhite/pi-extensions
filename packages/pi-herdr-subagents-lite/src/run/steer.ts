@@ -1,4 +1,4 @@
-import { clearChildQuestions } from "./child-result.ts";
+import { clearChildQuestions } from "../protocol/index.ts";
 import { errorText, ToolError } from "./errors.ts";
 import { armInterrupt } from "./interrupt.ts";
 import { closePaneOf, ensurePane, promptWhenReady } from "./pane.ts";

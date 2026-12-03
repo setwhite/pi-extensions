@@ -28,3 +28,5 @@
 - 往 pane 里 `send_text` 输入 `pi …` 命令：能跑通，但要自己处理 PowerShell / bash 引号与 shell 就绪边界，还丢掉具名 agent。
 - 子 pane 注入 `HERDR_ENV=0` 关掉集成：herdr 自注变量优先，无效。
 - 用 CLI `herdr agent start` 兜底：等于把已删掉的子进程调用加回来。
+
+后续调整见 [DEC-0083](0083-cancellable-readiness-wait.md)。

@@ -27,6 +27,7 @@ function parse(raw: Raw, file: string): Config {
 		summaryMaxChars: reader.integer("summaryMaxChars", 2000, 200, 100_000),
 		aggregateWindowMs: reader.integer("aggregateWindowMs", 500, 0, 10_000),
 		interruptGraceMs: reader.integer("interruptGraceMs", 3000, 100, 60_000),
+		stallWarnMs: reader.integer("stallWarnMs", 15 * 60_000, 0, 86_400_000),
 		closeChildrenOn: reader.reasons(),
 		runRetentionMs: reader.integer(
 			"runRetentionMs",

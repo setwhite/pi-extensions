@@ -1,5 +1,4 @@
 import { HerdrError } from "../herdr/index.ts";
-import { childEnv } from "./args.ts";
 import { errorText } from "./errors.ts";
 import type { RunRecord, RunState } from "./state.ts";
 
@@ -14,7 +13,7 @@ export async function ensurePane(
 	const base = {
 		cwd: record.worktree?.path ?? record.cwd,
 		label: record.id,
-		env: childEnv({ id: record.id, runDir: record.runDir }),
+		env: record.env,
 		workspaceId: state.workspaceId,
 	};
 	const paneId = await state.client.createTab(
@@ -23,7 +22,12 @@ export async function ensurePane(
 			: { ...base, workspaceId: record.worktree.workspaceId },
 	);
 	record.paneId = paneId;
-	await state.client.startAgent({ name: record.id, paneId, args: record.args });
+	await state.client.startAgent({
+		name: record.id,
+		paneId,
+		args: record.args,
+		kind: record.kind,
+	});
 }
 
 const READY_BUDGET_MS = 30_000;
@@ -40,13 +44,18 @@ function isStarting(error: unknown): boolean {
  * 等 herdr 把这个 pane 的 agent 标成 interactive_ready。
  * 必须用 agent.get 轮询：只有它的 handler 会推进启动状态，agent.list 与 agent.prompt 都不会，
  * 不轮询的话 agent.start 会一直停在 launch pending，prompt 回 agent_not_ready 直到超时。
+ * aborted 在每一拍复查：等就绪期间 run 可能已经被 stop / closeChildren 取消。
  */
 async function awaitAgentReady(
 	state: RunState,
 	target: string,
 	deadline: number,
+	aborted?: () => boolean,
 ): Promise<void> {
 	for (;;) {
+		if (aborted?.() === true) {
+			return;
+		}
 		try {
 			const agent = await state.client.getAgent(target);
 			if (agent.interactiveReady) {
@@ -56,6 +65,9 @@ async function awaitAgentReady(
 			if (!isStarting(error)) {
 				throw error;
 			}
+		}
+		if (aborted?.() === true) {
+			return;
 		}
 		if (state.now() >= deadline) {
 			throw new HerdrError(
@@ -79,7 +91,7 @@ export async function promptWhenReady(
 ): Promise<void> {
 	const deadline = state.now() + READY_BUDGET_MS;
 	for (;;) {
-		await awaitAgentReady(state, target, deadline);
+		await awaitAgentReady(state, target, deadline, aborted);
 		if (aborted?.() === true) {
 			return;
 		}

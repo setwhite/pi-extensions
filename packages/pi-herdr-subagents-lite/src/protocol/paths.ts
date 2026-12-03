@@ -55,8 +55,9 @@ export function questionsPath(runDir: string): string {
 	return join(runDir, "questions.json");
 }
 
-export function outputPath(runDir: string): string {
-	return join(runDir, "output.md");
+/** 每回合一个文件：seq 就是该回合 result.json 的序号，后续 steer 不会覆盖前序答案。 */
+export function outputPath(runDir: string, seq: number): string {
+	return join(runDir, `output-${seq}.md`);
 }
 
 export async function ensureDir(dir: string): Promise<void> {

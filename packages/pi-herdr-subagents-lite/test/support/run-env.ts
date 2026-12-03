@@ -2,7 +2,9 @@ import { mkdtempSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createPiChild } from "../../src/extension/pi-child.ts";
 import type { HerdrClient } from "../../src/herdr/index.ts";
+import type { ChildLaunch } from "../../src/run/child.ts";
 import {
 	createRunService,
 	type Envelope,
@@ -41,6 +43,10 @@ export interface RunOptions {
 	sessionsDir?: string;
 	/** 固定目录名的随机源，让 runKey 断言不依赖真实随机数。 */
 	random?: () => number;
+	/** 0 关闭卡死提醒；测试会调小。 */
+	stallWarnMs?: number;
+	/** 子进程命令 adapter；测试可换 kind 验证注入。 */
+	child?: ChildLaunch;
 }
 
 export function setupRun(options: RunOptions = {}): RunEnv {
@@ -60,6 +66,7 @@ export function setupRun(options: RunOptions = {}): RunEnv {
 	const problems: string[] = [];
 	const service = createRunService({
 		client: options.wrapClient?.(fake.client) ?? fake.client,
+		child: options.child ?? createPiChild(),
 		runsDir,
 		sessionsDir,
 		maxConcurrent: options.maxConcurrent ?? 16,
@@ -67,6 +74,7 @@ export function setupRun(options: RunOptions = {}): RunEnv {
 		summaryMaxChars: 40,
 		aggregateWindowMs: options.aggregateWindowMs ?? 0,
 		interruptGraceMs: options.interruptGraceMs ?? 50,
+		stallWarnMs: options.stallWarnMs ?? 0,
 		workspaceId: options.workspaceId,
 		emptyResultGraceMs: 120,
 		random: options.random,

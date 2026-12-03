@@ -13,14 +13,93 @@ describe("stop", () => {
 		await expect(service.stop("alpha")).resolves.toEqual({
 			id: "alpha",
 			status: "cancelled",
+			worktreeCleanup: "not_applicable",
 		});
 		await expect(service.stop("alpha")).resolves.toEqual({
 			id: "alpha",
 			status: "cancelled",
+			worktreeCleanup: "not_applicable",
 		});
 
 		expect(fake.closedPanes).toEqual(["w1:p1"]);
 		expect(service.inspect("alpha")[0]?.status).toBe("cancelled");
+		service.shutdown();
+	});
+
+	it("keeps the worktree unless removal is explicit", async () => {
+		const { service, fake } = setupRun();
+		await service.spawn({ id: "alpha", objective: "x", worktree: true });
+
+		await expect(service.stop("alpha")).resolves.toEqual({
+			id: "alpha",
+			status: "cancelled",
+			worktreeCleanup: "kept",
+		});
+		expect(fake.calls).not.toContain("removeWorktree");
+		expect(service.inspect("alpha")[0]?.worktree).toBe("/tmp/wt");
+		service.shutdown();
+	});
+
+	it("removes the worktree after closing the pane when asked", async () => {
+		const { service, fake } = setupRun();
+		await service.spawn({ id: "alpha", objective: "x", worktree: true });
+
+		const result = await service.stop("alpha", { removeWorktree: true });
+
+		expect(result).toEqual({
+			id: "alpha",
+			status: "cancelled",
+			worktreeCleanup: "removed",
+		});
+		expect(fake.removedWorktrees).toEqual(["w9"]);
+		// DEC-0081：先把 pane 关掉，再回收它所在的 workspace。
+		expect(fake.calls.lastIndexOf("closePane")).toBeLessThan(
+			fake.calls.indexOf("removeWorktree"),
+		);
+		expect(service.inspect("alpha")[0]?.worktree).toBeUndefined();
+
+		// 重复清理是幂等的，不会再调一次 removeWorktree。
+		await expect(
+			service.stop("alpha", { removeWorktree: true }),
+		).resolves.toEqual(result);
+		expect(fake.removedWorktrees).toEqual(["w9"]);
+		service.shutdown();
+	});
+
+	it("treats removal on a non-worktree run as a no-op", async () => {
+		const { service, fake } = setupRun();
+		await service.spawn({ id: "alpha", objective: "x" });
+
+		await expect(
+			service.stop("alpha", { removeWorktree: true }),
+		).resolves.toEqual({
+			id: "alpha",
+			status: "cancelled",
+			worktreeCleanup: "not_applicable",
+		});
+		expect(fake.calls).not.toContain("removeWorktree");
+		service.shutdown();
+	});
+
+	it("reports a failed removal, keeps the worktree, and retries", async () => {
+		const { service, fake, problems } = setupRun();
+		await service.spawn({ id: "alpha", objective: "x", worktree: true });
+		fake.failNext("removeWorktree", new Error("workspace busy"));
+
+		await expect(
+			service.stop("alpha", { removeWorktree: true }),
+		).resolves.toEqual({
+			id: "alpha",
+			status: "cancelled",
+			worktreeCleanup: "failed",
+		});
+		expect(service.inspect("alpha")[0]?.worktree).toBe("/tmp/wt");
+		expect(problems.join("\n")).toContain("worktree cleanup failed");
+
+		await expect(
+			service.stop("alpha", { removeWorktree: true }),
+		).resolves.toMatchObject({ worktreeCleanup: "removed" });
+		expect(fake.removedWorktrees).toEqual(["w9"]);
 		service.shutdown();
 	});
 

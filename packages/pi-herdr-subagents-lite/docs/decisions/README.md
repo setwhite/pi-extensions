@@ -1,6 +1,6 @@
 # 决策
 
-当前设计（v2）：子代理是 herdr tab 里的常驻 pi 子进程，深度上限 1。模型面是 `subagent`（`spawn` / `steer` / `inspect` / `stop`），子侧只有 `request_input`。完成靠 `result.json`，投递靠落盘 outbox 加 `agent_settled` 时机（[DEC-0077](0077-outbox-before-delivery.md)）。当前代码见 [ARCHITECTURE](../ARCHITECTURE.md)，契约见 [v2 契约](../specs/0002_v2_architecture_spec.md)。
+当前设计（v2）：子代理是 herdr tab 里的常驻 pi 子进程，深度上限 1。模型面是 `subagent`（`spawn` / `steer` / `inspect` / `stop`），子侧只有 `request_input`。完成靠 `result.json`，投递靠落盘 outbox：忙时由 `turn_end` 注入当前循环，空闲时 `sendMessage`，`agent_settled` 兜底（[DEC-0077](0077-outbox-before-delivery.md)、[DEC-0084](0084-turn-end-injection.md)）。当前代码见 [ARCHITECTURE](../ARCHITECTURE.md)，契约见 [v2 契约](../specs/0002_v2_architecture_spec.md)。
 
 v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留为历史记录，其中被 v2 移除的部分见[契约 §3](../specs/0002_v2_architecture_spec.md)；DEC-0061 的路径约束经 [DEC-0074](0074-model-face-without-paths.md) 在 v2 恢复。
 
@@ -19,6 +19,7 @@ v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留
 ## 架构
 
 - [0055](0055-architecture-naming.md) 模块命名与文件拆分
+- [0078](0078-three-layer-boundaries.md) 三层物理边界：Core / pi 薄壳 / 子侧入口，不拆包
 
 ## 布局与启动
 
@@ -33,6 +34,7 @@ v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留
 - [0071](0071-completion-by-agent-wait.md) 完成通知用 `agent.wait`，不用 `events.subscribe`
 - [0072](0072-pending-questions-file.md) 待答问题落 `questions.json`，`turn_end` 不能盖掉 `needs_input`
 - [0073](0073-agent-get-readiness-poll.md) 起 agent 后轮询 `agent.get` 等就绪，不靠 prompt 重试
+- [0083](0083-cancellable-readiness-wait.md) 等就绪期间可被 stop / shutdown 取消
 - [0056](0056-auto-exit-channel.md) auto-exit 用 pane env 传。已由 0063 取代
 
 ## 任务与上下文
@@ -49,7 +51,10 @@ v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留
 - [0030](0030-async-only.md) 只做异步交付
 - [0031](0031-crash-recovery.md) 死亡不自动重启，send 可重启
 - [0036](0036-result-pipeline.md) 结果投递路径
-- [0077](0077-outbox-before-delivery.md) 结算先落盘 outbox，只在空闲时交给宿主，不靠 followUp 队列
+- [0077](0077-outbox-before-delivery.md) 结算先落盘 outbox，不靠 followUp 队列
+- [0084](0084-turn-end-injection.md) 忙时 turn_end 注入结算，空闲仍 sendMessage，agent_settled 兜底
+- [0080](0080-structured-child-error.md) 子侧写结构化错误，父侧据此结算 failed
+- [0082](0082-per-turn-output-file.md) 每回合非空回复落 `output-<seq>.md`
 - [0052](0052-completion-snapshot.md) 完成检测用 agent list 快照。已由 0062 / 0064 取代
 
 ## 终止与存活
@@ -60,6 +65,7 @@ v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留
 - [0066](0066-starting-phase.md) 启动中也是状态，不参与存活对账
 - [0065](0065-settle-state-machine.md) 结算收敛成一个状态机
 - [0076](0076-single-watch-ownership.md) 活跃 run 的 pane 变更、超时重开与结算只由 watcher 单循环执行
+- [0079](0079-stall-warning.md) 卡死发 `stalled` 软提醒，不动 pane 与状态
 
 ## 身份与展示
 
@@ -96,4 +102,5 @@ v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留
 - [0059](0059-skill-lookup.md) skills 白名单按名字查 pi 的发现集
 - [0061](0061-no-session-path.md) 模型面不带 session 路径与 pane id。路径部分经 DEC-0074 在 v2 恢复
 - [0074](0074-model-face-without-paths.md) 模型面只给结果，不给路径
+- [0081](0081-stop-worktree-cleanup.md) `stop` 可显式删 worktree，默认永不删
 - [0075](0075-child-session-outside-run-dir.md) 子会话与 run 产物分家，目录名用每次 spawn 生成的 runKey

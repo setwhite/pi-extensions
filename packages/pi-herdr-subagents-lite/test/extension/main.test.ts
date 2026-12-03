@@ -42,9 +42,10 @@ describe("main extension", () => {
 		expect(result.isError).toBe(true);
 		expect(result.content[0]?.text).toContain("not_in_herdr");
 
-		await expect(
-			fire("session_shutdown", { type: "session_shutdown", reason: "quit" }),
-		).resolves.toBeUndefined();
+		await fire("session_shutdown", {
+			type: "session_shutdown",
+			reason: "quit",
+		});
 		expect(notifications).toEqual([]);
 	});
 
