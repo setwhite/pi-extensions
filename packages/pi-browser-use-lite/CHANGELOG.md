@@ -2,7 +2,7 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
 
-## 未发布
+## 0.4.6 — 2026-12-04
 
 - 修：没用浏览器时退出不再卡 5 秒。只有建过 target 或扩展连着才发 `automation.cleanup`。
 - 修：`chrome_act` 的 batch 语义：子步骤不接受嵌套 batch；缺 `tab` 时继承顶层；顶层 `see` 在 batch 完成后同样生效；`navigate` 与 `wait` 的超时按剩余预算收紧。
