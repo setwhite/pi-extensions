@@ -13,3 +13,10 @@
 - 不抽共享运行时包。pi 的包在独立的 module root 里加载，共享依赖实例不可靠。跨包依赖还必须打进 tarball。
 - 不统一代码风格。三个包的格式不同。用嵌套 biome 配置 `"root": false` 原样保留，避免纯格式化 diff 毁掉 blame。
 - 不统一 tsc 严格档。把 herdr 的 `noUncheckedIndexedAccess` / `verbatimModuleSyntax` / `erasableSyntaxOnly` 加到 web-search 会引出 97 个类型错误。这属于独立重构。
+
+后记：这两条已推翻。
+
+- 代码风格已统一：五个包都开 tab 缩进、行宽 80，Biome 统一到 `^2.6.2`，`$schema` 统一到 2.6.4。格式化单独成一次改动，不与功能修改混在一起。
+- tsc 严格档已统一：五个包都开 `noUncheckedIndexedAccess` / `verbatimModuleSyntax` / `erasableSyntaxOnly`，`target` 与 `lib` 统一到 ES2023。实测 107（web-search）、80（browser）、61（ask）、2（todo）、0（herdr）处类型错误，逐个显式收窄，没有新增非空断言，也没有用 `?? ""` / `?? 0` 吞掉缺值。
+- `devDependencies` 与 `engines.node` 也对齐了：宿主包范围统一 `^1.4.0`，typebox `^1.4.0`，`@types/node` `^26.6.5`，vitest `^5.0.5`，全部已有解析版本，未引入新包。
+- blame 的代价照单接受：herdr 与 web-search 的格式化 diff 各占一次独立提交范围。
