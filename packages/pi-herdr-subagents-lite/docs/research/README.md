@@ -11,3 +11,4 @@
 - [0007](0007-herdr-socket-api.md) Socket API 全量核对：NDJSON、一请求一连接、schema 字段
 - [0008](0008-e2e-agent-wait-pane-close.md) 真机 e2e：pane 中途被关、`agent.wait` 的两种响应、提问闭环
 - [0009](0009-agent-start-readiness.md) socket 起的托管 agent 卡在启动中，只能靠轮询 `agent.get` 推进
+- [0010](0010-worktree-remove-and-pane-busy.md) 关掉最后一个 pane 后 `worktree.remove` 报 `workspace_not_found`；新 shell 就绪前 `agent.start` 报 `agent_pane_busy`

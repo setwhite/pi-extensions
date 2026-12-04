@@ -4,6 +4,7 @@ import { prepareWorktree, rollback } from "./launch.ts";
 import { promptWhenReady } from "./pane.ts";
 import { buildRecord } from "./record.ts";
 import { checkStart, type RunStatus } from "./rules.ts";
+import { startAgentWhenReady } from "./start.ts";
 import { persist, type RunState, slottedCount } from "./state.ts";
 import { promptText, resolveCwd } from "./task.ts";
 import { watch } from "./watch.ts";
@@ -79,12 +80,11 @@ export async function spawn(
 		if (paneId === undefined) {
 			throw new Error("no pane was created");
 		}
-		await state.client.startAgent({
-			name: record.id,
-			paneId,
-			args: record.args,
-			kind: record.kind,
-		});
+		await startAgentWhenReady(
+			state,
+			{ name: record.id, paneId, args: record.args, kind: record.kind },
+			stopped,
+		);
 		if (stopped()) {
 			throw new SpawnStopped();
 		}

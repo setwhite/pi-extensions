@@ -54,8 +54,10 @@ export const singleImport = [
 			"src/protocol/result.ts",
 			"src/protocol/text.ts",
 			"src/run/prune.ts",
+			"src/run/worktree.ts",
 		],
 	},
+	{ specifier: /^node:child_process$/, only: ["src/run/worktree.ts"] },
 	{
 		specifier: /^node:path$/,
 		only: ["src/config/", "src/protocol/", "src/run/"],

@@ -34,7 +34,7 @@ export async function reopenAndSubmit(
 		state.stopped;
 	await closePaneOf(state, record);
 	try {
-		await ensurePane(state, record);
+		await ensurePane(state, record, stale);
 		if (record.generation !== generation) {
 			// stop / closeChildren 在重开期间抢先：新 pane 不能留在侧边栏。
 			await closePaneOf(state, record);

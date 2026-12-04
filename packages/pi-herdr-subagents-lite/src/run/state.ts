@@ -77,6 +77,8 @@ export interface RunDeps {
 	/** 调用方所在的 herdr workspace；不在 herdr 里时为空，交给 herdr 自己挑。 */
 	workspaceId?: string;
 	onProblem: (message: string) => void;
+	/** 兜底清磁盘 checkout：workspace 已被 herdr 收掉时用它，实现见 run/worktree.ts。 */
+	removeWorktreeDir?: (cwd: string, path: string) => Promise<void>;
 	/** 状态迁移后的同步回调：CLI 用它把 record 落成 run.json。 */
 	onRecordChange?: (record: RunRecord) => Promise<void> | void;
 	/** 跨进程所有权校验：为真表示别的进程已接管，本进程让位退出。 */

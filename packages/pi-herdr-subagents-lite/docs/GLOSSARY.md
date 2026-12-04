@@ -41,5 +41,5 @@
 | **agy2pi** | 无宿主 CLI：`spawn` / `steer` / `wait` / `stop` / `inspect`，只经 Core 读写 `run.json`，可在 herdr 之外等待终态 | 不是 pi 工具，也不是新的调度层 |
 | **接管让位** | 盘上 `generation` 大于本进程记录时，旧等待者输出 `superseded` 退出 0：不关 pane、不改状态 | 不是失败，也不是取消 |
 | **worktree** | `worktree.create` 出来的独立 checkout，作为并发可写任务的 cwd | 不是 branch，也不是 stash |
-| **worktree 清理** | `stop({ id, removeWorktree: true })` 关 pane 后删 worktree，回报 `removed` / `kept` / `failed` / `not_applicable` | 不是默认行为，`done` / `failed` 也从不自动删 |
+| **worktree 清理** | `stop({ id, removeWorktree: true })` 先 `worktree.remove`（遇 `workspace_not_found` 回退 `git worktree remove --force`）再关 pane，回报 `removed` / `kept` / `failed` / `not_applicable` | 不是默认行为，`done` / `failed` 也从不自动删 |
 | **v1** | profile、inbox 文件协议、turn 事件、轮询存活检测 | 已被 v2 取代 |

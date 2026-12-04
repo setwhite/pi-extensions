@@ -40,7 +40,7 @@ describe("stop", () => {
 		service.shutdown();
 	});
 
-	it("removes the worktree after closing the pane when asked", async () => {
+	it("removes the worktree before closing the pane when asked", async () => {
 		const { service, fake } = setupRun();
 		await service.spawn({ id: "alpha", objective: "x", worktree: true });
 
@@ -52,9 +52,9 @@ describe("stop", () => {
 			worktreeCleanup: "removed",
 		});
 		expect(fake.removedWorktrees).toEqual(["w9"]);
-		// DEC-0081：先把 pane 关掉，再回收它所在的 workspace。
-		expect(fake.calls.lastIndexOf("closePane")).toBeLessThan(
-			fake.calls.indexOf("removeWorktree"),
+		// research/0010：先删 worktree，再关 pane —— 关掉 workspace 最后一个 pane 会连 workspace 一起销毁。
+		expect(fake.calls.indexOf("removeWorktree")).toBeLessThan(
+			fake.calls.lastIndexOf("closePane"),
 		);
 		expect(service.inspect("alpha")[0]?.worktree).toBeUndefined();
 

@@ -1,11 +1,13 @@
 import { HerdrError } from "../herdr/index.ts";
 import { errorText } from "./errors.ts";
+import { startAgentWhenReady } from "./start.ts";
 import type { RunRecord, RunState } from "./state.ts";
 
 /** 关掉过 pane 的 run 再续跑时重开一个 pane，沿用原 session 与启动参数。 */
 export async function ensurePane(
 	state: RunState,
 	record: RunRecord,
+	aborted?: () => boolean,
 ): Promise<void> {
 	if (record.paneId !== undefined) {
 		return;
@@ -22,12 +24,11 @@ export async function ensurePane(
 			: { ...base, workspaceId: record.worktree.workspaceId },
 	);
 	record.paneId = paneId;
-	await state.client.startAgent({
-		name: record.id,
-		paneId,
-		args: record.args,
-		kind: record.kind,
-	});
+	await startAgentWhenReady(
+		state,
+		{ name: record.id, paneId, args: record.args, kind: record.kind },
+		aborted,
+	);
 }
 
 const READY_BUDGET_MS = 30_000;

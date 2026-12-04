@@ -8,6 +8,7 @@ import {
 	type WorktreeCleanup,
 	wakeWatch,
 } from "./state.ts";
+import { reclaimWorktree } from "./worktree.ts";
 
 export interface CloseChildrenResult {
 	failed: Array<{ id: string; reason: string }>;
@@ -24,31 +25,24 @@ export interface StopResult {
 	worktreeCleanup: WorktreeCleanup;
 }
 
-/** pane 先关，再删 worktree；删失败只如实回报，不回滚已关的 pane。 */
-async function cleanupWorktree(
-	state: RunState,
-	record: RunRecord,
-	remove: boolean,
-): Promise<WorktreeCleanup> {
+/** 真的要去删 worktree：显式要求、记录里还有 workspace、而且还没删过。 */
+function removing(record: RunRecord, remove: boolean): boolean {
+	return (
+		remove &&
+		record.worktree !== undefined &&
+		record.worktreeCleanup !== "removed"
+	);
+}
+
+/** 不删时的回报：已经删过、本来就没有、或上次删失败过。 */
+function keptVerdict(record: RunRecord): WorktreeCleanup {
 	if (record.worktreeCleanup === "removed") {
 		return "removed";
 	}
 	if (record.worktree === undefined) {
 		return "not_applicable";
 	}
-	if (!remove) {
-		return record.worktreeCleanup === "failed" ? "failed" : "kept";
-	}
-	try {
-		await state.client.removeWorktree(record.worktree.workspaceId);
-		record.worktree = undefined;
-		return "removed";
-	} catch (error) {
-		state.onProblem(
-			`${record.id}: worktree cleanup failed: ${errorText(error)}`,
-		);
-		return "failed";
-	}
+	return record.worktreeCleanup === "failed" ? "failed" : "kept";
 }
 
 export async function stop(
@@ -60,20 +54,23 @@ export async function stop(
 	if (record === undefined) {
 		throw new ToolError("unknown_id", `no run named "${id}" in this session`);
 	}
+	const remove = removing(record, options.removeWorktree === true);
 	if (record.status !== "cancelled") {
 		record.status = "cancelled";
 		record.pendingSteer = undefined;
 		record.generation += 1;
 		clearInterrupt(record);
 		wakeWatch(record);
-		await closePaneOf(state, record);
+		// 要删 worktree 时 pane 留到删完之后关：关掉 workspace 最后一个 pane 会连 workspace 一起销毁。
+		if (!remove) {
+			await closePaneOf(state, record);
+		}
 		await persist(state, record);
 	}
-	const worktreeCleanup = await cleanupWorktree(
-		state,
-		record,
-		options.removeWorktree === true,
-	);
+	// 删失败只如实回报：pane 由 reclaimWorktree 在 finally 里关，漏不掉。
+	const worktreeCleanup = remove
+		? await reclaimWorktree(state, record)
+		: keptVerdict(record);
 	record.worktreeCleanup = worktreeCleanup;
 	await persist(state, record);
 	return { id, status: "cancelled", worktreeCleanup };
