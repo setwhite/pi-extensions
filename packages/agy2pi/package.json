@@ -11,7 +11,8 @@
     "agy2pi": "./src/bin.ts"
   },
   "files": [
-    "src"
+    "src",
+    "plugins"
   ],
   "packageManager": "pnpm@12.3.4",
   "scripts": {

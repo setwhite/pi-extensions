@@ -1,11 +1,10 @@
 # 0003 · agy2pi CLI 与 AGY Skill 契约
 
-本规格在仓库内新增独立 workspace 包 `packages/agy2pi`（面向 Antigravity CLI 的无宿主 CLI）与仓库根 AGY Plugin（`.agents/plugins/pi-subagents/`），通过窄包出口复用 [pi-herdr-subagents-lite](../../package.json) 的 Core（`config`、`herdr`、`protocol`、`run`）与子侧协议（`child`）。`pi-herdr-subagents-lite` 保持纯 pi 扩展发布物，不包含 CLI 代码或 `bin`。
+本规格在仓库内新增独立 workspace 包 `packages/agy2pi`（面向 Antigravity CLI 的无宿主 CLI 与 AGY Plugin `packages/agy2pi/plugins/agy2pi-subagents/`），通过窄包出口复用 [pi-herdr-subagents-lite](../../package.json) 的 Core（`config`、`herdr`、`protocol`、`run`）与子侧协议（`child`）。`pi-herdr-subagents-lite` 保持纯 pi 扩展发布物，不包含 CLI 代码或 `bin`。
 
 归属模块：
 - `packages/pi-herdr-subagents-lite`：仅小幅扩展 `src/protocol/`、`src/run/`，并在 `package.json` 声明窄 `exports`。
-- `packages/agy2pi`：独立 CLI 包（`"private": true`），承载 `agy2pi` 可执行入口、实现与单测。
-- `.agents/plugins/pi-subagents/`：AGY 原生插件（Rule + Skill）。
+- `packages/agy2pi`：独立 CLI 包（`"private": true`），承载 `agy2pi` 可执行入口、实现、单测与 AGY Plugin（`plugins/agy2pi-subagents/`）。
 
 ## 问题
 
@@ -37,9 +36,9 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
   - CLI 参数解析只使用 Node 内置 `node:util` 的 `parseArgs`。
   - 只允许导入 `node:*`、包内模块与 `pi-herdr-subagents-lite/{config,herdr,protocol,run}`；禁止依赖 `@earendil-works/pi-coding-agent`、`typebox` 或 `pi-herdr-subagents-lite` 的根入口及 pi 薄壳。
   - 配包内 `scripts/import-graph.mjs`、`tsconfig.json`、`vitest.config.ts`、`docs/ARCHITECTURE.md` 与 `test/boundary.test.ts`（断言依赖边界与单文件 150 行上限）。
-- 仓库根新增 AGY 原生插件目录 `.agents/plugins/pi-subagents/`（当前仓库自动生效，后续整目录打包即可）：
+- `packages/agy2pi/plugins/agy2pi-subagents/` 存放 AGY 原生插件（不在项目根创建 `.agents/`，由用户在 `~/.gemini/config/plugins.json` 挂载）：
   ```text
-  .agents/plugins/pi-subagents/
+  packages/agy2pi/plugins/agy2pi-subagents/
   ├── plugin.json
   ├── rules/
   │   └── AGENTS.md
@@ -170,12 +169,12 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
 - **并发槽位防僵尸**：仅将 `run.json` 为占槽态且 `paneId` 存在于 `herdr.listPanes()` 中的 run 计入 `maxConcurrent`；CLI 强杀残留的死记录不阻塞新任务。
 - **参数互斥校验**：`--objective` / `--objective-file` / `--objective-stdin`（以及 `steer` 的 `--message*`、`spawn` 的 `--context*`）同时传多个或缺失必填项时，直接报 `invalid_args` 退出 1。
 
-### 8. AGY Plugin 内容契约（`.agents/plugins/pi-subagents/`）
+### 8. AGY Plugin 内容契约（`packages/agy2pi/plugins/agy2pi-subagents/`）
 
 - `plugin.json`：
   ```json
   {
-    "name": "pi-subagents"
+    "name": "agy2pi-subagents"
   }
   ```
 - `rules/AGENTS.md`（保持简短，常驻上下文 < 20 行）：
@@ -223,7 +222,7 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
   - `runsDir` 中存在旧 `status: "running"` 但其 `paneId` 不在 `listPanes()` 中的记录时，不计入 `maxConcurrent` 槽位，新 `spawn` 正常放行。
   - 同 `cwd` 已有活跃态（含 `needs_input`）同名 `id` 时，`spawn` 报错 `duplicate_id` 退出 `1`。
   失败判据：退出码不符、僵尸记录阻塞 `spawn` 或活跃态/`needs_input` 重名未拦截。
-- **AC9（AGY Plugin 与全量回归）**：`.agents/plugins/pi-subagents/plugin.json` 为合法 JSON，`rules/AGENTS.md` 与 `skills/agy2pi/SKILL.md` 存在且内容覆盖 §8 全部契约；`pnpm -C packages/pi-herdr-subagents-lite check` 与 `pnpm -C packages/agy2pi check` 全绿，现有 `pi-herdr-subagents-lite` 测试无回归。失败判据：任一检查或现有测试失败。
+- **AC9（AGY Plugin 与全量回归）**：`packages/agy2pi/plugins/agy2pi-subagents/plugin.json` 为合法 JSON，`rules/AGENTS.md` 与 `skills/agy2pi/SKILL.md` 存在且内容覆盖 §8 全部契约；`pnpm -C packages/pi-herdr-subagents-lite check` 与 `pnpm -C packages/agy2pi check` 全绿，现有 `pi-herdr-subagents-lite` 测试无回归。失败判据：任一检查或现有测试失败。
 
 ## 不做的
 
