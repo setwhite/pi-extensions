@@ -72,10 +72,20 @@ export function createRunService(deps: RunServiceDeps): RunService {
 		batchTimer: undefined,
 		now: Date.now,
 		random: deps.random ?? Math.random,
-		delay: (ms: number) =>
+		delay: (ms: number, signal?: AbortSignal) =>
 			new Promise<void>((resolve) => {
-				const timer = setTimeout(resolve, ms);
-				timer.unref?.();
+				if (signal?.aborted === true) {
+					resolve();
+					return;
+				}
+				const finish = (): void => {
+					clearTimeout(timer);
+					signal?.removeEventListener("abort", finish);
+					resolve();
+				};
+				// 不能 unref：短命 CLI 两拍之间没有别的句柄，循环归零会直接退出进程。
+				const timer = setTimeout(finish, ms);
+				signal?.addEventListener("abort", finish, { once: true });
 			}),
 	};
 	for (const record of deps.initialRuns ?? []) {

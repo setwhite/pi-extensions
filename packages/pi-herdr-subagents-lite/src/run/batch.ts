@@ -7,6 +7,11 @@ export function enqueue(state: BatchState, envelope: Envelope): void {
 		return;
 	}
 	state.pending.push(envelope);
+	// 窗口 0 就是立即投递：短命 CLI 收尾时没有别的句柄，timer 一 unref 进程就先退了。
+	if (state.aggregateWindowMs <= 0) {
+		flushBatch(state);
+		return;
+	}
 	if (state.batchTimer !== undefined) {
 		return;
 	}

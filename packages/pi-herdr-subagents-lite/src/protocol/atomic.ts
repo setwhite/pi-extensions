@@ -9,10 +9,8 @@ export interface AtomicIo {
 }
 
 function sleep(ms: number): Promise<void> {
-	return new Promise<void>((resolve) => {
-		const timer = setTimeout(resolve, ms);
-		timer.unref?.();
-	});
+	// 不能 unref：Windows 上 rename 退避重试可能是在途的唯一动作，短命进程必须活到重试完成。
+	return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
 export const DEFAULT_IO: AtomicIo = { rename, delay: sleep };

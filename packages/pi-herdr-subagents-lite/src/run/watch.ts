@@ -60,7 +60,9 @@ async function waitTurn(
 	if (record.interruptDeadline !== undefined) {
 		const remaining = Math.max(0, record.interruptDeadline - state.now());
 		racers.push(
-			state.delay(remaining).then((): Outcome => ({ kind: "deadline" })),
+			state
+				.delay(remaining, controller.signal)
+				.then((): Outcome => ({ kind: "deadline" })),
 		);
 	}
 	try {

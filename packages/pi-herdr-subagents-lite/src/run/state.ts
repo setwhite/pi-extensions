@@ -84,7 +84,7 @@ export interface RunDeps {
 	now: () => number;
 	/** runKey 的短随机串来源；只有测试会注入固定序列。 */
 	random: () => number;
-	delay: (ms: number) => Promise<void>;
+	delay: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 /** 合并投递窗口只碰这几个字段：batch.ts 的窄依赖，也方便单测直接构造。 */
