@@ -1,0 +1,34 @@
+{
+  "name": "agy2pi",
+  "version": "0.1.0",
+  "description": "Run pi subagents in herdr panes from any CLI.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "agy2pi": "./src/bin.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "packageManager": "pnpm@12.3.4",
+  "scripts": {
+    "lint": "biome check --error-on-warnings .",
+    "lint:fix": "biome check --write .",
+    "check:imports": "node ../../scripts/check-imports.mjs",
+    "check": "pnpm lint && pnpm check:imports && pnpm typecheck && pnpm test",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "pi-herdr-subagents-lite": "workspace:*"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.2",
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

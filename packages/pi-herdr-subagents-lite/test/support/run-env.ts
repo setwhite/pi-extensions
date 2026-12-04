@@ -9,6 +9,7 @@ import {
 	createRunService,
 	type Envelope,
 	type EnvelopeHandler,
+	type RunRecord,
 } from "../../src/run/index.ts";
 import { type FakeClient, fakeClient } from "./fake-client.ts";
 
@@ -19,6 +20,8 @@ export interface RunEnv {
 	service: ReturnType<typeof createRunService>;
 	batches: Envelope[][];
 	problems: string[];
+	/** 落盘次数：验证被接管后不再写 run.json。 */
+	persists: { count: number };
 }
 
 const dirs: string[] = [];
@@ -47,6 +50,8 @@ export interface RunOptions {
 	stallWarnMs?: number;
 	/** 子进程命令 adapter；测试可换 kind 验证注入。 */
 	child?: ChildLaunch;
+	/** 跨进程所有权校验：测试用来模拟「校验前一刻被接管」。 */
+	isSuperseded?: (record: RunRecord) => Promise<boolean>;
 }
 
 export function setupRun(options: RunOptions = {}): RunEnv {
@@ -64,6 +69,7 @@ export function setupRun(options: RunOptions = {}): RunEnv {
 	const fake = fakeClient();
 	const batches: Envelope[][] = [];
 	const problems: string[] = [];
+	const persists = { count: 0 };
 	const service = createRunService({
 		client: options.wrapClient?.(fake.client) ?? fake.client,
 		child: options.child ?? createPiChild(),
@@ -78,13 +84,17 @@ export function setupRun(options: RunOptions = {}): RunEnv {
 		workspaceId: options.workspaceId,
 		emptyResultGraceMs: 120,
 		random: options.random,
+		isSuperseded: options.isSuperseded,
+		onRecordChange: () => {
+			persists.count += 1;
+		},
 		onProblem: (message) => problems.push(message),
 	});
 	const collect: EnvelopeHandler = (batch) => {
 		batches.push(batch);
 	};
 	service.onBatch(collect);
-	return { runsDir, sessionsDir, fake, service, batches, problems };
+	return { runsDir, sessionsDir, fake, service, batches, problems, persists };
 }
 
 /** 只按 run 目录写：目录名是 runKey，测试不该再自己拼。 */

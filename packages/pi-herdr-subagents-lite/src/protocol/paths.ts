@@ -55,6 +55,11 @@ export function questionsPath(runDir: string): string {
 	return join(runDir, "questions.json");
 }
 
+/** 跨进程状态：无宿主 CLI 与 pi 扩展共用同一份 run 记录。 */
+export function metaPath(runDir: string): string {
+	return join(runDir, "run.json");
+}
+
 /** 每回合一个文件：seq 就是该回合 result.json 的序号，后续 steer 不会覆盖前序答案。 */
 export function outputPath(runDir: string, seq: number): string {
 	return join(runDir, `output-${seq}.md`);

@@ -112,6 +112,25 @@ importers:
 
   .: {}
 
+  packages/agy2pi:
+    dependencies:
+      pi-herdr-subagents-lite:
+        specifier: workspace:*
+        version: link:../pi-herdr-subagents-lite
+    devDependencies:
+      '@biomejs/biome':
+        specifier: ^2.6.2
+        version: 2.6.4
+      '@types/node':
+        specifier: ^26.6.5
+        version: 26.6.6
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.0.5
+        version: 5.0.5(@types/node@26.6.6)(vite@8.3.5(@types/node@26.6.6))
+
   packages/pi-ask-question-lite:
     devDependencies:
       '@biomejs/biome':

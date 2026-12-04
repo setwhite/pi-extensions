@@ -2,6 +2,7 @@ import { errorText, ToolError } from "./errors.ts";
 import { closePaneOf } from "./pane.ts";
 import {
 	clearInterrupt,
+	persist,
 	type RunRecord,
 	type RunState,
 	type WorktreeCleanup,
@@ -66,6 +67,7 @@ export async function stop(
 		clearInterrupt(record);
 		wakeWatch(record);
 		await closePaneOf(state, record);
+		await persist(state, record);
 	}
 	const worktreeCleanup = await cleanupWorktree(
 		state,
@@ -73,6 +75,7 @@ export async function stop(
 		options.removeWorktree === true,
 	);
 	record.worktreeCleanup = worktreeCleanup;
+	await persist(state, record);
 	return { id, status: "cancelled", worktreeCleanup };
 }
 

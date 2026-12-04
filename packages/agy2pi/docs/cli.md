@@ -1,0 +1,49 @@
+# cli
+
+`agy2pi` 无宿主命令行。参数、契约与退出码见 [Spec 0003](../../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md)；这里只讲模块用法与取舍。
+
+## 结构
+
+| 文件（`bin.ts` 在 `src/`，其余在 `src/cli/`） | 职责 |
+|---|---|
+| `bin.ts` | 可执行入口：`process.exitCode = await main(argv, processDeps())` |
+| `index.ts` | `main(argv, deps)`：先解析命令，再建 runtime，`finally` 里 `dispose`；`processDeps` 接上真实环境、stdin、时钟、信号与退出码 |
+| `args.ts` | `node:util` `parseArgs` 的严格解析与共享校验，命令联合类型 |
+| `types.ts` | `CliDeps`、`CliIo`、`TextSource`：测试替换的唯一 seam |
+| `errors.ts` | `CliError` 与 `fail(io, error)`：`<code>: <message>`，退出 1 |
+| `runtime.ts` | 配置与目录、懒建 herdr 客户端（缺 Socket 报 `not_in_herdr`）、`track` / `dispose`、信号 |
+| `control.ts` | 用 `aggregateWindowMs: 0` 建 `RunService`，把 `onRecordChange` 写成 `run.json`，`isSuperseded` 读盘比代次；`settle` 把信封与「让位」竞速 |
+| `resolve.ts` | `<target>` 的五级解析，歧义报 `ambiguous_id` |
+| `meta-record.ts` | `run.json` 与内存记录互转；`takeOver` 先递增代次并原子写盘 |
+| `envelope.ts` / `view.ts` | 结算信封、卡死单行、让位行与 inspect 视图 |
+| `panes.ts` | 僵尸判定：盘上活跃但 pane 不在 `listPanes()` |
+| `child.ts` | 本地子进程命令适配：pi argv 与 `PI_SUBAGENT_*` env |
+| `spawn.ts` `steer.ts` `wait.ts` `stop.ts` `inspect.ts` | 每个命令一个文件，各自导出 `parseX` 与 `xCommand` |
+
+## 用法
+
+~~~bash
+agy2pi spawn --id alpha --objective "修复登录" --worktree
+agy2pi wait alpha
+agy2pi steer alpha --message "改用 B 方案" --no-wait
+agy2pi inspect --all
+agy2pi stop alpha --remove-worktree
+~~~
+
+`package.json` 的 `bin.agy2pi` 指向 `./src/bin.ts`。CLI 与 pi 扩展共享 Core，但互不 import：`cli` 不加载宿主包、`typebox`、`tool`、`extension`。
+
+## 不变量
+
+- 接管先写盘：`generation` 递增并原子写 `run.json`，旧等待进程读盘发现代次更大就输出 `superseded` 退出 0，不关 pane、不改状态。
+- `--no-wait` 只跳过等新回合：先等打断完成、prompt 真正投出并落盘 `running`；投递前就结算（如重开 pane 失败）就直接打印该结算信封退 0，不挂死。
+- 传给 Core 的内存状态与盘上状态分开：`steer` 用原状态走 `running` 分支，`stop` 用原状态才会关 pane。
+- 模型面只输出白名单字段：`runKey`、`id`、`status`、`summary`、`worktree`、`full text`、问题与错误提示；绝不输出 `sessionFile`、`runDir`、`workspaceId`。
+- 退出码 0 覆盖子代理 `done` / `needs_input` / `failed` 与让位；调用层错误（参数、环境、解析、槽位、状态）恒为 1。
+- 信号只关连接，不关子 pane、不写 `cancelled`：子代理的存亡只由 `stop` 决定。
+
+## 取舍
+
+- 用 `node:util` `parseArgs`，不引 CLI 框架：五个命令的选项面用标准库就够。
+- 不建全局索引：跨进程只靠 `runs/<runKey>/run.json`，扫描一层目录即可。
+- 不复用 `extension/pi-child.ts` 与 `extension/result-message.ts`：边界不允许 `cli` 进 pi 薄壳，于是本地各留一份薄适配。
+- 懒建客户端：`wait` 对终态任务只读 `result.json`，在 herdr 之外也能用。

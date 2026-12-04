@@ -9,6 +9,9 @@ import { describe, expect, it } from "vitest";
 
 const SRC = fileURLToPath(new URL("../src", import.meta.url));
 const CORE = ["config", "herdr", "protocol", "run"];
+/** 单文件 150 行上限的历史欠账：只减不增，新增文件一律不许进来。 */
+const LONG_FILES = ["protocol/outbox.ts", "herdr/index.ts", "herdr/socket.ts"];
+const LINE_BUDGET = 150;
 
 function filesUnder(dir: string): string[] {
 	const found: string[] = [];
@@ -70,6 +73,22 @@ describe("three-layer boundaries", () => {
 			}
 		}
 		expect(violations).toEqual([]);
+	});
+
+	it("keeps every source file inside the 150 line budget", () => {
+		const over = filesUnder(SRC)
+			.map((file) => ({
+				path: label(file),
+				lines: readFileSync(file, "utf8").split("\n").length - 1,
+			}))
+			.filter((entry) => entry.lines > LINE_BUDGET)
+			.map((entry) => `${entry.path}: ${entry.lines}`);
+
+		expect(
+			over.filter(
+				(path) => !LONG_FILES.some((legacy) => path.startsWith(legacy)),
+			),
+		).toEqual([]);
 	});
 
 	it("root entry loads main and child only through dynamic import", () => {

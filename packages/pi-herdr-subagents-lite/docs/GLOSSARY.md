@@ -8,6 +8,7 @@
 | **Core** | 宿主无关的三层之一：`config`、`herdr`、`protocol`、`run`，零 pi、零 `typebox`、零第三方运行时依赖 | 不是目录名，也不是独立发布的包 |
 | **pi 薄壳** | 三层之一：`tool` 与 `extension`，只做工具注册、pi 生命周期装配、投递与 pi CLI 适配 | 不是另一个 package |
 | **子侧入口** | `src/child/`：子进程唯一加载的入口，只注册 `request_input` 与 `turn_end` 落盘 | 不是 `extension` 里的深度分支，也不是第二个包 |
+| **无宿主 CLI** | `packages/agy2pi`：`agy2pi` 的实现，只依赖 Core 的窄出口与 Node 内置模块 | 不是 pi 薄壳，也不加载宿主包 |
 | **protocol** | 父子共用的信封与落盘契约模块：run 路径、原子写、结果文件读写、outbox | 不是调度层，也不碰 pi 与 herdr |
 | **Socket** | herdr 的本地 NDJSON 接口，入口是 `HERDR_SOCKET_PATH` | 不是 CLI，也不是 HTTP |
 | **run** | 一个子代理从 spawn 到结算的记录，`id` 在父会话内唯一 | 不是 herdr 的 agent 定义 |
@@ -37,6 +38,8 @@
 | **blocked** | 子 pane 里有审批或提问界面。只上报，不盲发按键 | 不是 `needs_input` |
 | **needs_input** | 子代理通过 `request_input` 提了问题，pane 保留等人或主代理回答 | 不是 herdr 的 `blocked` |
 | **inspect** | 主代理按需取运行状态，是唯一的进度查询面 | 不是每轮上下文注入 |
+| **agy2pi** | 无宿主 CLI：`spawn` / `steer` / `wait` / `stop` / `inspect`，只经 Core 读写 `run.json`，可在 herdr 之外等待终态 | 不是 pi 工具，也不是新的调度层 |
+| **接管让位** | 盘上 `generation` 大于本进程记录时，旧等待者输出 `superseded` 退出 0：不关 pane、不改状态 | 不是失败，也不是取消 |
 | **worktree** | `worktree.create` 出来的独立 checkout，作为并发可写任务的 cwd | 不是 branch，也不是 stash |
 | **worktree 清理** | `stop({ id, removeWorktree: true })` 关 pane 后删 worktree，回报 `removed` / `kept` / `failed` / `not_applicable` | 不是默认行为，`done` / `failed` 也从不自动删 |
 | **v1** | profile、inbox 文件协议、turn 事件、轮询存活检测 | 已被 v2 取代 |

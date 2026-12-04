@@ -1,9 +1,10 @@
 import { ensureDir, sessionDirOf } from "../protocol/index.ts";
-import { errorText, ToolError } from "./errors.ts";
-import { closePaneOf, promptWhenReady } from "./pane.ts";
+import { errorText, startError, ToolError } from "./errors.ts";
+import { prepareWorktree, rollback } from "./launch.ts";
+import { promptWhenReady } from "./pane.ts";
 import { buildRecord } from "./record.ts";
-import { checkStart, type RunStatus, type StartVerdict } from "./rules.ts";
-import { type RunRecord, type RunState, slottedCount } from "./state.ts";
+import { checkStart, type RunStatus } from "./rules.ts";
+import { persist, type RunState, slottedCount } from "./state.ts";
 import { promptText, resolveCwd } from "./task.ts";
 import { watch } from "./watch.ts";
 
@@ -32,65 +33,6 @@ export interface Spawned {
 /** spawn 被 stop / closeChildren / 会话收尾取消：按取消上报，不混进 spawn_failed。 */
 class SpawnStopped extends Error {}
 
-function startError(
-	verdict: Exclude<StartVerdict, "ok">,
-	id: string,
-	state: RunState,
-): ToolError {
-	if (verdict === "invalid_id") {
-		return new ToolError(
-			"invalid_id",
-			`"${id}" must match ^[a-z][a-z0-9_-]{0,31}$`,
-		);
-	}
-	if (verdict === "duplicate_id") {
-		return new ToolError(
-			"duplicate_id",
-			`a run named "${id}" already exists in this session`,
-		);
-	}
-	return new ToolError(
-		"max_concurrent",
-		`${state.maxConcurrent} runs are already active; wait or stop one`,
-	);
-}
-
-/** 建 worktree 后，在该 workspace 里另开一个带 env 的 pane，关掉原来的空 shell。 */
-async function prepareWorktree(
-	state: RunState,
-	record: RunRecord,
-): Promise<void> {
-	const created = await state.client.createWorktree({
-		cwd: record.cwd,
-		label: record.id,
-	});
-	record.worktree = { workspaceId: created.workspaceId, path: created.path };
-	const paneId = await state.client.splitPane({
-		paneId: created.paneId,
-		cwd: created.path,
-		env: record.env,
-	});
-	record.paneId = paneId;
-	await state.client.closePane(created.paneId);
-}
-
-async function rollback(state: RunState, record: RunRecord): Promise<void> {
-	record.status = "cancelled";
-	await closePaneOf(state, record);
-	if (record.worktree !== undefined) {
-		const workspaceId = record.worktree.workspaceId;
-		record.worktree = undefined;
-		try {
-			await state.client.removeWorktree(workspaceId);
-		} catch (error) {
-			state.onProblem(
-				`${record.id}: worktree rollback failed: ${errorText(error)}`,
-			);
-		}
-	}
-	state.runs.delete(record.id);
-}
-
 export async function spawn(
 	state: RunState,
 	input: SpawnInput,
@@ -102,7 +44,7 @@ export async function spawn(
 		maxConcurrent: state.maxConcurrent,
 	});
 	if (verdict !== "ok") {
-		throw startError(verdict, input.id, state);
+		throw startError(verdict, input.id, state.maxConcurrent);
 	}
 
 	const record = buildRecord(state, {
@@ -156,6 +98,8 @@ export async function spawn(
 			throw new SpawnStopped();
 		}
 		record.status = "running";
+		// 盘上先有 running，别的进程才可能接手；watch 之前必须写完。
+		await persist(state, record);
 		watch(state, record);
 		const spawned: Spawned = {
 			id: record.id,

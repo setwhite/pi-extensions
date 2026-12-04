@@ -6,6 +6,13 @@ export {
 } from "./child-result.ts";
 export { errorText, withoutHandles } from "./errors.ts";
 export {
+	listRunMetas,
+	type RunMeta,
+	readRunMeta,
+	type WorktreeCleanup,
+	writeRunMeta,
+} from "./meta.ts";
+export {
 	createOutbox,
 	entryOf,
 	keyOf,
@@ -18,6 +25,7 @@ export {
 } from "./outbox.ts";
 export {
 	ensureDir,
+	metaPath,
 	outputPath,
 	questionsPath,
 	type RunKeyInput,
@@ -36,3 +44,4 @@ export {
 	readChildResult,
 } from "./result.ts";
 export type { RunStatus } from "./status.ts";
+export { readTextFile } from "./text.ts";

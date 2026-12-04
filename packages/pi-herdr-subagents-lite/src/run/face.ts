@@ -1,7 +1,26 @@
 import type { Spawned } from "./spawn.ts";
-import type { RunView } from "./state.ts";
+import type { RunRecord, RunView } from "./state.ts";
 import type { SteerResult } from "./steer.ts";
 import type { StopResult } from "./stop.ts";
+
+/** 记录到控制面视图的唯一投影：要露字段先改这里。 */
+export function viewOf(record: RunRecord): RunView {
+	const view: RunView = {
+		id: record.id,
+		runKey: record.runKey,
+		status: record.status,
+		cwd: record.cwd,
+		sessionFile: record.sessionFile,
+		runDir: record.runDir,
+	};
+	if (record.paneId !== undefined) {
+		view.paneId = record.paneId;
+	}
+	if (record.worktree !== undefined) {
+		view.worktree = record.worktree.path;
+	}
+	return view;
+}
 
 /** 白名单投影：服务层新增字段默认不进模型面，要露必须先改这里。 */
 function pick<T extends object, K extends keyof T>(

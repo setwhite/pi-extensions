@@ -7,11 +7,12 @@
 | 文件 | 职责 |
 |---|---|
 | `rules.ts` | 纯函数：id 正则、状态迁移表、占槽判定、启动前检查、摘要截断 |
-| `state.ts` | `RunRecord` / `RunState` / `BatchState` / `Wake` 类型，`targetOf` / `wakeWatch` / `clearInterrupt` / `slottedCount` |
+| `state.ts` | `RunRecord` / `RunState` / `BatchState` / `Wake` 类型，`targetOf` / `wakeWatch` / `clearInterrupt` / `slottedCount` / `superseded` 与落盘闸门 `persist` |
 | `record.ts` | 按 runKey 组装 `RunRecord`：产物目录、会话文件、子进程命令参数 |
 | `spawn.ts` | 校验、建 pane（含 worktree 分支）、启动 agent、首轮 prompt、取消复查与失败回滚 |
 | `watch.ts` | 每个 run 一个 watcher：`agent.wait` 长等（可 abort，带 `stallWarnMs` 原生超时）、读 `result.json`、`stalled` 软提醒、超时重开、结算或失败 |
-| `interrupt.ts` | 运行中 `steer`：确认状态后按需 esc、排队投递、重开续跑兜底 |
+| `interrupt.ts` | 运行中 `steer`：确认状态后按需 esc、排队投递，投递前复查所有权 |
+| `reopen.ts` | 原地投递失败或打断超时：关旧 pane、按原 session 重开再投一次，仍失败才判 `failed` |
 | `settle.ts` | 结算与失败信封：`needs_input`、`done`、`state: "error"` 收口为 `failed`、blocked 上报 |
 | `steer.ts` / `stop.ts` | 对外动作，含幂等、槽位检查与 `removeWorktree` 出口 |
 | `errors.ts` | 把 `HerdrError` 渲染成带错误码的模型可读文本 |
@@ -45,6 +46,7 @@ await service.spawn({ id: "alpha", objective: "review the diff" });
 - `steer` 前先查一次 `agent.get`：子代理已 `idle` / `done` 就不发 `esc`，直接排队等 watcher 投递；查询异常按忙碌处理，宁可多按一次 esc。
 - 进入 `interrupting` 时 watcher 可能正阻塞在上一轮长等：`wake` 与 `interruptDeadline` 都经 `Promise.race` 打断这一轮。超过 `interruptGraceMs` 仍未 idle，由 watcher 关 pane、按原 session 重开并投递。
 - `readChildResult` 之后、`settleRun` 之前重查 `generation` / 状态 / `pendingSteer`：有排队消息就先吃掉当前 `seq` 再投递，不把旧回合结算成 `done`。
+- 跨进程接管要先校验再动手：`persist` 写盘前、`settleRun` 关 pane 前、`submitPending` 递增 `generation` 与发 prompt 前都查一次 `isSuperseded`。代次一旦先撞平就查不出接管，所以校验必须排在递增之前。被接管时既不写 `run.json`，也不发对应信封。
 - `promptWhenReady` 原地投递失败先重开续跑一次（复用原 `sessionFile`），重开重发都失败才判 `failed`。
 - 同一个 run 同时只有一个 watcher；重开 pane 或重新提问用 `generation` 让旧长等结果作废。
 - 模型面只给结果：`sessionFile` / `runDir` / `paneId` / `workspaceId` 不出现在任何模型可见的返回里，投影在 `run/face.ts`（[DEC-0074](../decisions/0074-model-face-without-paths.md)）。服务层仍保留这些字段寻址。

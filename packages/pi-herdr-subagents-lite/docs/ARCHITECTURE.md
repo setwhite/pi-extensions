@@ -29,7 +29,7 @@
 | `index.ts` | 入口分流：按 `PI_SUBAGENT_DEPTH` 动态加载 `child` 或 `extension`；深度 0 装配配置、Socket 与投递位置 | — |
 | [`config`](modules/config.md) | 配置读取与严格校验；纯函数路径布局（agent 目录、runs / sessions、outbox） | `index.ts` `types.ts` `paths.ts` `reader.ts` |
 | [`herdr`](modules/herdr.md) | herdr 本地 Socket 客户端：NDJSON 传输 + 11 个命令的窄接口 | `index.ts` `types.ts` `parse.ts` `socket.ts` `endpoint.ts` |
-| [`protocol`](modules/protocol.md) | 父子共用的信封与落盘契约：run 路径、原子写、结果文件读写、outbox 队列 | `index.ts` `paths.ts` `atomic.ts` `result.ts` `child-result.ts` `status.ts` `outbox.ts` |
+| [`protocol`](modules/protocol.md) | 父子共用的信封与落盘契约：run 路径、原子写、结果文件与 `run.json` 读写、outbox 队列 | `index.ts` `paths.ts` `atomic.ts` `result.ts` `child-result.ts` `status.ts` `outbox.ts` `meta.ts` `text.ts` |
 | [`run`](modules/run.md) | run 生命周期：纯函数判定、内存状态表、spawn / steer / stop / 结算 | `index.ts` 加 `rules` / `state` / `record` / `spawn` / `watch` / `interrupt` / `settle` / `steer` / `stop` / `errors` / `pane` / `face` / `child` / `task` / `batch` / `prune` |
 | [`tool`](modules/tool.md) | 模型面主工具：`subagent` 的参数 schema、注册与错误渲染 | `index.ts` `schema.ts` `text.ts` |
 | [`extension`](modules/extension.md) | pi 装配：主侧生命周期、结算投递、pi CLI 适配、收尾清理 | `index.ts` `main.ts` `deliver.ts` `result-message.ts` `pi-child.ts` `types.ts` |
@@ -58,7 +58,7 @@ run -> herdr
 
 - 只能沿箭头依赖，禁止反向 import。`config`、`herdr`、`protocol` 是叶子，彼此不 import，只认 Node 内置模块。
 - `config` 只认 `node:fs` / `node:path`。`PI_CODING_AGENT_DIR` 与 `homedir()` 在 `extension/index.ts` 读，`agentDir(configured, home)` 只做拼装。
-- `protocol` 是结果文件与 outbox 的唯一落盘口：`node:fs/promises` 只出现在 `protocol` 与 `run/prune.ts`。
+- `protocol` 是结果文件、`run.json` 与 outbox 的唯一落盘口：`node:fs/promises` 只出现在 `protocol` 与 `run/prune.ts`；`readTextFile` 是文本参数（如 `--context-file`）的唯一读取入口。
 - `herdr` 只认 `node:net`，不知道 run、工具与状态机。
 - `run` 不 import pi，也不拼 pi 的 argv / env：命令边界在 `run/child.ts`（只声明 `kind` / `args` / `env` 三个位置），pi 的具体值由 `extension/pi-child.ts` 注入。`herdr.startAgent` 的 `kind` 同样由调用方传。
 - 宿主包 `@earendil-works/pi-coding-agent` 只允许出现在 `src/index.ts`、`extension/types.ts`、`tool/index.ts`、`child/index.ts`、`child/tool.ts`，且除 `src/index.ts` 外都是 type-only。`typebox` 只在 `tool/schema.ts` 与 `child/tool.ts`。
@@ -79,7 +79,7 @@ run -> herdr
 | `test/index.test.ts` + 两个入口 | 按 `PI_SUBAGENT_DEPTH` 断言实际加载的模块 | 深度 0 装 `extension`，>= 1 只装 `child` |
 | fake pi 扩展 API（子侧 `child`） | 同一套 fake pi，只触发 `turn_end` 与工具调用 | 只注册 `request_input`、`turn_end` 落盘、`outcome` 为 error / aborted 时写结构化错误 |
 | `createDelivery` + 真实 outbox + 假 pi | `test/support/delivery-env.ts` 拨忙闲、写盘失败与会话身份 | 忙时只写 outbox、`drain` 与 `flush` 只消费一次、投递失败保留条目、两个会话共用一份 outbox 各投自己的 |
-| `test/boundary.test.ts` + `scripts/import-graph.mjs` | 读源码 import 语句与边表比对 | Core 零 pi / 零 `typebox`、子侧零主侧依赖、单一出口 |
+| `test/boundary.test.ts` + `scripts/import-graph.mjs` | 读源码 import 语句与边表比对 | Core 零 pi / 零 `typebox`、子侧零主侧依赖、单一出口、单文件 150 行 |
 
 mock 只有两处：注入的 `HerdrClient`、fake pi 扩展 API。不 mock 模块内部，不 mock Node fs。真实 herdr 行为变化时，先补[研究记录](research/README.md)再改代码。
 

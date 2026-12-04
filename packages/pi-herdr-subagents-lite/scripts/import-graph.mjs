@@ -48,9 +48,11 @@ export const singleImport = [
 		only: [
 			"src/protocol/atomic.ts",
 			"src/protocol/child-result.ts",
+			"src/protocol/meta.ts",
 			"src/protocol/outbox.ts",
 			"src/protocol/paths.ts",
 			"src/protocol/result.ts",
+			"src/protocol/text.ts",
 			"src/run/prune.ts",
 		],
 	},

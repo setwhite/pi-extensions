@@ -1,9 +1,13 @@
 import type { HerdrClient } from "../herdr/index.ts";
-import type { Envelope, RunStatus } from "../protocol/index.ts";
+import type {
+	Envelope,
+	RunStatus,
+	WorktreeCleanup,
+} from "../protocol/index.ts";
 import type { ChildLaunch } from "./child.ts";
 import { occupiesSlot } from "./rules.ts";
 
-export type WorktreeCleanup = "removed" | "kept" | "failed" | "not_applicable";
+export type { WorktreeCleanup };
 
 export interface RunWorktree {
 	workspaceId: string;
@@ -73,6 +77,10 @@ export interface RunDeps {
 	/** 调用方所在的 herdr workspace；不在 herdr 里时为空，交给 herdr 自己挑。 */
 	workspaceId?: string;
 	onProblem: (message: string) => void;
+	/** 状态迁移后的同步回调：CLI 用它把 record 落成 run.json。 */
+	onRecordChange?: (record: RunRecord) => Promise<void> | void;
+	/** 跨进程所有权校验：为真表示别的进程已接管，本进程让位退出。 */
+	isSuperseded?: (record: RunRecord) => Promise<boolean>;
 	now: () => number;
 	/** runKey 的短随机串来源；只有测试会注入固定序列。 */
 	random: () => number;
@@ -112,6 +120,26 @@ export function targetOf(record: RunRecord): string {
 
 export function wakeWatch(record: RunRecord): void {
 	record.wake?.resolve();
+}
+
+/** 别的进程是否已接管：没注入校验器时恒为 false（pi 扩展不跨进程）。 */
+export async function superseded(
+	state: RunState,
+	record: RunRecord,
+): Promise<boolean> {
+	return (await state.isSuperseded?.(record)) === true;
+}
+
+/** 落盘闸门：写前再确认所有权；返回 false 表示没写，调用方别再发对应信封。 */
+export async function persist(
+	state: RunState,
+	record: RunRecord,
+): Promise<boolean> {
+	if (await superseded(state, record)) {
+		return false;
+	}
+	await state.onRecordChange?.(record);
+	return true;
 }
 
 /** 离开 interrupting 时清掉截止时刻：兜底只由 watch 单循环执行。 */

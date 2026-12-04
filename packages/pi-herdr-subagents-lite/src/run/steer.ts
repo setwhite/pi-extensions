@@ -5,6 +5,7 @@ import { closePaneOf, ensurePane, promptWhenReady } from "./pane.ts";
 import type { RunStatus } from "./rules.ts";
 import {
 	clearInterrupt,
+	persist,
 	type RunState,
 	slottedCount,
 	targetOf,
@@ -39,6 +40,7 @@ export async function steer(
 	}
 	if (record.status === "running") {
 		await armInterrupt(state, record, message);
+		await persist(state, record);
 		return { id, status: "interrupting" };
 	}
 	if (record.status === "interrupting") {
@@ -46,6 +48,7 @@ export async function steer(
 		record.pendingSteer = message;
 		// 已有的长等已经带着截止时刻，只换消息，不重开等待。
 		record.interruptDeadline ??= state.now() + state.interruptGraceMs;
+		await persist(state, record);
 		return { id, status: "interrupting" };
 	}
 	if (slottedCount(state.runs.values()) >= state.maxConcurrent) {
@@ -92,6 +95,7 @@ export async function steer(
 		throw new ToolError("steer_failed", errorText(error));
 	}
 	record.status = "running";
+	await persist(state, record);
 	watch(state, record);
 	return { id, status: "running" };
 }
