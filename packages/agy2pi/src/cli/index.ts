@@ -5,7 +5,9 @@ import {
 } from "pi-herdr-subagents-lite/herdr";
 import { type Command, USAGE } from "./args.ts";
 import { CliError, fail } from "./errors.ts";
+import { execCommand } from "./exec.ts";
 import { inspectCommand, parseInspect } from "./inspect.ts";
+import { installPluginCommand, parseInstallPlugin } from "./install.ts";
 import { createRuntime, type Runtime } from "./runtime.ts";
 import { parseSpawn, spawnCommand } from "./spawn.ts";
 import { parseSteer, steerCommand } from "./steer.ts";
@@ -30,6 +32,9 @@ function parseCommand(argv: string[]): Command {
 	if (name === "inspect") {
 		return parseInspect(rest);
 	}
+	if (name === "install-plugin") {
+		return parseInstallPlugin(rest);
+	}
 	throw new CliError("invalid_args", USAGE);
 }
 
@@ -45,6 +50,8 @@ function runCommand(runtime: Runtime, command: Command): Promise<number> {
 			return stopCommand(runtime, command);
 		case "inspect":
 			return inspectCommand(runtime, command);
+		case "install-plugin":
+			return installPluginCommand(runtime, command);
 	}
 }
 
@@ -86,6 +93,7 @@ export function processDeps(): CliDeps {
 			return Buffer.concat(chunks).toString("utf8");
 		},
 		openClient: (endpoint) => createHerdrClient(socketEndpoint(endpoint)),
+		runCommand: execCommand,
 		exit: (code) => process.exit(code),
 		onSignal(handler) {
 			process.on("SIGINT", () => handler("SIGINT"));

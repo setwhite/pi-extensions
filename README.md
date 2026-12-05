@@ -10,7 +10,7 @@
 | [`pi-browser-use-lite`](packages/pi-browser-use-lite) | 5 个 `chrome_*` 工具，经本地桥驱动你已登录的真实浏览器 | Chromium 系浏览器，手动加载扩展 |
 | [`pi-ask-question-lite`](packages/pi-ask-question-lite) | `ask` 一次问 1–4 题：单选、多选、就地补充，Esc 一次中止 | 无 |
 
-[`agy2pi`](packages/agy2pi) 不在上表：它是 [`pi-herdr-subagents-lite`](packages/pi-herdr-subagents-lite) 的配套 CLI，不发布到 npm，全局安装后配合 AGY 使用，见 [它的 README](packages/agy2pi/README.md)。
+[`agy2pi`](packages/agy2pi) 不在上表：它是 [`pi-herdr-subagents-lite`](packages/pi-herdr-subagents-lite) 的配套 CLI 包，独立发布到 npm。`pnpm add -g agy2pi` 全局安装后配合 AGY 使用，见 [它的 README](packages/agy2pi/README.md)。
 
 ## 安装
 

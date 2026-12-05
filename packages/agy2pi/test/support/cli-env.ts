@@ -11,6 +11,7 @@ import {
 } from "pi-herdr-subagents-lite/protocol";
 import { main } from "../../src/cli/index.ts";
 import type { CliDeps, Signal } from "../../src/cli/types.ts";
+import { type CommandFake, commandFake } from "./command.ts";
 import { type FakeClient, fakeClient } from "./fake-client.ts";
 
 export interface CliEnv {
@@ -21,6 +22,8 @@ export interface CliEnv {
 	sessionsDir: string;
 	cwd: string;
 	fake: FakeClient;
+	/** 外部命令替身（如 agy）：隔离安装类命令，不真跑子进程。 */
+	command: CommandFake;
 	/** 假 herdr 里当前活着的 pane：占槽、等待与 inspect 都靠它判断僵尸。 */
 	panes: PaneState[];
 	out: string[];
@@ -40,6 +43,8 @@ export interface CliEnvOptions {
 	cwd?: string;
 	/** 与另一个进程共用同一套目录（模拟两个 agy2pi 进程）。 */
 	root?: string;
+	/** 注入外部命令替身，例如让 agy 缺失或失败。 */
+	command?: CommandFake;
 }
 
 const roots: string[] = [];
@@ -74,6 +79,7 @@ export function cliEnv(options: CliEnvOptions = {}): CliEnv {
 	);
 
 	const fake = fakeClient();
+	const command = options.command ?? commandFake();
 	const panes: PaneState[] = [];
 	const client: HerdrClient = {
 		...fake.client,
@@ -103,6 +109,7 @@ export function cliEnv(options: CliEnvOptions = {}): CliEnv {
 		now: Date.now,
 		readStdin: async () => stdin.text,
 		openClient: () => client,
+		runCommand: command.runCommand,
 		exit: (code) => exits.push(code),
 		onSignal: (handler) => signals.push(handler),
 	};
@@ -115,6 +122,7 @@ export function cliEnv(options: CliEnvOptions = {}): CliEnv {
 		sessionsDir,
 		cwd: deps.cwd,
 		fake,
+		command,
 		panes,
 		out,
 		err,

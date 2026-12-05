@@ -2,21 +2,34 @@
   "name": "agy2pi",
   "version": "0.1.0",
   "description": "Run pi subagents in herdr panes from any CLI.",
-  "private": true,
   "type": "module",
   "license": "MIT",
+  "author": "setwhite",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/setwhite/pi-extensions.git",
+    "directory": "packages/agy2pi"
+  },
+  "keywords": [
+    "pi-package",
+    "herdr",
+    "subagent",
+    "cli"
+  ],
   "engines": {
     "node": ">=22.19.0"
   },
   "bin": {
-    "agy2pi": "./src/bin.ts"
+    "agy2pi": "./dist/bin.js"
   },
   "files": [
-    "src",
+    "dist",
     "plugins"
   ],
   "packageManager": "pnpm@12.3.4",
   "scripts": {
+    "build": "esbuild src/bin.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/bin.js",
+    "prepack": "pnpm build",
     "lint": "biome check --error-on-warnings .",
     "lint:fix": "biome check --write .",
     "check:imports": "node ../../scripts/check-imports.mjs",
@@ -24,12 +37,11 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
-  "dependencies": {
-    "pi-herdr-subagents-lite": "workspace:*"
-  },
   "devDependencies": {
     "@biomejs/biome": "^2.6.2",
     "@types/node": "^26.6.5",
+    "esbuild": "^0.28.2",
+    "pi-herdr-subagents-lite": "workspace:*",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"
   }

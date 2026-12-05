@@ -42,20 +42,24 @@ export interface InspectCommand {
 	history: boolean;
 }
 
+export type InstallCommand = { name: "install-plugin"; workspace: boolean };
+
 export type Command =
 	| SpawnCommand
 	| SteerCommand
 	| WaitCommand
 	| StopCommand
-	| InspectCommand;
+	| InspectCommand
+	| InstallCommand;
 
 export const USAGE = [
-	"usage: agy2pi <spawn|steer|wait|inspect|stop> [options]",
+	"usage: agy2pi <spawn|steer|wait|inspect|stop|install-plugin> [options]",
 	"  spawn --id <id> (--objective <text> | --objective-file <path> | --objective-stdin) [--no-wait]",
 	"  steer <target> (--message <text> | --message-file <path> | --message-stdin) [--no-wait]",
 	"  wait <target>",
 	"  inspect [target] [--all] [--history]",
 	"  stop <target> [--remove-worktree]",
+	"  install-plugin [--workspace]",
 ].join("\n");
 
 export type OptionSpec = { type: "string" | "boolean" };

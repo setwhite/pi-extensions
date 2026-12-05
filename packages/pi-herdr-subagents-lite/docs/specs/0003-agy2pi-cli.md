@@ -36,7 +36,7 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
   - CLI 参数解析只使用 Node 内置 `node:util` 的 `parseArgs`。
   - 只允许导入 `node:*`、包内模块与 `pi-herdr-subagents-lite/{config,herdr,protocol,run}`；禁止依赖 `@earendil-works/pi-coding-agent`、`typebox` 或 `pi-herdr-subagents-lite` 的根入口及 pi 薄壳。
   - 配包内 `scripts/import-graph.mjs`、`tsconfig.json`、`vitest.config.ts`、`docs/ARCHITECTURE.md` 与 `test/boundary.test.ts`（断言依赖边界与单文件 150 行上限）。
-- `packages/agy2pi/plugins/agy2pi-subagents/` 存放 AGY 原生插件（不在项目根创建 `.agents/`，由用户在 `~/.gemini/config/plugins.json` 挂载）：
+- `packages/agy2pi/plugins/agy2pi-subagents/` 存放 AGY 原生插件（不在项目根创建 `.agents/`；由 `agy2pi install-plugin` 装到全局或用户工作区，也可在 `~/.gemini/config/plugins.json` 挂载）：
   ```text
   packages/agy2pi/plugins/agy2pi-subagents/
   ├── plugin.json
@@ -113,7 +113,7 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
 ### 5. `agy2pi` 子命令契约
 
 环境变量（与现有扩展一致）：
-- `HERDR_SOCKET_PATH`：`spawn` / `steer` / `wait` / `stop` 必需，缺省报 `not_in_herdr` 退出 1；`inspect` 缺省时降级为纯读盘。
+- `HERDR_SOCKET_PATH`：`spawn` / `steer` / `wait` / `stop` 必需，缺省报 `not_in_herdr` 退出 1；`inspect` 缺省时降级为纯读盘，`install-plugin` 完全不读它。
 - `HERDR_WORKSPACE_ID`：可选，透传给 `RunServiceDeps.workspaceId`。
 - `PI_CODING_AGENT_DIR`：可选，默认 `~/.pi/agent`，复用现有 `config.json`、`runs/`、`sessions/`。
 
@@ -126,6 +126,7 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
 | `agy2pi wait <target>` | 无额外必填参数 | 1. 解析 `<target>`。<br>2. 若盘上已处于终态（`done` / `needs_input` / `failed` / `cancelled`），直接结合 `result.json`（若存在）渲染已有信封并退出 0。<br>3. 若处于活跃态，先校验 `paneId` 仍在 `herdr.listPanes()`（若已消失，落盘 `failed` 并输出失败信封退出 0）；否则递增 `generation` 写盘接管，调用 `service.watch` 阻塞至结算并输出信封退出 0。 |
 | `agy2pi inspect [target]` | `--all`、`--history`（均可选，仅无 `<target>` 时有效） | 无 `<target>`：默认只列当前 `cwd` 中活跃态（`starting` / `running` / `interrupting` / `needs_input`）与仍有未清理 worktree（`worktree !== undefined` 且 `worktreeCleanup !== "removed"`）的记录；`--all` 改为列全部目录。<br>加 `--history`：包含已结束的历史记录，按 `updatedAt` 降序最多 20 条，超出时末尾补一行 `(showing 20 of <total>)`；`--all --history` 跨目录同样上限 20 条。<br>范围内无记录输出 `(no runs)`。<br>有 `<target>`：行为不变，可查任意单条记录（含已结束历史），输出单条记录白名单视图（`runKey`、`id`、`status`、`cwd`、可选 `worktree`、若 `result.json` 有 `output` 则附 `full text`）；此时 `--all` / `--history` 不生效。<br>若 `HERDR_SOCKET_PATH` 可用，对照 `herdr.listPanes()`：盘上为活跃态但 pane 已消失时在展示行附注 `(pane gone)`，不改盘。 |
 | `agy2pi stop <target>` | `--remove-worktree`（布尔，默认 false） | 1. 解析 `<target>`。<br>2. 递增 `generation` 并先将 `status: "cancelled"` 原子写盘（使后台等待进程让位）。<br>3. 调用 Core `stop(id, { removeWorktree })` 关 pane 并按需回收 worktree；回写 `run.json`（含 `worktreeCleanup`）。<br>4. 输出 `runKey`、`id`、`status: cancelled`、`worktreeCleanup` 并退出 0。重复调用幂等。 |
+| `agy2pi install-plugin` | `--workspace`（布尔，默认 false）<br>不接受位置参数 | 1. 从本文件所在目录向上找含 `plugins/agy2pi-subagents/plugin.json` 的包根（源码在 `src/cli/` 上溯两级，打包后在 `dist/` 上溯一级），不看 `cwd`。<br>2. 默认：经 `CliDeps.runCommand` 调 `agy plugin install <pluginDir>`，重复执行由 `agy` 覆盖安装，幂等。`agy` 不在 PATH 报 `agy_missing`；非 0 退出报 `install_failed`（带 stderr）并退出 1。<br>3. `--workspace`：`agy plugin install` 无工作区参数，改为先删 `<cwd>/.agents/plugins/agy2pi-subagents` 再整目录复制过去（AGY 的工作区发现约定），失败报 `write_failed` 退出 1。<br>4. 成功输出 `plugin`、`scope` 与 `source`（全局）或 `path`（工作区）并退出 0。 |
 
 ### 6. 输出、白名单、信号与退出码契约
 
@@ -159,7 +160,7 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
 - 错误输出（stderr）：`<code|error>: <message>`。
 - 退出码：
   - `0`：CLI 正常完成，包括子代理结算为 `done` / `needs_input` / `failed`、以及 `superseded`（`failed` 属于子代理业务结果，不是 CLI 故障）。
-  - `1`：CLI 调用层错误（参数无效、文件读取失败、`not_in_herdr`、`invalid_id`、`duplicate_id`、`unknown_id`、`ambiguous_id`、`max_concurrent`、`not_ready`、`cancelled`、herdr 不可达）。
+  - `1`：CLI 调用层错误（参数无效、文件读取失败、`not_in_herdr`、`invalid_id`、`duplicate_id`、`unknown_id`、`ambiguous_id`、`max_concurrent`、`not_ready`、`cancelled`、`write_failed`、`agy_missing`、`install_failed`、herdr 不可达）。
   - 信号处理（`SIGINT` / `SIGTERM`）：调用 `service.shutdown()` 与 `client.close()` 后退出（130 / 143），**不关闭子 pane、不将 `run.json` 标记为 `cancelled`**。
 
 ### 7. 跨进程接管与失败路径
@@ -171,10 +172,11 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
 
 ### 8. AGY Plugin 内容契约（`packages/agy2pi/plugins/agy2pi-subagents/`）
 
-- `plugin.json`：
+- `plugin.json`（`version` 与 `packages/agy2pi/package.json` 一致，缺失会让 `agy plugin validate` 报 warning）：
   ```json
   {
-    "name": "agy2pi-subagents"
+    "name": "agy2pi-subagents",
+    "version": "0.1.0"
   }
   ```
 - `rules/AGENTS.md`（保持简短，常驻上下文 < 20 行）：
@@ -222,12 +224,18 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
   - `runsDir` 中存在旧 `status: "running"` 但其 `paneId` 不在 `listPanes()` 中的记录时，不计入 `maxConcurrent` 槽位，新 `spawn` 正常放行。
   - 同 `cwd` 已有活跃态（含 `needs_input`）同名 `id` 时，`spawn` 报错 `duplicate_id` 退出 `1`。
   失败判据：退出码不符、僵尸记录阻塞 `spawn` 或活跃态/`needs_input` 重名未拦截。
-- **AC9（AGY Plugin 与全量回归）**：`packages/agy2pi/plugins/agy2pi-subagents/plugin.json` 为合法 JSON，`rules/AGENTS.md` 与 `skills/agy2pi/SKILL.md` 存在且内容覆盖 §8 全部契约；`pnpm -C packages/pi-herdr-subagents-lite check` 与 `pnpm -C packages/agy2pi check` 全绿，现有 `pi-herdr-subagents-lite` 测试无回归。失败判据：任一检查或现有测试失败。
+- **AC9（AGY Plugin 与全量回归）**：`packages/agy2pi/plugins/agy2pi-subagents/plugin.json` 为合法 JSON，含与 `packages/agy2pi/package.json` 一致的 `version`，`agy plugin validate packages/agy2pi/plugins/agy2pi-subagents` 零 warning；`rules/AGENTS.md` 与 `skills/agy2pi/SKILL.md` 存在且内容覆盖 §8 全部契约；`pnpm -C packages/pi-herdr-subagents-lite check` 与 `pnpm -C packages/agy2pi check` 全绿，现有 `pi-herdr-subagents-lite` 测试无回归。失败判据：任一检查或现有测试失败。
 - **AC10（inspect 默认视图与历史）**：`packages/agy2pi/test/inspect.test.ts` 验证：
   - 无 `<target>` 且不带 `--history`：只列活跃态（含 `needs_input`）与 `worktreeCleanup !== "removed"` 的记录；同 `cwd` 的终态记录与他目录记录都不出现。
   - `--history`：加入已结束记录并按 `updatedAt` 降序；超过 20 条时只输出 20 行并在末尾补 `(showing 20 of <total>)`；`--all` 跨目录语义保留，`--all --history` 同样上限 20 条。
   - 有 `<target>`：仍能查到终态历史记录并渲染白名单视图，`--history` 不改变其行为。
   失败判据：默认视图泄露终态历史、`--history` 顺序或条数错误、`<target>` 查询回归。
+- **AC11（install-plugin 与插件目录定位）**：`packages/agy2pi/test/install-plugin.test.ts` 用 `CliDeps.runCommand` 替身验证：
+  - 默认路径只调一次 `agy plugin install <包内 plugins/agy2pi-subagents 绝对路径>`，退出 0，且该路径由 `import.meta.url` 解析、与包内插件目录一致；重复执行仍退出 0。
+  - `--workspace` 不调 `agy`，把插件复制到 `<cwd>/.agents/plugins/agy2pi-subagents`（含 `plugin.json`、`rules/`、`skills/`），重复执行覆盖而非合并。
+  - `agy` 缺失报 `agy_missing`、非 0 退出报 `install_failed`，两者退出码均为 1 且 stdout 无输出。
+  - 不设 `HERDR_SOCKET_PATH` 也能装；多传位置参数或未知选项报 `invalid_args` 退出 1。
+  失败判据：装错目录、`--workspace` 误调 `agy`、错误码不符或依赖 herdr Socket。
 
 ## 不做的
 

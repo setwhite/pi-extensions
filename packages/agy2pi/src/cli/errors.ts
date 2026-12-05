@@ -11,7 +11,10 @@ export type CliCode =
 	| "not_ready"
 	| "cancelled"
 	| "not_in_herdr"
-	| "read_failed";
+	| "read_failed"
+	| "write_failed"
+	| "agy_missing"
+	| "install_failed";
 
 /** CLI 调用层错误：退出码恒为 1；子代理业务失败不走这里。 */
 export class CliError extends Error {

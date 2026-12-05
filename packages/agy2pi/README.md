@@ -18,25 +18,27 @@ CLI 与 [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) 的 pi 扩展共�
 
 ## 前置条件
 
-- Node `>= 22.19`，`agy2pi` 直接跑 TypeScript，不用 build
+- Node `>= 22.19`。npm 包内置打包好的 JS；在仓库里直接跑 TypeScript，不用 build
 - pnpm
 - 已安装并正在运行 herdr
 - 本机 pi 已装 `pi-herdr-subagents-lite` 扩展与 herdr 的 pi 集成
-- 调用环境在 herdr pane 内，即设了 `HERDR_SOCKET_PATH`
+- 派发子代理的终端在 herdr pane 内，即设了 `HERDR_SOCKET_PATH`（`inspect` 与 `install-plugin` 不需要）
 
 ## 安装 CLI
 
-在仓库根目录：
+外部用户从 npm 全局安装，再装 AGY 插件：
+
+```bash
+pnpm add -g agy2pi
+agy2pi install-plugin
+agy2pi inspect
+```
+
+在仓库里开发时，从本地路径装，源码直接跑 TypeScript：
 
 ```bash
 pnpm install
 pnpm add -g <repo-abs-path>/packages/agy2pi
-```
-
-验证：
-
-```bash
-agy2pi inspect
 ```
 
 `inspect` 不需要 herdr Socket：没有它也能读盘上记录，只是不标 `(pane gone)`。
@@ -53,7 +55,25 @@ node <repo-abs-path>/packages/agy2pi/src/bin.ts inspect
 
 ## 挂载 AGY Plugin
 
-插件在 `packages/agy2pi/plugins/agy2pi-subagents`。在 `~/.gemini/config/plugins.json` 里登记它的上一级目录：
+插件在包内 `plugins/agy2pi-subagents`。装到 AGY 全局配置：
+
+```bash
+agy2pi install-plugin
+```
+
+只要当前项目生效就加 `--workspace`：复制到 `<cwd>/.agents/plugins/agy2pi-subagents`，AGY 在工作区里自己发现它。重复执行幂等。
+
+```bash
+agy2pi install-plugin --workspace
+```
+
+也可以交给 AGY 自己装（读远端仓库，不依赖本地包）：
+
+```bash
+agy plugin install https://github.com/setwhite/pi-extensions/tree/main/packages/agy2pi
+```
+
+开发插件本身时，直接在 `~/.gemini/config/plugins.json` 里挂仓库路径，省掉每次复制：
 
 ```json
 {
@@ -82,6 +102,7 @@ agy2pi steer <runKey|id> (--message <text> | --message-file <path> | --message-s
 agy2pi wait <runKey|id>
 agy2pi inspect [runKey|id] [--history] [--all]
 agy2pi stop <runKey|id> [--remove-worktree]
+agy2pi install-plugin [--workspace]
 ```
 
 | 命令 | 做什么 |
@@ -91,6 +112,7 @@ agy2pi stop <runKey|id> [--remove-worktree]
 | `wait` | 等已有 run 结算；对终态只读盘，herdr 外也能跑 |
 | `inspect` | 看状态；不带 target 时列当前目录的记录 |
 | `stop` | 取消并关 pane；带 `--remove-worktree` 顺带删 checkout |
+| `install-plugin` | 装 AGY 插件；默认装到全局，`--workspace` 装到当前项目的 `.agents/plugins/` |
 
 常这样用：
 
@@ -119,12 +141,14 @@ CLI 与 pi 扩展共用 `${PI_CODING_AGENT_DIR:-~/.pi/agent}/pi-herdr-subagents-
 ## 退出码
 
 - 0：命令正常结束。子代理 `done`、`needs_input`、`failed` 与让位都是 0，看 stdout 的 `status` 判成败
-- 1：调用层错误。stderr 一行 `<code>: <message>`，如 `invalid_args`、`not_in_herdr`、`duplicate_id`
+- 1：调用层错误。stderr 一行 `<code>: <message>`，如 `invalid_args`、`not_in_herdr`、`duplicate_id`、`agy_missing`、`install_failed`
 - 130 / 143：Ctrl-C 与 SIGTERM。只收自己的连接，不关子代理 pane，也不改 `run.json`
 
 ## 排查
 
 - `not_in_herdr`：`HERDR_SOCKET_PATH` 没设，把命令放回 herdr pane 里跑
+- `agy_missing`：`agy` 不在 PATH，先装 Antigravity CLI
+- `install_failed`：`agy plugin install` 非 0 退出，stderr 带上 agy 的原始报错
 - `duplicate_id`：同一目录下同名子代理还活着，先 `stop` 或换个 `--id`
 - `ambiguous_id`：多个 run 匹配同一个短 id，用 `runKey` 精确定位
 - 中断后接管：先 `inspect` 看状态，还活着就 `wait` 接着等，不要重新 `spawn`

@@ -18,6 +18,8 @@
 | `envelope.ts` / `view.ts` | 结算信封、卡死单行、让位行与 inspect 视图 |
 | `panes.ts` | 僵尸判定：盘上活跃但 pane 不在 `listPanes()` |
 | `child.ts` | 本地子进程命令适配：pi argv 与 `PI_SUBAGENT_*` env |
+| `exec.ts` | 真实子进程边界：`execFile` 跑外部命令，非 0 退出转成结果，只有 ENOENT reject |
+| `install.ts` | `install-plugin`：用 `import.meta.url` 向上找到包内插件目录（兼容 `src/cli` 与打包后的 `dist`），全局交给 `agy plugin install`，`--workspace` 复制到 `.agents/plugins/` |
 | `spawn.ts` `steer.ts` `wait.ts` `stop.ts` `inspect.ts` | 每个命令一个文件，各自导出 `parseX` 与 `xCommand` |
 
 ## 用法
@@ -29,9 +31,11 @@ agy2pi steer alpha --message "改用 B 方案" --no-wait
 agy2pi inspect --all
 agy2pi inspect --history
 agy2pi stop alpha --remove-worktree
+agy2pi install-plugin
+agy2pi install-plugin --workspace
 ~~~
 
-`package.json` 的 `bin.agy2pi` 指向 `./src/bin.ts`。CLI 与 pi 扩展共享 Core，但互不 import：`cli` 不加载宿主包、`typebox`、`tool`、`extension`。
+`package.json` 的 `bin.agy2pi` 指向打包后的 `./dist/bin.js`；仓库里开发时用 `node src/bin.ts` 直接跑源码。CLI 与 pi 扩展共享 Core，但互不 import：`cli` 不加载宿主包、`typebox`、`tool`、`extension`。
 
 ## 不变量
 
@@ -42,6 +46,10 @@ agy2pi stop alpha --remove-worktree
 - 模型面只输出白名单字段：`runKey`、`id`、`status`、`summary`、`worktree`、`full text`、问题与错误提示；绝不输出 `sessionFile`、`runDir`、`workspaceId`。
 - 退出码 0 覆盖子代理 `done` / `needs_input` / `failed` 与让位；调用层错误（参数、环境、解析、槽位、状态）恒为 1。
 - 信号只关连接，不关子 pane、不写 `cancelled`，按 `SIGINT` / `SIGTERM` 退出 130 / 143：子代理的存亡只由 `stop` 决定。
+- `install-plugin` 与 herdr 无关：不读 `HERDR_SOCKET_PATH`，任何终端都能跑。
+- 插件目录从本文件所在目录逐层向上找含 `plugins/agy2pi-subagents/plugin.json` 的包根：源码在 `src/cli/` 上溯两级，打包后在 `dist/` 上溯一级，两者指向同一份插件，不看 `cwd`。
+- 全局安装幂等：重复调用 `agy plugin install` 覆盖旧安装；`--workspace` 先删 `<cwd>/.agents/plugins/agy2pi-subagents` 再整目录复制，不留旧文件。
+- `agy` 不在 PATH 报 `agy_missing`，非 0 退出报 `install_failed`（带 stderr），都是退出 1。
 
 ## 取舍
 
@@ -49,3 +57,5 @@ agy2pi stop alpha --remove-worktree
 - 不建全局索引：跨进程只靠 `runs/<runKey>/run.json`，扫描一层目录即可。
 - 不复用 `extension/pi-child.ts` 与 `extension/result-message.ts`：边界不允许 `cli` 进 pi 薄壳，于是本地各留一份薄适配。
 - 懒建客户端：`wait` 对终态任务只读 `result.json`，在 herdr 之外也能用。
+- `--workspace` 不走 `agy plugin install`：AGY CLI 没有工作区参数，`.agents/plugins/` 是它自己的发现约定。
+- 外部命令一律过 `CliDeps.runCommand`：命令函数不碰 `node:child_process`，测试注入替身即可。
