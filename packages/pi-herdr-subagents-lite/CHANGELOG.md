@@ -2,6 +2,10 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 0.14.1 — 2026-12-05
+
+- 修：stall 静默提醒的累计时长在定时器提前约 1ms 触发时少算一格，第二次提醒会显示 59 秒而不是 60 秒。第 n 次提醒的下界现在钳到 `n * stallWarnMs`。
+
 ## 0.14.0 — 2026-12-04
 
 - 修：主代理连续工具调用期间，子代理结算要等到 `agent_settled` 才回，循环查 `inspect` 时一直看不到结果。现在忙时由 `turn_end` 把 outbox 里的本会话结算合成一条 `custom_message` 注入当前循环（`continue: true`），空闲仍用 `sendMessage` 唤醒；两者共用消费锁与消息构造，`aborted` 回合不注入，`agent_settled` 兜底（DEC-0084）。
