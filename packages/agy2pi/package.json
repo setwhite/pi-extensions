@@ -4,6 +4,7 @@
   "description": "Run pi subagents in herdr panes from any CLI.",
   "private": true,
   "type": "module",
+  "license": "MIT",
   "engines": {
     "node": ">=22.19.0"
   },
