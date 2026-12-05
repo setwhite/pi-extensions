@@ -9,7 +9,9 @@
 | `src/bin.ts` | 进程边界：`process.exitCode = await main(argv, processDeps())` |
 | `src/cli/` | CLI 全部实现：参数解析、目标定位、接管、结算渲染 |
 
-`src/cli/` 内一个文件一件事：`args` `types` `errors` `runtime` `control` `resolve` `meta-record` `panes` `view` `envelope` `child` 加每个命令一个文件（`spawn` `steer` `wait` `stop` `inspect`）。用法见 [cli.md](cli.md)。
+`src/cli/` 内一个文件一件事：`index` `args` `types` `errors` `runtime` `control` `resolve` `meta-record` `panes` `view` `envelope` `child` 加每个命令一个文件（`spawn` `steer` `wait` `stop` `inspect`）。用法见 [cli.md](cli.md)。
+
+包内另有 `plugins/agy2pi-subagents/`：给 AGY 用的 `plugin.json`、`rules/AGENTS.md` 与 `skills/agy2pi/SKILL.md`，不进 import 图。
 
 ## 2. 依赖方向
 
