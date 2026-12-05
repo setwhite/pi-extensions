@@ -9,7 +9,7 @@ export type PanelStyle = {
 	truncate(text: string, width: number): string;
 	/** 按宽折行，保留每行原有 ANSI；调用方保证 width > 0。 */
 	wrap(text: string, width: number): string[];
-	markdown(text: string, width: number): string[];
+	markdown(text: string, width: number): readonly string[];
 };
 
 export type PanelLayout = {

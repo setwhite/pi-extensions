@@ -437,9 +437,9 @@ function isPrintable(data: string): boolean {
  */
 function markdownCache(
 	limit: number,
-	build: (text: string, width: number) => string[],
-): (text: string, width: number) => string[] {
-	const entries = new Map<string, string[]>();
+	build: (text: string, width: number) => readonly string[],
+): (text: string, width: number) => readonly string[] {
+	const entries = new Map<string, readonly string[]>();
 	return (text, width) => {
 		const key = `${width}:${text}`;
 		const cached = entries.get(key);

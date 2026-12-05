@@ -118,7 +118,7 @@ interface Harness {
 	notes: Note[];
 	ctx: ExtensionContext;
 	renders: () => number;
-	lines: (width: number) => string[];
+	lines: (width: number) => readonly string[];
 	visibleAt: (termWidth: number) => boolean;
 	activeOverlays: () => number;
 	keypress: (data: string) => void;

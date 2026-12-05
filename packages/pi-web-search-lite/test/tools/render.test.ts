@@ -38,7 +38,9 @@ function makeTheme(): { theme: RenderTheme; calls: FgCall[] } {
 }
 
 /** Text.render 会把每行右填充到 width，断言前逐行去尾部空格。 */
-const line = (component: { render(width: number): string[] }): string =>
+const line = (component: {
+	render(width: number): readonly string[];
+}): string =>
 	component
 		.render(80)
 		.map((textLine) => textLine.trimEnd())
