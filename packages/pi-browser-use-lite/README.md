@@ -1,29 +1,19 @@
 # pi-browser-use-lite
 
-![pi-browser-use-lite: chrome_seek pulls the post links out of the logged-in Reddit tab on the left, while the pi session on the right drives it](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-browser-use-lite/assets/cover.png)
-
 English | [简体中文](README.zh-CN.md)
 
-Five `chrome_*` tools that drive your own browser: the tabs you are already logged into, with your cookies and your sessions.
+![pi-browser-use-lite: chrome_see pulls the post links out of the logged-in Reddit tab on the left, while the pi session on the right drives it](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-browser-use-lite/assets/cover.png)
 
-The package has two halves. The pi extension registers the tools and runs a local bridge on `127.0.0.1`. The companion Chrome extension polls that bridge and runs each command through `chrome.debugger`.
+Five `chrome_*` tools drive your own browser: the tabs you are already logged into, with your cookies and your sessions. The pi extension registers the tools and runs a local bridge on `127.0.0.1`; a companion Chrome extension polls that bridge and runs each command through `chrome.debugger`.
 
-## Tools
+## Features
 
-| Tool | What it does |
-|---|---|
-| `chrome_act` | navigate, click, type, fill, press, hover, drag, scroll, upload, eval, wait, batch |
-| `chrome_see` | snapshot the page as refs, text, changes or full; read console and network logs |
-| `chrome_tab` | list, new, switch, close |
-| `chrome_vision` | screenshot the viewport or the full page |
-| `chrome_cdp` | one raw CDP call for anything the other four do not cover |
-
-Behavior worth knowing:
-
-- Each session gets its own browser window, and the tools never touch your own tabs. Session tabs are closed when the session ends.
+- Five tools, one per job: `chrome_act` for interaction, `chrome_see` for reading, `chrome_tab` for tabs, `chrome_vision` for screenshots, `chrome_cdp` as the raw escape hatch.
+- Each session gets its own browser window, and the tools never touch your own tabs. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true, which is the default.
 - That window opens unfocused. If a click or keystroke finds the page hidden, the extension enables focus emulation so Chrome accepts the input without raising the window. Reads never touch it.
 - Input goes through trusted CDP events, so pages that reject synthetic events still react.
 - Console and network capture starts at navigation, not at the first read.
+- The tools stay out of the model's tool list until you run `/chrome authorize on`. Registration is inactive by default, so they also stay out of the codemode description.
 - Every failure carries a class and a `hint` that says what to do next.
 
 ## Install
@@ -32,7 +22,9 @@ Behavior worth knowing:
 pi install npm:pi-browser-use-lite
 ```
 
-The extension ships inside the package. Load it once per browser:
+Requires Node `>= 22.19` and a Chromium browser.
+
+The companion extension ships inside the package. Load it once per browser:
 
 1. Run `/chrome status` in pi. When the extension is missing, the reply prints the directory to load.
 2. Open `chrome://extensions`, turn on Developer mode, click Load unpacked and pick that directory.
@@ -44,15 +36,102 @@ Then authorize the tools for this session:
 /chrome authorize on
 ```
 
-The five `chrome_*` tools appear only after this. They are registered inactive, so they stay out of the model's tool list and out of the codemode description until you authorize. `/chrome authorize off` removes them again.
+The five `chrome_*` tools appear only after this. `/chrome authorize off` removes them again. Authorization ends with the session; set `policy.authorizeOnStart` to start each session authorized. Type `/chrome ` and press Tab to list the subcommands.
 
-Authorization ends with the session. Set `policy.authorizeOnStart` to start each session authorized. Type `/chrome ` and press Tab to list the subcommands.
+Upgrade with `pi update --extensions`, remove with `pi remove <source>`. The loaded browser extension needs no reinstall.
+
+## Usage
+
+### Tools
+
+`chrome_act({ action, ... })`
+
+| Parameter | Type | Required | Applies to | Description |
+|---|---|---|---|---|
+| `action` | string | yes | all | `navigate`, `click`, `type`, `fill`, `press`, `hover`, `drag`, `scroll`, `upload`, `eval`, `wait`, `batch`. |
+| `tab` | string | no | all | Tab id, URL substring or title substring. Omit it to use this session's target. |
+| `see` | string | no | all | Append a snapshot after the action: `refs`, `text`, `changes` or `full`. `changes` is the cheapest. |
+| `url` | string | yes for `navigate` | `navigate` | Absolute http(s) URL. |
+| `init_script` | string | no | `navigate` | Script to run before the new document loads. |
+| `ref` `selector` `x`+`y` | string / string / number | one of them | `click`, `hover` | Locator: a ref from a snapshot, a CSS selector, or viewport coordinates in CSS pixels. |
+| `text` | string | no | `type` | Text to type into the focused element; click the field first. |
+| `replace` | boolean | no | `type` | Clear the field before typing. |
+| `press` | string | no | `type` | Key to send after typing, such as `Enter`. |
+| `fields` | array | yes for `fill` | `fill` | `{ ref?, selector?, value }` per field; `value` replaces the current content. |
+| `key` | string | yes for `press` | `press` | Key to press on its own, chords included. |
+| `from_ref` `from_selector` `from_x` `from_y` `to_*` | string / number | yes for `drag` | `drag` | Start and end point, each as a ref, selector or coordinates. |
+| `dx` `dy` | number | no | `scroll` | Scroll delta in CSS pixels; default 0. Positive `dy` scrolls down, positive `dx` scrolls right. |
+| `paths` | string[] | yes for `upload` | `upload` | Absolute paths; the next file chooser receives them. |
+| `js` | string | yes for `eval` | `eval` | JavaScript awaited in the page, so it may return a promise. |
+| `kind` `value` `timeout_ms` | string / string / number | yes for `wait` | `wait` | `kind` is `selector`, `expression` or `text`; `value` is what to wait for; `timeout_ms` defaults to 15000. |
+| `steps` | array | yes for `batch` | `batch` | At most 50 steps of `{ action, optional?, args? }`. No nested batch. A failure stops the batch unless the step is `optional`. |
+
+`chrome_see({ mode?, ... })`
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `mode` | string | no | `refs` (default), `text`, `changes` or `full`. |
+| `query` | string | no | What you are looking for, in natural language; returns refs. |
+| `ref` | string | no | Ref to inspect in depth. |
+| `selector` | string | no | CSS selector to inspect instead of a ref. |
+| `logs` | string | no | `console` or `network`. Sending it switches the call from a snapshot to log records. |
+| `request_id` | string | no | Id of one network request; returns its full record with bodies. |
+| `clear` | boolean | no | Empty the log after reading it. |
+| `tab` | string | no | Tab id, URL substring or title substring. |
+
+`chrome_tab({ action, tab?, url? })`
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | yes | `list`, `new`, `switch` or `close`. |
+| `tab` | string | for `switch`, `close` | Tab id, URL substring or title substring. |
+| `url` | string | no | Absolute http(s) URL for `new`; omit it to open a blank tab. |
+
+`chrome_vision({ full_page?, tab? })`
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `full_page` | boolean | no | Capture the whole page instead of the viewport. |
+| `tab` | string | no | Tab id, URL substring or title substring. |
+
+The image is saved under `screenshot.dir` and the result carries the path; read that path to see the picture.
+
+`chrome_cdp({ method, params?, tab? })`
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `method` | string | yes | CDP method name, such as `Page.getLayoutMetrics`. |
+| `params` | any | no | Parameters passed to the method unchanged. |
+| `tab` | string | no | Tab id, URL substring or title substring. |
+
+The CDP result comes back unchanged, cut at `output.evalChars`.
+
+### Commands
+
+| Command | Effect |
+|---|---|
+| `/chrome status` | Print the bridge and session state. |
+| `/chrome authorize on` | Put the five tools into the model's tool list. |
+| `/chrome authorize off` | Take them out again. |
+
+`/chrome status` prints these fields:
+
+| Field | Meaning |
+|---|---|
+| `host` | pi host version this extension runs in. |
+| `extension` | Companion extension version, or `not connected`. |
+| `authorized` | `on` or `off` for this session. |
+| `bridge` | Bridge mode. |
+| `port` | Port the bridge listens on. |
+| `connected` | `yes` when the extension is polling the bridge. |
+| `queued` | Commands waiting for an answer. |
+| `target` | Tab id of this session's automation target, or `none`. |
+
+When `connected` is `no`, the reply also prints the directory to load and the three install steps.
 
 ## Configuration
 
-One JSON file: `<agent dir>/pi-browser-use-lite/config.json`. The agent dir is `PI_CODING_AGENT_DIR`, or `~/.pi/agent` when the variable is unset.
-
-Without the file every value is the default.
+One JSON file: `<agent-dir>/pi-browser-use-lite/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. Run `/reload` or restart pi after editing the config. Without the file every value is the default.
 
 A wrong type or an unknown key fails startup and names every bad field at once. An unknown enum value falls back to the default, and an out-of-range number clamps to the nearest bound. The comments below only explain, so a real file must be strict JSON.
 
@@ -73,7 +152,7 @@ A wrong type or an unknown key fails startup and names every bad field at once. 
   // Session rules
   "policy": {
     "authorizeOnStart": false,  // true = the tools work without /chrome authorize on
-    "closeOwnTabsOnExit": true  // close the tabs this session opened when the session ends
+    "closeOwnTabsOnExit": true  // close the tabs this session opened when the session ends; false keeps them open
   },
 
   // Input and timing
@@ -98,7 +177,7 @@ A wrong type or an unknown key fails startup and names every bad field at once. 
     "keepNewest": 20            // older screenshots in that directory are deleted
   },
 
-  // Tool switches and names. Keep at least one enabled; names must be unique and must not shadow a host tool
+  // Tool switches and names. Keep at least one enabled; a name must match ^[a-z][a-z0-9_]{0,31}$, differ from the other four, and not repeat a host tool name
   "tools": {
     "chrome_act": { "enabled": true, "name": "chrome_act" },
     "chrome_see": { "enabled": true, "name": "chrome_see" },
@@ -123,20 +202,11 @@ Every key is optional. `src/config/schema.ts` holds the ranges and the defaults.
 
 **Changing the bridge port.** Both sides must use the same port.
 
-1. Set `bridge.port` in this file, then restart pi.
+1. Set `bridge.port` in this file, then run `/reload` or restart pi.
 2. Open `chrome://extensions`, click the service worker link on pi-browser-use-lite and run `chrome.storage.local.set({ "bridge.port": 18000 })` in that console.
 3. Reload the extension.
 
 The extension writes the default port to `bridge.port` on first install, so the key is already there. When the stored value is missing or not a port number, the extension falls back to `17318`. Change only one side and the extension polls an address nothing listens on, so every tool fails with `extension_missing`.
-
-## Credits
-
-| Project | Borrowed |
-|---|---|
-| [tianrendong/pi-chrome](https://github.com/tianrendong/pi-chrome) | The base of this package. It is pi-chrome v0.15.57, trimmed. The local bridge, the companion Chrome extension, the `/chrome` authorize flow and the CDP input layer come from it |
-| [dondai44423/bladebro](https://github.com/dondai44423/bladebro) | The 5-tool decision and the tool-surface size guard. The chain differs: it starts its own Chromium, this package uses your browser |
-
-Both projects are open source. This package builds on them; thanks to the authors.
 
 ## Docs
 
@@ -148,6 +218,7 @@ Both projects are open source. This package builds on them; thanks to the author
 | [Spec](docs/specs/0001-tool-surface.md) | Tools, params, error classes, result envelope |
 | [Research](docs/research/) | Tool-surface cost measurements |
 | [Decisions](docs/decisions/) | Why the shape is what it is |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes |
 
 ## Development
 
@@ -169,6 +240,15 @@ pnpm -C packages/pi-browser-use-lite test:e2e
 Close every other browser that has this extension. Two copies poll the same bridge, and the commands go to whichever copy asks first.
 
 The extension reloads itself when the bridge reports a different version. After editing extension code without a version bump, reload it by hand on the extensions page.
+
+## Credits
+
+| Project | Borrowed |
+|---|---|
+| [tianrendong/pi-chrome](https://github.com/tianrendong/pi-chrome) | The base of this package. It is pi-chrome v0.15.57, trimmed. The local bridge, the companion Chrome extension, the `/chrome` authorize flow and the CDP input layer come from it |
+| [dondai44423/bladebro](https://github.com/dondai44423/bladebro) | The 5-tool decision and the tool-surface size guard. The chain differs: it starts its own Chromium, this package uses your browser |
+
+Both projects are open source. This package builds on them; thanks to the authors.
 
 ## License
 

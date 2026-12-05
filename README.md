@@ -1,107 +1,137 @@
 # pi-extensions
 
-五个独立发布的 pi 扩展。装哪个都行，互不依赖。
+English | [简体中文](README.zh-CN.md)
 
-| 包 | 做什么 | 额外要求 |
+Six independently published packages: five pi extensions and one standalone CLI. Install only what you need, and no extension depends on another.
+
+## Packages
+
+| Package | What it does | Extra requirement |
 |---|---|---|
-| [`pi-web-search-lite`](packages/pi-web-search-lite) | `web_search` + `web_fetch`，可配 provider 与抓取链 | 一个搜索源的 key |
-| [`pi-todo-lite`](packages/pi-todo-lite) | 角落浮窗里一张有序任务表，不占对话行数 | 无 |
-| [`pi-herdr-subagents-lite`](packages/pi-herdr-subagents-lite) | 在 herdr 分格里跑 pi 子代理 | herdr，父会话跑在 pane 里 |
-| [`pi-browser-use-lite`](packages/pi-browser-use-lite) | 5 个 `chrome_*` 工具，经本地桥驱动你已登录的真实浏览器 | Chromium 系浏览器，手动加载扩展 |
-| [`pi-ask-question-lite`](packages/pi-ask-question-lite) | `ask` 一次问 1–4 题：单选、多选、就地补充，Esc 一次中止 | 无 |
+| [pi-web-search-lite](packages/pi-web-search-lite/README.md) | `web_search` and `web_fetch`, with a configurable provider and fetch chain | One search provider key |
+| [pi-todo-lite](packages/pi-todo-lite/README.md) | One ordered task table in a corner overlay, taking no lines from the chat | None |
+| [pi-herdr-subagents-lite](packages/pi-herdr-subagents-lite/README.md) | pi subagents in herdr panes; results arrive later as messages | herdr, and a parent session inside a herdr pane |
+| [pi-browser-use-lite](packages/pi-browser-use-lite/README.md) | Five `chrome_*` tools that drive the browser you are already logged into, through a local bridge | A Chromium browser with the bundled extension loaded |
+| [pi-ask-question-lite](packages/pi-ask-question-lite/README.md) | `ask` puts 1–4 questions at once: single choice, multi choice, inline notes, Esc aborts the round | None |
+| [agy2pi](packages/agy2pi/README.md) | A standalone CLI that hands Antigravity CLI tasks to pi subagents in herdr panes. Not a pi extension | herdr, plus `pi-herdr-subagents-lite` in the local pi |
 
-[`agy2pi`](packages/agy2pi) 不在上表：它是 [`pi-herdr-subagents-lite`](packages/pi-herdr-subagents-lite) 的配套 CLI 包，独立发布到 npm。`npm i -g agy2pi` 后跑 `agy2pi install-plugin`，配合 AGY 使用，见 [它的 README](packages/agy2pi/README.md)。
-
-## 安装
-
-```sh
-pi install npm:<包名>              # 包名见上表
-pi install ./packages/pi-todo-lite # 从工作区装，不经过 npm
-```
-
-pi 的 git 安装只认仓库根，指不到子目录。所以发布版只能从 npm 装。
-
-## 开发
-
-### 环境
-
-需要 Node `>= 22.19` 与 pnpm。根 `package.json` 的 `packageManager` 固定 pnpm 版本。
+## Install
 
 ```sh
-pnpm install # 在仓库根装一次，五个包共用 pnpm-lock.yaml
+pi install npm:<package>                 # any package from the table
+pi install ./packages/pi-todo-lite       # from the working copy
+npm i -g agy2pi && agy2pi install-plugin # the CLI, which is not a pi package
 ```
 
-### 全仓检查
+Notes:
 
-四条闸都在仓库根跑。
+- Never pass `-l` to `pi install` for `pi-herdr-subagents-lite`. `-l` writes project settings only, so a child started elsewhere never loads the package.
+- `pi-browser-use-lite` needs its Chrome extension loaded once: run `/chrome status`, load the printed directory in `chrome://extensions`, then run `/chrome authorize on` in every session that should use the tools.
+- `agy2pi` installs globally and registers nothing in pi. Without `pi-herdr-subagents-lite` in the local pi, its children cannot write their settlements.
+- A git install only reads the repository root, so it cannot reach a package subdirectory. Published versions come from npm.
+
+Upgrade extensions with `pi update --extensions`, remove them with `pi remove <source>`.
+
+## Development
+
+### Environment
+
+Node `>= 22.19` and pnpm. `packageManager` in the root `package.json` pins the pnpm version.
 
 ```sh
-pnpm check         # 四条按序跑一遍
-pnpm lint          # biome 查格式与 lint，warning 也算失败
-pnpm check:imports # 按各包 scripts/import-graph.mjs 校验依赖方向与单一出口
-pnpm typecheck     # 各包 tsc --noEmit
-pnpm test          # vitest 跑测试，全程不访问网络
+pnpm install # once at the root; all six packages share pnpm-lock.yaml
 ```
 
-格式与 lint 可自动修正：
+### Checks
+
+Four gates, all run from the repository root:
 
 ```sh
-pnpm -r --no-bail lint:fix # 自动修正格式与 lint
+pnpm check         # the four below, in order
+pnpm lint          # biome checks format and lint; warnings fail
+pnpm check:imports # dependency direction and single exits, from each package's scripts/import-graph.mjs
+pnpm typecheck     # tsc --noEmit in every package
+pnpm test          # vitest; no network
 ```
 
-### 单包与 E2E
-
-只改一个包时，优先在那个包里跑 `check`，四条闸一次过：
+Fix format and lint automatically:
 
 ```sh
-pnpm -C packages/<pkg> check                      # 单包四闸：lint / imports / typecheck / test
+pnpm -r --no-bail lint:fix
 ```
 
-只有改根配置（`package.json`、`biome.json`、`tsconfig`）、共享脚本（`scripts/`、`.githooks/`）或 `pnpm-lock.yaml` 时，才回根跑 `pnpm check`。
+### One package and e2e
+
+When you touch one package, run its own four gates there:
 
 ```sh
-pnpm -C packages/pi-todo-lite test                # 只跑单包测试
-pnpm -C packages/pi-web-search-lite test:e2e      # 真网络，需要 provider key
-pnpm -C packages/pi-herdr-subagents-lite test:e2e  # 自起隔离 herdr session，需要 herdr + pi + auth
-pnpm -C packages/pi-browser-use-lite test:e2e     # 已开着的浏览器 + 已装好的扩展
+pnpm -C packages/<pkg> check # lint, imports, typecheck and tests for that package
 ```
 
-E2E 不进 `pnpm check`，也不进 CI。web-search 的 e2e 需要 provider key 与外网。herdr 的 e2e 自己起隔离的命名 session 与临时 agent 目录，只跑三条真机链路（pane 中途被关、提问闭环、运行中转向），缺 herdr / pi / auth.json 时整组跳过。browser-use 的 e2e 不启动浏览器：它连一个已开着、已手动 load unpacked 装好扩展的浏览器。
+Only a change to the root config (`package.json`, `biome.json`, `tsconfig`), the shared scripts (`scripts/`, `.githooks/`) or `pnpm-lock.yaml` needs the root `pnpm check`.
 
 ```sh
-export PI_E2E_MODEL=<model> # e2e 换模型
-export PI_E2E_KEEP=1        # 保留 e2e 临时目录
+pnpm -C packages/pi-todo-lite test                 # one package's tests
+pnpm -C packages/pi-web-search-lite test:e2e       # real network, needs a provider key
+pnpm -C packages/pi-herdr-subagents-lite test:e2e  # isolated herdr session; needs herdr, pi and auth
+pnpm -C packages/pi-browser-use-lite test:e2e      # an open browser with the extension already loaded
 ```
 
-### 钩子与 CI
+E2E runs in neither `pnpm check` nor CI. The web-search suite needs a provider key and the open internet. The herdr suite starts its own named herdr session and a temporary agent directory, covers three real-machine paths only (pane closed mid-run, question round trip, steer while running), and skips as a group when herdr, pi or auth.json is missing. The browser-use suite starts no browser: it attaches to one that is already open with the extension loaded by hand.
 
 ```sh
-git config core.hooksPath .githooks # 启用提交钩子
+export PI_E2E_MODEL=<model> # model the e2e runs use
+export PI_E2E_KEEP=1        # keep the e2e temp directory
 ```
 
-pre-commit 只跑静态三闸（`pnpm lint`、`pnpm check:imports`、`pnpm typecheck`），秒级结束，不跑测试。提交前想连测试一起过，跑单包 `pnpm -C packages/<pkg> check`。
+### Hooks and CI
 
-CI 在 Linux（Node 22 / 24）与 Windows（Node 22）上跑完整四闸，见 [ci.yml](.github/workflows/ci.yml)。
+```sh
+git config core.hooksPath .githooks # enable the commit hook
+```
 
-## 发版
+pre-commit runs the three static gates (`pnpm lint`, `pnpm check:imports`, `pnpm typecheck`) and stops there; tests stay out. To include tests before a commit, run `pnpm -C packages/<pkg> check` first.
 
-改 `packages/<pkg>/package.json` 的 version，然后推 main。`npm-publish.yml` 对五个包各判断一次，只发布版本号变了的包。
+CI runs all four gates on Linux (Node 22 and 24) and Windows (Node 22), see [ci.yml](.github/workflows/ci.yml).
 
-## 文档
+## Release
 
-每个包的 `docs/` 跟代码同仓，不进 npm 包，只在 GitHub 读。
+Each of the six packages releases on its own. Bump `version` in `packages/<pkg>/package.json` and push to main: [npm-publish.yml](.github/workflows/npm-publish.yml) runs a six-package matrix, asks the registry once per package, and publishes only the versions that are missing.
 
-| 位置 | 写什么 | web-search | todo | herdr | browser-use | ask |
-|---|---|---|---|---|---|---|
-| `docs/ARCHITECTURE.md` | 模块、依赖方向、测试 seam | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `docs/GLOSSARY.md` | 术语的唯一命名来源 | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `docs/modules/` | 单模块的取舍与坑 | ✓ | — | ✓ | ✓ | — |
-| `docs/decisions/` | 一条决策一份文件 | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `docs/specs/` | 对外契约 | — | ✓ | ✓ | ✓ | ✓ |
-| `docs/research/` | 外部实测记录 | — | — | ✓ | ✓ | ✓ |
-| `docs/audit/` | 验收记录，一次一份 | — | — | — | — | ✓ |
-| `docs/todos/` | 实施清单 | — | — | — | — | ✓ |
+- `agy2pi` ships `dist/` and `plugins/` only, so its `prepack` runs esbuild over `src/bin.ts` and bundles the whole CLI into `dist/bin.js`. The other five ship `src/` as TypeScript.
+- Every package has its `package.json` `files` entries checked against the real tarball before publishing, so a missing directory fails the job instead of the install.
+- Publishing uses npm trusted publishing over OIDC. The first release of a brand-new package still has to go out by hand with `npm publish`.
 
-仓库级决策在 [docs/decisions/](docs/decisions/)：为什么合并成一个仓库。
+## Docs
 
-约定：README 有中英两版。`docs/` 用中文。模型可见文案用英文。决策一条一文件，正文引用写 `DEC-0001`，索引在各 `decisions/README.md`。
+Every package keeps `docs/` next to its code. It stays out of the npm tarball and is read on GitHub.
+
+| Package | ARCHITECTURE | GLOSSARY | modules | decisions | specs | research | audit | todos |
+|---|---|---|---|---|---|---|---|---|
+| `agy2pi` | ✓ | — | — | — | — | — | — | — |
+| `pi-web-search-lite` | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| `pi-todo-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | — | — |
+| `pi-herdr-subagents-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
+| `pi-browser-use-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
+| `pi-ask-question-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+`agy2pi` keeps a flat `docs/` instead: `ARCHITECTURE.md` and `cli.md`, the per-module usage and trade-offs that no other package has.
+
+| Path | Content |
+|---|---|
+| `docs/ARCHITECTURE.md` | Modules, dependency direction, test seams |
+| `docs/GLOSSARY.md` | The only source for terms |
+| `docs/modules/` | Trade-offs and traps per module |
+| `docs/decisions/` | One file per decision |
+| `docs/specs/` | External contracts |
+| `docs/research/` | Measurements of other systems |
+| `docs/audit/` | One acceptance record per review |
+| `docs/todos/` | Implementation checklists |
+
+Repository-level decisions live in [docs/decisions/](docs/decisions/): why the packages share one repository.
+
+Conventions: every package ships an English and a Chinese README. `docs/` is written in Chinese. Model-visible copy is English. One decision per file, cited as `DEC-0001`; every `decisions/` directory carries its own `README.md` index.
+
+## License
+
+MIT. Each package carries its own LICENSE file.

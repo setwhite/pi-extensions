@@ -1,39 +1,60 @@
 # pi-ask-question-lite
 
-![pi-ask-question-lite: one ask call asking question 1 of 2, three options plus Custom, a preview on the right and the key hints on the bottom row](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
-
 English | [简体中文](README.zh-CN.md)
 
-One tool: `ask(questions)`. The model asks 1–4 questions with 2–6 options each, and the user answers with one keystroke. Esc aborts the whole turn: no second model reply, no half-finished answers. The package has no runtime dependencies.
+![pi-ask-question-lite: one ask call asking question 1 of 2, three options plus Custom, a preview on the right and the key hints on the bottom row](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
+
+By default the model asks 1–4 questions with 2–6 options each, and you answer with one keystroke. Esc aborts the whole turn: the model gets no answers and no second reply. The package has no runtime dependencies.
 
 ## Features
 
-- Single select: `Enter` or a digit picks the focused option and moves to the next unanswered question.
-- Multi select: `Enter` or a digit toggles the focused option. Walk down to `→ Confirm` and press `Enter` to finish the question.
+- Single select: `Enter` picks the focused option; a digit picks that option. Both move to the next unanswered question.
+- Multi select: `Enter` toggles the focused option; a digit toggles that option. Walk down to `→ Confirm` and press `Enter` to finish the question.
 - Every question has a `+ Custom…` row for free text. `Shift+Enter` adds a newline, `Enter` confirms.
-- Everything below the top divider starts at column 0, flush with Pi's own footer. Blank lines appear only where height is spare: one after a question that wraps to two or more lines, one above the hint line; both go away under height pressure. The focused row is marked with `›`, and the hint line only lists keys the current mode can use (`ui.showHints: false` hides it).
-- `e` opens a note on the focused option: single select carries one `note`, multi select keeps one `notes` entry per option, and unchecking that option drops it.
-- `Ctrl+Enter` submits what is answered and marks the rest as skipped.
-- `Esc` aborts. The turn ends immediately and the model gets no answers.
+- The focused row is marked with `›`. The hint line lists only the keys the current mode can use, and `ui.showHints: false` hides it.
+- `e` opens a note on the focused option. Single select keeps one note for the selected option; multi select keeps one note per option and drops it when you uncheck that option.
+- `Ctrl+Enter` submits the answered questions and marks the rest as skipped.
+- `Esc` aborts. The turn ends at once and the model gets no answers.
 - The tab bar labels each question with its `title` (or `Q1`, `Q2`…) and highlights the active one. The full `question` always renders below, wrapped to width.
 - `Ctrl+]` collapses the panel to one line with progress; press it again to expand. Focus, answers and drafts stay. Change it with `keys.collapse`, or set `off` to disable.
-- In the chat, the call line is `Ask <title1 · title2>` and the result is one `✓ <title>: <answer>` line per question with notes written as `<label> (note: …)`; skipped questions are dim `skipped`. `Ctrl+O` expands a result into full questions with per-option lines.
 - An option can carry a `preview` in Markdown. Wide terminals show it beside the options, narrow ones stack it below.
+- In the chat, the call line is `Ask <title1 · title2>`. Each question gets one `✓ <title>: <answer>` line, with a note written as `<label> (note: …)`; skipped questions are dim `skipped`. `Ctrl+O` expands a result into full questions with per-option lines.
 - The dialog takes the editor slot, never the chat. Height is capped by `ui.maxHeightRatio`.
 
 ## Install
 
 ```bash
-pi install npm:pi-ask-question-lite
+pi install npm:pi-ask-question-lite              # npm
+pi install /path/to/pi-ask-question-lite         # local checkout
+pi -e /path/to/pi-ask-question-lite/src/index.ts # this process only
 ```
 
-To run the working copy instead:
+Requires Node `>= 22.19` and an interactive TUI. Outside the TUI, `ask` throws and tells the model not to retry.
 
-```bash
-pi -ne -e ./packages/pi-ask-question-lite/src/index.ts
-```
+Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
 
-## Keys
+## Usage
+
+The model calls the tool and you answer in the dialog.
+
+### Tools
+
+`ask`
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `questions` | array | yes | 1 to `limits.maxQuestions` questions (default 4). |
+| `questions[].title` | string | no | Short label for the question tab. Defaults to `Q1`, `Q2`… |
+| `questions[].question` | string | yes | The question text. Non-empty after trimming. |
+| `questions[].multiple` | boolean | no | Allow more than one selection. Default `false`. |
+| `questions[].options` | array | yes | 2 to `limits.maxOptions` options (default 6). |
+| `questions[].options[].label` | string | yes | Option label. Non-empty after trimming. |
+| `questions[].options[].detail` | string | no | One line of context under the label. |
+| `questions[].options[].preview` | string | no | Markdown shown beside the option. |
+
+A wrong type or an unknown key at any level rejects the whole call. Options past 9 still render, but only 1–9 get digit shortcuts.
+
+### Shortcuts
 
 | Key | Action |
 | --- | --- |
@@ -48,34 +69,22 @@ pi -ne -e ./packages/pi-ask-question-lite/src/index.ts
 
 ## Configuration
 
-The config file is `<agent dir>/pi-ask-question-lite/config.json`. `<agent dir>` is `$PI_CODING_AGENT_DIR`, or `~/.pi/agent` when unset.
+One global file: `<agent-dir>/pi-ask-question-lite/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. The extension only reads the file, never writes it. A missing file means all defaults.
 
-The extension only reads this file and never writes it. Without the file, all values are defaults.
-
-An error names the absolute path and one `path: reason` line per fault. These cases throw: broken JSON, an unknown key, a wrong type. `ui.maxHeightRatio` outside 0.2–0.8 clamps to the bound.
-
-**Minimal configuration**: zero config works. To make the dialog shorter, set `ui.maxHeightRatio`.
-
-```json
-{
-  "ui": { "maxHeightRatio": 0.3 }
-}
-```
-
-**Full configuration**: all keys follow, with their default values. `//` starts a comment; remove the comments in a real file.
+Run `/reload` or restart pi after editing the config.
 
 ```jsonc
 {
   "tools": { "ask": { "name": "ask" } },             // tool name
   "limits": {
-    "maxQuestions": 4,                               // max questions per call
-    "maxOptions": 6                                  // max options per question
+    "maxQuestions": 4,                               // max questions per call (integer >= 1)
+    "maxOptions": 6                                  // max options per question (integer >= 2)
   },
   "ui": {
-    "maxHeightRatio": 0.45,                          // dialog height share (0.2–0.8)
+    "maxHeightRatio": 0.45,                          // dialog height share, clamped to 0.2–0.8
     "bell": true,                                    // ring once when the dialog appears
     "showHints": true,                               // draw the bottom key hint line
-    "preview": { "minSideBySideWidth": 100 }         // below this width the preview stacks
+    "preview": { "minSideBySideWidth": 100 }         // below this width the preview stacks (integer >= 20)
   },
   "keys": {
     "annotate": "e",                                 // note editor on the focused option
@@ -96,24 +105,29 @@ An error names the absolute path and one `path: reason` line per fault. These ca
 }
 ```
 
-An empty `guidance.promptSnippet` registers no tool-list line. `tool-name` in the other two fields becomes the tool name.
+`tools.ask.name` must match `^[A-Za-z][A-Za-z0-9_]*$`. The limit keys take integers only. `ui.maxHeightRatio` clamps to 0.2–0.8 instead of failing.
+
+`guidance.promptSnippet` empty registers no tool-list line. `tool-name` in `guidance.description` and in each guideline becomes the tool name.
+
+Only `keys.collapse` accepts `off`. A key is modifiers in `ctrl+shift+alt+super` order, then one letter, digit, symbol or special key name. Keys the dialog already uses are reserved: arrows, `Tab`, `Shift+Tab`, `Enter`, `Esc`, `Space`, `1`–`9`, plus the legacy aliases `ctrl+m`, `ctrl+j`, `ctrl+i`, `ctrl+[` and `ctrl+h`. No two keys may repeat.
+
+An error names the absolute path and one `path: reason` line per fault. These cases throw: invalid JSON, an unknown key, a wrong type, an integer below its minimum, a tool name that fails the pattern, a malformed key, a key the dialog already uses, and a key that repeats another.
 
 `keys.submitEarly` defaults to `ctrl+enter`, which only Kitty-protocol terminals report. Older terminals send a plain `\r`, so the key behaves like `Enter`. Change it when that matters.
-
-All three `keys` share one check: a strict key means modifiers in `ctrl+shift+alt+super` order, then one letter, digit, symbol or special key name. None may take a navigation key (including the legacy aliases `ctrl+m`, `ctrl+j`, `ctrl+i`, `ctrl+[`, `ctrl+h`), and no two may repeat. Only `keys.collapse` also takes `off`.
 
 ## Docs
 
 | Document | Content |
 | --- | --- |
-| [Architecture](docs/ARCHITECTURE.md) | Modules, dependency rules, test seams |
-| [Glossary](docs/GLOSSARY.md) | What each term means |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency rules, test seams |
+| [GLOSSARY](docs/GLOSSARY.md) | What each term means |
 | [Decisions](docs/decisions/README.md) | One file per decision |
 | [Spec](docs/specs/0001-pi-ask-question-lite.md) | Contract, acceptance criteria, non-goals |
+| [Research](docs/research/) | Host measurements behind Esc abort and key detection |
 | [Audit](docs/audit/) | Acceptance runs, one file each |
 | [Todos](docs/todos/) | Implementation checklists |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 
 ## License
 
-MIT © setwhite
+MIT, see [LICENSE](LICENSE).

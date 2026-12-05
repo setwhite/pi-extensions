@@ -1,20 +1,21 @@
 # pi-web-search-lite
 
-![A pi session: web_search returns 5 results via exa, then web_fetch extracts the first page](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-web-search-lite/assets/cover.png)
-
 English | [简体中文](README.zh-CN.md)
+
+![A pi session: web_search returns 5 results via exa, then web_fetch extracts the first page](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-web-search-lite/assets/cover.png)
 
 Two tools for pi: `web_search` finds pages, `web_fetch` extracts text from a page. Outbound requests follow pi's proxy setting (`httpProxy` or `HTTP(S)_PROXY`).
 
 ## Features
 
-- One search provider out of eight (tavily / brave / exa / firecrawl / perplexity / parallel / keenable / deepseek), with no fallback to another provider.
-- Fetching tries each entry of `fetch.extractors` in order. The default order is `html` → `jina`, and neither entry needs a key.
-- GitHub repo, file, directory, issue, pull, release, commit, compare and actions-run pages go through `gh`, which is optional. Other GitHub pages take the extractor chain, and the reason goes to `details.handlerSkips`.
+- One search provider out of eight: tavily, brave, exa, firecrawl, perplexity, parallel, keenable, deepseek. There is no fallback to another provider.
+- Fetching tries each entry of `fetch.extractors` in order. The default chain is `html` → `jina`, and neither entry needs a key. A missing key, an error or a body under `minChars` falls through to the next entry.
+- GitHub repo, file, directory, issue, pull, release, commit, compare and actions-run pages go through `gh`, which is optional. Other GitHub pages take the extractor chain. When `gh` is missing or not logged in, the fetch falls back to the extractor chain and the result says why.
 - Reddit only swaps in a redlib host, and the extractor chain still fetches the text.
 - Private and loopback addresses are rejected, and every redirect hop is re-checked. The check reads the URL literal only and does no DNS lookup.
-- An oversize result is truncated. With `context.spillToFile`, the full text goes to `<agent dir>/pi-web-search-lite/spill/<session id>/` and the path comes back for `read`. Session directories untouched for 7 days are removed at startup. Earlier versions used the OS temp directory; those `%TEMP%/pi-web-search-lite-*` folders are left for you to delete.
-- A tool can be renamed, disabled or deferred. `guidance` overrides any field of the built-in English prompts.
+- An oversize result is truncated. With `context.spillToFile: true`, the full text goes to `<agent-dir>/pi-web-search-lite/spill/<session id>/` and the path comes back for `read`; session directories untouched for 7 days are pruned at startup. With `spillToFile: false` nothing is written and no pruning runs.
+- Tool names, per-tool switches and the global `activation` switch are configurable. `activation: "deferred"` hands discovery of both tools to the host's `tool_search`, which saves context.
+- `guidance` overrides any field of the built-in English prompts.
 
 ## Install
 
@@ -22,13 +23,49 @@ Two tools for pi: `web_search` finds pages, `web_fetch` extracts text from a pag
 pi install npm:pi-web-search-lite
 ```
 
-The old repository moved into this monorepo, so install from npm.
+Requires Node `>= 22.19`. Choose a search provider and set that provider's API key, in the config file or in the matching environment variable, before the first call.
+
+`gh` is optional: install GitHub CLI and run `gh auth login`. Without a working `gh`, GitHub pages fall back to the extractor chain.
+
+Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
+
+## Usage
+
+The model calls both tools directly. No command is involved.
+
+### Tools
+
+`web_search({ query, max_results? })`
+
+| Parameter     | Type    | Required | Description                                                                                               |
+| ------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| `query`       | string  | yes      | The search query.                                                                                         |
+| `max_results` | integer | no       | Result count, clamped to `1..search.maxResultsLimit`. Defaults to `search.defaultMaxResults`, which is 5. |
+
+`web_fetch({ url, raw? })`
+
+| Parameter | Type    | Required | Description                                                                                                                                                           |
+| --------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`     | string  | yes      | http(s) URL. Private and loopback addresses are rejected.                                                                                                             |
+| `raw`     | boolean | no       | Present only when `fetch.allowRaw: true`. `true` returns the raw response body, skipping the GitHub handler and the extractor chain; only the `context.*` caps apply. |
+
+`web_search` returns one block per hit: index, title, URL and snippet. A search with no hits prints `No results returned.`
+
+`web_fetch` returns the title, `Source:`, `Extracted by:` with the handler or extractor that won, any skip note, then the body. A truncated body is marked, and with `spillToFile` the path of the full text comes with it.
+
+Failures throw. The message names the field, the HTTP status or the timeout source.
 
 ## Configuration
 
-One JSON file holds the configuration: `<PI_CODING_AGENT_DIR or ~/.pi/agent>/pi-web-search-lite/config.json`. Without the file, every value is the default.
+One JSON file: `<agent-dir>/pi-web-search-lite/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. Run `/reload` or restart pi after editing the config. Without the file, every value is the default.
 
-A wrong type, a wrong enum value or an unknown key fails startup and names the field. An out-of-range number clamps to the allowed range. The `//` comments only explain, so a real file must be strict JSON.
+A wrong type, a wrong enum value or an unknown key fails startup and names the field. An out-of-range number clamps to the allowed range. Keep at least one tool enabled. The `//` comments only explain, so a real file must be strict JSON.
+
+Tool names: `tools.*.name` must match `^[A-Za-z][A-Za-z0-9_-]*$`, must differ between the two tools, and must not take a name the host already uses (`bash`, `edit`, `find`, `grep`, `ls`, `powershell`, `read`, `write`, `tool_search`).
+
+A config that still carries a `proxy` key fails with a message that points at pi's `httpProxy`; delete the key.
+
+With `activation: "deferred"`, the host's `tool_search` discovers both tools. If the host provides no `tool_search`, the tools are activated directly at session start instead.
 
 **Minimal configuration**: select one search provider and set the key of that provider. The default provider is tavily.
 
@@ -39,7 +76,7 @@ A wrong type, a wrong enum value or an unknown key fails startup and names the f
 }
 ```
 
-You can also set keys in environment variables (`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY` / `FIRECRAWL_API_KEY` / `PERPLEXITY_API_KEY` / `PARALLEL_API_KEY` / `KEENABLE_API_KEY` / `DEEPSEEK_API_KEY` / `JINA_API_KEY`). The environment variables win over the file. `WEB_SEARCH_PROVIDER` overrides `provider`.
+Keys can also come from environment variables (`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY` / `FIRECRAWL_API_KEY` / `PERPLEXITY_API_KEY` / `PARALLEL_API_KEY` / `KEENABLE_API_KEY` / `DEEPSEEK_API_KEY` / `JINA_API_KEY`). Environment variables win over the file, and `WEB_SEARCH_PROVIDER` overrides `provider`.
 
 **Full example**: all options follow, with comments. The key values, `userAgent` and the guidance fields are examples. All other values are the defaults.
 
@@ -66,12 +103,12 @@ You can also set keys in environment variables (`TAVILY_API_KEY` / `BRAVE_API_KE
 	// Outbound User-Agent: defaults to "<package>/<version>" when omitted
 	"userAgent": "my-agent/1.0",
 
-	// Tool switches and renaming. Rename to avoid a clash with other extensions
+	// Tool switches and renaming. A name must start with a letter, hold only letters, digits, "_" or "-", differ from the other tool, and not repeat a host tool name
 	"tools": {
 		"web_search": { "enabled": true, "name": "web_search" },
 		"web_fetch": { "enabled": true, "name": "web_fetch" }
 	},
-	// eager: tools always in context; deferred: discovered on demand via the host's tool_search, saving context
+	// Global for both tools. eager: always in context. deferred: found on demand via the host's tool_search, which saves context
 	"activation": "eager",
 
 	// Override the built-in prompts. Omit to keep the built-in single-line English text. Fields per tool (web_search / web_fetch):
@@ -96,9 +133,9 @@ You can also set keys in environment variables (`TAVILY_API_KEY` / `BRAVE_API_KE
 	"context": {
 		"maxInlineChars": null, // byte cap (lower bound 1000. Smaller values are raised to 1000)
 		"maxInlineLines": null, // line cap (lower bound 50)
-		"spillToFile": true // on truncation, write the full text to <agent dir>/pi-web-search-lite/spill/<session>/web-{search,fetch}-<timestamp>.md and return the path for read. false = the full text is dropped. Session directories untouched for 7 days are removed at startup
+		"spillToFile": true // on truncation, write the full text to <agent-dir>/pi-web-search-lite/spill/<session>/web-{search,fetch}-<timestamp>.md and return the path for read. false = the full text is dropped and no older spill directory is pruned. With true, session directories untouched for 7 days are removed at startup
 	},
-	// Search results: how many by default, and the ceiling
+	// Search results: how many by default, and the ceiling for max_results
 	"search": { "defaultMaxResults": 5, "maxResultsLimit": 10 },
 	// Fetching: extractors form a chain. They are tried in order and the first usable body wins. A missing key, an error or a body under minChars falls through
 	// Recommended order html → your provider → jina: html and jina need no key. tavily / exa / firecrawl / parallel / keenable / deepseek are both search providers and extractors
@@ -108,12 +145,12 @@ You can also set keys in environment variables (`TAVILY_API_KEY` / `BRAVE_API_KE
 		"allowRaw": false, // enables the raw argument (raw response, skipping the handler and the extractor chain)
 		"maxCharsPerPage": 150000 // per-page body cap (GitHub handler excluded)
 	},
-	// Dedicated pages go to the matching handler first. github uses the gh output as is. reddit only swaps the host and hands off to the extractor chain. A skip (failure or disabled) falls through, and the reason goes to details.handlerSkips
+	// Dedicated pages go to the matching handler first. github uses the gh output as is. reddit only swaps the host and hands off to the extractor chain. A skip (failure or disabled) falls through to the next step and the reason is printed as a note in the result
 	"handlers": {
 		"github": {
 			"enabled": true, // false = never touch gh. GitHub URLs take the extractor chain
 			"command": "gh", // executed via execFile, no shell: an executable only (PATH name or absolute path), no arguments. .cmd/.bat fails on Windows
-			"timeoutMs": 30000, // per gh subprocess. The availability probe is cached per command inside the process, so /reload after a change
+			"timeoutMs": 30000, // per gh subprocess. The availability probe (gh --version and gh auth status) is cached per command inside the process, so /reload after a change
 			"maxChars": 150000 // cap after the gh output is rendered to markdown
 		},
 		"reddit": {
@@ -126,14 +163,15 @@ You can also set keys in environment variables (`TAVILY_API_KEY` / `BRAVE_API_KE
 
 Every key is optional. `src/config/schema.ts` and `src/config/validate.ts` hold the ranges and the field semantics.
 
-## Usage
+## Docs
 
-The model calls both tools directly. No extra command is needed.
-
-- `tools.*.name` renames a tool to avoid a clash. `enabled: false` turns a tool off.
-- `activation: "deferred"` lets the host `tool_search` find the tools on demand. This setting saves context.
-- `fetch.allowRaw: true` adds a `raw` argument to `web_fetch`. `raw` returns the raw response. `raw` skips the handler and the extractor chain, and only the `context.*` caps apply.
-- Failures throw. The message names the field, the HTTP status or the timeout source. Skipped handlers and their reasons go to `details.handlerSkips`.
+| Document                             | Content                                    |
+| ------------------------------------ | ------------------------------------------ |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules and dependency direction           |
+| [GLOSSARY](docs/GLOSSARY.md)         | One name per concept                       |
+| [Modules](docs/modules/)             | Trade-offs and traps per module            |
+| [Decisions](docs/decisions/)         | Choices and what the extension does not do |
+| [CHANGELOG.md](CHANGELOG.md)         | Release notes                              |
 
 ## Credits
 
@@ -143,16 +181,6 @@ The model calls both tools directly. No extra command is needed.
 | [juicesharp/rpiv-mono · rpiv-web-tools](https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-web-tools) | The thin provider layer and the prompt surface      |
 
 Both projects are open source. This extension builds on them; thanks to the authors.
-
-## Docs
-
-| Document                             | Content                                    |
-| ------------------------------------ | ------------------------------------------ |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules and dependency direction           |
-| [GLOSSARY](docs/GLOSSARY.md)         | Terms                                      |
-| [Modules](docs/modules/)             | Trade-offs and traps per module            |
-| [Decisions](docs/decisions/)         | Choices and what the extension does not do |
-| [CHANGELOG.md](CHANGELOG.md)         | Release notes                              |
 
 ## License
 

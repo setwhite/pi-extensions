@@ -1,56 +1,60 @@
 # agy2pi
 
-让 Antigravity CLI（AGY）把任务派给跑在 herdr pane 里的 pi 子代理。
+English | [简体中文](README.zh-CN.md)
 
-## 前置条件
+A standalone CLI that hands Antigravity CLI (AGY) tasks to pi subagents running in herdr panes. It is not a pi extension: it registers nothing in a pi session, and the host never loads it.
 
-- Node >= 22.19
-- herdr 已装并正在运行
-- 本机 pi 已装 `pi-herdr-subagents-lite` 扩展与 herdr 的 pi 集成
-- 派发命令的终端在 herdr pane 内，即设了 `HERDR_SOCKET_PATH`。`inspect` 与 `install-plugin` 不需要
+## Features
 
-## 安装
+- Dispatch is async by design. `spawn` opens a herdr pane, starts a separate `pi` process there, delivers the objective, and blocks until the child settles. `--no-wait` returns at once, and `wait` picks the run up later.
+- It is an ordinary Node program: no `pi install`, no tool registration, no host API. The CLI reuses the herdr core of [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) as a library, and `prepack` bundles it with esbuild into `dist/bin.js`.
+- `run.json` is CLI-only cross-process state. Only an `agy2pi` process writes `runs/<runKey>/run.json`, and every later `agy2pi` process reads it. A restarted CLI or a fresh CLI process takes an existing CLI run over by bumping `generation`; the older waiter prints `superseded` and exits 0. The pi extension never writes `run.json`, so it never takes a CLI run over, and `agy2pi` cannot take over a run the extension spawned inside pi.
+- The child pi process writes `result.json`, `questions.json` and `output-<seq>.md`. Both sides read those files, and neither side needs the other's process to be alive.
+- Long tasks never touch argv: `--objective-file` or `--objective-stdin` for the task, `--context-file` for background, `--message-file` or `--message-stdin` for a follow-up.
+- `--worktree` gives each child its own checkout, so parallel writers never fight over the repository.
 
-两步上手：
+The plugin carries three parts:
+
+| Part | Job |
+|---|---|
+| Rule `rules/AGENTS.md` | Discipline: when to dispatch, and to stay out of the way afterwards |
+| Skill `skills/agy2pi/SKILL.md` | Reference: how to call the CLI |
+| CLI `agy2pi` | Bridge: opens the pane, starts the child, waits for settlement |
+
+## Install
 
 ```bash
 npm i -g agy2pi
 agy2pi install-plugin
 ```
 
-`install-plugin` 调 `agy plugin install`，把包内插件装进 AGY 全局配置。装完 AGY 才能派活。也支持 `pnpm add -g agy2pi`。
+`install-plugin` runs `agy plugin install <package>/plugins/agy2pi-subagents` and prints the scope and the source path. Run `agy2pi inspect` afterwards to confirm the CLI can read the state directory.
 
-只想当前项目生效，加 `--workspace`：插件复制到 `<cwd>/.agents/plugins/agy2pi-subagents`，AGY 在工作区里自己发现它。重复执行幂等。
+For one project only, add `--workspace`: the plugin is copied to `<cwd>/.agents/plugins/agy2pi-subagents`, where AGY discovers it. Repeating the command is idempotent.
 
 ```bash
 agy2pi install-plugin --workspace
 ```
 
-也可以不用本地包，让 AGY 直接读远端仓库：
+To let AGY read the plugin from the repository instead of a local copy:
 
 ```bash
 agy plugin install https://github.com/setwhite/pi-extensions/tree/main/packages/agy2pi
 ```
 
-装完跑一次 `agy2pi inspect` 确认能读盘。
+`pnpm add -g agy2pi` works too.
 
-## 工作原理
+Requirements:
 
-AGY 用后台 `run_command` 调 `agy2pi`，命令立刻返回。`agy2pi` 经 herdr Socket 建 pane、起一个独立的 pi 进程、投递任务。子代理结算后进程退出，AGY 收到退出通知，从 stdout 拿结果。
+- Node `>= 22.19`.
+- herdr installed and running.
+- Local pi has `pi-herdr-subagents-lite` installed together with herdr's pi integration. The child `pi` process loads that package to write its settlement.
+- `agy` on `PATH`, for `install-plugin` only.
+- The dispatching terminal inside a herdr pane, so `HERDR_SOCKET_PATH` is set. `inspect` and `install-plugin` never need herdr, and `wait` on a run that already reached a final state reads the disk only.
 
-三件套分工：
+Upgrade with `npm i -g agy2pi@latest`. Remove the CLI with `npm rm -g agy2pi`, and drop the plugin with `agy plugin uninstall agy2pi-subagents`. A workspace install is removed by deleting `<cwd>/.agents/plugins/agy2pi-subagents`.
 
-| 部分 | 管什么 |
-|---|---|
-| Rule `rules/AGENTS.md` | 纪律：什么时候派、派完别抢 |
-| Skill `skills/agy2pi/SKILL.md` | 手册：命令怎么写 |
-| CLI `agy2pi` | 桥接：真去起进程、等结算 |
-
-CLI 与 [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) 的 pi 扩展共用一份盘上状态：两边都读写 `runs/<runKey>/run.json`。所以 CLI 挂了用扩展、扩展挂了用 CLI，都能接着管同一个子代理。
-
-插件里的 Rule 按「主代理调度、子代理执行」写。不符合你的习惯就直接改 `rules/AGENTS.md`，插件不校验内容。
-
-## 命令
+## Usage
 
 ```bash
 agy2pi spawn --id <id> (--objective <text> | --objective-file <path> | --objective-stdin) \
@@ -63,79 +67,128 @@ agy2pi stop <runKey|id> [--remove-worktree]
 agy2pi install-plugin [--workspace]
 ```
 
-| 命令 | 做什么 |
+| Command | What it does |
 |---|---|
-| `spawn` | 建 pane、起子 pi、投递任务；默认阻塞到子代理结算 |
-| `steer` | 打断当前回合，投递新消息 |
-| `wait` | 等已有 run 结算；对终态只读盘，herdr 外也能跑 |
-| `inspect` | 看状态；不带 target 时列当前目录的记录 |
-| `stop` | 取消并关 pane；带 `--remove-worktree` 顺带删 checkout |
-| `install-plugin` | 装 AGY 插件；默认装到全局，`--workspace` 装到当前项目的 `.agents/plugins/` |
+| `spawn` | Opens a pane, starts the child, delivers the objective. Blocks until the child settles unless `--no-wait`. |
+| `steer` | Interrupts the current turn, then delivers the new message. |
+| `wait` | Waits for an existing run to settle. A run in a final state needs the disk only. |
+| `inspect` | Shows one run, or the runs of the current directory when no target is given. |
+| `stop` | Cancels, closes the pane, and with `--remove-worktree` deletes the checkout. |
+| `install-plugin` | Copies the plugin into AGY: global by default, `--workspace` for the current project. |
 
-用法要点：
+Notes:
 
-- 多行任务写进文件，用 `--objective-file task.md` 或 `--objective-stdin`，不塞进命令行参数
-- 并行改代码加 `--worktree`，每个子代理独占一个 checkout
-- 不想让 CLI 阻塞就加 `--no-wait`，之后再 `wait` 取结果
-- `inspect` 默认只列活跃态与还有未清理 worktree 的记录。加 `--history` 带上终态历史，按时间倒序最多 20 条，超出时末尾补 `(showing 20 of <total>)`
-- `--all` 跨目录，可与 `--history` 叠加
-- `--remove-worktree` 只在确认合并或废弃后用。默认不删，免得丢掉未合并改动
+- There is no `--help` and no `--version`. No arguments, `--help` and `--version` all print the usage block on stderr and exit 1.
+- `<runKey|id>` takes either form. A runKey hits one directory exactly; a short id is resolved in the current directory first, then across all runs. Several matches end in `ambiguous_id`, so pass the runKey.
+- `inspect` without a target lists the current directory's live runs plus any run whose worktree is still on disk. `--history` adds final runs, newest first, capped at 20, with `(showing <n> of <total>)` when cut off. `--all` covers every directory and stacks with `--history`.
+- `inspect` appends `(pane gone)` when a run is still live on disk but its pane is gone: a kill the CLI never saw. `wait` records such a run as `failed`; `stop` closes it out.
+- `--remove-worktree` is the only thing that deletes a checkout. Keep it until you merge or discard the work.
+- `spawn --no-wait` and `steer --no-wait` print `[subagent <id>] running` and the runKey, then exit 0. When a steered run settles before the delivery lands, the settlement block is printed instead.
 
-## 状态目录与退出码
+### Output
 
-CLI 与 pi 扩展共用 `${PI_CODING_AGENT_DIR:-~/.pi/agent}/pi-herdr-subagents-lite/`：
+`spawn`, `steer` and `wait` print one settlement block on stdout:
 
-| 路径 | 内容 |
+```text
+[subagent alpha] done
+runKey: 1796463455247-r1msspcy-alpha
+full text: <agent-dir>/pi-herdr-subagents-lite/runs/1796463455247-r1msspcy-alpha/output-2.md
+```
+
+The status line is one of `starting`, `running`, `interrupting`, `needs_input`, `done`, `failed`, `cancelled`. Below it come `runKey:`, then whichever fields exist: `error: <kind>`, with a parenthetical hint for `rate_limited` and `aborted`; the inline summary; one `? <question>` line per pending question, `worktree: <path>`, `full text: <path>`, and `(summary truncated; the full text is in the file above)`.
+
+Two single lines can replace the settlement while the CLI blocks:
+
+```text
+[subagent alpha] running (stalled, runKey: 1796463455247-r1msspcy-alpha, silent 900s; pane still open)
+[subagent alpha] superseded (runKey: 1796463455247-r1msspcy-alpha)
+```
+
+- `stalled` is a warning, not a failure. The pane keeps running, the run state does not change, the wait re-arms, and the CLI keeps blocking. Do not respawn.
+- `superseded` means another `agy2pi` process took the run over. Nothing is left to wait for; ignore the run or `inspect` it again.
+
+`stop` prints `[subagent <id>] cancelled`, the runKey, and `worktreeCleanup:` set to `removed`, `kept`, `failed` or `not_applicable`.
+
+Exit codes:
+
+- `0`: the command ended normally. A child that settled as `done`, `needs_input` or `failed`, and a takeover, all exit 0. Read the status line, not the exit code.
+- `1`: call-level error, one line on stderr.
+- `130` and `143`: Ctrl-C and SIGTERM. The CLI drops only its own connection, so the child pane keeps running and `run.json` stays as it was.
+
+### Errors
+
+One stderr line, `<code>: <message>`, with exit code 1.
+
+| Code | When |
 |---|---|
-| `runs/<runKey>/run.json` | CLI 写的跨进程状态，`inspect` 与 `wait` 靠它 |
-| `runs/<runKey>/result.json` | 子代理每回合的结算信号，带 `seq` |
-| `runs/<runKey>/output-<seq>.md` | 该回合非空回复的全文 |
-| `runs/<runKey>/questions.json` | 子代理提的问题 |
-| `sessions/<runKey>/session.jsonl` | 子会话正文，不交给模型 |
-| `config.json` | 与 pi 扩展共用的配置：并发上限、摘要长度、保留天数等 |
+| `invalid_args` | Unknown flag, missing required flag, two text sources at once, wrong positional count |
+| `invalid_id` | `--id` breaks `^[a-z][a-z0-9_-]{0,31}$` |
+| `duplicate_id` | The same id is still live in the same directory |
+| `unknown_id` | No run matches the target |
+| `ambiguous_id` | Several runs match the short id; pass the runKey |
+| `max_concurrent` | `maxConcurrent` runs are already active; wait or stop one |
+| `not_ready` | `steer` hit a run that is still `starting` |
+| `cancelled` | `steer` hit a stopped run; spawn a new one |
+| `not_in_herdr` | `HERDR_SOCKET_PATH` is unset; run the command inside a herdr pane |
+| `read_failed` `write_failed` | A file could not be read or written; the path follows the code |
+| `agy_missing` | `agy` is not on `PATH` |
+| `install_failed` | `agy plugin install` exited non-zero; agy's own message follows |
 
-配置项见 [pi-herdr-subagents-lite 的说明](../pi-herdr-subagents-lite/README.md#configuration)。
+### Files
 
-退出码：
+`<agent-dir>` is `PI_CODING_AGENT_DIR`, or `~/.pi/agent` when it is unset. Everything the CLI and the extension share sits in `<agent-dir>/pi-herdr-subagents-lite/`.
 
-- 0：命令正常结束。子代理 `done`、`needs_input`、`failed` 与让位都是 0，看 stdout 的 `status` 判成败
-- 1：调用层错误。stderr 一行 `<code>: <message>`，如 `invalid_args`、`not_in_herdr`、`duplicate_id`、`agy_missing`、`install_failed`
-- 130、143：Ctrl-C 与 SIGTERM。只收自己的连接，不关子代理 pane，也不改 `run.json`
+| Path | Written by | Content |
+|---|---|---|
+| `runs/<runKey>/run.json` | `agy2pi` | Cross-process state: status, pane, generation. `inspect` and `wait` read it to hand a run over |
+| `runs/<runKey>/result.json` | child pi | The settlement of each turn, with `seq` |
+| `runs/<runKey>/output-<seq>.md` | child pi | The full text of that turn |
+| `runs/<runKey>/questions.json` | child pi | The child's pending questions |
+| `sessions/<runKey>/session.jsonl` | child pi | The child transcript, never handed to the parent model |
+| `config.json` | you | Shared with the extension |
 
-## 常见问题排查
+`runKey` is generated per spawn as `<ms timestamp>-<8 base36 chars>-<id>`, so the same id in another directory or in a parallel spawn gets its own directories.
 
-- `not_in_herdr`：`HERDR_SOCKET_PATH` 没设，把命令放回 herdr pane 里跑
-- `agy_missing`：`agy` 不在 PATH，先装 Antigravity CLI
-- `install_failed`：`agy plugin install` 非 0 退出，stderr 带上 agy 的原始报错
-- `duplicate_id`：同一目录下同名子代理还活着，先 `stop` 或换个 `--id`
-- `ambiguous_id`：多个 run 匹配同一个短 id，用 `runKey` 精确定位
-- 中断后接管：先 `inspect` 看状态。还活着就 `wait` 接着等，不要重新 `spawn`
-- 行尾出现 `(pane gone)`：盘上活跃但 pane 没了。`wait` 会落 `failed`，`stop` 收尾即可
+## Configuration
 
-## 开发与测试
+`agy2pi` has no config file of its own. It reads `<agent-dir>/pi-herdr-subagents-lite/config.json`, the same file as the extension, and honours `maxConcurrent`, `excludeTools`, `summaryMaxChars`, `interruptGraceMs`, `stallWarnMs` and `runRetentionMs`. The other keys belong to the extension. A missing file means all defaults. See [Configuration](../pi-herdr-subagents-lite/README.md#configuration).
+
+Every invocation reads the file once at startup, so no reload is involved: the next command picks up the edit.
+
+## Docs
+
+| Document | Content |
+|---|---|
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, dependency direction, single exit |
+| [cli.md](docs/cli.md) | Per-module usage and trade-offs |
+| [Spec 0003](../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md) | The CLI contract |
+| [Rule](plugins/agy2pi-subagents/rules/AGENTS.md) | What AGY is told about dispatching |
+| [Skill](plugins/agy2pi-subagents/skills/agy2pi/SKILL.md) | The command reference AGY reads |
+
+The herdr core is not documented here. It lives in [pi-herdr-subagents-lite](../pi-herdr-subagents-lite/README.md): architecture, glossary, modules, decisions, specs and research.
+
+## Development
 
 ```bash
 pnpm -C packages/agy2pi check
 ```
 
-四条闸按序跑：lint、imports、typecheck、test。
+Four gates in order: lint, import graph, typecheck, tests.
 
-从本地源码装 CLI：
+Install the working copy globally:
 
 ```bash
 pnpm install
 pnpm add -g ./packages/agy2pi
 ```
 
-pnpm 12 去掉了 `pnpm link --global`，全局装本地包改用 `pnpm add -g <path>`。源码直接跑 TypeScript，不用 build。不想动全局环境就直接调入口：
+`pnpm link --global` is gone in pnpm 12, so a local global install goes through `pnpm add -g <path>`. Sources run as TypeScript and never need a build; only `prepack` writes `dist/`. To keep the global environment clean, call the entry directly:
 
 ```bash
 node packages/agy2pi/src/bin.ts inspect
 ```
 
-改插件本身时，在 `~/.gemini/config/plugins.json` 里挂仓库路径，省掉每次复制。
-
-模块职责与取舍见 [docs/cli.md](docs/cli.md)，依赖方向与状态接管见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+When you change the plugin itself, point `~/.gemini/config/plugins.json` at the repository instead of copying it on every run.
 
 ## License
 
