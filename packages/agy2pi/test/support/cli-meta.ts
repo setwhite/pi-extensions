@@ -16,6 +16,8 @@ export interface TestMetaInput {
 	generation?: number;
 	updatedAt?: number;
 	stamp?: number;
+	/** 非空表示该记录还挂着 worktree，值即 worktree 路径。 */
+	worktree?: string;
 	worktreeCleanup?: WorktreeCleanup;
 }
 
@@ -49,6 +51,9 @@ export function testMeta(input: TestMetaInput): RunMeta {
 	};
 	if (input.paneId !== null) {
 		meta.paneId = input.paneId ?? "w1:p1";
+	}
+	if (input.worktree !== undefined) {
+		meta.worktree = { workspaceId: "w9", path: input.worktree };
 	}
 	if (input.worktreeCleanup !== undefined) {
 		meta.worktreeCleanup = input.worktreeCleanup;

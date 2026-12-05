@@ -38,6 +38,8 @@ export interface InspectCommand {
 	name: "inspect";
 	target?: string;
 	all: boolean;
+	/** 仅无 target 时生效：带上已结束的历史记录。 */
+	history: boolean;
 }
 
 export type Command =
@@ -52,7 +54,7 @@ export const USAGE = [
 	"  spawn --id <id> (--objective <text> | --objective-file <path> | --objective-stdin) [--no-wait]",
 	"  steer <target> (--message <text> | --message-file <path> | --message-stdin) [--no-wait]",
 	"  wait <target>",
-	"  inspect [target] [--all]",
+	"  inspect [target] [--all] [--history]",
 	"  stop <target> [--remove-worktree]",
 ].join("\n");
 

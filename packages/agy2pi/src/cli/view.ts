@@ -6,6 +6,11 @@ export function listLine(meta: RunMeta, gone: boolean): string {
 	return `[subagent ${meta.id}] ${meta.status}${note} (runKey: ${meta.runKey}, cwd: ${meta.cwd})`;
 }
 
+/** 历史视图截断提示：别让人以为只剩这些记录。 */
+export function historyOverflowLine(shown: number, total: number): string {
+	return `(showing ${shown} of ${total})`;
+}
+
 /** inspect 单条视图：只露白名单字段，不给 sessionFile 与 runDir。 */
 export function viewLines(
 	meta: RunMeta,

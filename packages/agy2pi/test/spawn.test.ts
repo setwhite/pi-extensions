@@ -55,7 +55,9 @@ describe("spawn", () => {
 		expect(stdout).toContain("worktree: /tmp/wt");
 		expect(stdout).not.toContain("session.jsonl");
 		expect(stdout).not.toContain("runDir");
-		expect(stdout).not.toContain("w9");
+		// 不直接断言 "w9"：runKey 的短随机串可能恰好含它，断言会偶发失败。
+		expect(stdout).not.toContain("workspaceId");
+		expect(stdout).not.toContain("w9:p");
 	});
 
 	it("returns at once with --no-wait and still records a running pane", async () => {

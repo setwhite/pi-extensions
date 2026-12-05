@@ -27,6 +27,7 @@ agy2pi spawn --id alpha --objective "修复登录" --worktree
 agy2pi wait alpha
 agy2pi steer alpha --message "改用 B 方案" --no-wait
 agy2pi inspect --all
+agy2pi inspect --history
 agy2pi stop alpha --remove-worktree
 ~~~
 
@@ -37,9 +38,10 @@ agy2pi stop alpha --remove-worktree
 - 接管先写盘：`generation` 递增并原子写 `run.json`，旧等待进程读盘发现代次更大就输出 `superseded` 退出 0，不关 pane、不改状态。
 - `--no-wait` 只跳过等新回合：先等打断完成、prompt 真正投出并落盘 `running`；投递前就结算（如重开 pane 失败）就直接打印该结算信封退 0，不挂死。
 - 传给 Core 的内存状态与盘上状态分开：`steer` 用原状态走 `running` 分支，`stop` 用原状态才会关 pane。
+- `inspect` 默认视图只留在办的记录：活跃态（`starting` / `running` / `interrupting` / `needs_input`）与有未清理 worktree 的记录（`worktree` 存在且 `worktreeCleanup !== "removed"`）；`--history` 才带终态历史，按 `updatedAt` 降序最多 20 条，超出时补一行 `(showing 20 of <total>)`。视图截断只管展示，不删盘上任何目录。
 - 模型面只输出白名单字段：`runKey`、`id`、`status`、`summary`、`worktree`、`full text`、问题与错误提示；绝不输出 `sessionFile`、`runDir`、`workspaceId`。
 - 退出码 0 覆盖子代理 `done` / `needs_input` / `failed` 与让位；调用层错误（参数、环境、解析、槽位、状态）恒为 1。
-- 信号只关连接，不关子 pane、不写 `cancelled`：子代理的存亡只由 `stop` 决定。
+- 信号只关连接，不关子 pane、不写 `cancelled`，按 `SIGINT` / `SIGTERM` 退出 130 / 143：子代理的存亡只由 `stop` 决定。
 
 ## 取舍
 

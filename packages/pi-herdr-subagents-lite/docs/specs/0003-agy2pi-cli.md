@@ -124,7 +124,7 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
 | `agy2pi spawn` | `--id <id>`（必填）<br>`--objective <text>` \| `--objective-file <path>` \| `--objective-stdin`（三选一，必填）<br>`--context <text>` \| `--context-file <path>`（可选）<br>`--cwd <dir>`（默认当前目录）<br>`--worktree`（布尔，默认 false）<br>`--tools <a,b>`、`--skills <a,b>`（可选，逗号分隔）<br>`--model <m>`、`--thinking <t>`（可选，默认不传）<br>`--no-wait`（可选，默认阻塞等待） | 1. 校验 `id`（沿用 `^[a-z][a-z0-9_-]{0,31}$`）。<br>2. 对照 `listRunMetas` 与 `herdr.listPanes()`：剔除 `paneId` 已不在 herdr 中的僵尸记录后检查并发槽位 `maxConcurrent`；若同 `cwd` 存在活跃态（`starting`/`running`/`interrupting`/`needs_input`）同名 `id`，报 `duplicate_id` 退出 1。<br>3. 启动子代理并落盘 `run.json`。<br>4. 若 `--no-wait`，打印 `runKey` 与 `status: running` 退出 0；否则阻塞等待本回合结算，期间 `stalled` 打一行提醒不退出，结算后回写 `run.json`、打印精简信封并退出 0。 |
 | `agy2pi steer <target>` | `--message <text>` \| `--message-file <path>` \| `--message-stdin`（三选一，必填）<br>`--no-wait`（可选，默认阻塞等待） | 1. 解析 `<target>`；若 `status` 为 `starting` 或 `cancelled`，分别报 `not_ready` / `cancelled` 退出 1。<br>2. 递增 `generation` 并原子写盘 `run.json`（若原态为 `running` / `interrupting`，同时将盘上 `status` 写为 `interrupting`），宣告接管权。<br>3. 复用 Core `steer` 执行打断投递或重开 pane 续跑。<br>4. 若 `--no-wait`：必须先确认新 prompt 已实际投出且状态落盘为 `running` 后，再打印 `runKey` 与 `status: running` 退出 0（禁止在 `interrupting` 尚未投出消息时提前退出导致消息丢失）；否则阻塞等待本回合结算、回写 `run.json`、打印信封退出 0。 |
 | `agy2pi wait <target>` | 无额外必填参数 | 1. 解析 `<target>`。<br>2. 若盘上已处于终态（`done` / `needs_input` / `failed` / `cancelled`），直接结合 `result.json`（若存在）渲染已有信封并退出 0。<br>3. 若处于活跃态，先校验 `paneId` 仍在 `herdr.listPanes()`（若已消失，落盘 `failed` 并输出失败信封退出 0）；否则递增 `generation` 写盘接管，调用 `service.watch` 阻塞至结算并输出信封退出 0。 |
-| `agy2pi inspect [target]` | `--all`（可选，仅无 `<target>` 时有效） | 无 `<target>`：默认列当前 `cwd` 的所有记录，`--all` 列全部目录记录；无记录输出 `(no runs)`。<br>有 `<target>`：输出单条记录白名单视图（`runKey`、`id`、`status`、`cwd`、可选 `worktree`、若 `result.json` 有 `output` 则附 `full text`）。<br>若 `HERDR_SOCKET_PATH` 可用，对照 `herdr.listPanes()`：盘上为活跃态但 pane 已消失时在展示行附注 `(pane gone)`，不改盘。 |
+| `agy2pi inspect [target]` | `--all`、`--history`（均可选，仅无 `<target>` 时有效） | 无 `<target>`：默认只列当前 `cwd` 中活跃态（`starting` / `running` / `interrupting` / `needs_input`）与仍有未清理 worktree（`worktree !== undefined` 且 `worktreeCleanup !== "removed"`）的记录；`--all` 改为列全部目录。<br>加 `--history`：包含已结束的历史记录，按 `updatedAt` 降序最多 20 条，超出时末尾补一行 `(showing 20 of <total>)`；`--all --history` 跨目录同样上限 20 条。<br>范围内无记录输出 `(no runs)`。<br>有 `<target>`：行为不变，可查任意单条记录（含已结束历史），输出单条记录白名单视图（`runKey`、`id`、`status`、`cwd`、可选 `worktree`、若 `result.json` 有 `output` 则附 `full text`）；此时 `--all` / `--history` 不生效。<br>若 `HERDR_SOCKET_PATH` 可用，对照 `herdr.listPanes()`：盘上为活跃态但 pane 已消失时在展示行附注 `(pane gone)`，不改盘。 |
 | `agy2pi stop <target>` | `--remove-worktree`（布尔，默认 false） | 1. 解析 `<target>`。<br>2. 递增 `generation` 并先将 `status: "cancelled"` 原子写盘（使后台等待进程让位）。<br>3. 调用 Core `stop(id, { removeWorktree })` 关 pane 并按需回收 worktree；回写 `run.json`（含 `worktreeCleanup`）。<br>4. 输出 `runKey`、`id`、`status: cancelled`、`worktreeCleanup` 并退出 0。重复调用幂等。 |
 
 ### 6. 输出、白名单、信号与退出码契约
@@ -223,6 +223,11 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
   - 同 `cwd` 已有活跃态（含 `needs_input`）同名 `id` 时，`spawn` 报错 `duplicate_id` 退出 `1`。
   失败判据：退出码不符、僵尸记录阻塞 `spawn` 或活跃态/`needs_input` 重名未拦截。
 - **AC9（AGY Plugin 与全量回归）**：`packages/agy2pi/plugins/agy2pi-subagents/plugin.json` 为合法 JSON，`rules/AGENTS.md` 与 `skills/agy2pi/SKILL.md` 存在且内容覆盖 §8 全部契约；`pnpm -C packages/pi-herdr-subagents-lite check` 与 `pnpm -C packages/agy2pi check` 全绿，现有 `pi-herdr-subagents-lite` 测试无回归。失败判据：任一检查或现有测试失败。
+- **AC10（inspect 默认视图与历史）**：`packages/agy2pi/test/inspect.test.ts` 验证：
+  - 无 `<target>` 且不带 `--history`：只列活跃态（含 `needs_input`）与 `worktreeCleanup !== "removed"` 的记录；同 `cwd` 的终态记录与他目录记录都不出现。
+  - `--history`：加入已结束记录并按 `updatedAt` 降序；超过 20 条时只输出 20 行并在末尾补 `(showing 20 of <total>)`；`--all` 跨目录语义保留，`--all --history` 同样上限 20 条。
+  - 有 `<target>`：仍能查到终态历史记录并渲染白名单视图，`--history` 不改变其行为。
+  失败判据：默认视图泄露终态历史、`--history` 顺序或条数错误、`<target>` 查询回归。
 
 ## 不做的
 
