@@ -1,4 +1,4 @@
-# 发布：五个包各自独立发版。main 上任一 packages/*/package.json 变化即触发，逐包查
+# 发布：六个包各自独立发版。main 上任一 packages/*/package.json 变化即触发，逐包查
 # npm 上是否已有该版本；已存在就整格跳过（幂等），所以改文档等不碰 package.json 的推送不会发。
 # 认证走 npm 可信发布（OIDC），仓库里不存 token；需在 npmjs.com 每个包的设置里加一个
 # Trusted Publisher：仓库 setwhite/pi-extensions、workflow 文件名 npm-publish.yml。
@@ -35,6 +35,7 @@ jobs:
           - pi-herdr-subagents-lite
           - pi-browser-use-lite
           - pi-ask-question-lite
+          - agy2pi
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3
@@ -63,7 +64,8 @@ jobs:
         name: tarball 覆盖全部 files 条目
         working-directory: packages/${{ matrix.package }}
         run: |
-          pnpm pack --dry-run --json > "$RUNNER_TEMP/pack.json"
+          # prepack（agy2pi 的 esbuild）会往 stdout 打构建日志，--silent 保证 stdout 只有 JSON
+          pnpm --silent pack --dry-run --json > "$RUNNER_TEMP/pack.json"
           node -e '
             const fs = require("node:fs");
             const pkg = require("./package.json");
@@ -94,4 +96,5 @@ jobs:
         name: 发布到 npm
         working-directory: packages/${{ matrix.package }}
         run: |
-          "$RUNNER_TEMP/npm-cli/bin/npm" publish --access public
+          pnpm pack --pack-destination "$RUNNER_TEMP/tarball" >/dev/null
+          "$RUNNER_TEMP/npm-cli/bin/npm" publish "$RUNNER_TEMP/tarball/"*.tgz --access public
