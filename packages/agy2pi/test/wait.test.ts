@@ -33,14 +33,17 @@ describe("wait", () => {
 			/\[subagent alpha\] running \(stalled, runKey: .+, silent \d+s; pane still open\)/,
 		);
 
-		await vi.waitFor(() => expect(env.fake.pendingWaits()).toBeGreaterThan(0));
-
 		await writeResult(meta?.runDir ?? "", {
 			seq: 1,
 			state: "turn_end",
 			text: "慢工出细活",
 		});
-		env.fake.resolveWait("idle");
+		// waitAgent 每 stallWarnMs 超时一次，先查再结算是两次 tick，
+		// 可能落在两次注册之间；同一次回调里做完则不会被定时器插入。
+		await vi.waitFor(() => {
+			if (env.fake.pendingWaits() === 0) throw new Error("no pending wait");
+			env.fake.resolveWait("idle");
+		});
 
 		expect(await waiting).toBe(0);
 		expect(env.out.join("\n")).toContain("[subagent alpha] done");
