@@ -14,10 +14,23 @@ function interrupted(record: RunRecord): boolean {
 	return record.status === "interrupting";
 }
 
-/** 跨轮进度：空结果宽限的起点与静默窗口的起点。 */
+/** 跨轮进度：空结果宽限的起点、静默窗口的起点与已发出的提醒次数。 */
 export interface Progress {
 	emptySince?: number;
 	silentSince?: number;
+	stallWarnings?: number;
+}
+
+/**
+ * 第 warnings 次静默提醒的累计时长。libuv 定时器可能提前约 1ms 触发，
+ * 墙钟差值会少算一格，所以下界钳到 warnings 个窗口。
+ */
+export function stalledMs(
+	warnMs: number,
+	warnings: number,
+	elapsed: number,
+): number {
+	return Math.max(warnings * warnMs, warnMs + Math.max(0, elapsed));
 }
 
 /** 一轮 wait 结束后的处置；返回 undefined 表示 watcher 收工。 */
@@ -36,12 +49,11 @@ export async function step(
 		// 软提醒只发一条：不杀 pane、不改状态，下一轮循环重新挂 wait。
 		if (record.status === "running") {
 			const now = state.now();
-			const silentMs =
-				silentSince === undefined
-					? state.stallWarnMs
-					: state.stallWarnMs + Math.max(0, now - silentSince);
+			const warnings = (progress.stallWarnings ?? 0) + 1;
+			const elapsed = silentSince === undefined ? 0 : now - silentSince;
 			silentSince ??= now;
-			stallRun(state, record, silentMs);
+			stallRun(state, record, stalledMs(state.stallWarnMs, warnings, elapsed));
+			return { silentSince, stallWarnings: warnings };
 		}
 		return { silentSince };
 	}

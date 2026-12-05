@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeChildResult } from "../../src/protocol/index.ts";
+import { stalledMs } from "../../src/run/turn.ts";
 import { cleanupRuns, setupRun } from "../support/run-env.ts";
 
 afterEach(async () => {
@@ -66,6 +67,13 @@ describe("stall warning", () => {
 		expect(notices[1]?.silentMs).toBeGreaterThanOrEqual(60);
 		expect(fake.closedPanes).toEqual([]);
 		service.shutdown();
+	});
+
+	it("clamps accumulated duration to whole windows when the timer fires early", () => {
+		expect(stalledMs(30, 1, 0)).toBe(30);
+		expect(stalledMs(30, 2, 29)).toBe(60);
+		expect(stalledMs(30, 3, 58)).toBe(90);
+		expect(stalledMs(30, 2, 45)).toBe(75);
 	});
 
 	it("does not re-arm a timeout when stallWarnMs is 0", async () => {

@@ -33,6 +33,8 @@ describe("wait", () => {
 			/\[subagent alpha\] running \(stalled, runKey: .+, silent \d+s; pane still open\)/,
 		);
 
+		await vi.waitFor(() => expect(env.fake.pendingWaits()).toBeGreaterThan(0));
+
 		await writeResult(meta?.runDir ?? "", {
 			seq: 1,
 			state: "turn_end",
