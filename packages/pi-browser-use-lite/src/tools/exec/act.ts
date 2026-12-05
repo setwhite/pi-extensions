@@ -12,6 +12,7 @@ import {
 } from "../../format/index.ts";
 import type { ActionName } from "../../protocol/index.ts";
 import { classify, errorInfo } from "../errors.ts";
+import { WAIT_KINDS } from "../index.ts";
 import { okResult, type ToolResult } from "../result.ts";
 import {
 	call,
@@ -64,6 +65,8 @@ export async function runAct(
 	timeoutMs?: number,
 ): Promise<ToolResult> {
 	if (params.action === "batch") return runBatch(ctx, params, timeoutMs);
+	// 先查参数：解析 tab 与发命令都要过桥，注定失败的调用不该占一趟往返。
+	assertArgs(params);
 	const plan = await planOf(ctx, params, timeoutMs);
 	const result = await call(ctx, plan.command, plan.params, plan.timeoutMs);
 	if (plan.recordsTarget) {
@@ -101,30 +104,13 @@ export async function runAct(
 	return okResult(lines.join("\n"), details);
 }
 
-/** 逐个跑 `steps`。步数与嵌套在发任何命令之前就报错。某步失败且没 `optional` 时停下。 */
+/** 逐个跑 `steps`。步数、嵌套与每一步的参数都在发任何命令之前报错。某步失败且没 `optional` 时停下。 */
 async function runBatch(
 	ctx: RunContext,
 	params: ActParams,
 	timeoutMs?: number,
 ): Promise<ToolResult> {
-	const steps = (params.steps ?? []) as BatchStep[];
-	if (steps.length > MAX_BATCH_STEPS)
-		throw new ExecError(
-			errorInfo(
-				"bad_args",
-				`batch takes at most ${MAX_BATCH_STEPS} steps, got ${steps.length}`,
-			),
-		);
-	// schema 已经挡掉嵌套，这里再挡一次：工具参数来自模型，schema 校验与执行器之间的缝不该靠 schema 守。
-	const nested = steps.findIndex((step) => step.action === "batch");
-	if (nested >= 0)
-		throw new ExecError(
-			errorInfo(
-				"bad_args",
-				`step ${nested + 1} of ${steps.length} cannot be a batch step`,
-			),
-		);
-
+	const steps = batchStepsOf(params);
 	const deadline = Date.now() + (timeoutMs ?? DEFAULT_TIMEOUT_MS);
 	const done: string[] = [];
 	let failed = 0;
@@ -168,6 +154,39 @@ async function runBatch(
 }
 
 /**
+ * `batch` 的步骤。形状、步数上限、嵌套与每一步的参数都在发任何命令之前查完：
+ * 一批里第 3 步写错时，前两步也不动浏览器。
+ */
+function batchStepsOf(params: ActParams): BatchStep[] {
+	assertTabParam(params.tab);
+	if (!Array.isArray(params.steps) || params.steps.length === 0)
+		throw badArgs("batch needs a non-empty steps array");
+	const steps = params.steps as BatchStep[];
+	if (steps.length > MAX_BATCH_STEPS)
+		throw badArgs(
+			`batch takes at most ${MAX_BATCH_STEPS} steps, got ${steps.length}`,
+		);
+	// schema 已经挡掉嵌套，这里再挡一次：工具参数来自模型，schema 校验与执行器之间的缝不该靠 schema 守。
+	const nested = steps.findIndex((step) => step.action === "batch");
+	if (nested >= 0)
+		throw badArgs(
+			`step ${nested + 1} of ${steps.length} cannot be a batch step`,
+		);
+	for (const [index, step] of steps.entries()) {
+		try {
+			assertArgs({ ...stepArgs(step, params.tab), action: step.action });
+		} catch (cause) {
+			if (!(cause instanceof ExecError)) throw cause;
+			throw new ExecError({
+				...cause.info,
+				message: `step ${index + 1} of ${steps.length}: ${cause.info.message}`,
+			});
+		}
+	}
+	return steps;
+}
+
+/**
  * 一步的参数。子步骤没写 `tab` 时用顶层的：整批常常只打一个标签，
  * 每步抄一遍 `args.tab` 是纯噪声；写了就按子步骤的来。
  */
@@ -193,7 +212,144 @@ async function appendSnapshot(
 	details.snapshot = { mode: params.see };
 }
 
-/** 一个动作的翻法。定位方式、超时与 target 记录都在这里定。 */
+/** 参数失败的构造点。类别与 hint 走同一条路，信封形状与其它失败一致。 */
+function badArgs(message: string): ExecError {
+	return new ExecError(errorInfo("bad_args", message));
+}
+
+/**
+ * 一次调用的必填参数与互斥参数。发任何命令之前先跑：解析 tab 与发命令都要过桥，
+ * 参数不对就地报 `bad_args`，不白占一趟往返。
+ * `batch` 的子步骤走同一个函数，所以这里只管单个动作。
+ */
+function assertArgs(params: ActParams): void {
+	assertTabParam(params.tab);
+	switch (params.action) {
+		case "navigate":
+			requiredText(params.url, "navigate url");
+			return;
+		case "click":
+		case "hover":
+			// 与 planOf 共用一份定位检查：写错定位方式只在 locatorOf 里报一次。
+			locatorOf(params);
+			return;
+		case "type":
+			if (params.text !== undefined && typeof params.text !== "string")
+				throw badArgs("type text must be a string");
+			// 单个空格是空格键，所以只按空串挡。
+			if (params.press !== undefined && !nonEmpty(params.press))
+				throw badArgs("type press must be a non-empty string");
+			if (params.text === undefined && params.press === undefined)
+				throw badArgs("type needs text or press");
+			return;
+		case "fill": {
+			const fields = params.fields;
+			if (!Array.isArray(fields) || fields.length === 0)
+				throw badArgs("fill needs a non-empty fields array");
+			for (const [index, field] of fields.entries()) {
+				const item = field as {
+					ref?: unknown;
+					selector?: unknown;
+					x?: unknown;
+					y?: unknown;
+					value?: unknown;
+				};
+				if (typeof item.value !== "string")
+					throw badArgs(`fill field ${index + 1} needs a string value`);
+				if (!fieldTarget(item))
+					throw badArgs(
+						`fill field ${index + 1} needs ref, selector or x with y`,
+					);
+			}
+			return;
+		}
+		case "press":
+			// 单个空格就是空格键，不能按 trim 后的空串挡掉。
+			if (!nonEmpty(params.key))
+				throw badArgs("press key must be a non-empty string");
+			return;
+		case "drag":
+			pointOf(params, "from_");
+			pointOf(params, "to_");
+			return;
+		case "scroll":
+			optionalNumber(params.dx, "scroll dx");
+			optionalNumber(params.dy, "scroll dy");
+			return;
+		case "upload": {
+			const paths = params.paths;
+			if (!Array.isArray(paths) || paths.length === 0)
+				throw badArgs("upload needs a non-empty paths array");
+			for (const [index, path] of paths.entries())
+				requiredText(path, `upload path ${index + 1}`);
+			return;
+		}
+		case "eval":
+			requiredText(params.js, "eval js");
+			return;
+		case "wait":
+			if (!WAIT_KINDS.some((kind) => kind === params.kind))
+				throw badArgs(
+					`wait kind must be one of ${WAIT_KINDS.join(", ")}, got ${String(params.kind)}`,
+				);
+			// 等待一段空白正文是合法的，所以不按 trim 判空。
+			if (!nonEmpty(params.value))
+				throw badArgs("wait value must be a non-empty string");
+			optionalInteger(params.timeout_ms, "wait timeout_ms");
+			return;
+		default:
+			throw unknownAction(params.action);
+	}
+}
+
+/** 公共参数 `tab`。子步骤的 `args` 不过 schema，类型在这里补一道。 */
+function assertTabParam(tab: unknown): void {
+	if (tab !== undefined) requiredText(tab, "tab");
+}
+
+/** 必填的非空字符串。`url`、`js`、路径这类值只有空白等于没写。 */
+function requiredText(value: unknown, name: string): string {
+	if (typeof value !== "string" || value.trim() === "")
+		throw badArgs(`${name} must be a non-empty string`);
+	return value;
+}
+
+/** 给了就必须是正整数。扩展对 `timeout_ms` 的要求同此。 */
+function optionalInteger(value: unknown, name: string): void {
+	if (value === undefined) return;
+	if (typeof value !== "number" || !Number.isInteger(value) || value <= 0)
+		throw badArgs(`${name} must be a positive integer, got ${String(value)}`);
+}
+
+/** 给了就必须是有限数字：NaN 一路送进 CDP 只会换来一条看不懂的错。 */
+function optionalNumber(value: unknown, name: string): void {
+	if (value !== undefined && !Number.isFinite(value))
+		throw badArgs(`${name} must be a number`);
+}
+
+/** 非空字符串。空串按「没写」处理，与扩展侧的判断一致。 */
+function nonEmpty(value: unknown): value is string {
+	return typeof value === "string" && value !== "";
+}
+
+/** `fill` 的一个字段有没有可用的定位方式：ref、selector 或 x+y。 */
+function fieldTarget(field: {
+	ref?: unknown;
+	selector?: unknown;
+	x?: unknown;
+	y?: unknown;
+}): boolean {
+	return (
+		nonEmpty(field.ref) ||
+		nonEmpty(field.selector) ||
+		(typeof field.x === "number" && typeof field.y === "number")
+	);
+}
+
+/**
+ * 一个动作的翻法。定位方式、超时与 target 记录都在这里定。
+ * 走到这里时 `assertArgs` 已经查过必填参数。
+ */
 async function planOf(
 	ctx: RunContext,
 	params: ActParams,
@@ -318,10 +474,13 @@ async function planOf(
 			};
 		}
 		default:
-			throw new ExecError(
-				errorInfo("bad_args", `unknown action: ${params.action}`),
-			);
+			throw unknownAction(params.action);
 	}
+}
+
+/** 动作名不在 12 个之内。schema 挡过一遍，执行器再挡一次。 */
+function unknownAction(action: string): ExecError {
+	return badArgs(`unknown action: ${action}`);
 }
 
 /** 有整批预算时取剩余预算与原有值的较小者；没有预算就是原有值。 */
@@ -351,9 +510,7 @@ function locatorOf(params: ActParams): {
 			params: { x: params.x, y: params.y },
 			label: `x=${params.x} y=${params.y}`,
 		};
-	throw new ExecError(
-		errorInfo("bad_args", `${params.action} needs ref, selector or x with y`),
-	);
+	throw badArgs(`${params.action} needs ref, selector or x with y`);
 }
 
 /** `from_*` 与 `to_*` 两组参数各成一个点。缺定位就报 `bad_args`。 */
@@ -361,29 +518,24 @@ function pointOf(
 	params: ActParams,
 	prefix: "from_" | "to_",
 ): Record<string, unknown> {
-	if (typeof params[`${prefix}ref`] === "string")
-		return { ref: params[`${prefix}ref`] };
-	if (typeof params[`${prefix}selector`] === "string")
-		return { selector: params[`${prefix}selector`] };
-	if (
-		typeof params[`${prefix}x`] === "number" &&
-		typeof params[`${prefix}y`] === "number"
-	)
-		return { x: params[`${prefix}x`], y: params[`${prefix}y`] };
-	throw new ExecError(
-		errorInfo(
-			"bad_args",
-			`drag needs ${prefix}ref, ${prefix}selector or ${prefix}x with ${prefix}y`,
-		),
+	const ref = params[`${prefix}ref`];
+	if (nonEmpty(ref)) return { ref };
+	const selector = params[`${prefix}selector`];
+	if (nonEmpty(selector)) return { selector };
+	const x = params[`${prefix}x`];
+	const y = params[`${prefix}y`];
+	if (typeof x === "number" && typeof y === "number") return { x, y };
+	throw badArgs(
+		`drag needs ${prefix}ref, ${prefix}selector or ${prefix}x with ${prefix}y`,
 	);
 }
 
 function pointText(params: ActParams, prefix: "from_" | "to_"): string {
-	if (typeof params[`${prefix}ref`] === "string")
-		return `ref=${params[`${prefix}ref`]}`;
-	if (typeof params[`${prefix}selector`] === "string")
-		return `selector=${params[`${prefix}selector`]}`;
-	return `x=${params[`${prefix}x`]} y=${params[`${prefix}y`]}`;
+	const ref = params[`${prefix}ref`];
+	if (nonEmpty(ref)) return `ref=${ref}`;
+	const selector = params[`${prefix}selector`];
+	if (nonEmpty(selector)) return `selector=${selector}`;
+	return `x=${String(params[`${prefix}x`])} y=${String(params[`${prefix}y`])}`;
 }
 
 function formatDelta(params: ActParams): string {

@@ -250,6 +250,146 @@ it("缺定位方式时报 bad_args", async () => {
 	expect(sent).toStrictEqual([]);
 });
 
+it("缺必填参数时在宿主侧报 bad_args，一条命令都不发", async () => {
+	const cases: [Record<string, unknown>, string][] = [
+		[
+			{ action: "navigate" },
+			"bad_args: navigate url must be a non-empty string",
+		],
+		[{ action: "press" }, "bad_args: press key must be a non-empty string"],
+		[{ action: "type" }, "bad_args: type needs text or press"],
+		[
+			{ action: "type", press: "" },
+			"bad_args: type press must be a non-empty string",
+		],
+		[{ action: "fill" }, "bad_args: fill needs a non-empty fields array"],
+		[
+			{ action: "fill", fields: [{ value: "x" }] },
+			"bad_args: fill field 1 needs ref, selector or x with y",
+		],
+		[
+			{ action: "fill", fields: [{ selector: "#a" }] },
+			"bad_args: fill field 1 needs a string value",
+		],
+		[{ action: "upload" }, "bad_args: upload needs a non-empty paths array"],
+		[
+			{ action: "upload", paths: [""] },
+			"bad_args: upload path 1 must be a non-empty string",
+		],
+		[{ action: "eval" }, "bad_args: eval js must be a non-empty string"],
+		[
+			{ action: "wait" },
+			"bad_args: wait kind must be one of selector, expression, text, got undefined",
+		],
+		[
+			{ action: "wait", kind: "selector" },
+			"bad_args: wait value must be a non-empty string",
+		],
+		[
+			{ action: "wait", kind: "selector", value: "#a", timeout_ms: 0 },
+			"bad_args: wait timeout_ms must be a positive integer, got 0",
+		],
+		[{ action: "click" }, "bad_args: click needs ref, selector or x with y"],
+		[
+			{ action: "drag", from_ref: "e1" },
+			"bad_args: drag needs to_ref, to_selector or to_x with to_y",
+		],
+	];
+
+	for (const [params, expected] of cases) {
+		const label = JSON.stringify(params);
+		const { run, sent } = harness();
+		const result = await run("chrome_act", params);
+		expect(textOf(result).split("\n")[0], label).toBe(expected);
+		expect(result.details?.error, label).toMatchObject({ class: "bad_args" });
+		expect(sent, label).toStrictEqual([]);
+	}
+});
+
+it("参数不对时连标签解析都不发", async () => {
+	const { run, sent } = harness();
+
+	const result = await run("chrome_act", { action: "navigate", tab: "8" });
+
+	expect(textOf(result).split("\n")[0]).toBe(
+		"bad_args: navigate url must be a non-empty string",
+	);
+	expect(sent).toStrictEqual([]);
+});
+
+it("合法但少见的参数不误判：type 只给 press、drag 空 ref 按 selector", async () => {
+	const typed = harness();
+	await typed.run("chrome_act", { action: "type", press: "Enter" });
+	expect(nth(typed.sent, 0).action).toBe("page.type");
+	expect(nth(typed.sent, 0).params).toMatchObject({ text: "", press: "Enter" });
+
+	const dragged = harness();
+	const result = await dragged.run("chrome_act", {
+		action: "drag",
+		from_ref: "",
+		from_selector: "#a",
+		to_x: 1,
+		to_y: 2,
+	});
+	expect(textOf(result).split("\n")[0]).toBe("ok: drag selector=#a -> x=1 y=2");
+	expect(nth(dragged.sent, 0).params).toMatchObject({
+		from: { selector: "#a" },
+		to: { x: 1, y: 2 },
+	});
+});
+
+it("AC2: batch 某步缺参数时整批不发命令，并指出第几步", async () => {
+	const { run, sent } = harness();
+
+	const result = await run("chrome_act", {
+		action: "batch",
+		steps: [
+			{ action: "click", args: { ref: "e1" } },
+			{ action: "navigate" },
+			{ action: "click", args: { ref: "e3" } },
+		],
+	});
+
+	expect(textOf(result).split("\n")[0]).toBe(
+		"bad_args: step 2 of 3: navigate url must be a non-empty string",
+	);
+	expect(result.details?.error).toMatchObject({ class: "bad_args" });
+	expect(sent).toStrictEqual([]);
+});
+
+it("batch 没有步骤时报 bad_args", async () => {
+	const { run, sent } = harness();
+
+	const result = await run("chrome_act", { action: "batch", steps: [] });
+
+	expect(textOf(result).split("\n")[0]).toBe(
+		"bad_args: batch needs a non-empty steps array",
+	);
+	expect(sent).toStrictEqual([]);
+});
+
+it("子步骤的 tab 与数字参数不过 schema 时也在宿主侧挡下", async () => {
+	const badTab = harness();
+	const tabResult = await badTab.run("chrome_act", {
+		action: "batch",
+		steps: [{ action: "click", args: { ref: "e1", tab: 8 } }],
+	});
+	expect(textOf(tabResult).split("\n")[0]).toBe(
+		"bad_args: step 1 of 1: tab must be a non-empty string",
+	);
+	expect(badTab.sent).toStrictEqual([]);
+
+	const badNumber = harness();
+	const numberResult = await badNumber.run("chrome_act", {
+		action: "batch",
+		steps: [{ action: "scroll", args: { dy: "300" } }],
+	});
+	expect(textOf(numberResult).split("\n")[0]).toBe(
+		"bad_args: step 1 of 1: scroll dy must be a number",
+	);
+	expect(badNumber.sent).toStrictEqual([]);
+});
+
 it("AC10: chrome_act 的默认规则里有一条讲 see 多花 token", () => {
 	const rule = TOOL_SPECS.chrome_act.promptGuidelines.find(
 		(line) => line.includes("see") && line.includes("token"),
