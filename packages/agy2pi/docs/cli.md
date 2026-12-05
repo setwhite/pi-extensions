@@ -35,7 +35,7 @@ agy2pi install-plugin
 agy2pi install-plugin --workspace
 ~~~
 
-`package.json` 的 `bin.agy2pi` 指向打包后的 `./dist/bin.js`；仓库里开发时用 `node src/bin.ts` 直接跑源码。CLI 与 pi 扩展共享 Core，但互不 import：`cli` 不加载宿主包、`typebox`、`tool`、`extension`。
+`package.json` 的 `bin.agy2pi` 指向 `prepack` 里 esbuild 打出的 `./dist/bin.js`：单文件、零运行时依赖，`pi-herdr-subagents-lite` 在 `devDependencies` 并被并进 bundle。不发 `src/` 是因为 Node 22 禁止执行 `node_modules` 下的 `.ts` 文件。开发与测试仍直接跑源码：`node src/bin.ts`。CLI 与 pi 扩展共享 Core，但互不 import：`cli` 不加载宿主包、`typebox`、`tool`、`extension`。
 
 ## 不变量
 

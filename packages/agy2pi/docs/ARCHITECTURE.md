@@ -51,5 +51,12 @@ mock 只有两处：注入的 `HerdrClient` 与 `runCommand`。不 mock 模块�
 ## 5. 约束
 
 - 单文件 150 行上限，含测试文件。
-- 包外依赖只有 `pi-herdr-subagents-lite`（`workspace:*`）与 Node 内置模块；不新增第三方运行时依赖。
+- 包外依赖只有 `pi-herdr-subagents-lite`（`workspace:*`，在 `devDependencies`，打包时并进 bundle）与 Node 内置模块；不新增第三方运行时依赖。
 - 退出码 0 覆盖子代理业务结果与让位，1 只表示调用层错误。
+
+## 6. 发布产物
+
+- `prepack` 用 esbuild 把 `src/bin.ts` 打成单文件 `dist/bin.js`（`--platform=node --format=esm --target=node22`），`bin.agy2pi` 指向它，`files` 只带 `dist` 与 `plugins`。
+- 零运行时依赖：`pi-herdr-subagents-lite` 在 `devDependencies`，打包时并进 bundle。
+- 不直接发 `src/`：Node 22 禁止执行 `node_modules` 下的 `.ts` 文件。
+- 开发与测试仍直接跑 `src/`；`install.ts` 从自身目录向上找插件根，`src/cli/` 与 `dist/` 两种布局都能命中。

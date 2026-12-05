@@ -1,24 +1,16 @@
-import type { RunMeta, RunStatus } from "pi-herdr-subagents-lite/protocol";
+import type { RunMeta } from "pi-herdr-subagents-lite/protocol";
 import {
 	listRunMetas,
 	readChildResult,
 } from "pi-herdr-subagents-lite/protocol";
 import { type InspectCommand, parse, target } from "./args.ts";
-import { paneMissing } from "./panes.ts";
+import { isLive, paneMissing } from "./panes.ts";
 import { resolveTarget } from "./resolve.ts";
 import type { Runtime } from "./runtime.ts";
 import { historyOverflowLine, listLine, viewLines } from "./view.ts";
 
 /** 历史视图上限：超过就截断，并在末尾补一行总数。 */
 const HISTORY_LIMIT = 20;
-
-/** 活跃态：还在跑或等回答；needs_input 不占槽，但仍是活的。 */
-const LIVE: readonly RunStatus[] = [
-	"starting",
-	"running",
-	"interrupting",
-	"needs_input",
-];
 
 /** 未清理 worktree：已结束但目录还在盘的记录也得留着，否则用户无从下手。 */
 function standing(meta: RunMeta): boolean {
@@ -27,7 +19,7 @@ function standing(meta: RunMeta): boolean {
 
 /** 默认只看活跃态与未清理 worktree；--history 才把已结束的记录也算进来。 */
 function kept(meta: RunMeta, history: boolean): boolean {
-	return history || LIVE.includes(meta.status) || standing(meta);
+	return history || isLive(meta.status) || standing(meta);
 }
 
 export function parseInspect(args: string[]): InspectCommand {
