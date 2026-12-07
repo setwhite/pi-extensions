@@ -11,6 +11,7 @@
 - `src/extension/before-settle.ts`、`before-compact.ts`：`agent_before_settle` 提交 draft，`session_before_compact` 分流
 - `src/extension/commit.ts`、`summary-input.ts`、`archive.ts`、`prewarm-plan.ts`：压缩管线、摘要输入、冷页落盘、预热任务与协调器
 - `src/extension/model.ts`、`git.ts`：`ctx.modelRegistry` 桥接与用量记录、`git status --short` 快照
+- `src/extension/scope.ts`：会话壳，装配置、摘要器、预热协调器与取消信号，`generation` 一换旧 ctx 作废
 - `src/extension/commands.ts`：`/ram-status` 三段状态与带 focus 的手动压缩
 - `test/extension/events.test.ts`、`draft.test.ts`、`tree.test.ts`、`commands.test.ts`
 - `test/e2e/turn.test.ts`：跑在 `vitest.e2e.config.ts` 上，fake pi API 跑完整回合，覆盖低水位零改动、达线提交、命令

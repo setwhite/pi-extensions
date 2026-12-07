@@ -68,7 +68,7 @@ cold-page -> config
 | `node:path` | `src/config/`、`src/cold-page/` | 路径拼装 |
 | `node:child_process` | `src/extension/` | 只跑 `git status` |
 | `process.env` | `src/extension/` | 读 `PI_CODING_AGENT_DIR` 与 `HOME` |
-| `Date.now` | `summary`、`compaction`、`cold-page` 的壳 | 核收 `now` 参数 |
+| `Date.now` | `src/extension/` | 其余四个模块收 `now` 参数，由 `test/boundary.test.ts` 断言 |
 | pi-ai 调用 | `summary` 的壳，经注入的 `complete` | 核不 import 宿主类型 |
 
 - 守卫写在 `scripts/import-graph.mjs` 的 `edges` 与 `singleImport`，再由 `test/boundary.test.ts` 断言分层。改图先改本文档，再改表。
@@ -96,7 +96,7 @@ cold-page -> config
 | `summary` 策略与状态机 | 注入 fake `complete` 记录请求，表驱动迁移 | 无工具双保险、分块、按任务合并、回退链、冷却、熔断、未配模型、纯程序抽取 |
 | `cold-page` 真临时目录 | 真实读写，不 mock fs | 路径与指纹、原子替换、同主键幂等、读回、过期清理、损坏缓存容错 |
 | `config` 校验与 README 对账 | 临时目录写 `config.json`，读两份 README 的配置块比对 `DEFAULTS` | 缺失全默认、严格 JSON、一次报全错误、未知字段、文档与代码一致 |
-| `test/boundary.test.ts` | 读源码 import 与 `scripts/import-graph.mjs` 比对 | 依赖方向、单一出口、fs 与宿主白名单、禁深引 |
+| `test/boundary.test.ts` | 读源码 import 与 `scripts/import-graph.mjs` 比对 | 依赖方向、单一出口、fs 与宿主白名单、禁深引、四个非壳模块不读时钟与环境变量 |
 
 mock 只有三处：fake pi API、注入的 `complete`、fake `git`。时钟与随机从参数进。
 

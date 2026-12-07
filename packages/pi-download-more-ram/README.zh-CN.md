@@ -4,7 +4,14 @@
 
 pi 在窗口填满时才压缩，只留一条短摘要。本扩展改成换页：切点之前的历史换到本地冷页，热区原样留着，摘要带上冷页路径。系统提示词一个字节不改，也不注册任何工具。
 
-包还在施工中。0.0.0 只读并校验配置文件，换页在后续版本里落地。
+## V1 交付的能力
+
+- 只在水位线处换页。线下不写文件、不加条目、不改上下文，`turn_end` 只异步触发预热。
+- 冷页落盘：`<agent-dir>/pi-download-more-ram/pages/<session>/<entry>-<fingerprint>.md` 保存一条条目的完整 Markdown。原件用 `link` 只写一次，绝不覆盖；旁边的预热缓存是派生文件，用 `rename` 原子覆盖，坏缓存在下次重算时自愈；并发写同一目标时按路径排队，`rename` 的瞬态失败会退避重试。
+- 切点处只有一份摘要：归档声明、可核对的事实、程序渲染的 `When checking <topic>, read <path>` 指针，可选附一份 `git status` 快照。
+- 摘要由独立后台模型写，可以提前算好。整链失败先进冷却，累计失败进熔断；用户手动 `/compact` 每次仍放行一次探测，冷却期同样放行。
+- 热区硬顶：热区里的超大工具输出先换成它自己的摘要加本地路径，全替换完仍越顶才缩轮。
+- `/tree` 与 `/fork` 每次现读分支，旧分支的预热产物不会落到新分支。
 
 ## 安装
 
@@ -15,6 +22,14 @@ pi -e /path/to/pi-download-more-ram/src/index.ts # 只在本进程加载
 ```
 
 需要 Node `>= 22.19`。
+
+## 命令
+
+`/ram-status` 输出三行：生效水位线、预热产物就绪与在途的条数、熔断状态。不写任何条目，也不记用量。
+
+`/ram-status <重点>` 直接发起一次手动压缩，并把重点文本带进摘要提示词。扩展在位时，pi 自己的 `/compact [focus]` 走同一条管线，带重点同样生效。
+
+摘要就是磁盘上的文本。摘要指到某份冷页时，由主模型自己去读；本扩展不调用模型回读冷页。
 
 ## 配置
 
@@ -59,16 +74,18 @@ pi -e /path/to/pi-download-more-ram/src/index.ts # 只在本进程加载
 }
 ```
 
-`summarizer.reasoning` 可选且没有默认值，所以不在上面的示例里。设它可以把推理档位传给后台模型。
+`summarizer.reasoning` 可选且没有默认值，所以不在上面的示例里。要么不写，要么写一个非空字符串，传给后台模型。
 
-文件必须是标准 JSON。注释、尾逗号、重复键都算错误，示例之外的任何字段也算错误。坏文件一次报出全部错误：绝对路径之下，每条一行 `字段路径: 原因`，顺序固定，跟随示例的组序。数值是非负整数；`watermark.tokens`、`summarizer.timeoutMs`、`summarizer.chunkMaxTokens`、`prewarm.maxConcurrency` 必须大于 0。`storage.pageRetentionMs: 0` 表示不清理。`guidance.referenceTemplate` 必须同时含 `{topic}` 与 `{path}`。`summarizer.models` 每项是非空字符串，且不许重复。
+文件必须是标准 JSON。注释、尾逗号、重复键都算错误，示例之外的任何字段也算错误。坏文件一次报出全部错误：绝对路径之下，每条一行 `字段路径: 原因`，顺序固定，跟随示例的组序。数值是非负整数；`watermark.tokens`、`summarizer.timeoutMs`、`summarizer.chunkMaxTokens`、`prewarm.maxConcurrency` 必须大于 0。`storage.pageRetentionMs: 0` 表示不清理。`guidance.referenceTemplate` 必须同时含 `{topic}` 与 `{path}`。`summarizer.models` 每项是非空、不重复、且首尾不带空格的字符串。
 
 配置只在启动时读一次。改完执行 `/reload` 或重启 pi。
 
 ## 限制
 
 - 系统提示词零改动，不注册自定义工具。
+- V1 一次压缩只留一份摘要。追加式分段链与二层合并留到后续版本。
 - 没有自定义 UI：状态走文本，不挂浮窗。
+- 不注册读冷页、搜冷页的工具，也不把冷页自动升回热页。
 
 ## 文档
 

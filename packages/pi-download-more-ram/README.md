@@ -4,7 +4,14 @@ English | [简体中文](README.zh-CN.md)
 
 pi compacts when the window fills and keeps one short summary. This extension pages history instead: everything before the cut moves to local cold pages, the hot zone stays as it was, and one summary carries the page paths. The system prompt is not touched and no custom tool is registered.
 
-The package is under construction. Version 0.0.0 reads and validates its config file; paging ships in a later release.
+## What V1 delivers
+
+- Page swap only at the watermark. Below it nothing is written, no entry is added and no context is rewritten; `turn_end` only fires background prewarm.
+- Cold pages on disk: `<agent-dir>/pi-download-more-ram/pages/<session>/<entry>-<fingerprint>.md` holds the raw Markdown of one entry. The original is written once with `link` and never overwritten. The prewarm cache next to it is a derived file and is replaced atomically with `rename`, so a broken cache heals on the next run. Concurrent writers to the same cache queue per path, and a transient `rename` failure is retried with backoff.
+- One summary at the cut: the archive notice, checkable facts, `When checking <topic>, read <path>` pointers rendered by the program, and an optional `git status` snapshot.
+- Background summaries from an independent model, before the cut and at it. One failing chain cools down and then opens the circuit; a manual `/compact` still gets one probe, cooldown or not.
+- Hot zone ceiling: oversized tool outputs inside the hot zone are replaced first by their summary plus a local page path, and only then does the turn count shrink.
+- `/tree` and `/fork` read the live branch every time, so a prewarm product from the old branch never lands in the new one.
 
 ## Install
 
@@ -15,6 +22,14 @@ pi -e /path/to/pi-download-more-ram/src/index.ts # this process only
 ```
 
 Requires Node `>= 22.19`.
+
+## Commands
+
+`/ram-status` prints three lines: the watermark in effect, how many prewarm products are ready, pending or failed, and the circuit state. It writes no entry and no usage.
+
+`/ram-status <focus>` starts a manual compaction and keeps that focus text in the summary prompt. pi's own `/compact [focus]` runs the same pipeline while the extension is loaded, so a focus text works there too.
+
+The summary is text on disk. The main model reads a page when the summary points at it; the extension never calls the model to read pages back.
 
 ## Configuration
 
@@ -59,16 +74,18 @@ One read-only file: `<agent-dir>/pi-download-more-ram/config.json`. `<agent-dir>
 }
 ```
 
-`summarizer.reasoning` is optional and has no default, so it is not in the example above. Set it to pass a reasoning level to the background model.
+`summarizer.reasoning` is optional and has no default, so it is not in the example above. Leave it out, or set it to a non-empty string that is passed to the background model.
 
-The file must be plain JSON. Comments, trailing commas and duplicate keys are errors, and so is any field not listed above. One bad file reports every fault at once, one `path: reason` line each under the absolute file path, in a fixed order that follows the example. Numbers are non-negative integers; `watermark.tokens`, `summarizer.timeoutMs`, `summarizer.chunkMaxTokens` and `prewarm.maxConcurrency` must be greater than 0. `storage.pageRetentionMs: 0` turns pruning off. `guidance.referenceTemplate` must contain both `{topic}` and `{path}`. `summarizer.models` takes non-empty, unique strings.
+The file must be plain JSON. Comments, trailing commas and duplicate keys are errors, and so is any field not listed above. One bad file reports every fault at once, one `path: reason` line each under the absolute file path, in a fixed order that follows the example. Numbers are non-negative integers; `watermark.tokens`, `summarizer.timeoutMs`, `summarizer.chunkMaxTokens` and `prewarm.maxConcurrency` must be greater than 0. `storage.pageRetentionMs: 0` turns pruning off. `guidance.referenceTemplate` must contain both `{topic}` and `{path}`. `summarizer.models` takes non-empty, unique strings with no leading or trailing spaces.
 
 The config is read once at startup. Run `/reload` or restart pi after editing it.
 
 ## Limits
 
 - Zero system prompt changes and no custom tools.
+- V1 keeps one summary per compaction. Appended segmented chains and a second merge level come later.
 - No custom UI: state is text, not a widget.
+- No tool reads or searches cold pages back, and no hot page promotion.
 
 ## Docs
 

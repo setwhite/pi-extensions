@@ -11,6 +11,7 @@
 
 - `src/summary/index.ts`：模块入口，只导出类型与 `createSummarizer`，后者提供生成摘要与查询健康状态两个能力
 - `src/summary/contract.ts`、`chunk.ts`、`prompt.ts`、`merge.ts`、`record.ts`：纯核，无宿主类型，`now`、`complete` 与冷页 `path` 全部收参数。`contract.ts` 放数据形状，不用被禁的 `types.ts` 命名；`prompt.ts` 渲染提示词与指针，`record.ts` 组装记录：`{topic}` 取模型文本，`{path}` 只取冷页落盘结果
+- `src/summary/engine.ts`：`createSummarizer` 的实现，管模式分支、分块循环、回退链接线与健康状态迁移；`index.ts` 只把它转出，保持入口最小
 - `src/summary/health.ts`：`SummarizerHealth` 与 `SummaryOutcome` 状态机，纯函数迁移
 - `src/summary/programmatic.ts`：显式纯程序抽取，只在 `toolMode` 或 `phaseMode` 为 `"programmatic"` 时启用
 - `src/summary/complete.ts`：薄壳，管超时、回退链与单次请求
