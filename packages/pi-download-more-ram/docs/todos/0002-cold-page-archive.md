@@ -1,0 +1,16 @@
+- [ ] 未开始
+- Spec: docs/specs/0001-pi-download-more-ram.md
+- 验收: AC3、AC4
+
+## 交付物
+
+- `src/cold-page/index.ts`：模块入口，只导出落盘、读回、清理与指纹四类能力
+- `src/cold-page/types.ts`、`fingerprint.ts`、`paths.ts`、`render.ts`、`expiry.ts`：纯核，收 `agentDir`、`sessionKey`、`now` 参数
+- `src/cold-page/store.ts`：唯一允许 `node:fs/promises` 的文件，临时文件加 `rename` 原子写、同主键幂等、损坏缓存容错
+- `src/cold-page/prune.ts`：启动惰性清理，`pageRetentionMs: 0` 时跳过
+- `test/cold-page/fingerprint.test.ts`、`paths.test.ts`、`render.test.ts`、`store.test.ts`、`prune.test.ts`，全部用真临时目录
+
+## 前置
+
+- 依赖 todo 0001 的 `config` 与包骨架。
+- 路径与指纹规则以 spec 的冷页一节为准，不在代码里另起一套。
