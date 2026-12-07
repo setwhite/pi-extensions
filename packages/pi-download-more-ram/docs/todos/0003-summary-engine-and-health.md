@@ -2,10 +2,15 @@
 - Spec: docs/specs/0001-pi-download-more-ram.md
 - 验收: AC5、AC6、AC7
 
+## 要点
+
+- 路径指针由程序拼，不交模型：模型只产出 `{topic}` 与事实。`When checking {topic}, read {path}` 的 `{path}` 按本次冷页实际落盘结果确定性拼接，提示词不要求模型写路径；历史里已有的指针仍要求原样保留。
+- 依据见 [0007 调研](../research/0007-billion-context-lsm.md) 第 12 节对照表，不复述。
+
 ## 交付物
 
 - `src/summary/index.ts`：模块入口，导出生成摘要与查询健康状态两个能力
-- `src/summary/types.ts`、`chunk.ts`、`prompt.ts`、`merge.ts`：纯核，无宿主类型，收 `now` 与 `complete` 为参数
+- `src/summary/types.ts`、`chunk.ts`、`prompt.ts`、`merge.ts`：纯核，无宿主类型，收 `now` 与 `complete` 为参数。`prompt.ts` 负责渲染指针：`{topic}` 取模型文本，`{path}` 取冷页落盘结果
 - `src/summary/health.ts`：`SummarizerHealth` 与 `SummaryOutcome` 状态机，纯函数迁移
 - `src/summary/programmatic.ts`：显式纯程序抽取，只在 `toolMode` 或 `phaseMode` 为 `"programmatic"` 时启用
 - `src/summary/complete.ts`：薄壳，管超时、回退链与单次请求

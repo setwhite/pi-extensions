@@ -98,10 +98,11 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 
 - 低于生效水位线：`turn_end` 只 fire-and-forget 触发异步预热。零 entry 写入、零上下文改写、系统提示词零改动。
 - 摘要请求：经 `ctx.modelRegistry` 调 `complete`，不传工具定义。提示词用简短直白英文，明禁工具调用，并要求原样保留已有的本地路径指针，两道保险。不复述字段含义。
+- 路径指针：模型只产出 `{topic}` 与事实，不写路径。`When checking {topic}, read {path}` 的 `{path}` 由程序按本次冷页实际落盘结果确定性拼接，渲染后写进 draft。历史里已有的指针仍要求模型原样保留，程序不重算。依据见 [0007 调研](../research/0007-billion-context-lsm.md)。
 - 任一侧设为 `"llm"` 且 `models: []`：该侧只提醒，不自动切纯程序，返回 `unconfigured`。另一侧设为 `"programmatic"` 时照常执行，零模型请求。
 - 超时或报错：按回退链换下一个模型，重试之间冷却。整条链失败就跳过本次压缩，不写 draft，失败计数加 1。
 - 达线提交：在 `agent_before_settle` 返回 `compaction` draft。切点按 `max(hotZone.minTokens, hotZone.minTurns)` 定热区。超 `hotZone.maxTokens` 硬顶时，先用 `context_edit` 把热区超大工具输出替换成摘要加本地路径，全替换完仍超才安全缩减轮次。draft 不带 `continue: true`，压缩完安静等用户下一条消息。
-- draft 内容：历史归档声明、凭据、`When checking <topic>, read <path>` 指针、按任务合并的旧摘要、可选的 `git status` 快照。用 `pi.appendUsage` 记账。
+- draft 内容：历史归档声明、凭据、`When checking <topic>, read <path>` 指针（`{path}` 取自冷页落盘路径，非模型文本）、按任务合并的旧摘要、可选的 `git status` 快照。用 `pi.appendUsage` 记账。
 - `session_before_compact`：pi 自动触发且未达本扩展水位线时返回 `{ cancel: true }`。手动 `/compact [focus]` 或已达线时走本扩展管线。
 - 命令：`/ram-status` 显示水位、预热状态、熔断状态，可带 focus prompt 手动触发压缩。`/compact [focus]` 的重点文本进摘要提示。不注册任何自定义 LLM 工具。
 - `/tree` 与 `/fork`：始终现读 `getBranch()`，不信任内存状态。`session_shutdown` 与 `session_before_switch` 立即 `abortAll()`，禁止回写失效 `ctx`。
@@ -155,10 +156,10 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 ### AC5 摘要请求双保险与分块
 
 - 边界：`summary` 的提示词与分块。
-- 输入：4 条消息加一条旧摘要，`chunkMaxTokens` 设小值。注入 fake `complete` 记录请求。
-- 输出：请求不带工具定义。提示词是简短英文，禁调工具句只有一处，`{topic}` 与 `{path}` 模板原样出现，历史归档声明原样出现，没有复述字段含义的句子。消息切成 `ceil(tokens / chunkMaxTokens)` 段，拼接顺序稳定，首尾不丢。
+- 输入：4 条消息加一条旧摘要，一条已有的 `When checking <topic>, read <path>` 指针，`chunkMaxTokens` 设小值。注入 fake `complete` 记录请求，冷页落盘结果用 fake 桩。
+- 输出：请求不带工具定义。提示词是简短英文，禁调工具句只有一处，占位符只有 `{topic}`，不出现 `{path}`，历史归档声明原样出现，没有复述字段含义的句子。指针按 `referenceTemplate` 由程序渲染，`{path}` 等于冷页实际落盘路径，与模型返回文本无关。已写入摘要的历史指针逐字保留。消息切成 `ceil(tokens / chunkMaxTokens)` 段，拼接顺序稳定，首尾不丢。
 - 命令：`pnpm --filter pi-download-more-ram test -- test/summary/prompt.test.ts`
-- 失败判据：请求带工具、提示词夹中文模板或冗余说明、禁调工具句重复、分块丢尾部、拼接顺序随哈希变化。
+- 失败判据：请求带工具、提示词要求模型写 `{path}`、提示词夹中文模板或冗余说明、禁调工具句重复、指针路径取自模型文本而非落盘结果、历史指针被改写、分块丢尾部、拼接顺序随哈希变化。
 
 ### AC6 回退、冷却与熔断
 
@@ -227,6 +228,7 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 ## 不做的
 
 - 主模型缓存安全 fork 与空闲压缩，留 V2。
+- 多次压缩的追加式分段链与二层合并，留 V2。V1 保持单次压缩单份摘要。
 - 自定义 LLM 工具，包括读冷页、搜冷页。
 - 回合中途强制压缩。回合边界之前只靠 pi 自己的兜底。
 - 读回冷页自动升热页。
