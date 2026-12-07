@@ -51,6 +51,8 @@ export interface SummaryRequest {
 	coldPagePath: string;
 	/** 用户显式 /compact 时允许在 circuit_open 下探测一次。 */
 	manual?: boolean;
+	/** 本次调用专用的模型桥；不填走会话共享桥，压缩用它隔开自己的用量。 */
+	complete?: Complete;
 	signal?: AbortSignal;
 }
 

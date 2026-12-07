@@ -105,7 +105,7 @@ export function createSummarizer(deps: SummarizerDeps): Summarizer {
 					retries: summarizer.retries,
 					timeoutMs: summarizer.timeoutMs,
 					prompt: promptFor(chunk.messages, request.previous),
-					complete: deps.complete,
+					complete: request.complete ?? deps.complete,
 					signal: request.signal,
 				});
 				if (!result.ok) {
