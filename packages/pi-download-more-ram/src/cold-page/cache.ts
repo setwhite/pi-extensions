@@ -6,10 +6,10 @@ function isRecord(value: unknown): value is SummaryRecord {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** 预热缓存落盘，与原件同目录同前缀。 */
+/** 预热缓存落盘，与原件同目录同前缀。字段由 summary 定，这里只要求是个 JSON 对象。 */
 export async function writeSummary(
 	target: PageTarget,
-	record: SummaryRecord,
+	record: object,
 ): Promise<PageFiles> {
 	const files = await filesFor(target);
 	await mkdir(files.directory, { recursive: true });

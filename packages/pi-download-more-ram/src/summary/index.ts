@@ -14,3 +14,4 @@ export type {
 	TranscriptMessage,
 } from "./contract.ts";
 export { createSummarizer } from "./engine.ts";
+export { parseStoredRecord } from "./record.ts";
