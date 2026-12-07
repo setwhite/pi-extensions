@@ -1,8 +1,15 @@
-import { mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import {
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
 	type PageTarget,
 	readPage,
@@ -17,9 +24,19 @@ const BODY_FP = "615622c2a85ed8f4";
 const OTHER = "# Archived\n\nturn 2 body\n";
 const OTHER_FP = "9a3374c545a4cf3d";
 
+const temps: string[] = [];
+
+/** 每个用例一个真临时目录，跑完全部删掉：系统临时目录零残留。 */
 async function temporaryAgentDir(): Promise<string> {
-	return mkdtemp(join(tmpdir(), "pi-download-more-ram-page-"));
+	const dir = await mkdtemp(join(tmpdir(), "pi-download-more-ram-page-"));
+	temps.push(dir);
+	return dir;
 }
+
+afterEach(async () => {
+	for (const dir of temps.splice(0))
+		await rm(dir, { recursive: true, force: true });
+});
 
 function target(
 	agentDir: string,
@@ -109,6 +126,63 @@ describe("writeSummary", () => {
 			join(files.directory, `e-1-${BODY_FP}.summary.json`),
 		);
 		expect(await readSummary(target(agentDir))).toEqual(record);
+	});
+});
+
+describe("writeSummary twice", () => {
+	it("replaces a corrupt cache instead of staying stuck on the first write", async () => {
+		const agentDir = await temporaryAgentDir();
+		const files = await writePage(target(agentDir));
+		await writeFile(files.summary, '{ "topic": ', "utf8");
+		const record = { notice: "n", facts: ["ran pnpm test"] };
+
+		await writeSummary(target(agentDir), record);
+
+		expect(await readSummary(target(agentDir))).toEqual(record);
+		expect(await readdir(files.directory)).toEqual([
+			`e-1-${BODY_FP}.md`,
+			`e-1-${BODY_FP}.summary.json`,
+		]);
+	});
+
+	it("overwrites a recomputed record and leaves the original alone", async () => {
+		const agentDir = await temporaryAgentDir();
+		const files = await writePage(target(agentDir));
+		const before = await stat(files.page);
+
+		await writeSummary(target(agentDir), { notice: "old" });
+		await writeSummary(target(agentDir), { notice: "new" });
+
+		expect(await readSummary(target(agentDir))).toEqual({ notice: "new" });
+		expect(await readFile(files.page, "utf8")).toBe(BODY);
+		expect((await stat(files.page)).mtimeMs).toBe(before.mtimeMs);
+	});
+});
+
+describe("concurrent writers", () => {
+	it("publishes one cache per round without a rename failure", async () => {
+		const agentDir = await temporaryAgentDir();
+		const files = await writePage(target(agentDir));
+		const failures: string[] = [];
+
+		for (let round = 0; round < 20; round += 1) {
+			const settled = await Promise.allSettled([
+				writeSummary(target(agentDir), { notice: `a${round}` }),
+				writeSummary(target(agentDir), { notice: `b${round}` }),
+			]);
+			for (const result of settled) {
+				if (result.status === "rejected") failures.push(String(result.reason));
+			}
+		}
+
+		expect(failures).toEqual([]);
+		expect(await readSummary(target(agentDir))).toMatchObject({
+			notice: expect.stringMatching(/^[ab]19$/),
+		});
+		expect(await readdir(files.directory)).toEqual([
+			`e-1-${BODY_FP}.md`,
+			`e-1-${BODY_FP}.summary.json`,
+		]);
 	});
 });
 

@@ -49,6 +49,33 @@ describe("pageFiles", () => {
 		);
 	});
 
+	it("truncates a long entry id to 64 characters and keeps the fingerprint", () => {
+		const files = pageFiles(
+			"/agent",
+			"sess",
+			"x".repeat(300),
+			"0123456789abcdef",
+		);
+
+		expect(files.page).toBe(
+			join(PAGES, "sess", `${"x".repeat(64)}-0123456789abcdef.md`),
+		);
+	});
+
+	it("truncates a long session id to 64 characters", () => {
+		expect(pageFiles("/agent", "y".repeat(300), "e-1", "fp").directory).toBe(
+			join(PAGES, "y".repeat(64)),
+		);
+	});
+
+	it("keeps two long entry ids apart through their fingerprints", () => {
+		const long = "z".repeat(300);
+		const first = pageFiles("/agent", "sess", long, "aaaaaaaaaaaaaaaa");
+		const second = pageFiles("/agent", "sess", long, "bbbbbbbbbbbbbbbb");
+
+		expect(first.page).not.toBe(second.page);
+	});
+
 	it("falls back for an entry id that is nothing but dots", () => {
 		expect(pageFiles("/agent", "sess", "..", "fp").page).toBe(
 			join(PAGES, "sess", "entry-fp.md"),

@@ -3,9 +3,18 @@ import type { EntryRole, HistoryEntry } from "../compaction/index.ts";
 import type { TranscriptMessage } from "../summary/index.ts";
 import { textOf } from "./text.ts";
 
-/** 估算口径：4 个字符 1 token。工具调用参数与思考块不计入，宁可低估也不读整段原文。 */
+/** CJK 字符与全角标点：一个字符约一个 token。 */
+const CJK =
+	/[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff01-\uff60]/g;
+
+/**
+ * 估算口径：CJK 一字约 1 token，其余约 4 字符 1 token。
+ * 中文按 chars / 4 会把用量压到四分之一，水位线与热区都会判早。
+ * 工具调用参数与思考块不计入：宁可低估，也不读整段原文。
+ */
 export function estimateTokens(text: string): number {
-	return Math.ceil(text.length / 4);
+	const cjk = text.match(CJK)?.length ?? 0;
+	return cjk + Math.ceil((text.length - cjk) / 4);
 }
 
 /** 一条分支条目在压缩与摘要眼里的样子；content 是写进冷页的可读 Markdown。 */

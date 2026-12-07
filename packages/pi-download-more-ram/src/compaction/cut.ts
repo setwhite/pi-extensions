@@ -52,7 +52,11 @@ function hotZoneStart(
 export function planCompaction(input: PlanInput): CompactionPlan | undefined {
 	const { entries } = input;
 	const watermark = effectiveWatermark(input.config, input.contextWindow);
-	const tokens = historyTokens(entries, input.usageTokens);
+	// 手动压缩不看水位线：把用量抬到线上，切点算法保持不变。
+	const reported = input.manual
+		? Math.max(input.usageTokens ?? watermark, watermark)
+		: input.usageTokens;
+	const tokens = historyTokens(entries, reported);
 	if (tokens < watermark) return undefined;
 
 	const from = hotZoneStart(entries, input.config.hotZone);

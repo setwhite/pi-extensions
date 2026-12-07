@@ -3,6 +3,37 @@
 import type { Group } from "./fields.ts";
 import type { Config } from "./settings.ts";
 
+/** 模型列表：每项是不带首尾空白的非空串，且不许重复。空格挪进请求期才发现太晚。 */
+function modelsOf(
+	group: Group,
+	key: string,
+	fallback: readonly string[],
+): string[] {
+	const value = group.raw[key];
+	if (value === undefined) return [...fallback];
+	if (!Array.isArray(value)) {
+		group.report(key, "expected an array");
+		return [...fallback];
+	}
+	const picked: string[] = [];
+	for (const [index, item] of value.entries()) {
+		if (typeof item !== "string" || item.trim() === "") {
+			group.report(key, "expected a non-empty string", index);
+		} else if (item.trim() !== item) {
+			group.report(
+				key,
+				"expected a model id without leading or trailing spaces",
+				index,
+			);
+		} else if (picked.includes(item)) {
+			group.report(key, `duplicate model ${JSON.stringify(item)}`, index);
+		} else {
+			picked.push(item);
+		}
+	}
+	return picked;
+}
+
 export function watermarkOf(
 	group: Group,
 	defaults: Config["watermark"],
@@ -43,7 +74,7 @@ export function summarizerOf(
 	return {
 		toolMode: group.mode("toolMode", defaults.toolMode),
 		phaseMode: group.mode("phaseMode", defaults.phaseMode),
-		models: group.models("models", defaults.models),
+		models: modelsOf(group, "models", defaults.models),
 		reasoning: group.optionalText("reasoning"),
 		retries: group.integer("retries", defaults.retries, 0),
 		timeoutMs: group.integer("timeoutMs", defaults.timeoutMs, 1),

@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { CompactionDraft } from "../compaction/index.ts";
 import { readBranch } from "./branch.ts";
 import { commit } from "./commit.ts";
 import type { BoundaryDraft } from "./host.ts";
@@ -6,12 +7,7 @@ import { lineOf } from "./line.ts";
 import { type Binding, stale } from "./scope.ts";
 
 /** 一条 compaction 边界 draft：先写热区的 context_edit，再写压缩本身。 */
-function draftsOf(draft: {
-	contextEdits: readonly { targetId: string; replacement: string }[];
-	summary: string;
-	firstKeptEntryId: string;
-	details: unknown;
-}): BoundaryDraft[] {
+function draftsOf(draft: CompactionDraft): BoundaryDraft[] {
 	const edits: BoundaryDraft[] = draft.contextEdits.map((edit) => ({
 		type: "context_edit",
 		targetId: edit.targetId,

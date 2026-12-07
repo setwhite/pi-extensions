@@ -175,6 +175,39 @@ describe("cooling down", () => {
 	});
 });
 
+describe("manual probe during the cooldown", () => {
+	it("lets one request through and keeps the count on failure", async () => {
+		const fake = fakeChain({ a: "fail", b: "fail" });
+		const clock = { now: 0 };
+		const summarizer = session(configWith(), fake.complete, clock);
+		await summarize(summarizer);
+		const requestsBefore = fake.requests.length;
+		const result = await summarize(summarizer, true);
+
+		expect(result.outcome).toBe("failed");
+		expect(fake.requests.length).toBeGreaterThan(requestsBefore);
+		expect(result.health).toEqual({
+			health: "cooling_down",
+			failures: 2,
+			coolingUntil: 1000,
+		});
+	});
+
+	it("still refuses an automatic request inside the cooldown", async () => {
+		const behavior: Record<string, Behavior> = { a: "fail", b: "fail" };
+		const fake = fakeChain(behavior);
+		const clock = { now: 0 };
+		const summarizer = session(configWith(), fake.complete, clock);
+		await summarize(summarizer);
+		behavior.a = "ok";
+		fake.requests.length = 0;
+		const result = await summarize(summarizer);
+
+		expect(result.outcome).toBe("cooling_down");
+		expect(fake.requests).toHaveLength(0);
+	});
+});
+
 describe("manual probe", () => {
 	it("lets one request through and closes on success", async () => {
 		const clock = { now: 0 };
@@ -223,7 +256,7 @@ describe("caller abort", () => {
 		controller.abort();
 		const result = await summarize(summarizer, false, controller.signal);
 
-		expect(result.outcome).toBe("failed");
+		expect(result.outcome).toBe("aborted");
 		expect(fake.requests).toHaveLength(0);
 		expect(summarizer.health()).toEqual(IDLE);
 	});
@@ -239,7 +272,7 @@ describe("caller abort", () => {
 		const summarizer = session(configWith(), complete, { now: 0 });
 		const result = await summarize(summarizer, false, controller.signal);
 
-		expect(result.outcome).toBe("failed");
+		expect(result.outcome).toBe("aborted");
 		expect(requests.map((request) => request.model)).toEqual(["a"]);
 		expect(summarizer.health()).toEqual(IDLE);
 	});
@@ -267,6 +300,13 @@ describe("health transitions", () => {
 		).toBe("circuit_open");
 		expect(
 			gate({ health: "circuit_open", failures: 3, coolingUntil: 0 }, 0, true),
+		).toBe("allow");
+		expect(
+			gate(
+				{ health: "cooling_down", failures: 1, coolingUntil: 100 },
+				99,
+				true,
+			),
 		).toBe("allow");
 	});
 

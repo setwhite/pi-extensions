@@ -9,9 +9,14 @@ import {
 } from "../../src/cold-page/index.ts";
 import {
 	createPrewarm,
-	type PrewarmCoordinator,
-	type PrewarmTask,
+	type Slot,
+	settle,
 } from "../../src/compaction/prewarm.ts";
+import type {
+	PrewarmCoordinator,
+	PrewarmState,
+	PrewarmTask,
+} from "../../src/compaction/task.ts";
 import {
 	createSummarizer,
 	parseStoredRecord,
@@ -138,6 +143,33 @@ function taskOf(
 		...overrides,
 	};
 }
+
+describe("settle", () => {
+	/** 单向状态机：只有 pending 走到终态，终态之间与终态之后一律不改。 */
+	const transitions: [
+		string,
+		PrewarmState | undefined,
+		PrewarmState,
+		PrewarmState | undefined,
+	][] = [
+		["moves pending to ready", "pending", "ready", "ready"],
+		["moves pending to failed", "pending", "failed", "failed"],
+		["keeps ready against a late failure", "ready", "failed", "ready"],
+		["keeps failed against a late record", "failed", "ready", "failed"],
+		["keeps ready when asked for pending", "ready", "pending", "ready"],
+		["keeps failed when asked for pending", "failed", "pending", "failed"],
+		["creates no slot for an unknown key", undefined, "ready", undefined],
+	];
+
+	for (const [label, from, to, expected] of transitions) {
+		it(label, () => {
+			const slots = new Map<string, Slot>();
+			if (from !== undefined) slots.set("k", { state: from });
+			settle(slots, "k", { state: to });
+			expect(slots.get("k")?.state).toBe(expected);
+		});
+	}
+});
 
 describe("same key", () => {
 	it("sends one request for three turn_end calls", async () => {

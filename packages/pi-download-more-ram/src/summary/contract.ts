@@ -49,18 +49,23 @@ export interface SummaryRequest {
 	previous?: SummaryRecord[];
 	/** 本次冷页实际落盘路径；指针里的 {path} 只取这个值。 */
 	coldPagePath: string;
-	/** 用户显式 /compact 时允许在 circuit_open 下探测一次。 */
+	/** 用户显式 /compact 时允许在 circuit_open 与 cooling_down 下探测一次。 */
 	manual?: boolean;
 	/** 本次调用专用的模型桥；不填走会话共享桥，压缩用它隔开自己的用量。 */
 	complete?: Complete;
 	signal?: AbortSignal;
 }
 
+/**
+ * 一次摘要的结果。aborted 与 failed 是两件事：前者是外部取消（切分支、shutdown），
+ * 调用方要静默收手；后者是整条回退链真的失败，要计数并给用户一条提示。
+ */
 export type SummaryResult =
 	| { outcome: "ok"; record: SummaryRecord; text: string; health: HealthState }
 	| { outcome: "unconfigured"; reminder: string; health: HealthState }
 	| { outcome: "cooling_down"; resumeAt: number; health: HealthState }
 	| { outcome: "circuit_open"; health: HealthState }
+	| { outcome: "aborted"; health: HealthState }
 	| { outcome: "failed"; tried: string[]; health: HealthState };
 
 /** 结果分类从联合类型取出，与 SummarizerHealth 一样是显式字面量，不用布尔拼接。 */

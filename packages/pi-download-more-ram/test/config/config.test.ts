@@ -1,7 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
 	agentDir,
 	configFile,
@@ -9,14 +15,23 @@ import {
 	loadConfig,
 } from "../../src/config/index.ts";
 
+const temps: string[] = [];
+
+/** 每个用例一个真临时目录，跑完全部删掉：系统临时目录零残留。 */
 function agentDirectory(content?: string): string {
 	const directory = mkdtempSync(join(tmpdir(), "pi-download-more-ram-config-"));
+	temps.push(directory);
 	if (content !== undefined) {
 		mkdirSync(dataDir(directory), { recursive: true });
 		writeFileSync(configFile(directory), content);
 	}
 	return directory;
 }
+
+afterEach(() => {
+	for (const directory of temps.splice(0))
+		rmSync(directory, { recursive: true, force: true });
+});
 
 /** 断言这份内容读不出来，并把错误消息交回给调用方查字段路径。 */
 function invalidMessage(content: string): string {
@@ -179,6 +194,26 @@ describe("loadConfig", () => {
 		expect(invalidMessage('{ "summarizer": { "models": [""] } }')).toContain(
 			"summarizer.models[0]: expected a non-empty string",
 		);
+	});
+
+	it("rejects a model id with leading or trailing spaces", () => {
+		expect(invalidMessage('{ "summarizer": { "models": [" a"] } }')).toContain(
+			"summarizer.models[0]: expected a model id without leading or trailing spaces",
+		);
+		expect(invalidMessage('{ "summarizer": { "models": ["a "] } }')).toContain(
+			"summarizer.models[0]: expected a model id without leading or trailing spaces",
+		);
+	});
+
+	it("rejects a blank reasoning value", () => {
+		for (const content of [
+			'{ "summarizer": { "reasoning": "" } }',
+			'{ "summarizer": { "reasoning": "   " } }',
+		]) {
+			expect(invalidMessage(content)).toContain(
+				"summarizer.reasoning: expected a non-empty string",
+			);
+		}
 	});
 
 	it("rejects a duplicate model", () => {

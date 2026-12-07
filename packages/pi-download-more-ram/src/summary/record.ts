@@ -32,12 +32,29 @@ export function unconfiguredReminder(side: SummarySide): string {
 	return `summarizer.models is empty while ${mode} is "llm". Add backend model ids to summarizer.models, or set ${mode} to "programmatic".`;
 }
 
-/** 模型只给 {topic} 与事实；{path} 永远取冷页落盘路径，模型写了指针也不采用。 */
+/** 指针里的 topic 上限：一行、折叠空白、80 个码点，够读出主题又不至撑破一行。 */
+const TOPIC_LIMIT = 80;
+
+/**
+ * 把模型的 topic 压成一行：换行与多余空白折叠，首尾去掉，再截断。
+ * 按码点截断而不是按 UTF-16 码元：slice 会把 emoji 切成孤立代理，
+ * 写盘时变成一个 U+FFFD。
+ */
+export function cleanTopic(topic: string): string {
+	const collapsed = topic.trim().replace(/\s+/g, " ");
+	return Array.from(collapsed).slice(0, TOPIC_LIMIT).join("");
+}
+
+/**
+ * 模型只给 {topic} 与事实；{path} 永远取冷页落盘路径，模型写了指针也不采用。
+ * topic 取第一个非空的那段回复：分块时首段没写 topic 不该丢掉后面段的主题。
+ */
 export function modelRecord(
 	guidance: Config["guidance"],
 	replies: readonly ModelReply[],
 	coldPagePath: string,
 ): SummaryRecord {
+	const written = replies.find((reply) => reply.topic.trim() !== "")?.topic;
 	return {
 		notice: guidance.archiveNotice,
 		facts: replies.flatMap((reply) => reply.facts),
@@ -46,7 +63,7 @@ export function modelRecord(
 		pointers: [
 			renderReference(
 				guidance.referenceTemplate,
-				replies[0]?.topic || "archived history",
+				cleanTopic(written ?? "") || "archived history",
 				coldPagePath,
 			),
 		],

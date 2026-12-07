@@ -152,6 +152,74 @@ describe("concurrent prewarm", () => {
 	});
 });
 
+describe("prewarm landing between chunks", () => {
+	it("keeps every chunk of the compaction in its own usage record", async () => {
+		const dir = await tempAgentDir({
+			hotZone: { minTokens: 500, minTurns: 2 },
+			prewarm: { phaseMinTokens: 1_000_000 },
+			summarizer: {
+				models: ["fake/model"],
+				retries: 0,
+				chunkMaxTokens: 2_000,
+			},
+		});
+		// e23 是 9000 token 的工具输出：turn_end 会为它拉起一次预热请求。
+		const specs = turns();
+		specs[23] = { id: "e23", role: "tool", tokens: 9_000 };
+		const prewarmGate = deferred();
+		const chunkGate = deferred();
+		let prewarmAsked = false;
+		let chunks = 0;
+		const host = fakeHost({
+			branch: branchOf(specs),
+			usage: { tokens: 130_000, contextWindow: 200_000 },
+		});
+		createWiring({
+			env: { PI_CODING_AGENT_DIR: dir },
+			ask: async () => {
+				if (!prewarmAsked) {
+					prewarmAsked = true;
+					await prewarmGate.wait;
+					return {
+						text: REPLY,
+						provider: "prewarm-provider",
+						model: "prewarm-model",
+						usage: { ...USAGE, totalTokens: 999 },
+					};
+				}
+				chunks += 1;
+				if (chunks === 2) await chunkGate.wait;
+				return {
+					text: REPLY,
+					provider: "compact-provider",
+					model: "compact-model",
+					usage: { ...USAGE, totalTokens: 111 },
+				};
+			},
+			gitStatus: async () => undefined,
+		})(host.host);
+		await host.fire("session_start", { reason: "startup" });
+		await host.fire("turn_end", { turnIndex: 0 });
+		await waitFor(() => prewarmAsked);
+
+		const settling = host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+		// 第二块挂起，此刻放行预热：它的回复落在两块之间。
+		await waitFor(() => chunks === 2);
+		prewarmGate.release();
+		await tick();
+		chunkGate.release();
+		const result = await settling;
+
+		expect(result[0]).toBeDefined();
+		expect(chunks).toBe(3);
+		expect(host.usageRecords).toHaveLength(1);
+		expect(host.usageRecords[0]?.provider).toBe("compact-provider");
+		expect(host.usageRecords[0]?.usage.totalTokens).toBe(333);
+	});
+});
+
 describe("agent_before_settle draft", () => {
 	it("submits one compaction draft with the cut, facts, page paths and git snapshot", async () => {
 		const dir = await tempAgentDir(BASE_CONFIG);
@@ -263,6 +331,37 @@ describe("agent_before_settle draft", () => {
 				compaction.details.pages.at(-1) ?? "missing",
 			),
 		).toBe(true);
+	});
+
+	it("adds up the usage of every chunk", async () => {
+		const dir = await tempAgentDir({
+			hotZone: { minTokens: 500, minTurns: 2 },
+			summarizer: { models: ["fake/model"], retries: 0, chunkMaxTokens: 2_000 },
+		});
+		const asked: string[] = [];
+		const host = fakeHost({
+			branch: branchOf(turns()),
+			usage: { tokens: 130_000, contextWindow: 200_000 },
+		});
+		createWiring({
+			env: { PI_CODING_AGENT_DIR: dir },
+			ask: async (_ctx, _model, prompt) => {
+				asked.push(prompt);
+				return reply();
+			},
+			gitStatus: async () => undefined,
+		})(host.host);
+		await host.fire("session_start", { reason: "startup" });
+
+		await host.fire("agent_before_settle", { outcome: "completed" });
+
+		// 12 条候选、每块 2000 token：3 块，每块回复各记一份用量。
+		expect(asked).toHaveLength(3);
+		expect(host.usageRecords).toHaveLength(1);
+		expect(host.usageRecords[0]?.usage.totalTokens).toBe(480);
+		expect(host.usageRecords[0]?.usage.input).toBe(300);
+		expect(host.usageRecords[0]?.usage.output).toBe(180);
+		expect(host.usageRecords[0]?.usage.cost.total).toBe(0);
 	});
 
 	it("records model usage once with pi.appendUsage", async () => {

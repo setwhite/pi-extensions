@@ -11,6 +11,9 @@ const SRC = fileURLToPath(new URL("../src", import.meta.url));
 const MODULES = ["config", "cold-page", "summary", "compaction", "extension"];
 /** 单文件上限，超过就按「谁变」拆。 */
 const LINE_BUDGET = 150;
+/** 只有 extension 是壳：其余四个模块的核不读时钟、环境变量与 home 目录。 */
+const SHELL_FREE = ["config", "cold-page", "summary", "compaction"];
+const CLOCK_OR_ENV = /Date\.now|new Date\(|\bhomedir\(|process\.env/;
 
 /** 依赖白名单：模块 → 允许的非相对 import。没列出的模块什么都不许引。 */
 const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
@@ -118,14 +121,26 @@ describe("模块目录与出口", () => {
 		expect(violations).toEqual([]);
 	});
 
-	it("config 不读时钟，也不碰 home 目录", () => {
-		const violations = filesUnder(join(SRC, "config"))
-			.filter((file) =>
-				/Date\.now|new Date\(|\bhomedir\(/.test(readFileSync(file, "utf8")),
-			)
-			.map(label);
+	it("四个非壳模块都不读时钟、环境变量与 home 目录", () => {
+		const violations = SHELL_FREE.flatMap((module) =>
+			filesUnder(join(SRC, module)).flatMap((file) =>
+				CLOCK_OR_ENV.test(readFileSync(file, "utf8")) ? [label(file)] : [],
+			),
+		);
 
 		expect(violations).toEqual([]);
+	});
+
+	it("时钟与环境的守卫认得它要拦的写法", () => {
+		for (const sample of [
+			"const at = Date.now();",
+			"const at = new Date(0);",
+			"const home = homedir();",
+			"const dir = process.env.HOME;",
+		]) {
+			expect(CLOCK_OR_ENV.test(sample), sample).toBe(true);
+		}
+		expect(CLOCK_OR_ENV.test("const now = deps.now();")).toBe(false);
 	});
 
 	it("每个源文件都不超过 150 行", () => {

@@ -18,6 +18,3 @@ export interface StoredFile {
 	path: string;
 	mtimeMs: number;
 }
-
-/** 预热缓存的字段由 summary 与 compaction 决定，冷页只保证它是个 JSON 对象。 */
-export type SummaryRecord = Record<string, unknown>;

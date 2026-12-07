@@ -17,7 +17,7 @@ export const edges = {
 	extension: ["config", "cold-page", "summary", "compaction"],
 };
 
-/** 只允许出现在指定位置的依赖；没有条目就不许出现（如 node:os）。 */
+/** 只允许出现在指定位置的依赖。表里没有的依赖由 test/boundary.test.ts 的 ALLOWED_IMPORTS 兜住。 */
 export const singleImport = [
 	{ specifier: /^@earendil-works\/pi-coding-agent$/, only: ["src/extension/"] },
 	{ specifier: /^node:fs$/, only: ["src/config/"] },

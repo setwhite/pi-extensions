@@ -1,8 +1,15 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, utimes, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readdir,
+	rm,
+	utimes,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { pruneColdPages } from "../../src/cold-page/index.ts";
 
 const DAY_MS = 86_400_000;
@@ -11,9 +18,19 @@ const RETENTION_MS = 2_592_000_000;
 /** 时钟由调用方注入，测试不读 Date.now。 */
 const NOW = 1_800_000_000_000;
 
+const temps: string[] = [];
+
+/** 每个用例一个真临时目录，跑完全部删掉：系统临时目录零残留。 */
 async function temporaryAgentDir(): Promise<string> {
-	return mkdtemp(join(tmpdir(), "pi-download-more-ram-prune-"));
+	const dir = await mkdtemp(join(tmpdir(), "pi-download-more-ram-prune-"));
+	temps.push(dir);
+	return dir;
 }
+
+afterEach(async () => {
+	for (const dir of temps.splice(0))
+		await rm(dir, { recursive: true, force: true });
+});
 
 /** 造一份 mtime 落在 NOW 之前 ageMs 的文件。 */
 async function agedFile(

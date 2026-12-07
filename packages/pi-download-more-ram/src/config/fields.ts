@@ -77,11 +77,16 @@ export class Group {
 		return value;
 	}
 
+	/** 可选字段：给了就得有内容，空串与纯空白等于「配了又没配」。 */
 	optionalText(key: string): string | undefined {
 		const value = this.raw[key];
 		if (value === undefined) return undefined;
 		if (typeof value !== "string") {
 			this.report(key, "expected a string");
+			return undefined;
+		}
+		if (value.trim() === "") {
+			this.report(key, "expected a non-empty string");
 			return undefined;
 		}
 		return value;
@@ -101,28 +106,7 @@ export class Group {
 		return value as Mode;
 	}
 
-	models(key: string, fallback: readonly string[]): string[] {
-		const value = this.raw[key];
-		if (value === undefined) return [...fallback];
-		if (!Array.isArray(value)) {
-			this.report(key, "expected an array");
-			return [...fallback];
-		}
-		const picked: string[] = [];
-		const seen = new Set<string>();
-		for (const [index, item] of value.entries()) {
-			if (typeof item !== "string" || item.trim() === "") {
-				this.report(key, "expected a non-empty string", index);
-			} else if (seen.has(item)) {
-				this.report(key, `duplicate model ${JSON.stringify(item)}`, index);
-			} else {
-				seen.add(item);
-				picked.push(item);
-			}
-		}
-		return picked;
-	}
-
+	/** 指针模板必须同时含两个占位符，缺哪个报哪个。 */
 	referenceTemplate(key: string, fallback: string): string {
 		const value = this.text(key, fallback);
 		for (const placeholder of ["{topic}", "{path}"]) {
@@ -137,7 +121,8 @@ export class Group {
 		return this.path === "" ? key : `${this.path}.${key}`;
 	}
 
-	private report(key: string, message: string, index?: number): void {
+	/** 记一条带字段路径的错误；组级校验（models、referenceTemplate）也走这里。 */
+	report(key: string, message: string, index?: number): void {
 		const path =
 			index === undefined ? this.at(key) : `${this.at(key)}[${index}]`;
 		this.faults.push({ path, message });

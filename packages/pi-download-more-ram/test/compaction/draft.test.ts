@@ -73,8 +73,40 @@ describe("buildDraft", () => {
 		expect(draft.contextEdits[0]?.replacement).toContain("e17-bbbb.md");
 	});
 
+	it("falls back to the plain label for a blank note", () => {
+		for (const note of ["", "   "]) {
+			const draft = buildDraft({
+				config: configWith(),
+				plan: PLAN,
+				summary: SUMMARY,
+				pages: PAGES,
+				notes: new Map([["e17", note]]),
+			});
+
+			expect(draft.contextEdits[0]?.replacement).toBe(
+				"Tool output archived (65000 tokens).\nRaw output: C:/agent/pi-download-more-ram/pages/s1/e17-bbbb.md",
+			);
+		}
+	});
+
 	it("lists every cold page in details", () => {
 		expect(draftOf().details.pages).toEqual([...PAGES.values()]);
+	});
+
+	it("lists a shared page path once, in first-seen order", () => {
+		const pages = new Map([
+			["e0", "C:/agent/p0.md"],
+			["e17", "C:/agent/p17.md"],
+			["e1", "C:/agent/p0.md"],
+		]);
+		const draft = buildDraft({
+			config: configWith(),
+			plan: PLAN,
+			summary: SUMMARY,
+			pages,
+		});
+
+		expect(draft.details.pages).toEqual(["C:/agent/p0.md", "C:/agent/p17.md"]);
 	});
 
 	it("leaves tokensBefore and continue to the host", () => {

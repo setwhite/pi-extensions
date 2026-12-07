@@ -10,10 +10,20 @@ export function renderReference(
 	return template.replaceAll("{topic}", topic).replaceAll("{path}", path);
 }
 
-/** 模板里 {topic} 之前的字面前缀；模型写出的这种行由程序丢弃，指针只由程序产出。 */
-export function pointerPrefix(template: string): string {
-	const [head = ""] = template.split("{topic}");
-	return head.trim();
+const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
+
+/**
+ * 模板结构：两个占位符换成通配，其余字面量原样转义，整行匹配。
+ * 结构匹配而不是前缀匹配——模型以模板动词开头写正常事实（Run the migration twice）
+ * 不会被误删，抄写指针的整行才会被丢掉。指针只由程序产出。
+ */
+export function pointerShape(template: string): (line: string) => boolean {
+	const pattern = template
+		.replace(REGEX_SPECIAL, "\\$&")
+		.replaceAll("\\{topic\\}", ".*")
+		.replaceAll("\\{path\\}", ".+");
+	const shape = new RegExp(`^${pattern}$`);
+	return (line) => shape.test(line.trim());
 }
 
 export interface PromptInput {
@@ -57,7 +67,10 @@ export interface ModelReply {
 }
 
 /** 解析 topic 行与事实行。指针形状的行由程序重新渲染，模型写了也不采用。 */
-export function parseCompletion(text: string, prefix: string): ModelReply {
+export function parseCompletion(
+	text: string,
+	isPointer: (line: string) => boolean,
+): ModelReply {
 	const lines = text
 		.split("\n")
 		.map((line) => line.trim())
@@ -70,8 +83,6 @@ export function parseCompletion(text: string, prefix: string): ModelReply {
 	const facts = lines
 		.filter((line) => line.startsWith("- "))
 		.map((line) => line.slice(2).trim())
-		.filter(
-			(line) => line !== "" && (prefix === "" || !line.startsWith(prefix)),
-		);
+		.filter((line) => line !== "" && !isPointer(line));
 	return { topic, facts };
 }

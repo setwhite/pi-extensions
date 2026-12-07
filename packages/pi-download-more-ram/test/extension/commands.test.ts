@@ -64,11 +64,12 @@ async function fixture(
 		tokens: 90_000,
 		contextWindow: 200_000,
 	},
+	specs: MessageSpec[] = turns(),
 ): Promise<CompactionFixture> {
 	const dir = await tempAgentDir(config);
 	const prompts: string[] = [];
 	const fail = { value: false };
-	const host = fakeHost({ branch: branchOf(turns()), usage });
+	const host = fakeHost({ branch: branchOf(specs), usage });
 	createWiring({
 		env: { PI_CODING_AGENT_DIR: dir },
 		ask: async (_ctx, _model, prompt) => {
@@ -99,6 +100,52 @@ describe("session_before_compact", () => {
 		});
 
 		expect(results[0]).toEqual({ cancel: true });
+		expect(host.notifications).toHaveLength(0);
+	});
+
+	it("hands an over-the-line compaction with no plan back to pi", async () => {
+		// 默认热区 16000 token 装下整段 9600 token 历史：越线但切不出计划。
+		const { host, prompts } = await fixture(
+			{},
+			{
+				tokens: 130_000,
+				contextWindow: 200_000,
+			},
+		);
+
+		const results = await host.fire("session_before_compact", {
+			preparation: { firstKeptEntryId: "e0", tokensBefore: 130_000 },
+			reason: "threshold",
+			willRetry: false,
+			signal: new AbortController().signal,
+		});
+
+		expect(results[0]).toBeUndefined();
+		expect(prompts).toHaveLength(0);
+		expect(host.notifications).toHaveLength(0);
+	});
+
+	it("hands an over-the-line manual /compact with no plan back to pi", async () => {
+		// 两轮里一条 180000 token 的工具输出全落热区：越线，但本扩展切不出计划。
+		const { host, prompts } = await fixture(
+			{},
+			{ tokens: 180_000, contextWindow: 200_000 },
+			[
+				{ id: "e0", role: "user", tokens: 100 },
+				{ id: "e1", role: "tool", tokens: 180_000 },
+			],
+		);
+
+		const results = await host.fire("session_before_compact", {
+			preparation: { firstKeptEntryId: "e0", tokensBefore: 180_000 },
+			reason: "manual",
+			willRetry: false,
+			customInstructions: "keep the tests",
+			signal: new AbortController().signal,
+		});
+
+		expect(results[0]).toBeUndefined();
+		expect(prompts).toHaveLength(0);
 		expect(host.notifications).toHaveLength(0);
 	});
 

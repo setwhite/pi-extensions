@@ -1,7 +1,6 @@
 import {
 	buildDraft,
 	type CompactionDraft,
-	effectiveWatermark,
 	planCompaction,
 } from "../compaction/index.ts";
 import type { SummaryResult } from "../summary/index.ts";
@@ -25,7 +24,11 @@ export interface CommitInput {
 export type CommitOutcome =
 	| {
 			kind: "skipped";
-			reason: "below_watermark" | "nothing_to_archive" | "cooling_down";
+			reason:
+				| "below_watermark"
+				| "nothing_to_archive"
+				| "cooling_down"
+				| "aborted";
 	  }
 	| { kind: "notice"; message: string }
 	| { kind: "draft"; draft: CompactionDraft; reply?: ModelReply };
@@ -47,6 +50,9 @@ function noticeOf(result: SummaryResult): CommitOutcome {
 			message: `pi-download-more-ram: summary failed (${result.tried.join(", ")}). Skipping this compaction.`,
 		};
 	}
+	// 外部取消（切分支、shutdown）不是失败：静默收手，不提示、不计数。
+	if (result.outcome === "aborted")
+		return { kind: "skipped", reason: "aborted" };
 	if (result.outcome === "cooling_down") {
 		return { kind: "skipped", reason: "cooling_down" };
 	}
@@ -61,16 +67,12 @@ export async function commit(input: CommitInput): Promise<CommitOutcome> {
 	const { scope } = input;
 	const { config } = scope;
 	const manual = input.manual === true;
-	const watermark = effectiveWatermark(config, input.contextWindow);
-	// 手动压缩不看水位线：把用量抬到线上，切点算法保持不变。
-	const reported = manual
-		? Math.max(input.usageTokens ?? watermark, watermark)
-		: input.usageTokens;
 	const plan = planCompaction({
 		config,
 		entries: historyOf(input.messages),
 		contextWindow: input.contextWindow,
-		usageTokens: reported,
+		usageTokens: input.usageTokens,
+		...(manual ? { manual: true } : {}),
 	});
 	if (plan === undefined) {
 		return {
@@ -90,10 +92,11 @@ export async function commit(input: CommitInput): Promise<CommitOutcome> {
 	);
 	const pages = await archiveBranch(scope.agentDir, scope.sessionId, targets);
 	const edits = plan.edits.filter((edit) => pages.has(edit.entryId));
-	const coldPage = candidates
+	// 指针只需要一张代表页：取第一个候选的落盘路径，后面的事实由摘要正文承担。
+	const primaryColdPage = candidates
 		.map((message) => pages.get(message.id)?.path)
 		.find((path) => path !== undefined);
-	if (coldPage === undefined)
+	if (primaryColdPage === undefined)
 		return { kind: "skipped", reason: "nothing_to_archive" };
 
 	// 预热也在同一个模型桥上跑：这次压缩用自己的采集，回复不会被它顶掉。
@@ -102,7 +105,7 @@ export async function commit(input: CommitInput): Promise<CommitOutcome> {
 		side: "phase",
 		messages: withFocus(transcriptOf(candidates), input.focus),
 		previous: await previousRecords(scope, candidates),
-		coldPagePath: coldPage,
+		coldPagePath: primaryColdPage,
 		complete: usage.complete,
 		signal: scope.signal,
 		...(manual ? { manual: true } : {}),

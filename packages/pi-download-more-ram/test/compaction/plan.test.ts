@@ -127,6 +127,29 @@ describe("small window", () => {
 	});
 });
 
+describe("manual compact", () => {
+	it("plans below the line because the user asked for it", () => {
+		const manual = planCompaction({
+			config: configWith(),
+			entries: SHORT,
+			contextWindow: WINDOW,
+			usageTokens: null,
+			manual: true,
+		});
+		const automatic = planCompaction({
+			config: configWith(),
+			entries: SHORT,
+			contextWindow: WINDOW,
+			usageTokens: null,
+		});
+
+		// 手动这条路把用量抬到线上再算切点，自动这条路仍然被水位线挡住。
+		expect(manual?.historyTokens).toBe(128_000);
+		expect(manual?.candidates.length).toBeGreaterThan(0);
+		expect(automatic).toBeUndefined();
+	});
+});
+
 describe("empty candidates", () => {
 	it("returns no plan when the hot zone holds the whole history", () => {
 		expect(

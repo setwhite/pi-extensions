@@ -29,6 +29,8 @@ export interface PlanInput {
 	contextWindow: number;
 	/** 宿主报告的使用量；null 表示还没有助手用量，改用条目估算。 */
 	usageTokens: number | null;
+	/** 用户手动 /compact：不看水位线，切点算法不变。 */
+	manual?: boolean;
 }
 
 /** 一份压缩计划：切点、摘要候选、热区与热区里要替换掉的条目。 */

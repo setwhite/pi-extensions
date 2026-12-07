@@ -226,6 +226,95 @@ facts:
 	});
 });
 
+describe("topic across chunks", () => {
+	it("takes the first non-empty topic instead of the first chunk", async () => {
+		const replies = [
+			"facts:\n- ran pnpm test",
+			"topic: second\nfacts:\n- exit 0",
+		];
+		let index = 0;
+		const stub = recorder(() => replies[index++] ?? "");
+		const summarizer = createSummarizer({
+			config: configWith({ chunkMaxTokens: 100 }),
+			complete: stub.complete,
+			now: () => 0,
+		});
+		const result = await summarize(summarizer);
+
+		expect(result.outcome === "ok" ? result.text : "").toContain(
+			`When checking second, read ${COLD_PAGE}`,
+		);
+	});
+
+	it("collapses whitespace in the topic", async () => {
+		const stub = recorder("topic:   auth    migration\nfacts:\n- ran it");
+		const summarizer = createSummarizer({
+			config: configWith(),
+			complete: stub.complete,
+			now: () => 0,
+		});
+		const result = await summarize(summarizer);
+
+		expect(result.outcome === "ok" ? result.text : "").toContain(
+			`When checking auth migration, read ${COLD_PAGE}`,
+		);
+	});
+
+	it("truncates a long topic to 80 characters", async () => {
+		const stub = recorder(`topic: ${"x".repeat(200)}\nfacts:\n- ran it`);
+		const summarizer = createSummarizer({
+			config: configWith(),
+			complete: stub.complete,
+			now: () => 0,
+		});
+		const result = await summarize(summarizer);
+
+		expect(result.outcome === "ok" ? result.text : "").toContain(
+			`When checking ${"x".repeat(80)}, read ${COLD_PAGE}`,
+		);
+	});
+});
+
+describe("model-written pointer filter", () => {
+	it("drops a fact that has the template shape", async () => {
+		const config = configWith();
+		config.guidance.referenceTemplate = "Run {topic}, then read {path}";
+		const stub = recorder(
+			"topic: auth\nfacts:\n- Run auth, then read C:/decoy/never.md\n- exit code 1",
+		);
+		const summarizer = createSummarizer({
+			config,
+			complete: stub.complete,
+			now: () => 0,
+		});
+		const result = await summarize(summarizer);
+		const text = result.outcome === "ok" ? result.text : "";
+
+		expect(text).not.toContain("C:/decoy/never.md");
+		expect(text).toContain(
+			"Run auth, then read C:/agent/pi-download-more-ram/pages/s1/e-9-aaaa.md",
+		);
+	});
+
+	it("keeps a normal fact that merely starts like the template", async () => {
+		const config = configWith();
+		config.guidance.referenceTemplate = "Run {topic}, then read {path}";
+		const stub = recorder(
+			"topic: auth\nfacts:\n- Run the migration twice\n- exit code 1",
+		);
+		const summarizer = createSummarizer({
+			config,
+			complete: stub.complete,
+			now: () => 0,
+		});
+		const result = await summarize(summarizer);
+
+		expect(result.outcome === "ok" ? result.text : "").toContain(
+			"Run the migration twice",
+		);
+	});
+});
+
 describe("chunked requests", () => {
 	it("sends one request per chunk and keeps the head and the tail", async () => {
 		const stub = recorder(REPLY);

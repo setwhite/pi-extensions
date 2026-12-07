@@ -28,13 +28,15 @@ export interface CompactionDraft {
 	details: { pages: string[] };
 }
 
-/** 替换文本：一句摘要加一行本地路径，模型回读只认这个路径。 */
+/** 替换文本：一句摘要加一行本地路径，模型回读只认这个路径。空白 note 等于没给。 */
 function replacementFor(
 	note: string | undefined,
 	path: string,
 	tokens: number,
 ): string {
-	const head = note ?? `Tool output archived (${tokens} tokens).`;
+	const trimmed = note?.trim() ?? "";
+	const head =
+		trimmed === "" ? `Tool output archived (${tokens} tokens).` : trimmed;
 	return `${head}\nRaw output: ${path}`;
 }
 
@@ -75,6 +77,6 @@ export function buildDraft(input: DraftInput): CompactionDraft {
 		summary,
 		firstKeptEntryId: input.plan.firstKeptEntryId,
 		contextEdits,
-		details: { pages: [...input.pages.values()] },
+		details: { pages: [...new Set(input.pages.values())] },
 	};
 }

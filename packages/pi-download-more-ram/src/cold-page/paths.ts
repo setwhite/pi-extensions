@@ -4,13 +4,16 @@ import type { PageFiles } from "./page.ts";
 
 /** spec 的会话键白名单：其余字符一律换成 `_`。 */
 const UNSAFE = /[^A-Za-z0-9._-]/g;
+/** 单段最多这么多字符，远超真实会话 ID 与条目 ID，同时守住 Windows 路径上限。 */
+const MAX_SEGMENT = 64;
 
 /**
- * 一段路径字符：白名单之外换 `_`；空、`.`、`..` 退化成 fallback。
- * 拼出来的路径因此永远逃不出 parent 目录。
+ * 一段路径字符：白名单之外换 `_`，再截断到 64 字符；空、`.`、`..` 退化成 fallback。
+ * 截断是 Windows 260 字符上限的根源解法：单段最多 64，加上 16 位指纹永远拼得下；
+ * 内容指纹随段尾一起出现，同前缀的两个长 ID 也不会落到同一个文件。
  */
 function segment(raw: string, fallback: string): string {
-	const replaced = raw.replaceAll(UNSAFE, "_");
+	const replaced = raw.replaceAll(UNSAFE, "_").slice(0, MAX_SEGMENT);
 	return replaced === "" || replaced === "." || replaced === ".."
 		? fallback
 		: replaced;

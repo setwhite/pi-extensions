@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,6 +99,40 @@ describe("below the watermark", () => {
 		expect(host.events).not.toContain("before_agent_start");
 		expect(host.events).not.toContain("context");
 		expect(host.events).not.toContain("context_with_system");
+	});
+});
+
+describe("system prompt bytes", () => {
+	it("keeps getSystemPrompt() byte-identical through a whole turn", async () => {
+		const dir = await tempAgentDir(SUMMARY_CONFIG);
+		const host = fakeHost({
+			branch: branchOf(turns()),
+			usage: { tokens: 90_000, contextWindow: 200_000 },
+			prompt: "SYSTEM PROMPT 只读，一个字节都不许改",
+		});
+		createWiring({
+			env: { PI_CODING_AGENT_DIR: dir },
+			ask: async () => ({
+				text: "topic: build\nfacts:\n- exit code: 1",
+				provider: "fake",
+				model: "model",
+				usage: USAGE,
+			}),
+			gitStatus: async () => undefined,
+		})(host.host);
+		await host.fire("session_start", { reason: "startup" });
+		const digest = (): string =>
+			createHash("sha256")
+				.update(String(host.ctx.getSystemPrompt()))
+				.digest("hex");
+		const before = digest();
+
+		await host.fire("turn_end", { turnIndex: 0 });
+		host.setUsage({ tokens: 130_000, contextWindow: 200_000 });
+		await host.fire("agent_before_settle", { outcome: "completed" });
+
+		expect(digest()).toBe(before);
+		expect(host.branch).toHaveLength(24);
 	});
 });
 

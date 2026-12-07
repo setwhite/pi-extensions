@@ -66,6 +66,26 @@ export interface UsageCapture {
 	reply(): ModelReply | undefined;
 }
 
+/** 一次调用内多块请求的用量累加：token 与花费逐字段相加，provider 与 model 取最近一次。 */
+function addUsage(first: ModelUsage, second: ModelUsage): ModelUsage {
+	return {
+		...second,
+		input: first.input + second.input,
+		output: first.output + second.output,
+		cacheRead: first.cacheRead + second.cacheRead,
+		cacheWrite: first.cacheWrite + second.cacheWrite,
+		totalTokens: first.totalTokens + second.totalTokens,
+		cost: {
+			...second.cost,
+			input: first.cost.input + second.cost.input,
+			output: first.cost.output + second.cost.output,
+			cacheRead: first.cost.cacheRead + second.cost.cacheRead,
+			cacheWrite: first.cost.cacheWrite + second.cost.cacheWrite,
+			total: first.cost.total + second.cost.total,
+		},
+	};
+}
+
 /** 模型桥：会话级共享的 complete 给预热用，压缩每次另开一份采集。 */
 export interface ModelBridge {
 	complete: Complete;
@@ -82,12 +102,18 @@ export function createModelBridge(
 		complete: async (request) => (await call(request)).text,
 		capture: () => {
 			let last: ModelReply | undefined;
+			let total: ModelUsage | undefined;
 			return {
 				complete: async (request) => {
 					last = await call(request);
+					total =
+						total === undefined ? last.usage : addUsage(total, last.usage);
 					return last.text;
 				},
-				reply: () => last,
+				reply: () =>
+					last === undefined || total === undefined
+						? undefined
+						: { ...last, usage: total },
 			};
 		},
 	};

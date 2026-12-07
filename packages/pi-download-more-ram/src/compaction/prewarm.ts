@@ -1,62 +1,29 @@
-import type { PageTarget } from "../cold-page/index.ts";
-import type { Config } from "../config/index.ts";
-import type {
-	SummaryRecord,
-	SummarySide,
-	TranscriptMessage,
-} from "../summary/index.ts";
+import type { SummaryRecord, SummarySide } from "../summary/index.ts";
 import { parseStoredRecord } from "../summary/index.ts";
+import type {
+	PrewarmCoordinator,
+	PrewarmDeps,
+	PrewarmState,
+	PrewarmTask,
+} from "./task.ts";
 
-/** 预热状态机：只从 pending 走到 ready 或 failed，不回退。 */
-export type PrewarmState = "pending" | "ready" | "failed";
-
-/** 一次预热的受理结果：真的起了、复用已有的、被门槛挡下。 */
-export type PrewarmStart = "started" | "reused" | "skipped";
-
-/** 一份可预热的内容；key 由壳按条目 ID 加内容指纹拼，核不自己算哈希。 */
-export interface PrewarmTask {
-	key: string;
-	side: SummarySide;
-	/** 内容规模，用来判断够不够预热门槛。 */
-	tokens: number;
-	messages: readonly TranscriptMessage[];
-	/** 冷页定位：产物按它的内容指纹落盘，读时同样从这里合并。 */
-	page: PageTarget;
-}
-
-/** 注入的摘要调用：必须尊重 signal，失败返回 undefined 或抛错。 */
-export type WarmSummary = (
-	task: PrewarmTask,
-	signal: AbortSignal,
-) => Promise<SummaryRecord | undefined>;
-
-export interface PrewarmDeps {
-	config: Config;
-	summarize: WarmSummary;
-	/** 读回已有产物：原样返回即可，核自己校验字段；缺失返回 undefined。 */
-	readCache: (task: PrewarmTask) => Promise<unknown>;
-	/** 落盘产物：abort 之后一次都不许调用。 */
-	writeCache: (task: PrewarmTask, record: SummaryRecord) => Promise<void>;
-}
-
-export interface PrewarmCoordinator {
-	request(task: PrewarmTask): PrewarmStart;
-	state(key: string): PrewarmState | undefined;
-	record(key: string): SummaryRecord | undefined;
-	/** 取消全部在途与排队任务；之后这个协调器不再受理新任务。 */
-	abortAll(): void;
-	/** 等所有在途任务收尾。 */
-	pending(): Promise<void>;
-}
-
-interface Slot {
+/** 一个 key 的槽位：终态槽位带产物，失败槽位不带。 */
+export interface Slot {
 	state: PrewarmState;
 	record?: SummaryRecord;
 }
 
-/** 单向迁移收口：ready 只在 pending 时落地，abortAll 判过的 failed 不许复活。 */
-function settle(slots: Map<string, Slot>, key: string, next: Slot): void {
-	if (next.state === "ready" && slots.get(key)?.state !== "pending") return;
+/**
+ * 单向状态机的唯一迁移口：只有 pending 能走到 ready 或 failed。
+ * 终态之间不许互相覆盖，终态也不许回到 pending，abortAll 判过的 failed
+ * 因此不会被迟到的回复复活，迟到的失败也踩不掉已就绪的产物。
+ */
+export function settle(
+	slots: Map<string, Slot>,
+	key: string,
+	next: Slot,
+): void {
+	if (slots.get(key)?.state !== "pending") return;
 	slots.set(key, next);
 }
 
@@ -125,7 +92,7 @@ export function createPrewarm(deps: PrewarmDeps): PrewarmCoordinator {
 			if (closed || !deps.config.prewarm.enabled) return "skipped";
 			if (task.tokens < threshold(task.side)) return "skipped";
 			if (slots.get(task.key) !== undefined) return "reused";
-			settle(slots, task.key, { state: "pending" });
+			slots.set(task.key, { state: "pending" });
 			queue.push(task);
 			pump();
 			return "started";

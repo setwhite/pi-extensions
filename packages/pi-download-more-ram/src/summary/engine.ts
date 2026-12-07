@@ -19,7 +19,7 @@ import { mergeSummaries, renderSummary } from "./merge.ts";
 import {
 	type ModelReply,
 	parseCompletion,
-	pointerPrefix,
+	pointerShape,
 	summaryPrompt,
 } from "./prompt.ts";
 import {
@@ -96,7 +96,7 @@ export function createSummarizer(deps: SummarizerDeps): Summarizer {
 				return { outcome: "circuit_open", health: state };
 			}
 
-			const prefix = pointerPrefix(guidance.referenceTemplate);
+			const isPointer = pointerShape(guidance.referenceTemplate);
 			const replies: ModelReply[] = [];
 			const chunks = chunkMessages(request.messages, summarizer.chunkMaxTokens);
 			for (const chunk of chunks) {
@@ -109,17 +109,17 @@ export function createSummarizer(deps: SummarizerDeps): Summarizer {
 					signal: request.signal,
 				});
 				if (!result.ok) {
-					if (!result.aborted) {
-						state = recordFailure(
-							state,
-							deps.now(),
-							summarizer.maxConsecutiveFailures,
-							summarizer.cooldownMs,
-						);
-					}
+					// 外部取消不是模型失败：不计数、不冷却，调用方静默收手。
+					if (result.aborted) return { outcome: "aborted", health: state };
+					state = recordFailure(
+						state,
+						deps.now(),
+						summarizer.maxConsecutiveFailures,
+						summarizer.cooldownMs,
+					);
 					return { outcome: "failed", tried: result.tried, health: state };
 				}
-				replies.push(parseCompletion(result.text, prefix));
+				replies.push(parseCompletion(result.text, isPointer));
 			}
 
 			state = recordSuccess(state);

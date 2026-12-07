@@ -7,7 +7,7 @@ export const IDLE_HEALTH: HealthState = {
 	coolingUntil: 0,
 };
 
-/** 放行判定；冷却期内的请求不发出，熔断下只有手动探测能过。 */
+/** 放行判定；冷却与熔断都只挡自动请求，用户手动 /compact 一律放行一次。 */
 export type Gate = "allow" | "cooling_down" | "circuit_open";
 
 /** 冷却到期就回到 idle，失败计数留到下一次成功才清零。 */
@@ -19,8 +19,8 @@ export function settle(state: HealthState, now: number): HealthState {
 export function gate(state: HealthState, now: number, manual: boolean): Gate {
 	const current = settle(state, now);
 	if (current.health === "idle") return "allow";
-	if (current.health === "cooling_down") return "cooling_down";
-	return manual ? "allow" : "circuit_open";
+	if (manual) return "allow";
+	return current.health === "cooling_down" ? "cooling_down" : "circuit_open";
 }
 
 export function recordSuccess(_state: HealthState): HealthState {
