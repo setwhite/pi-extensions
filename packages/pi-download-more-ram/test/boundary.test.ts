@@ -1,0 +1,142 @@
+/**
+ * scripts/import-graph.mjs 管模块边，这里把「一个模块一个目录、只经 index.ts 出口」
+ * 与「fs、宿主、环境变量只在外壳」写成可读断言：挡住时测试名就说明违反哪一条。
+ */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const SRC = fileURLToPath(new URL("../src", import.meta.url));
+const MODULES = ["config", "cold-page", "summary", "compaction", "extension"];
+/** 单文件上限，超过就按「谁变」拆。 */
+const LINE_BUDGET = 150;
+
+/** 依赖白名单：模块 → 允许的非相对 import。没列出的模块什么都不许引。 */
+const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
+	config: ["node:fs", "node:path"],
+	"cold-page": ["node:fs/promises", "node:path"],
+	summary: [],
+	compaction: [],
+	extension: ["node:child_process", "@earendil-works/pi-coding-agent"],
+};
+
+function filesUnder(directory: string): string[] {
+	if (!existsSync(directory)) return [];
+	const found: string[] = [];
+	for (const entry of readdirSync(directory, { withFileTypes: true })) {
+		const path = join(directory, entry.name);
+		if (entry.isDirectory()) found.push(...filesUnder(path));
+		else if (entry.name.endsWith(".ts")) found.push(path);
+	}
+	return found;
+}
+
+function label(file: string): string {
+	return relative(SRC, file).replaceAll("\\", "/");
+}
+
+function moduleOf(file: string): string {
+	const [first] = label(file).split("/");
+	return first === "index.ts" ? "." : (first ?? ".");
+}
+
+function specifiersOf(file: string): string[] {
+	const source = readFileSync(file, "utf8");
+	const found: string[] = [];
+	for (const [, spec] of source.matchAll(
+		/^\s*(?:import|export)\s+(?:type\s+)?(?:[\w*{}\s,$]+from\s+)?["']([^"']+)["']/gm,
+	)) {
+		if (spec !== undefined) found.push(spec);
+	}
+	for (const [, spec] of source.matchAll(
+		/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+	)) {
+		if (spec !== undefined) found.push(spec);
+	}
+	return found;
+}
+
+describe("模块目录与出口", () => {
+	it("每个模块一个目录，目录里都有 index.ts 作出口", () => {
+		const directories = readdirSync(SRC, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => entry.name);
+
+		expect(directories.length).toBeGreaterThan(0);
+		expect(directories.filter((name) => !MODULES.includes(name))).toEqual([]);
+		expect(
+			directories.filter((name) => !existsSync(join(SRC, name, "index.ts"))),
+		).toEqual([]);
+	});
+
+	it("src 顶层只放入口 index.ts", () => {
+		const strays = filesUnder(SRC)
+			.filter(
+				(file) => !label(file).includes("/") && label(file) !== "index.ts",
+			)
+			.map(label);
+
+		expect(strays).toEqual([]);
+	});
+
+	it("跨模块只从对方 index.ts 进", () => {
+		const violations: string[] = [];
+		for (const file of filesUnder(SRC)) {
+			for (const spec of specifiersOf(file)) {
+				const crossModule = /^\.{1,2}\/([a-z-]+)\/(.+)$/.exec(spec);
+				if (crossModule !== null && crossModule[2] !== "index.ts") {
+					violations.push(`${label(file)} -> ${spec}`);
+				}
+			}
+		}
+
+		expect(violations).toEqual([]);
+	});
+
+	it("非相对 import 只出现在白名单模块里", () => {
+		const violations: string[] = [];
+		for (const file of filesUnder(SRC)) {
+			const allowed = ALLOWED_IMPORTS[moduleOf(file)] ?? [];
+			for (const spec of specifiersOf(file)) {
+				if (spec.startsWith(".")) continue;
+				if (!allowed.includes(spec)) {
+					violations.push(`${label(file)} -> ${spec}`);
+				}
+			}
+		}
+
+		expect(violations).toEqual([]);
+	});
+
+	it("环境变量只在 extension 里读", () => {
+		const violations = filesUnder(SRC)
+			.filter((file) => moduleOf(file) !== "extension")
+			.filter((file) => /process\.env/.test(readFileSync(file, "utf8")))
+			.map(label);
+
+		expect(violations).toEqual([]);
+	});
+
+	it("config 不读时钟，也不碰 home 目录", () => {
+		const violations = filesUnder(join(SRC, "config"))
+			.filter((file) =>
+				/Date\.now|new Date\(|\bhomedir\(/.test(readFileSync(file, "utf8")),
+			)
+			.map(label);
+
+		expect(violations).toEqual([]);
+	});
+
+	it("每个源文件都不超过 150 行", () => {
+		const over = filesUnder(SRC)
+			.map((file) => ({
+				path: label(file),
+				lines: readFileSync(file, "utf8").split("\n").length - 1,
+			}))
+			.filter((entry) => entry.lines > LINE_BUDGET)
+			.map((entry) => `${entry.path}: ${entry.lines}`);
+
+		expect(over).toEqual([]);
+	});
+});

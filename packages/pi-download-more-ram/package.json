@@ -1,0 +1,51 @@
+{
+  "name": "pi-download-more-ram",
+  "version": "0.0.0",
+  "description": "Pi extension: page long session history out to local cold pages and keep one summary at the watermark.",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "compaction",
+    "context"
+  ],
+  "type": "module",
+  "license": "MIT",
+  "author": "setwhite",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/setwhite/pi-extensions.git",
+    "directory": "packages/pi-download-more-ram"
+  },
+  "packageManager": "pnpm@12.3.4",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "lint": "biome check --error-on-warnings .",
+    "lint:fix": "biome check --write .",
+    "check:imports": "node ../../scripts/check-imports.mjs",
+    "check": "pnpm lint && pnpm check:imports && pnpm typecheck && pnpm test",
+    "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "files": [
+    "src",
+    "CHANGELOG.md"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.2",
+    "@earendil-works/pi-coding-agent": "^1.8.0",
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}
