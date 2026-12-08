@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../src/config/index.ts";
 import type { SummaryRecord } from "../../src/summary/contract.ts";
-import { cleanTopic, parseStoredRecord } from "../../src/summary/record.ts";
+import {
+	cleanTopic,
+	modelRecord,
+	parseStoredRecord,
+} from "../../src/summary/record.ts";
 
 const RECORD: SummaryRecord = {
 	notice: DEFAULTS.guidance.archiveNotice,
@@ -103,5 +107,24 @@ describe("cleanTopic", () => {
 
 	it("drops a trailing surrogate pair instead of keeping half of it", () => {
 		expect(cleanTopic(`${"a".repeat(80)}😀`)).toBe("a".repeat(80));
+	});
+});
+
+describe("modelRecord", () => {
+	it("preserves facts, open and done from parsed chunk replies", () => {
+		const record = modelRecord(DEFAULTS.guidance, [
+			{
+				facts: ["ran pnpm test"],
+				open: ["ship reduce"],
+				done: ["parsed map"],
+			},
+		]);
+
+		expect(record).toEqual({
+			notice: DEFAULTS.guidance.archiveNotice,
+			facts: ["ran pnpm test"],
+			open: ["ship reduce"],
+			done: ["parsed map"],
+		});
 	});
 });

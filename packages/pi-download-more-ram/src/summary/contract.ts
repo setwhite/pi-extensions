@@ -48,7 +48,6 @@ export interface HealthState {
 export interface SummaryRequest {
 	side: SummarySide;
 	messages: TranscriptMessage[];
-	previous?: SummaryRecord[];
 	/** 用户显式 /compact 时允许在 circuit_open 与 cooling_down 下探测一次。 */
 	manual?: boolean;
 	/** 本次调用专用的模型桥；不填走会话共享桥，压缩用它隔开自己的用量。 */
@@ -61,7 +60,14 @@ export interface SummaryRequest {
  * 调用方要静默收手；后者是整条回退链真的失败，要计数并给用户一条提示。
  */
 export type SummaryResult =
-	| { outcome: "ok"; record: SummaryRecord; text: string; health: HealthState }
+	| {
+			outcome: "ok";
+			record: SummaryRecord;
+			text: string;
+			health: HealthState;
+			/** Reduce 来源：shortcut / llm / programmatic，供缓存层识别降级结果。 */
+			source?: "shortcut" | "llm" | "programmatic";
+	  }
 	| { outcome: "unconfigured"; reminder: string; health: HealthState }
 	| { outcome: "cooling_down"; resumeAt: number; health: HealthState }
 	| { outcome: "circuit_open"; health: HealthState }
@@ -74,8 +80,16 @@ export type SummaryResult =
 			health: HealthState;
 	  };
 
-/** 结果分类从联合类型取出，与 SummarizerHealth 一样是显式字面量，不用布尔拼接。 */
-export type SummaryOutcome = SummaryResult["outcome"];
+export interface ReduceRequest {
+	previousSummary?: string;
+	records: readonly SummaryRecord[];
+	focus?: string;
+	/** 用户显式 /compact 时允许在 circuit_open 与 cooling_down 下探测一次。 */
+	manual?: boolean;
+	/** 本次调用专用的模型桥；不填走会话共享桥，压缩用它隔开自己的用量。 */
+	complete?: Complete;
+	signal?: AbortSignal;
+}
 
 export interface SummarizerDeps {
 	config: Config;
@@ -83,7 +97,7 @@ export interface SummarizerDeps {
 	now: () => number;
 }
 
-/** 模块入口的三个能力：放行判定、生成摘要、查询健康状态。 */
+/** 模块入口的四个能力：放行判定、Map 摘要、Reduce 合流、查询健康状态。 */
 export interface Summarizer {
 	/**
 	 * 准入判定：冷却与熔断只挡自动请求，手动一律放行一次；
@@ -91,5 +105,6 @@ export interface Summarizer {
 	 */
 	admit(side: SummarySide, manual: boolean): Gate;
 	summarize(request: SummaryRequest): Promise<SummaryResult>;
+	reduce(request: ReduceRequest): Promise<SummaryResult>;
 	health(): HealthState;
 }

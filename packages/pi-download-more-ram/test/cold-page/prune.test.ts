@@ -142,4 +142,41 @@ describe("pruneColdPages", () => {
 		).toBe(0);
 		expect(existsSync(join(agentDir, "pi-download-more-ram"))).toBe(false);
 	});
+
+	it("prunes expired chunk, reduce and tool .summary.json caches per pageRetentionMs", async () => {
+		const agentDir = await temporaryAgentDir();
+		const sessionDir = join(agentDir, "pi-download-more-ram", "pages", "sess");
+		await mkdir(sessionDir, { recursive: true });
+		const staleChunk = join(
+			sessionDir,
+			"chunk-e0-0000000000000001.summary.json",
+		);
+		const staleReduce = join(
+			sessionDir,
+			"reduce-r0-0000000000000002.summary.json",
+		);
+		const staleTool = join(sessionDir, "tool-e5-0000000000000003.summary.json");
+		const freshChunk = join(
+			sessionDir,
+			"chunk-e9-0000000000000004.summary.json",
+		);
+		await agedFile(staleChunk, 40 * DAY_MS, "{}");
+		await agedFile(staleReduce, 40 * DAY_MS, "{}");
+		await agedFile(staleTool, 40 * DAY_MS, "{}");
+		await agedFile(freshChunk, DAY_MS, "{}");
+
+		expect(
+			await pruneColdPages({
+				agentDir,
+				now: NOW,
+				pageRetentionMs: RETENTION_MS,
+			}),
+		).toBe(3);
+		expect([
+			existsSync(staleChunk),
+			existsSync(staleReduce),
+			existsSync(staleTool),
+			existsSync(freshChunk),
+		]).toEqual([false, false, false, true]);
+	});
 });

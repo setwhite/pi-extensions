@@ -34,6 +34,8 @@ export interface SessionScope {
 	/** 预热自己的健康熔断：投机性失败绝不能把正式压缩打进冷却。 */
 	readonly warmSummarizer: Summarizer;
 	readonly warm: PrewarmCoordinator;
+	/** 当前 turn_end 预热登记阶段（只包到 warm.request 完成，不等模型返回）。 */
+	planning: Promise<void>;
 	/** 未配模型的提醒已经弹过：自动路径每会话只提醒一次。 */
 	reminded: boolean;
 	readonly now: () => number;
@@ -121,6 +123,7 @@ export function openScope(
 		summarizer,
 		warmSummarizer,
 		warm,
+		planning: Promise.resolve(),
 		reminded: false,
 		now,
 		gitStatus: () => (binding.options.gitStatus ?? gitStatus)(cwd),

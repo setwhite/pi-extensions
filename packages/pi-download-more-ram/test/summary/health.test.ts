@@ -11,7 +11,7 @@ import {
 	gate,
 	recordFailure,
 	recordSuccess,
-	settle,
+	refreshHealth,
 } from "../../src/summary/health.ts";
 import { createSummarizer } from "../../src/summary/index.ts";
 
@@ -391,7 +391,7 @@ describe("health transitions", () => {
 
 	it("turns an expired cooldown back to idle and keeps the count and reason", () => {
 		expect(
-			settle(
+			refreshHealth(
 				{
 					health: "cooling_down",
 					failures: 2,

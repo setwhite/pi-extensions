@@ -1,7 +1,7 @@
 import type { ArchivedPage } from "../cold-page/index.ts";
 import type { Config } from "../config/index.ts";
 import type { CompactionPlan } from "./plan.ts";
-import { renderPages } from "./pointer.ts";
+import { formatPath, renderPages } from "./pointer.ts";
 
 /** 一条 context_edit 候选：把热区里的超大工具输出换成摘要加本地路径。 */
 export interface DraftEdit {
@@ -49,7 +49,7 @@ function replacementFor(
 	const trimmed = note?.trim() ?? "";
 	const head =
 		trimmed === "" ? `Tool output archived (${tokens} tokens).` : trimmed;
-	return `${head}\nRaw output: ${path}`;
+	return `${head}\nRaw output: ${formatPath(path)}`;
 }
 
 /** 缺冷页就不许替换：换掉原文又不给路径等于把这段历史删掉。 */

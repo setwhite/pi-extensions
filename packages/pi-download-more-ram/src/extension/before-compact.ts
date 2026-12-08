@@ -29,7 +29,10 @@ export async function compact(
 	if (scope === undefined) return threshold ? { cancel: true } : undefined;
 	const generation = binding.generation;
 	const line = lineOf(binding, ctx);
-	const messages = readBranch(ctx.sessionManager.getBranch());
+	const { messages, previousSummary } = readBranch(
+		ctx.sessionManager.getBranch(),
+		{ archiveNotice: scope.config.guidance.archiveNotice },
+	);
 	const manual = event.reason === "manual";
 	const input = {
 		config: scope.config,
@@ -43,10 +46,13 @@ export async function compact(
 	const outcome = await commit({
 		scope,
 		messages,
+		previousSummary,
 		contextWindow: line.contextWindow,
 		usageTokens: line.usageTokens,
 		focus: event.customInstructions,
 		manual,
+		// pi 1.8.0 session_before_compact 无法提交 context_edit，禁止热区卸载。
+		allowContextEdits: false,
 		// 宿主取消这次压缩（用户中断、切分支）就一起停掉后台请求。
 		signal: AbortSignal.any([scope.signal, event.signal]),
 	});

@@ -38,6 +38,8 @@ export function usedTokens(ctx: ExtensionContext, line: LineState): UsedTokens {
 	if (line.usageTokens !== null) {
 		return { tokens: line.usageTokens, estimated: false };
 	}
-	const entries = historyOf(readBranch(ctx.sessionManager.getBranch()));
+	const entries = historyOf(
+		readBranch(ctx.sessionManager.getBranch()).messages,
+	);
 	return { tokens: historyTokens(entries, null), estimated: true };
 }

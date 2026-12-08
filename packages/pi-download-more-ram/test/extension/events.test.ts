@@ -168,10 +168,11 @@ describe("turn_end", () => {
 
 		await host.fire("turn_end", { turnIndex: 0 });
 		await waitFor(() => asked.length === 1);
-		await waitFor(async () =>
-			(await pageFiles(dir)).some((name) => name.endsWith(".md")),
-		);
-		const written = await pageFiles(dir);
+		await waitFor(async () => {
+			await host.runCommand("ram-status");
+			return /1 failed/.test(host.notifications.at(-1)?.message ?? "");
+		});
+		expect(await pageFiles(dir)).toEqual([]);
 
 		// 冷却期内新增一条大工具输出：准入判定在落盘之前，一个字节都不写。
 		host.setBranch(
@@ -182,14 +183,14 @@ describe("turn_end", () => {
 			]),
 		);
 		await host.fire("turn_end", { turnIndex: 1 });
-		// 等到三个槽位（阶段前缀、两条大工具输出）都落到 failed 再数文件。
+		// 热区两条大工具输出均落到 failed（热区本身不封块）后再数文件。
 		await waitFor(async () => {
 			await host.runCommand("ram-status");
-			return /3 failed/.test(host.notifications.at(-1)?.message ?? "");
+			return /2 failed/.test(host.notifications.at(-1)?.message ?? "");
 		});
 
 		expect(asked).toHaveLength(1);
-		expect(await pageFiles(dir)).toEqual(written);
+		expect(await pageFiles(dir)).toEqual([]);
 	});
 
 	it("writes no page while the summarizer has no model", async () => {

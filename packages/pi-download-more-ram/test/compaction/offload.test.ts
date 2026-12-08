@@ -112,12 +112,11 @@ describe("hard ceiling", () => {
 		expect(planned.hotZoneTokens).toBe(50_000);
 	});
 
-	it("shrinks entry by entry when no turn anchor is left", () => {
+	it("never splits a turn when no later turn anchor exists, and still offloads tool outputs", () => {
 		const settled = settleHotZone(history(NO_ANCHOR), configWith().hotZone);
 
-		expect(settled.tokens).toBeLessThanOrEqual(64_000);
-		expect(settled.dropped).toBe(2);
-		expect(settled.tokens).toBe(60_384);
+		expect(settled.dropped).toBe(0);
+		expect(settled.tokens).toBe(70_448);
 		expect(settled.edits.map((edit) => edit.entryId)).toEqual([
 			"e12",
 			"e10",
@@ -125,10 +124,11 @@ describe("hard ceiling", () => {
 			"e6",
 			"e4",
 			"e2",
+			"e0",
 		]);
 	});
 
-	it("keeps the last entry when one turn holds the whole history", () => {
+	it("keeps the entire single turn intact when one turn holds the whole history", () => {
 		const settled = settleHotZone(
 			history([
 				{ role: "user", tokens: 100_000, turnStart: true },
@@ -137,8 +137,23 @@ describe("hard ceiling", () => {
 			configWith().hotZone,
 		);
 
-		expect(settled.dropped).toBe(1);
-		expect(settled.tokens).toBe(40_000);
+		expect(settled.dropped).toBe(0);
+		expect(settled.tokens).toBe(140_000);
+	});
+
+	it("skips hot-zone context_edit and shrinks whole turns when allowContextEdits is false", () => {
+		const planned = planCompaction({
+			config: configWith(),
+			entries: history(BIG_TOOL),
+			contextWindow: WINDOW,
+			usageTokens: null,
+			allowContextEdits: false,
+		});
+
+		expect(planned?.edits).toEqual([]);
+		expect(planned?.firstKeptEntryId).toBe("e19");
+		expect(planned?.hotZone[0]?.turnStart).toBe(true);
+		expect(planned?.hotZoneTokens).toBe(450);
 	});
 
 	it("leaves a hot zone that fits its ceiling alone", () => {

@@ -75,7 +75,7 @@ describe("buildDraft", () => {
 		expect(draftOf().contextEdits).toEqual([
 			{
 				targetId: "e17",
-				replacement: `The build log of the failing run.\nRaw output: ${ENTRY_PAGE.path}`,
+				replacement: `The build log of the failing run.\nRaw output: \`${ENTRY_PAGE.path}\``,
 			},
 		]);
 	});
@@ -103,7 +103,7 @@ describe("buildDraft", () => {
 			});
 
 			expect(draft.contextEdits[0]?.replacement).toBe(
-				`Tool output archived (65000 tokens).\nRaw output: ${ENTRY_PAGE.path}`,
+				`Tool output archived (65000 tokens).\nRaw output: \`${ENTRY_PAGE.path}\``,
 			);
 		}
 	});
@@ -119,12 +119,48 @@ describe("buildDraft", () => {
 		const summary = draftOf().summary;
 
 		expect(summary).toContain("## Pages");
-		expect(summary).toContain(`Pages directory: ${DIRECTORY}`);
+		expect(summary).toContain(`Pages directory: \`${DIRECTORY}\``);
 		expect(summary).toContain(
-			`When checking the first turn, read ${TURN_PAGE.path}`,
+			`When checking the first turn, read \`${TURN_PAGE.path}\``,
 		);
 		expect(summary).not.toContain(
-			`When checking build log, read ${ENTRY_PAGE.path}`,
+			`When checking build log, read \`${ENTRY_PAGE.path}\``,
+		);
+	});
+
+	it("renders Windows backslash and $& paths safely in both Pages and context_edit", () => {
+		const winDir = "C:\\Users\\Charles Liu\\.pi\\agent\\$&\\pages\\s1";
+		const winTurn: ArchivedPage = {
+			...TURN_PAGE,
+			path: `${winDir}\\turn-e0-aaaa.md`,
+		};
+		const winEntry: ArchivedPage = {
+			...ENTRY_PAGE,
+			path: `${winDir}\\entry-e17-bbbb.md`,
+		};
+		const draft = buildDraft({
+			config: configWith(),
+			plan: PLAN,
+			summary: SUMMARY,
+			pages: {
+				directory: winDir,
+				pages: [winTurn, winEntry],
+				byEntry: new Map([
+					["e0", winTurn],
+					["e17", winEntry],
+				]),
+			},
+			notes: NOTES,
+		});
+
+		expect(draft.summary).toContain(
+			"Pages directory: `C:/Users/Charles Liu/.pi/agent/$&/pages/s1`",
+		);
+		expect(draft.summary).toContain(
+			"When checking the first turn, read `C:/Users/Charles Liu/.pi/agent/$&/pages/s1/turn-e0-aaaa.md`",
+		);
+		expect(draft.contextEdits[0]?.replacement).toBe(
+			"The build log of the failing run.\nRaw output: `C:/Users/Charles Liu/.pi/agent/$&/pages/s1/entry-e17-bbbb.md`",
 		);
 	});
 

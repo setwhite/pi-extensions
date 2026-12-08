@@ -15,6 +15,30 @@ export interface HistoryEntry {
 	turnStart: boolean;
 }
 
+/** 一轮完整对话在 entries 中的半开区间 [start, end) 与 token 总和。 */
+export interface TurnSpan {
+	start: number;
+	end: number;
+	tokens: number;
+}
+
+/** 按 turnStart 把历史组织为完整轮；首条若非 turnStart 也独立起首轮。 */
+export function groupTurns(entries: readonly HistoryEntry[]): TurnSpan[] {
+	const spans: TurnSpan[] = [];
+	for (let index = 0; index < entries.length; index += 1) {
+		const entry = entries[index];
+		if (entry === undefined) continue;
+		const current = spans.at(-1);
+		if (current === undefined || entry.turnStart) {
+			spans.push({ start: index, end: index + 1, tokens: entry.tokens });
+		} else {
+			current.end = index + 1;
+			current.tokens += entry.tokens;
+		}
+	}
+	return spans;
+}
+
 /** 热区里被 context_edit 换掉的条目；同一条目最多出现一次。 */
 export interface OffloadEdit {
 	entryId: string;
@@ -29,8 +53,15 @@ export interface PlanInput {
 	contextWindow: number;
 	/** 宿主报告的使用量；null 表示还没有助手用量，改用条目估算。 */
 	usageTokens: number | null;
-	/** 用户手动 /compact：不看水位线，切点算法不变。 */
+	/** 用户手动 /compact：不看水位线，忽略封存对齐点，按常规双预算切分。 */
 	manual?: boolean;
+	/** 是否允许热区生成 context_edit 卸载项；默认 true。session_before_compact 传 false。 */
+	allowContextEdits?: boolean;
+	/**
+	 * 最后一个封存块末尾之后的条目下标（覆盖 entries[0..sealedEndIndex)），须落在轮首。
+	 * 自动模式下若 entries[sealedEndIndex..] <= hotZone.maxTokens，切点直接对齐此处。
+	 */
+	sealedEndIndex?: number;
 }
 
 /** 一份压缩计划：切点、摘要候选、热区与热区里要替换掉的条目。 */
@@ -49,7 +80,7 @@ export interface CompactionPlan {
 	edits: readonly OffloadEdit[];
 	/**
 	 * 替换与收缩之后的热区 token 估算，正常不超过 hotZone.maxTokens。
-	 * 只剩最后一条且这条自己就超顶时保留原样：热区不能缩到空。
+	 * 只剩最后一轮且该轮自己就超顶时保留整轮：热区至少留 1 轮，永不切碎单轮。
 	 */
 	hotZoneTokens: number;
 }

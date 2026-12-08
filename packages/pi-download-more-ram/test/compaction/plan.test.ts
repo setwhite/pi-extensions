@@ -198,3 +198,125 @@ describe("tiny window", () => {
 		expect(plan?.watermark).toBe(0);
 	});
 });
+
+describe("turn-aligned cuts and sealed alignment", () => {
+	it("never cuts inside a multi-entry turn even when minTokens falls mid-turn", () => {
+		// 3 轮，每轮 3 条（user + tool + assistant = 15,000 token）；minTokens=20,000, minTurns=1。
+		// 若按条目切会落进第 2 轮中间，按完整轮切必须落在轮首（e3 或 e6）。
+		const entries = history([
+			{ role: "user", tokens: 5_000, turnStart: true },
+			{ role: "tool", tokens: 5_000 },
+			{ role: "assistant", tokens: 5_000 },
+			{ role: "user", tokens: 5_000, turnStart: true },
+			{ role: "tool", tokens: 5_000 },
+			{ role: "assistant", tokens: 5_000 },
+			{ role: "user", tokens: 5_000, turnStart: true },
+			{ role: "tool", tokens: 5_000 },
+			{ role: "assistant", tokens: 5_000 },
+		]);
+		const plan = planCompaction({
+			config: configWith({
+				hotZone: { minTokens: 20_000, minTurns: 1, maxTokens: 64_000 },
+			}),
+			entries,
+			contextWindow: WINDOW,
+			usageTokens: 130_000,
+		});
+
+		expect(plan?.firstKeptEntryId).toBe("e6");
+		expect(plan?.hotZone[0]?.turnStart).toBe(true);
+	});
+
+	it("treats a leading non-turnStart entry as the start of turn 0", () => {
+		const entries = history([
+			{ role: "assistant", tokens: 10_000 },
+			{ role: "tool", tokens: 10_000 },
+			{ role: "user", tokens: 10_000, turnStart: true },
+			{ role: "assistant", tokens: 10_000 },
+		]);
+		const plan = planCompaction({
+			config: configWith({
+				hotZone: { minTokens: 25_000, minTurns: 1, maxTokens: 64_000 },
+			}),
+			entries,
+			contextWindow: WINDOW,
+			usageTokens: 130_000,
+		});
+
+		expect(plan?.firstKeptEntryId).toBe("e2");
+		expect(plan?.candidates.map((e) => e.id)).toEqual(["e0", "e1"]);
+	});
+
+	it("aligns the cut to sealedEndIndex in auto mode when remainder + hotZone fits maxTokens", () => {
+		// 13 轮（e0..e25），常规切点在 e18（留 4 轮 = 40,000）。
+		// 假设前 7 轮已封存（sealedEndIndex = 14），零头 2 轮 + 热区 4 轮 = 60,000 <= maxTokens(64,000)。
+		const plan = planCompaction({
+			config: configWith(),
+			entries: LONG,
+			contextWindow: WINDOW,
+			usageTokens: null,
+			sealedEndIndex: 14,
+		});
+
+		expect(plan?.firstKeptEntryId).toBe("e14");
+		expect(plan?.candidates).toHaveLength(14);
+		expect(plan?.hotZone).toHaveLength(12);
+		expect(plan?.hotZoneTokens).toBe(60_000);
+	});
+
+	it("falls back to dual-budget cut when remainder + hotZone exceeds maxTokens", () => {
+		// sealedEndIndex = 10 -> 尾部 8 轮 = 80,000 > maxTokens(64,000)，不得强留零头。
+		const plan = planCompaction({
+			config: configWith(),
+			entries: LONG,
+			contextWindow: WINDOW,
+			usageTokens: null,
+			sealedEndIndex: 10,
+		});
+
+		expect(plan?.firstKeptEntryId).toBe("e18");
+		expect(plan?.hotZoneTokens).toBe(40_000);
+	});
+
+	it("ignores sealedEndIndex in manual mode", () => {
+		const plan = planCompaction({
+			config: configWith(),
+			entries: LONG,
+			contextWindow: WINDOW,
+			usageTokens: null,
+			manual: true,
+			sealedEndIndex: 14,
+		});
+
+		expect(plan?.firstKeptEntryId).toBe("e18");
+		expect(plan?.hotZoneTokens).toBe(40_000);
+	});
+
+	it("still offloads oversized tool output in a single long turn when allowContextEdits is true", () => {
+		const entries = history([
+			{ role: "user", tokens: 100, turnStart: true },
+			{ role: "tool", tokens: 130_000 },
+			{ role: "assistant", tokens: 100 },
+		]);
+
+		const allowed = planCompaction({
+			config: configWith(),
+			entries,
+			contextWindow: WINDOW,
+			usageTokens: null,
+		});
+		const disallowed = planCompaction({
+			config: configWith(),
+			entries,
+			contextWindow: WINDOW,
+			usageTokens: null,
+			allowContextEdits: false,
+		});
+
+		expect(allowed?.firstKeptEntryId).toBe("e0");
+		expect(allowed?.candidates).toEqual([]);
+		expect(allowed?.edits).toEqual([{ entryId: "e1", tokens: 130_000 }]);
+		expect(allowed?.hotZoneTokens).toBe(264);
+		expect(disallowed).toBeUndefined();
+	});
+});

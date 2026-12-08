@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { dataDir } from "../config/index.ts";
-import type { PageFiles, PageKind } from "./page.ts";
+import type { CacheKind, PageFiles, PageKind } from "./page.ts";
 
 /** spec 的会话键白名单：其余字符一律换成 `_`。 */
 const UNSAFE = /[^A-Za-z0-9._-]/g;
@@ -38,8 +38,8 @@ export function sessionPagesDirectory(
 }
 
 /**
- * 原件与预热缓存同目录同前缀，只靠扩展名区分。
- * 前缀写 kind：phase- / turn- / entry-，同 entryId 的两种语义从文件名层就分开。
+ * 原件与配套缓存同目录同前缀，只靠扩展名区分。
+ * 前缀写 kind：turn- / entry-，同 entryId 的两种语义从文件名层就分开。
  */
 export function pageFiles(
 	agentDir: string,
@@ -55,4 +55,17 @@ export function pageFiles(
 		page: join(directory, `${stem}.md`),
 		summary: join(directory, `${stem}.summary.json`),
 	};
+}
+
+/** 摘要缓存路径：只落 `<kind>-<id>-<fingerprint>.summary.json`，同目录存放，无 `.md` 原件。 */
+export function cacheFile(
+	agentDir: string,
+	sessionId: string,
+	kind: CacheKind,
+	id: string,
+	fingerprint: string,
+): { directory: string; path: string } {
+	const directory = sessionPagesDirectory(agentDir, sessionId);
+	const stem = `${kind}-${segment(id, "cache")}-${fingerprint}`;
+	return { directory, path: join(directory, `${stem}.summary.json`) };
 }

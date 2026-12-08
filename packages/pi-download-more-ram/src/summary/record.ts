@@ -4,6 +4,7 @@ import type {
 	SummarySide,
 	TranscriptMessage,
 } from "./contract.ts";
+import { mergeSummaries } from "./merge.ts";
 import { programmaticSummary } from "./programmatic.ts";
 import type { ModelReply } from "./prompt.ts";
 
@@ -44,17 +45,31 @@ export function cleanTopic(topic: string): string {
 	return Array.from(collapsed).slice(0, TOPIC_LIMIT).join("");
 }
 
-/** 模型只给事实；指针由 compaction 层按落盘结果渲染，模型写不出路径。 */
+/** 将各块解析后的 facts / open / done 组装为 SummaryRecord；指针仍由 compaction 层渲染。 */
 export function modelRecord(
 	guidance: Config["guidance"],
 	replies: readonly ModelReply[],
 ): SummaryRecord {
-	return {
-		notice: guidance.archiveNotice,
-		facts: replies.flatMap((reply) => reply.facts),
-		open: [],
-		done: [],
-	};
+	if (replies.length === 0) {
+		return { notice: guidance.archiveNotice, facts: [], open: [], done: [] };
+	}
+	if (replies.length === 1) {
+		const [only] = replies;
+		return {
+			notice: guidance.archiveNotice,
+			facts: [...(only?.facts ?? [])],
+			open: [...(only?.open ?? [])],
+			done: [...(only?.done ?? [])],
+		};
+	}
+	return mergeSummaries(
+		replies.map((reply) => ({
+			notice: guidance.archiveNotice,
+			facts: reply.facts,
+			open: reply.open,
+			done: reply.done,
+		})),
+	);
 }
 
 /** 显式纯程序抽取，只在对应侧设成 "programmatic" 时走这里，零模型请求。 */

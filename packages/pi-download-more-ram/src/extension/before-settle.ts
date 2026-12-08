@@ -25,7 +25,7 @@ function draftsOf(draft: CompactionDraft): BoundaryDraft[] {
 }
 
 /** agent_before_settle：达线才返回 draft；低于水位线返回 undefined，零改动。 */
-export async function settle(
+export async function handleBeforeSettle(
 	binding: Binding,
 	ctx: ExtensionContext,
 ): Promise<{ entries: BoundaryDraft[] } | undefined> {
@@ -33,9 +33,14 @@ export async function settle(
 	if (scope === undefined) return undefined;
 	const generation = binding.generation;
 	const line = lineOf(binding, ctx);
+	const { messages, previousSummary } = readBranch(
+		ctx.sessionManager.getBranch(),
+		{ archiveNotice: scope.config.guidance.archiveNotice },
+	);
 	const outcome = await commit({
 		scope,
-		messages: readBranch(ctx.sessionManager.getBranch()),
+		messages,
+		previousSummary,
 		contextWindow: line.contextWindow,
 		usageTokens: line.usageTokens,
 	});

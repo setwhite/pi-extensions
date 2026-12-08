@@ -3,14 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-	type PageTarget,
-	readSummary,
-	writeSummary,
+	type CacheTarget,
+	readSummaryCache,
+	writeSummaryCache,
 } from "../../src/cold-page/index.ts";
 import {
 	createPrewarm,
+	finishSlot,
 	type Slot,
-	settle,
 } from "../../src/compaction/prewarm.ts";
 import type {
 	PrewarmCoordinator,
@@ -44,7 +44,7 @@ interface Gate {
 interface Fake {
 	warm: PrewarmCoordinator;
 	requests: { task: PrewarmTask; signal: AbortSignal }[];
-	writes: PrewarmTask[];
+	writes: CacheTarget[];
 	peak(): number;
 	releaseNext(record: SummaryRecord): Promise<void>;
 	rejectNext(error: Error): Promise<void>;
@@ -64,7 +64,7 @@ interface FakeOptions {
 function fakePrewarm(options: FakeOptions = {}): Fake {
 	const cache = options.cache ?? new Map<string, SummaryRecord>();
 	const requests: { task: PrewarmTask; signal: AbortSignal }[] = [];
-	const writes: PrewarmTask[] = [];
+	const writes: CacheTarget[] = [];
 	const gates: Gate[] = [];
 	const holds: (() => void)[] = [];
 	let inFlight = 0;
@@ -87,14 +87,14 @@ function fakePrewarm(options: FakeOptions = {}): Fake {
 				inFlight -= 1;
 			});
 		},
-		readCache: async (task) => {
+		readCache: async (target) => {
 			if (options.hold === "read") await held();
-			return cache.get(task.key);
+			return cache.get(target.id);
 		},
-		writeCache: async (task, record) => {
+		writeCache: async (target, record) => {
 			if (options.hold === "write") await held();
-			writes.push(task);
-			cache.set(task.key, record);
+			writes.push(target);
+			cache.set(target.id, record);
 		},
 	});
 
@@ -133,18 +133,18 @@ function taskOf(
 		side: "phase",
 		tokens: 16_000,
 		messages: [{ role: "user", text: "m0", tokens: 16_000 }],
-		page: {
+		cache: {
 			agentDir: "C:/agent",
 			sessionId: "s1",
-			kind: "entry",
-			entryId: key,
+			kind: "chunk",
+			id: key,
 			content: "m0",
 		},
 		...overrides,
 	};
 }
 
-describe("settle", () => {
+describe("finishSlot", () => {
 	/** 单向状态机：只有 pending 走到终态，终态之间与终态之后一律不改。 */
 	const transitions: [
 		string,
@@ -165,7 +165,7 @@ describe("settle", () => {
 		it(label, () => {
 			const slots = new Map<string, Slot>();
 			if (from !== undefined) slots.set("k", { state: from });
-			settle(slots, "k", { state: to });
+			finishSlot(slots, "k", { state: to });
 			expect(slots.get("k")?.state).toBe(expected);
 		});
 	}
@@ -404,7 +404,7 @@ describe("partial failure", () => {
 		expect(fake.warm.state("b")).toBe("ready");
 		expect(fake.warm.record("a")).toBeUndefined();
 		expect(fake.warm.record("b")).toEqual(RECORD);
-		expect(fake.writes.map((task) => task.key)).toEqual(["b"]);
+		expect(fake.writes.map((target) => target.id)).toEqual(["b"]);
 	});
 });
 
@@ -419,11 +419,11 @@ describe("wiring with the real summarizer and cold page", () => {
 			complete: async () => "",
 			now: () => 0,
 		});
-		const page: PageTarget = {
+		const cache: CacheTarget = {
 			agentDir,
 			sessionId: "s1",
-			kind: "entry",
-			entryId: "e1-aaaa",
+			kind: "chunk",
+			id: "e1-aaaa",
 			content: "m0",
 		};
 
@@ -439,22 +439,173 @@ describe("wiring with the real summarizer and cold page", () => {
 					if (result.outcome !== "ok") throw new Error(result.outcome);
 					return result.record;
 				},
-				readCache: (task) => readSummary(task.page),
-				writeCache: async (task, record) => {
-					await writeSummary(task.page, record);
+				readCache: (target) => readSummaryCache(target),
+				writeCache: async (target, record) => {
+					await writeSummaryCache(target, record);
 				},
 			});
 
-			expect(warm.request(taskOf("e1-aaaa", { page }))).toBe("started");
+			expect(warm.request(taskOf("e1-aaaa", { cache }))).toBe("started");
 			await warm.pending();
 
 			expect(warm.state("e1-aaaa")).toBe("ready");
-			expect(parseStoredRecord(await readSummary(page))).toEqual(
+			expect(parseStoredRecord(await readSummaryCache(cache))).toEqual(
 				warm.record("e1-aaaa"),
 			);
 			expect(warm.record("e1-aaaa")?.facts).toEqual(["head: m0"]);
+
+			// 模拟重启新协调器：内存未命中时 waitFor 回读磁盘 .summary.json 并回填 ready，不发模型请求。
+			let called = 0;
+			const fresh = createPrewarm({
+				config,
+				summarize: async () => {
+					called += 1;
+					throw new Error("must not call model on disk cache hit");
+				},
+				readCache: (target) => readSummaryCache(target),
+				writeCache: async (target, record) => {
+					await writeSummaryCache(target, record);
+				},
+			});
+			const loaded = await fresh.waitFor("e1-aaaa", undefined, cache);
+
+			expect(loaded).toEqual(warm.record("e1-aaaa"));
+			expect(fresh.state("e1-aaaa")).toBe("ready");
+			expect(fresh.record("e1-aaaa")).toEqual(loaded);
+			expect(called).toBe(0);
 		} finally {
 			await rm(agentDir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("waitFor", () => {
+	it("returns immediately when the slot is already ready", async () => {
+		const fake = fakePrewarm();
+		fake.warm.request(taskOf("k1"));
+		await tick();
+		await fake.releaseNext(RECORD);
+		await fake.warm.pending();
+
+		const record = await fake.warm.waitFor("k1");
+
+		expect(record).toEqual(RECORD);
+		expect(fake.requests).toHaveLength(1);
+	});
+
+	it("shares the in-flight promise across multiple waiters without duplicate requests", async () => {
+		const fake = fakePrewarm();
+		fake.warm.request(taskOf("k1"));
+		await tick();
+		expect(fake.requests).toHaveLength(1);
+
+		const first = fake.warm.waitFor("k1");
+		const second = fake.warm.waitFor("k1");
+		await fake.releaseNext(RECORD);
+
+		expect(await Promise.all([first, second])).toEqual([RECORD, RECORD]);
+		expect(fake.requests).toHaveLength(1);
+	});
+
+	it("returns undefined on caller signal abort without killing the shared background task", async () => {
+		const fake = fakePrewarm();
+		fake.warm.request(taskOf("k1"));
+		await tick();
+
+		const caller = new AbortController();
+		const waiting = fake.warm.waitFor("k1", caller.signal);
+		const other = fake.warm.waitFor("k1");
+
+		caller.abort();
+		expect(await waiting).toBeUndefined();
+		expect(fake.requests[0]?.signal.aborted).toBe(false);
+		expect(fake.warm.state("k1")).toBe("pending");
+
+		await fake.releaseNext(RECORD);
+		await fake.warm.pending();
+
+		expect(await other).toEqual(RECORD);
+		expect(fake.warm.state("k1")).toBe("ready");
+		expect(fake.writes.map((target) => target.id)).toEqual(["k1"]);
+	});
+
+	it("resolves pending waiters to undefined when abortAll fires", async () => {
+		const fake = fakePrewarm({ config: { prewarm: { maxConcurrency: 1 } } });
+		fake.warm.request(taskOf("a"));
+		fake.warm.request(taskOf("b"));
+		await tick();
+
+		const waitA = fake.warm.waitFor("a");
+		const waitB = fake.warm.waitFor("b");
+		fake.warm.abortAll();
+
+		expect(await Promise.all([waitA, waitB])).toEqual([undefined, undefined]);
+		await fake.releaseAll(RECORD);
+		expect(fake.writes).toEqual([]);
+	});
+
+	it("reads from disk on memory miss and populates ready slot without calling summarize", async () => {
+		const cached: SummaryRecord = { ...RECORD, facts: ["from disk"] };
+		const fake = fakePrewarm({ cache: new Map([["disk-k", cached]]) });
+		const target: CacheTarget = {
+			agentDir: "C:/agent",
+			sessionId: "s1",
+			kind: "chunk",
+			id: "disk-k",
+			content: "body",
+		};
+
+		const hit = await fake.warm.waitFor("disk-k", undefined, target);
+
+		expect(hit).toEqual(cached);
+		expect(fake.warm.state("disk-k")).toBe("ready");
+		expect(fake.warm.record("disk-k")).toEqual(cached);
+		expect(fake.requests).toHaveLength(0);
+	});
+
+	it("leaves slot unknown on disk miss so a later request can still run", async () => {
+		const fake = fakePrewarm();
+		const target: CacheTarget = {
+			agentDir: "C:/agent",
+			sessionId: "s1",
+			kind: "chunk",
+			id: "miss-k",
+			content: "body",
+		};
+
+		expect(
+			await fake.warm.waitFor("miss-k", undefined, target),
+		).toBeUndefined();
+		expect(fake.warm.state("miss-k")).toBeUndefined();
+		expect(fake.warm.request(taskOf("miss-k"))).toBe("started");
+		await tick();
+		await fake.releaseNext(RECORD);
+		expect(fake.warm.state("miss-k")).toBe("ready");
+	});
+});
+
+describe("sealed and reduce tasks", () => {
+	it("runs reduce and early-sealed chunk tasks even below phaseMinTokens", async () => {
+		const fake = fakePrewarm();
+		const earlyChunk = taskOf("chunk-early", { tokens: 10_000, sealed: true });
+		const reduceTask = taskOf("reduce-merged", {
+			tokens: 200,
+			cache: {
+				agentDir: "C:/agent",
+				sessionId: "s1",
+				kind: "reduce",
+				id: "reduce-merged",
+				content: "prev\nchunk-early",
+			},
+			reduce: { records: [RECORD] },
+		});
+
+		expect(fake.warm.request(earlyChunk)).toBe("started");
+		expect(fake.warm.request(reduceTask)).toBe("started");
+		await tick();
+		await fake.releaseAll(RECORD);
+
+		expect(fake.warm.state("chunk-early")).toBe("ready");
+		expect(fake.warm.state("reduce-merged")).toBe("ready");
 	});
 });

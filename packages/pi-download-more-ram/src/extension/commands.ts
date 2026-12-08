@@ -2,13 +2,12 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	effectiveWatermark,
 	type PrewarmCoordinator,
-	type PrewarmTask,
 } from "../compaction/index.ts";
 import type { HealthState } from "../summary/index.ts";
 import { readBranch } from "./branch.ts";
 import type { HostRegistrar } from "./host.ts";
 import { lineOf, usedTokens } from "./line.ts";
-import { prewarmTasks } from "./prewarm-plan.ts";
+import { planPrewarm } from "./prewarm-plan.ts";
 import type { Binding } from "./scope.ts";
 
 interface Counts {
@@ -20,18 +19,15 @@ interface Counts {
 	reason?: string;
 }
 
-function countsFor(
-	tasks: readonly PrewarmTask[],
-	warm: PrewarmCoordinator,
-): Counts {
+function countsFor(keys: readonly string[], warm: PrewarmCoordinator): Counts {
 	const counts: Counts = { ready: 0, pending: 0, failed: 0, waiting: 0 };
-	for (const task of tasks) {
-		const state = warm.state(task.key);
+	for (const key of keys) {
+		const state = warm.state(key);
 		if (state === "ready") counts.ready += 1;
 		else if (state === "pending") counts.pending += 1;
 		else if (state === "failed") {
 			counts.failed += 1;
-			counts.reason ??= warm.reason(task.key);
+			counts.reason ??= warm.reason(key);
 		} else counts.waiting += 1;
 	}
 	return counts;
@@ -56,7 +52,7 @@ function inline(text: string): string {
 }
 
 /** 四段状态：水位、预热产物、两侧健康。只读，不写任何 entry。 */
-export async function statusText(
+async function statusText(
 	binding: Binding,
 	ctx: ExtensionContext,
 ): Promise<string> {
@@ -72,13 +68,20 @@ export async function statusText(
 	}
 	const line = lineOf(binding, ctx);
 	const { contextWindow: window } = line;
-	const tasks = await prewarmTasks(
+	const plan = await planPrewarm(
 		scope.config,
 		scope.agentDir,
 		scope.sessionId,
-		readBranch(ctx.sessionManager.getBranch()),
+		readBranch(ctx.sessionManager.getBranch(), {
+			archiveNotice: scope.config.guidance.archiveNotice,
+		}),
 	);
-	const counts = countsFor(tasks, scope.warm);
+	const keys = [
+		...plan.chunks.map((task) => task.key),
+		...plan.tools.map((task) => task.key),
+		...(plan.reduceKey === undefined ? [] : [plan.reduceKey]),
+	];
+	const counts = countsFor(keys, scope.warm);
 	const used = usedTokens(ctx, line);
 	const shown = used.estimated
 		? `${used.tokens} (estimated)`

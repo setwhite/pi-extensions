@@ -1,68 +1,39 @@
-import { readSummary, writePage, writeSummary } from "../cold-page/index.ts";
+import { readSummaryCache, writeSummaryCache } from "../cold-page/index.ts";
 import {
 	createPrewarm,
+	hotZoneStartIndex,
 	type PrewarmCoordinator,
 	type PrewarmTask,
+	partitionSealedChunks,
 } from "../compaction/index.ts";
 import type { Config } from "../config/index.ts";
 import { type Summarizer, unconfiguredReminder } from "../summary/index.ts";
-import { pageKey } from "./archive.ts";
-import { type BranchMessage, transcriptOf } from "./branch.ts";
+import {
+	type BranchProjection,
+	historyOf,
+	renderMessage,
+	transcriptOf,
+} from "./branch.ts";
+import {
+	chunkCacheKey,
+	chunkCacheTarget,
+	groupContent,
+	reduceCacheKey,
+	toolCacheKey,
+	toolCacheTarget,
+} from "./cache-key.ts";
 import { reasonOfResult } from "./reason.ts";
 
-/**
- * 早期小阶段：从头累计到 phaseMinTokens 的前缀。够不到门槛就没有阶段任务；
- * 结果永远是分支前缀，压缩时能整段核对是否落在摘要候选里。
- */
-export function phaseGroup(
-	messages: readonly BranchMessage[],
-	minTokens: number,
-): BranchMessage[] {
-	const group: BranchMessage[] = [];
-	let tokens = 0;
-	for (const message of messages) {
-		if (message.role === "other") continue;
-		group.push(message);
-		tokens += message.tokens;
-		if (tokens >= minTokens) return group;
-	}
-	return [];
+/** 一轮 turn_end 的预热计划：全部封存块 Map 任务、热区大工具任务与可选 Reduce 键。 */
+export interface PrewarmPlan {
+	chunks: PrewarmTask[];
+	tools: PrewarmTask[];
+	chunkKeys: string[];
+	previousSummary?: string;
+	reduceKey?: string;
 }
 
-export function groupContent(group: readonly BranchMessage[]): string {
-	return group.map((message) => message.content).join("\n\n");
-}
-
-async function taskOf(
-	side: PrewarmTask["side"],
-	entryId: string,
-	content: string,
-	messages: readonly BranchMessage[],
-	agentDir: string,
-	sessionId: string,
-): Promise<PrewarmTask> {
-	const transcript = transcriptOf(messages);
-	return {
-		key: await pageKey(entryId, content),
-		side,
-		tokens: transcript.reduce((total, message) => total + message.tokens, 0),
-		messages: transcript,
-		// 阶段预热写 phase- 页，超大工具输出写 entry- 页：名字自带语义。
-		page: {
-			agentDir,
-			sessionId,
-			kind: side === "phase" ? "phase" : "entry",
-			entryId,
-			content,
-		},
-	};
-}
-
-/**
- * 预热协调器：产物是原件加预热缓存两份文件，主键都是条目 ID 加内容指纹。
- * 准入判定前移到这里：冷却期与熔断期一个字节都不落盘。
- * abortAll 之后协调器作废，由下一次 session_start 重建。
- */
+/** 预热协调器：产物只写 `.summary.json` 缓存；准入未放行时零落盘。 */
 export function createWarmCoordinator(
 	config: Config,
 	summarizer: Summarizer,
@@ -71,62 +42,97 @@ export function createWarmCoordinator(
 		config,
 		summarize: async (task, signal) => {
 			const gate = summarizer.admit(task.side, false);
-			// 未配模型的槽位失败原因直接用配置提醒：/ram-status 是唯一的排障面。
 			if (gate === "unconfigured") {
 				throw new Error(unconfiguredReminder(task.side));
 			}
 			if (gate !== "allow") throw new Error(`prewarm ${gate}`);
-			await writePage(task.page);
-			const result = await summarizer.summarize({
-				side: task.side,
-				messages: [...task.messages],
-				signal,
-			});
+			const { reduce } = task;
+			const result = reduce
+				? await summarizer.reduce({
+						records: reduce.records,
+						...(reduce.previousSummary === undefined
+							? {}
+							: { previousSummary: reduce.previousSummary }),
+						signal,
+					})
+				: await summarizer.summarize({
+						side: task.side,
+						messages: [...task.messages],
+						signal,
+					});
 			if (result.outcome !== "ok") throw new Error(reasonOfResult(result));
+			if (
+				reduce !== undefined &&
+				config.summarizer.phaseMode === "llm" &&
+				result.source === "programmatic"
+			) {
+				throw new Error(result.health.lastError ?? "reduce fallback");
+			}
 			return result.record;
 		},
-		readCache: (task) => readSummary(task.page),
-		writeCache: async (task, record) => {
-			await writeSummary(task.page, record);
+		readCache: readSummaryCache,
+		writeCache: async (cache, record) => {
+			await writeSummaryCache(cache, record);
 		},
 	});
 }
 
-/** 两个门槛各管一类：超大工具输出按条，早期阶段按前缀。 */
-export async function prewarmTasks(
+/** 滚动预热规划：热区前全部封存块 + 热区大工具输出 + 可选无 focus Reduce 键。 */
+export async function planPrewarm(
 	config: Config,
 	agentDir: string,
 	sessionId: string,
-	messages: readonly BranchMessage[],
-): Promise<PrewarmTask[]> {
-	const tasks: PrewarmTask[] = [];
-	const group = phaseGroup(messages, config.prewarm.phaseMinTokens);
-	const first = group[0];
-	if (first !== undefined) {
-		tasks.push(
-			await taskOf(
-				"phase",
-				first.id,
-				groupContent(group),
-				group,
-				agentDir,
-				sessionId,
-			),
-		);
-	}
-	for (const message of messages) {
-		if (message.role !== "tool") continue;
-		if (message.tokens < config.prewarm.bigToolTokens) continue;
-		tasks.push(
-			await taskOf(
-				"tool",
-				message.id,
-				message.content,
-				[message],
-				agentDir,
-				sessionId,
-			),
-		);
-	}
-	return tasks;
+	branch: BranchProjection,
+): Promise<PrewarmPlan> {
+	const entries = historyOf(branch.messages);
+	const hotStart = hotZoneStartIndex(entries, config.hotZone);
+	const sealed = partitionSealedChunks(entries, hotStart, config);
+
+	const chunks = await Promise.all(
+		sealed.map(async (chunk): Promise<PrewarmTask> => {
+			const slice = branch.messages.slice(chunk.startIndex, chunk.endIndex);
+			const body = groupContent(slice);
+			return {
+				key: await chunkCacheKey(chunk.firstEntryId, body),
+				side: "phase",
+				tokens: chunk.tokens,
+				messages: transcriptOf(slice),
+				cache: chunkCacheTarget(agentDir, sessionId, chunk.firstEntryId, body),
+				sealed: true,
+			};
+		}),
+	);
+	const tools = await Promise.all(
+		branch.messages
+			.slice(hotStart)
+			.filter(
+				(msg) =>
+					msg.role === "tool" && msg.tokens >= config.prewarm.bigToolTokens,
+			)
+			.map(async (msg): Promise<PrewarmTask> => {
+				const body = renderMessage(msg);
+				return {
+					key: await toolCacheKey(msg.id, body),
+					side: "tool",
+					tokens: msg.tokens,
+					messages: transcriptOf([msg]),
+					cache: toolCacheTarget(agentDir, sessionId, msg.id, body),
+				};
+			}),
+	);
+
+	const chunkKeys = chunks.map((task) => task.key);
+	const prev = branch.previousSummary;
+	const hasPrev = (prev?.trim() ?? "") !== "";
+	const needsReduce = chunks.length >= 2 || (chunks.length >= 1 && hasPrev);
+	const reduceKey = needsReduce
+		? await reduceCacheKey(prev, chunkKeys)
+		: undefined;
+	return {
+		chunks,
+		tools,
+		chunkKeys,
+		...(hasPrev ? { previousSummary: prev } : {}),
+		...(reduceKey === undefined ? {} : { reduceKey }),
+	};
 }

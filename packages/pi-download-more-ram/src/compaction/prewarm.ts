@@ -1,10 +1,14 @@
+import type { CacheTarget } from "../cold-page/index.ts";
 import type { SummaryRecord, SummarySide } from "../summary/index.ts";
 import { parseStoredRecord, reasonOf } from "../summary/index.ts";
-import type {
-	PrewarmCoordinator,
-	PrewarmDeps,
-	PrewarmState,
-	PrewarmTask,
+import {
+	createWaiter,
+	type PrewarmCoordinator,
+	type PrewarmDeps,
+	type PrewarmState,
+	type PrewarmTask,
+	raceSignal,
+	type Waiter,
 } from "./task.ts";
 
 /** 一个 key 的槽位：终态槽位带产物，失败槽位带原因。 */
@@ -14,26 +18,21 @@ export interface Slot {
 	reason?: string;
 }
 
-/**
- * 单向状态机的唯一迁移口：只有 pending 能走到 ready 或 failed。
- * 终态之间不许互相覆盖，终态也不许回到 pending，abortAll 判过的 failed
- * 因此不会被迟到的回复复活，迟到的失败也踩不掉已就绪的产物。
- */
-export function settle(
+/** 单向状态机的唯一迁移口：只有 pending 能走到 ready 或 failed，终态不互相覆盖。 */
+export function finishSlot(
 	slots: Map<string, Slot>,
 	key: string,
 	next: Slot,
-): void {
-	if (slots.get(key)?.state !== "pending") return;
+): boolean {
+	if (slots.get(key)?.state !== "pending") return false;
 	slots.set(key, next);
+	return true;
 }
 
-/**
- * 预热协调器：同 key 去重、限并发、abort 后不再写缓存。
- * 一次会话一个实例，abortAll() 之后作废，重建由壳负责。
- */
+/** 预热协调器：同 key 去重、限并发、在途复用、磁盘回读、abort 后不再写缓存。 */
 export function createPrewarm(deps: PrewarmDeps): PrewarmCoordinator {
 	const slots = new Map<string, Slot>();
+	const waiters = new Map<string, Waiter>();
 	const queue: PrewarmTask[] = [];
 	const controllers = new Map<string, AbortController>();
 	const jobs = new Set<Promise<void>>();
@@ -44,25 +43,31 @@ export function createPrewarm(deps: PrewarmDeps): PrewarmCoordinator {
 			? deps.config.prewarm.bigToolTokens
 			: deps.config.prewarm.phaseMinTokens;
 
+	const complete = (key: string, next: Slot): void => {
+		if (!finishSlot(slots, key, next)) return;
+		const waiter = waiters.get(key);
+		waiters.delete(key);
+		waiter?.resolve(next.state === "ready" ? next.record : undefined);
+	};
+
 	const run = async (
 		task: PrewarmTask,
-		controller: AbortController,
+		ctrl: AbortController,
 	): Promise<void> => {
 		try {
-			const cached = parseStoredRecord(await deps.readCache(task));
-			if (controller.signal.aborted) return;
+			const cached = parseStoredRecord(await deps.readCache(task.cache));
+			if (ctrl.signal.aborted || closed) return;
 			if (cached !== undefined) {
-				settle(slots, task.key, { state: "ready", record: cached });
+				complete(task.key, { state: "ready", record: cached });
 				return;
 			}
-			const record = await deps.summarize(task, controller.signal);
-			if (controller.signal.aborted) return;
-			await deps.writeCache(task, record);
-			if (controller.signal.aborted) return;
-			settle(slots, task.key, { state: "ready", record });
+			const record = await deps.summarize(task, ctrl.signal);
+			if (ctrl.signal.aborted || closed) return;
+			await deps.writeCache(task.cache, record);
+			if (ctrl.signal.aborted || closed) return;
+			complete(task.key, { state: "ready", record });
 		} catch (error) {
-			// 失败原因原样进槽位：/ram-status 与通知都靠它排障，不再只是一个计数。
-			settle(slots, task.key, { state: "failed", reason: reasonOf(error) });
+			complete(task.key, { state: "failed", reason: reasonOf(error) });
 		} finally {
 			controllers.delete(task.key);
 			pump();
@@ -70,27 +75,49 @@ export function createPrewarm(deps: PrewarmDeps): PrewarmCoordinator {
 	};
 
 	const pump = (): void => {
-		while (
-			!closed &&
-			controllers.size < deps.config.prewarm.maxConcurrency &&
-			queue.length > 0
-		) {
+		const max = deps.config.prewarm.maxConcurrency;
+		while (!closed && controllers.size < max && queue.length > 0) {
 			const task = queue.shift();
 			if (task === undefined) return;
-			const controller = new AbortController();
-			controllers.set(task.key, controller);
-			const job = run(task, controller);
+			const ctrl = new AbortController();
+			controllers.set(task.key, ctrl);
+			const job = run(task, ctrl);
 			jobs.add(job);
 			void job.then(() => jobs.delete(job));
 		}
 	};
 
+	const waitFor = async (
+		key: string,
+		signal?: AbortSignal,
+		cache?: CacheTarget,
+	): Promise<SummaryRecord | undefined> => {
+		if (signal?.aborted) return undefined;
+		const slot = slots.get(key);
+		if (slot?.state === "ready") return slot.record;
+		if (slot?.state === "failed") return undefined;
+		if (slot?.state === "pending") {
+			const waiter = waiters.get(key);
+			return waiter ? raceSignal(waiter.promise, signal) : undefined;
+		}
+		if (cache === undefined || closed) return undefined;
+		const cached = await raceSignal(
+			deps.readCache(cache).then(parseStoredRecord, () => undefined),
+			signal,
+		);
+		if (cached === undefined || closed || signal?.aborted) return undefined;
+		if (!slots.has(key)) slots.set(key, { state: "ready", record: cached });
+		return cached;
+	};
+
 	return {
 		request: (task) => {
 			if (closed || !deps.config.prewarm.enabled) return "skipped";
-			if (task.tokens < threshold(task.side)) return "skipped";
-			if (slots.get(task.key) !== undefined) return "reused";
+			const bypass = task.sealed === true || task.reduce !== undefined;
+			if (!bypass && task.tokens < threshold(task.side)) return "skipped";
+			if (slots.has(task.key)) return "reused";
 			slots.set(task.key, { state: "pending" });
+			waiters.set(task.key, createWaiter());
 			queue.push(task);
 			pump();
 			return "started";
@@ -98,14 +125,15 @@ export function createPrewarm(deps: PrewarmDeps): PrewarmCoordinator {
 		state: (key) => slots.get(key)?.state,
 		record: (key) => slots.get(key)?.record,
 		reason: (key) => slots.get(key)?.reason,
+		waitFor,
 		abortAll: () => {
 			closed = true;
 			for (const task of queue.splice(0)) {
-				settle(slots, task.key, { state: "failed", reason: "aborted" });
+				complete(task.key, { state: "failed", reason: "aborted" });
 			}
-			for (const [key, controller] of controllers) {
-				controller.abort();
-				settle(slots, key, { state: "failed", reason: "aborted" });
+			for (const [key, ctrl] of controllers) {
+				ctrl.abort();
+				complete(key, { state: "failed", reason: "aborted" });
 			}
 		},
 		pending: async () => {

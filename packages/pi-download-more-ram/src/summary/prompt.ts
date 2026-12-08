@@ -1,68 +1,89 @@
 import type { SummaryRecord, TranscriptMessage } from "./contract.ts";
-import { mergeSummaries, renderSummary } from "./merge.ts";
 
-const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
-
-/**
- * 模板结构：两个占位符换成通配，其余字面量原样转义，整行匹配。
- * 结构匹配而不是前缀匹配——模型以模板动词开头写正常事实（Run the migration twice）
- * 不会被误删，抄写指针的整行才会被丢掉。指针只由程序产出。
- */
-export function pointerShape(template: string): (line: string) => boolean {
-	const pattern = template
-		.replace(REGEX_SPECIAL, "\\$&")
-		.replaceAll("\\{topic\\}", ".*")
-		.replaceAll("\\{path\\}", ".+");
-	const shape = new RegExp(`^${pattern}$`);
-	return (line) => shape.test(line.trim());
-}
+export {
+	CHUNK_LIMITS,
+	type ModelReply,
+	parseCompletion,
+	pointerShape,
+	REDUCE_LIMITS,
+	type RecordLimits,
+} from "./parse.ts";
 
 export interface PromptInput {
 	notice: string;
 	messages: readonly TranscriptMessage[];
-	previous?: readonly SummaryRecord[];
-}
-
-function history(previous: readonly SummaryRecord[] | undefined): string[] {
-	if (previous === undefined || previous.length === 0) return [];
-	return ["Existing summary:", renderSummary(mergeSummaries(previous)), ""];
 }
 
 /**
- * 简短英文提示词：只要事实，工具禁令只出现一次，不复述配置字段的含义。
+ * Map 阶段单块提示词：不广播上代摘要，只要求 facts / open / done 三段精简输出。
  * 路径与 topic 由程序按落盘结果拼，模型不写指针。
  */
 export function summaryPrompt(input: PromptInput): string {
 	return [
 		input.notice,
 		"",
-		...history(input.previous),
 		"Messages:",
 		...input.messages.map((message) => `[${message.role}] ${message.text}`),
 		"",
-		"Reply with exactly this shape and nothing else:",
+		"Reply with only these three sections and no extra preamble:",
 		"facts:",
-		"- one checkable fact per line",
+		"- up to 12 concise verifiable facts (conclusions, paths, commands, exit codes, versions, decisions)",
+		"open:",
+		"- up to 5 unresolved items or blockers (omit items if none)",
+		"done:",
+		"- up to 5 completed milestones or resolved items (omit items if none)",
 		"",
-		"Facts must be checkable: paths, commands, exit codes, versions, decisions.",
+		"Skip filler, greetings, and intermediate retry chatter.",
 		"Do not call tools.",
 	].join("\n");
 }
 
-export interface ModelReply {
-	facts: string[];
+export interface ReducePromptInput {
+	notice: string;
+	previousSummary?: string;
+	records: readonly SummaryRecord[];
+	focus?: string;
 }
 
-/** 解析事实行。指针形状的行由程序渲染，模型写了也不采用。 */
-export function parseCompletion(
-	text: string,
-	isPointer: (line: string) => boolean,
-): ModelReply {
-	const facts = text
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.startsWith("- "))
-		.map((line) => line.slice(2).trim())
-		.filter((line) => line !== "" && !isPointer(line));
-	return { facts };
+function chunkLines(record: SummaryRecord, index: number): string[] {
+	const lines = [`Chunk ${index}:`];
+	const append = (label: string, items: readonly string[]) => {
+		if (items.length === 0) return;
+		lines.push(`${label}:`);
+		for (const item of items) lines.push(`- ${item}`);
+	};
+	append("facts", record.facts);
+	append("open", record.open);
+	append("done", record.done);
+	return lines;
+}
+
+/** Reduce 合流提示词：只收上代摘要、按时间排列的块摘要与可选 focus，不重发原始消息。 */
+export function reducePrompt(input: ReducePromptInput): string {
+	const parts: string[] = [input.notice, ""];
+	const previous = input.previousSummary?.trim() ?? "";
+	if (previous !== "") parts.push("Previous summary:", previous, "");
+	parts.push("Chunk summaries (chronological):");
+	input.records.forEach((record, index) => {
+		parts.push(...chunkLines(record, index + 1));
+	});
+	const focus = input.focus?.trim() ?? "";
+	if (focus !== "") parts.push("", "Focus:", focus);
+	parts.push(
+		"",
+		"Merge and deduplicate into one concise summary. Later chunks supersede outdated state from earlier chunks or the previous summary. Preserve unresolved items.",
+		...(focus === ""
+			? []
+			: ["Prioritize details relevant to the Focus section."]),
+		"Reply with only these three sections and no extra preamble:",
+		"facts:",
+		"- up to 25 concise verifiable facts",
+		"open:",
+		"- up to 8 unresolved items (omit items if none)",
+		"done:",
+		"- up to 8 completed items (omit items if none)",
+		"",
+		"Do not call tools.",
+	);
+	return parts.join("\n");
 }

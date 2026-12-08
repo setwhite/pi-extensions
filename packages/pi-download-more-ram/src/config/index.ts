@@ -5,7 +5,6 @@ import { type Config, DEFAULTS } from "./settings.ts";
 export { agentDir, configFile, dataDir } from "./reader.ts";
 export type {
 	Config,
-	Mode,
 	ModelThinkingLevel,
 	ThinkingLevel,
 } from "./settings.ts";

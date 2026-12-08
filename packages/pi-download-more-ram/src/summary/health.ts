@@ -14,13 +14,13 @@ export const IDLE_HEALTH: HealthState = {
 export type Gate = "allow" | "unconfigured" | "cooling_down" | "circuit_open";
 
 /** 冷却到期就回到 idle，失败计数与失败原因留到下一次成功才清零。 */
-export function settle(state: HealthState, now: number): HealthState {
+export function refreshHealth(state: HealthState, now: number): HealthState {
 	if (state.health !== "cooling_down" || now < state.coolingUntil) return state;
 	return { ...state, health: "idle", coolingUntil: 0 };
 }
 
 export function gate(state: HealthState, now: number, manual: boolean): Gate {
-	const current = settle(state, now);
+	const current = refreshHealth(state, now);
 	if (current.health === "idle") return "allow";
 	if (manual) return "allow";
 	return current.health === "cooling_down" ? "cooling_down" : "circuit_open";

@@ -11,11 +11,12 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	type CacheTarget,
 	type PageTarget,
 	readPage,
-	readSummary,
+	readSummaryCache,
 	writePage,
-	writeSummary,
+	writeSummaryCache,
 } from "../../src/cold-page/index.ts";
 
 const BODY = "# Archived\n\nturn 1 body\n";
@@ -119,59 +120,81 @@ describe("readPage", () => {
 	});
 });
 
-describe("writeSummary", () => {
-	it("round-trips the prewarm record next to the original", async () => {
+function cacheTarget(
+	agentDir: string,
+	overrides: Partial<CacheTarget> = {},
+): CacheTarget {
+	return {
+		agentDir,
+		sessionId: "sess/1",
+		kind: "chunk",
+		id: "e-1",
+		content: BODY,
+		...overrides,
+	};
+}
+
+describe("writeSummaryCache / readSummaryCache", () => {
+	it("writes only .summary.json without creating any .md file", async () => {
 		const agentDir = await temporaryAgentDir();
-		const record = { topic: "tests", kept: ["a", "b"], turns: 2 };
-		const files = await writeSummary(target(agentDir), record);
+		const chunk = cacheTarget(agentDir);
+		const reduce = cacheTarget(agentDir, {
+			kind: "reduce",
+			id: "merge",
+			content: OTHER,
+		});
+		const record = { notice: "n", facts: ["ran tests"], open: [], done: [] };
 
-		expect(files.summary).toBe(
-			join(files.directory, `entry-e-1-${BODY_FP}.summary.json`),
-		);
-		expect(await readSummary(target(agentDir))).toEqual(record);
+		const chunkPath = await writeSummaryCache(chunk, record);
+		const reducePath = await writeSummaryCache(reduce, record);
+		const dir = join(agentDir, "pi-download-more-ram", "pages", "sess_1");
+		const names = (await readdir(dir)).sort();
+
+		expect(chunkPath).toBe(join(dir, `chunk-e-1-${BODY_FP}.summary.json`));
+		expect(reducePath).toBe(join(dir, `reduce-merge-${OTHER_FP}.summary.json`));
+		expect(names).toEqual([
+			`chunk-e-1-${BODY_FP}.summary.json`,
+			`reduce-merge-${OTHER_FP}.summary.json`,
+		]);
+		expect(names.some((name) => name.endsWith(".md"))).toBe(false);
+		expect(await readSummaryCache(chunk)).toEqual(record);
+		expect(await readSummaryCache(reduce)).toEqual(record);
 	});
-});
 
-describe("writeSummary twice", () => {
 	it("replaces a corrupt cache instead of staying stuck on the first write", async () => {
 		const agentDir = await temporaryAgentDir();
-		const files = await writePage(target(agentDir));
-		await writeFile(files.summary, '{ "topic": ', "utf8");
+		const chunk = cacheTarget(agentDir);
+		const path = await writeSummaryCache(chunk, { notice: "seed" });
+		await writeFile(path, '{ "topic": ', "utf8");
 		const record = { notice: "n", facts: ["ran pnpm test"] };
 
-		await writeSummary(target(agentDir), record);
+		await writeSummaryCache(chunk, record);
 
-		expect(await readSummary(target(agentDir))).toEqual(record);
-		expect(await readdir(files.directory)).toEqual([
-			`entry-e-1-${BODY_FP}.md`,
-			`entry-e-1-${BODY_FP}.summary.json`,
-		]);
+		expect(await readSummaryCache(chunk)).toEqual(record);
+		expect(
+			await readdir(join(agentDir, "pi-download-more-ram", "pages", "sess_1")),
+		).toEqual([`chunk-e-1-${BODY_FP}.summary.json`]);
 	});
 
-	it("overwrites a recomputed record and leaves the original alone", async () => {
+	it("overwrites a recomputed record atomically", async () => {
 		const agentDir = await temporaryAgentDir();
-		const files = await writePage(target(agentDir));
-		const before = await stat(files.page);
+		const chunk = cacheTarget(agentDir);
 
-		await writeSummary(target(agentDir), { notice: "old" });
-		await writeSummary(target(agentDir), { notice: "new" });
+		await writeSummaryCache(chunk, { notice: "old" });
+		await writeSummaryCache(chunk, { notice: "new" });
 
-		expect(await readSummary(target(agentDir))).toEqual({ notice: "new" });
-		expect(await readFile(files.page, "utf8")).toBe(BODY);
-		expect((await stat(files.page)).mtimeMs).toBe(before.mtimeMs);
+		expect(await readSummaryCache(chunk)).toEqual({ notice: "new" });
 	});
-});
 
-describe("concurrent writers", () => {
-	it("publishes one cache per round without a rename failure", async () => {
+	it("publishes one cache per round under concurrent writers without a rename failure", async () => {
 		const agentDir = await temporaryAgentDir();
-		const files = await writePage(target(agentDir));
+		const chunk = cacheTarget(agentDir);
 		const failures: string[] = [];
 
 		for (let round = 0; round < 20; round += 1) {
 			const settled = await Promise.allSettled([
-				writeSummary(target(agentDir), { notice: `a${round}` }),
-				writeSummary(target(agentDir), { notice: `b${round}` }),
+				writeSummaryCache(chunk, { notice: `a${round}` }),
+				writeSummaryCache(chunk, { notice: `b${round}` }),
 			]);
 			for (const result of settled) {
 				if (result.status === "rejected") failures.push(String(result.reason));
@@ -179,38 +202,37 @@ describe("concurrent writers", () => {
 		}
 
 		expect(failures).toEqual([]);
-		expect(await readSummary(target(agentDir))).toMatchObject({
+		expect(await readSummaryCache(chunk)).toMatchObject({
 			notice: expect.stringMatching(/^[ab]19$/),
 		});
-		expect(await readdir(files.directory)).toEqual([
-			`entry-e-1-${BODY_FP}.md`,
-			`entry-e-1-${BODY_FP}.summary.json`,
-		]);
+		expect(
+			await readdir(join(agentDir, "pi-download-more-ram", "pages", "sess_1")),
+		).toEqual([`chunk-e-1-${BODY_FP}.summary.json`]);
 	});
-});
 
-describe("readSummary", () => {
 	it("returns undefined when the cache was never written", async () => {
 		expect(
-			await readSummary(target(await temporaryAgentDir())),
+			await readSummaryCache(cacheTarget(await temporaryAgentDir())),
 		).toBeUndefined();
 	});
 
 	it("treats a broken JSON cache as a miss", async () => {
 		const agentDir = await temporaryAgentDir();
-		const files = await writePage(target(agentDir));
-		await writeFile(files.summary, '{ "topic": ', "utf8");
+		const chunk = cacheTarget(agentDir);
+		const path = await writeSummaryCache(chunk, { notice: "seed" });
+		await writeFile(path, '{ "topic": ', "utf8");
 
-		expect(await readSummary(target(agentDir))).toBeUndefined();
+		expect(await readSummaryCache(chunk)).toBeUndefined();
 	});
 
 	it("treats a cache that is not a JSON object as a miss", async () => {
 		for (const body of ['["a"]', '"text"', "42", "null"]) {
 			const agentDir = await temporaryAgentDir();
-			const files = await writePage(target(agentDir));
-			await writeFile(files.summary, body, "utf8");
+			const chunk = cacheTarget(agentDir);
+			const path = await writeSummaryCache(chunk, { notice: "seed" });
+			await writeFile(path, body, "utf8");
 
-			expect(await readSummary(target(agentDir)), body).toBeUndefined();
+			expect(await readSummaryCache(chunk), body).toBeUndefined();
 		}
 	});
 });

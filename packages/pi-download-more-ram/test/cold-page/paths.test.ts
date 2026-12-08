@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { pageFiles, sessionKey } from "../../src/cold-page/paths.ts";
+import { cacheFile, pageFiles, sessionKey } from "../../src/cold-page/paths.ts";
 
 const PAGES = join("/agent", "pi-download-more-ram", "pages");
 
@@ -45,14 +45,24 @@ describe("pageFiles", () => {
 		);
 	});
 
-	it("prefixes the file with the kind so one entry id cannot mean two things", () => {
-		const phase = pageFiles("/agent", "sess", "phase", "e-1", "fp");
+	it("prefixes the file with turn or entry so one entry id cannot mean two things", () => {
 		const turn = pageFiles("/agent", "sess", "turn", "e-1", "fp");
 		const entry = pageFiles("/agent", "sess", "entry", "e-1", "fp");
 
-		expect(phase.page).toBe(join(PAGES, "sess", "phase-e-1-fp.md"));
 		expect(turn.page).toBe(join(PAGES, "sess", "turn-e-1-fp.md"));
 		expect(entry.page).toBe(join(PAGES, "sess", "entry-e-1-fp.md"));
+	});
+
+	it("builds summary-only cache paths for chunk, reduce and tool without .md files", () => {
+		const chunk = cacheFile("/agent", "sess", "chunk", "e-1", "fp1");
+		const reduce = cacheFile("/agent", "sess", "reduce", "root", "fp2");
+		const tool = cacheFile("/agent", "sess", "tool", "e-9", "fp3");
+
+		expect(chunk.path).toBe(join(PAGES, "sess", "chunk-e-1-fp1.summary.json"));
+		expect(reduce.path).toBe(
+			join(PAGES, "sess", "reduce-root-fp2.summary.json"),
+		);
+		expect(tool.path).toBe(join(PAGES, "sess", "tool-e-9-fp3.summary.json"));
 	});
 
 	it("keeps a session id full of separators inside pages/", () => {

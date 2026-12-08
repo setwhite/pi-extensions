@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ArchivedPage } from "../../src/cold-page/index.ts";
 import {
+	formatPath,
 	PAGE_POINTER_LIMIT,
 	renderPages,
 	renderReference,
@@ -19,10 +20,30 @@ function page(id: string, kind: ArchivedPage["kind"] = "turn"): ArchivedPage {
 	};
 }
 
+describe("formatPath", () => {
+	it("normalizes Windows backslashes to forward slashes and wraps in backticks", () => {
+		const win =
+			"C:\\Users\\Charles Liu\\.pi\\agent\\pi-download-more-ram\\pages\\s1\\turn-e0.md";
+
+		expect(formatPath(win)).toBe(
+			"`C:/Users/Charles Liu/.pi/agent/pi-download-more-ram/pages/s1/turn-e0.md`",
+		);
+	});
+});
+
 describe("renderReference", () => {
-	it("fills both placeholders from the caller", () => {
+	it("fills both placeholders with forward-slash backticked path", () => {
 		expect(renderReference(TEMPLATE, "auth", "C:/pages/a.md")).toBe(
-			"When checking auth, read C:/pages/a.md",
+			"When checking auth, read `C:/pages/a.md`",
+		);
+	});
+
+	it("preserves Windows paths with \\.pi and special $& / $1 sequences without expansion", () => {
+		const winPath =
+			"C:\\Users\\Charles Liu\\.pi\\agent\\$&\\$1\\turn-e0-abcdef.md";
+
+		expect(renderReference(TEMPLATE, "fix $& and $1 {path}", winPath)).toBe(
+			"When checking fix $& and $1 {path}, read `C:/Users/Charles Liu/.pi/agent/$&/$1/turn-e0-abcdef.md`",
 		);
 	});
 });
@@ -33,23 +54,23 @@ describe("renderPages", () => {
 
 		expect(lines).toEqual([
 			"## Pages",
-			`Pages directory: ${DIRECTORY}`,
-			`When checking topic t1, read ${DIRECTORY}/turn-t1.md`,
-			`When checking topic t2, read ${DIRECTORY}/turn-t2.md`,
+			`Pages directory: \`${DIRECTORY}\``,
+			`When checking topic t1, read \`${DIRECTORY}/turn-t1.md\``,
+			`When checking topic t2, read \`${DIRECTORY}/turn-t2.md\``,
 		]);
 	});
 
-	it("keeps phase and entry pages out of the pointer list", () => {
+	it("keeps entry pages out of the pointer list", () => {
 		const lines = renderPages(
-			[page("p1", "phase"), page("t1"), page("e1", "entry")],
+			[page("t1"), page("e1", "entry")],
 			DIRECTORY,
 			TEMPLATE,
 		);
 
 		expect(lines).toEqual([
 			"## Pages",
-			`Pages directory: ${DIRECTORY}`,
-			`When checking topic t1, read ${DIRECTORY}/turn-t1.md`,
+			`Pages directory: \`${DIRECTORY}\``,
+			`When checking topic t1, read \`${DIRECTORY}/turn-t1.md\``,
 		]);
 	});
 
@@ -62,7 +83,7 @@ describe("renderPages", () => {
 		expect(
 			lines.filter((line) => line.startsWith("When checking")),
 		).toHaveLength(PAGE_POINTER_LIMIT);
-		expect(lines.at(-1)).toBe(`3 more pages in ${DIRECTORY}`);
+		expect(lines.at(-1)).toBe(`3 more pages in \`${DIRECTORY}\``);
 	});
 
 	it("says one more page for a single overflow", () => {
@@ -71,24 +92,36 @@ describe("renderPages", () => {
 		);
 
 		expect(renderPages(pages, DIRECTORY, TEMPLATE).at(-1)).toBe(
-			`1 more page in ${DIRECTORY}`,
+			`1 more page in \`${DIRECTORY}\``,
 		);
 	});
 
 	it("prints only the directory when nothing was archived", () => {
 		expect(renderPages([], DIRECTORY, TEMPLATE)).toEqual([
 			"## Pages",
-			`Pages directory: ${DIRECTORY}`,
+			`Pages directory: \`${DIRECTORY}\``,
 		]);
 	});
 
-	it("follows a configured template", () => {
+	it("follows a configured template with Windows backslash paths", () => {
+		const winDir = "C:\\Users\\Charles Liu\\.pi\\agent\\pages\\s1";
+		const winTurn: ArchivedPage = {
+			path: `${winDir}\\turn-t1.md`,
+			kind: "turn",
+			topic: "topic t1",
+			entryIds: ["t1"],
+			tokens: 100,
+		};
 		const lines = renderPages(
-			[page("t1")],
-			DIRECTORY,
+			[winTurn],
+			winDir,
 			"To revisit {topic}, open {path}",
 		);
 
-		expect(lines[2]).toBe(`To revisit topic t1, open ${DIRECTORY}/turn-t1.md`);
+		expect(lines).toEqual([
+			"## Pages",
+			"Pages directory: `C:/Users/Charles Liu/.pi/agent/pages/s1`",
+			"To revisit topic t1, open `C:/Users/Charles Liu/.pi/agent/pages/s1/turn-t1.md`",
+		]);
 	});
 });

@@ -56,10 +56,7 @@ function tempPath(path: string): string {
  * 目标已存在时 link 回 EEXIST 直接跳过：「同主键只落一次」由文件系统判定，
  * 二次写不改 mtime，并发同 key 竞争也只有一方拿到文件。原件绝不覆盖。
  */
-export async function writeImmutable(
-	path: string,
-	body: string,
-): Promise<void> {
+async function writeImmutable(path: string, body: string): Promise<void> {
 	const temp = tempPath(path);
 	try {
 		await writeFile(temp, body, "utf8");

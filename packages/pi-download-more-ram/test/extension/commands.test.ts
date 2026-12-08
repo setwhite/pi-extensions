@@ -201,8 +201,9 @@ describe("session_before_compact", () => {
 		expect(host.compactCalls).toEqual([
 			{ customInstructions: "只保留测试结论" },
 		]);
-		expect(prompts).toHaveLength(1);
-		expect(prompts[0]).toContain("只保留测试结论");
+		// 未预热时手动带 focus：先跑 1 次块 Map，再跑 1 次带 focus 的 Reduce。
+		expect(prompts).toHaveLength(2);
+		expect(prompts[1]).toContain("只保留测试结论");
 		expect(result.compaction?.firstKeptEntryId).toBe("e12");
 		expect(result.compaction?.tokensBefore).toBe(90_000);
 		expect(result.compaction?.summary).toContain("exit code: 1");
@@ -268,7 +269,50 @@ describe("session_before_compact", () => {
 			compaction?: { usage?: { totalTokens: number } };
 		};
 
-		expect(result.compaction?.usage?.totalTokens).toBe(USAGE.totalTokens);
+		// 未预热时手动带 focus：1 次 Map + 1 次 Reduce，两次后台调用的用量累加记账。
+		expect(result.compaction?.usage?.totalTokens).toBe(2 * USAGE.totalTokens);
+	});
+
+	it("disables hot-zone context_edit and shrinks whole turns on session_before_compact", async () => {
+		// 4 轮，第 3 轮（e12..e17）含一条 2000 token 大工具输出，第 4 轮（e18..e23）正常 2400 token。
+		// maxTokens=2500：禁止 context_edit 后必须整轮缩掉第 3 轮，切点落到第 4 轮首条 e18，且不写 entry 冷页。
+		const specs = turns();
+		specs[14] = { id: "e14", role: "tool", tokens: 2_000 };
+		const { host } = await fixture(
+			{
+				hotZone: {
+					minTokens: 500,
+					minTurns: 2,
+					maxTokens: 2_500,
+					toolOutputOffloadTokens: 800,
+				},
+				summarizer: { models: ["fake/model"], retries: 0 },
+			},
+			{ tokens: 130_000, contextWindow: 200_000 },
+			specs,
+		);
+
+		const results = await host.fire("session_before_compact", {
+			preparation: { firstKeptEntryId: "e12", tokensBefore: 130_000 },
+			reason: "threshold",
+			willRetry: false,
+			signal: new AbortController().signal,
+		});
+		const compaction = (
+			results[0] as {
+				compaction?: {
+					firstKeptEntryId: string;
+					details: { pages: { kind: string }[] };
+				};
+			}
+		).compaction;
+
+		expect(compaction?.firstKeptEntryId).toBe("e18");
+		expect(compaction?.details.pages.map((p) => p.kind)).toEqual([
+			"turn",
+			"turn",
+			"turn",
+		]);
 	});
 
 	it("lets a manual /compact probe an open circuit once", async () => {
@@ -292,8 +336,46 @@ describe("session_before_compact", () => {
 		await host.settled();
 		const result = host.compactionResults.at(-1) as { compaction?: unknown };
 
-		expect(prompts).toHaveLength(2);
+		// 1 次失败 + 探测成功后的 1 次 Map + 1 次带 focus Reduce = 3 次调用。
+		expect(prompts).toHaveLength(3);
 		expect(result.compaction).toBeDefined();
+	});
+
+	it("reuses prewarmed chunk Map summaries and sends only one focused Reduce call on manual /compact <focus>", async () => {
+		const { host, prompts } = await fixture(
+			{
+				hotZone: { minTokens: 500, minTurns: 2, maxTokens: 64_000 },
+				prewarm: { phaseMinTokens: 2_000, maxConcurrency: 2 },
+				summarizer: {
+					models: ["fake/model"],
+					retries: 0,
+					chunkMaxTokens: 3_000,
+				},
+			},
+			{ tokens: 90_000, contextWindow: 200_000 },
+		);
+
+		// 预热 2 个封存块 + 1 次无 focus Reduce = 3 次调用。
+		await host.fire("turn_end", { turnIndex: 0 });
+		await waitFor(() => prompts.length === 3);
+
+		await host.runCommand("ram-status", "仅保留测试结论");
+		await host.settled();
+		const result = host.compactionResults.at(-1) as {
+			compaction?: {
+				summary: string;
+				firstKeptEntryId: string;
+				usage?: { totalTokens: number };
+			};
+		};
+
+		// 零重算块原文：只新增 1 次带 focus 的 Reduce 调用。
+		expect(prompts).toHaveLength(4);
+		expect(prompts[3]).toContain("Chunk summaries (chronological):");
+		expect(prompts[3]).toContain("Focus:");
+		expect(prompts[3]).toContain("仅保留测试结论");
+		expect(result.compaction?.firstKeptEntryId).toBe("e12");
+		expect(result.compaction?.usage?.totalTokens).toBe(USAGE.totalTokens);
 	});
 });
 

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULTS } from "../../src/config/index.ts";
-import type { TranscriptMessage } from "../../src/summary/contract.ts";
+import { type Config, DEFAULTS } from "../../src/config/index.ts";
+import type {
+	Complete,
+	SummaryRecord,
+	TranscriptMessage,
+} from "../../src/summary/contract.ts";
+import { createSummarizer } from "../../src/summary/index.ts";
 import { programmaticSummary } from "../../src/summary/programmatic.ts";
 
 const NOTICE = DEFAULTS.guidance.archiveNotice;
@@ -184,5 +189,65 @@ describe("programmaticSummary", () => {
 		const record = extract("only one line");
 
 		expect(record.facts).toEqual(["head: only one line"]);
+	});
+});
+
+describe("programmatic reduce", () => {
+	it("reduces with zero model calls, normalized latest-wins dedup and 25/8/8 caps", async () => {
+		const config: Config = structuredClone(DEFAULTS);
+		config.summarizer = {
+			...config.summarizer,
+			phaseMode: "programmatic",
+			models: ["backend"],
+		};
+		let calls = 0;
+		const complete: Complete = async () => {
+			calls += 1;
+			return "facts:\n- should never run";
+		};
+		const summarizer = createSummarizer({
+			config,
+			complete,
+			now: () => 0,
+		});
+		const records: SummaryRecord[] = [
+			{
+				notice: NOTICE,
+				facts: [
+					"Command: pnpm test.",
+					...Array.from({ length: 18 }, (_, i) => `older-${i}`),
+				],
+				open: Array.from({ length: 6 }, (_, i) => `open-${i}`),
+				done: Array.from({ length: 6 }, (_, i) => `done-${i}`),
+			},
+			{
+				notice: NOTICE,
+				facts: [
+					"command:   pnpm test",
+					...Array.from({ length: 12 }, (_, i) => `newer-${i}`),
+				],
+				open: Array.from({ length: 5 }, (_, i) => `open-${6 + i}`),
+				done: Array.from({ length: 5 }, (_, i) => `done-${6 + i}`),
+			},
+		];
+
+		const result = await summarizer.reduce({
+			previousSummary: "## Facts\n- ancient-fact",
+			records,
+			focus: "ignored in programmatic mode without throwing",
+		});
+
+		expect(calls).toBe(0);
+		expect(result.outcome).toBe("ok");
+		if (result.outcome !== "ok") return;
+		expect(result.record.facts).toHaveLength(25);
+		expect(result.record.facts).toContain("command:   pnpm test");
+		expect(result.record.facts).not.toContain("Command: pnpm test.");
+		expect(result.record.facts).not.toContain("ancient-fact");
+		expect(result.record.facts.at(-1)).toBe("newer-11");
+		expect(result.record.open).toHaveLength(8);
+		expect(result.record.open[0]).toBe("open-3");
+		expect(result.record.done).toHaveLength(8);
+		expect(result.record.done[0]).toBe("done-3");
 	});
 });

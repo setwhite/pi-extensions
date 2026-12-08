@@ -43,7 +43,7 @@ function pickOffloads(
 	return edits;
 }
 
-/** 热区里下一轮的开头；找不到就说明壳没给轮次锚点，只能逐条收缩。 */
+/** 热区里下一轮的开头；找不到说明只剩最后 1 轮。 */
 function nextTurnStart(
 	entries: readonly HistoryEntry[],
 	from: number,
@@ -55,8 +55,8 @@ function nextTurnStart(
 }
 
 /**
- * 替换完仍越顶才收缩：有锚点就整轮整轮地丢，没锚点逐条丢。
- * 两条路都至少留最后一条，热区永不为空，也只走一趟。
+ * 替换完仍越顶才收缩：只在完整轮边界整轮丢弃，绝不切碎单轮。
+ * 找不到下一轮起点时立即停手，热区至少保留完整 1 轮。
  */
 function shrinkToCeiling(
 	hotZone: readonly HistoryEntry[],
@@ -67,27 +67,24 @@ function shrinkToCeiling(
 	let tokens = hotZoneTokens(hotZone, edits);
 	while (tokens > maxTokens) {
 		const next = nextTurnStart(hotZone, dropped);
-		if (next !== undefined) {
-			dropped = next;
-		} else {
-			if (dropped >= hotZone.length - 1) break;
-			dropped += 1;
-		}
+		if (next === undefined) break;
+		dropped = next;
 		tokens = hotZoneTokens(hotZone.slice(dropped), edits);
 	}
 	return dropped;
 }
 
 /**
- * 把一段热区收敛到硬天花板以下：先挑超大工具输出做 context_edit 替换，
- * 替换全挑完仍越顶才收缩。已缩掉的条目上的替换要作废，否则那条 edit 落在
- * 切点之前，pi 会静默丢掉。
+ * 把一段热区收敛到硬天花板以下：allowContextEdits 为真时先挑超大工具输出做
+ * context_edit 替换，仍越顶再整轮收缩；为假时直接整轮收缩，不产任何卸载项。
+ * 已缩掉的条目上的替换要作废，否则该 edit 落在切点之前会被宿主静默丢掉。
  */
 export function settleHotZone(
 	hotZone: readonly HistoryEntry[],
 	budget: Config["hotZone"],
+	allowContextEdits = true,
 ): HotZoneSettle {
-	const edits = pickOffloads(hotZone, budget);
+	const edits = allowContextEdits ? pickOffloads(hotZone, budget) : [];
 	const dropped = shrinkToCeiling(hotZone, edits, budget.maxTokens);
 	const kept = hotZone.slice(dropped);
 	const survivors = edits.filter((edit) =>

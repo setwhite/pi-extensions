@@ -5,7 +5,7 @@ export const TOOL_MODES = ["llm", "programmatic"] as const;
 export type Mode = (typeof TOOL_MODES)[number];
 
 /** pi-ai 的 ThinkingLevel：SimpleStreamOptions.reasoning 只收这几个值。 */
-export const THINKING_LEVELS = [
+const THINKING_LEVELS = [
 	"minimal",
 	"low",
 	"medium",

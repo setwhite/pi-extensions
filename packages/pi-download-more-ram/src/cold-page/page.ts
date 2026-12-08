@@ -1,5 +1,8 @@
-/** 冷页的三种身份：阶段前缀、一轮对话、单条条目。 */
-export type PageKind = "phase" | "turn" | "entry";
+/** 冷页原件的两种身份：一轮对话、热区里被换出的单条条目。 */
+export type PageKind = "turn" | "entry";
+
+/** 摘要缓存的三种身份：封存块 Map、合流 Reduce、超大工具输出。只写 .summary.json。 */
+export type CacheKind = "chunk" | "reduce" | "tool";
 
 /**
  * 一份落盘冷页的身份：写盘时定，摘要只是它的投影。
@@ -19,6 +22,15 @@ export interface PageTarget {
 	sessionId: string;
 	kind: PageKind;
 	entryId: string;
+	content: string;
+}
+
+/** 一份摘要缓存的定位：同目录存放，只写 `<kind>-<id>-<fingerprint>.summary.json`，不写 `.md`。 */
+export interface CacheTarget {
+	agentDir: string;
+	sessionId: string;
+	kind: CacheKind;
+	id: string;
 	content: string;
 }
 
