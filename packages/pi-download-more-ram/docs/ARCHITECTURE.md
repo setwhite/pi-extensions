@@ -1,6 +1,6 @@
 # 架构 · pi-download-more-ram
 
-本包遵循最小 package：package 根就是仓库工作目录，`src/` 放模块，`test/` 放测试，`docs/` 放文档。包把长上下文换出到本地冷页，在水位线处换成一条摘要。对外契约见 [spec 0001](specs/0001-pi-download-more-ram.md)，决策见 [ADR 0001](adr/0001-compaction-ownership-and-boundary-draft.md) 至 [ADR 0004](adr/0004-dual-budget-hot-zone-with-hard-ceiling.md)，术语以 [GLOSSARY](GLOSSARY.md) 为准。
+本包遵循最小 package：package 根就是仓库工作目录，`src/` 放模块，`test/` 放测试，`docs/` 放文档。包把长上下文换出到本地冷页，在水位线处换成一条摘要。对外契约见 [spec 0001](specs/0001-pi-download-more-ram.md)，决策见 [ADR 0001](adr/0001-compaction-ownership-and-boundary-draft.md) 至 [ADR 0005](adr/0005-background-call-routing-and-cache.md)，术语以 [GLOSSARY](GLOSSARY.md) 为准。
 
 ## 1. 命名与拆分规则
 
@@ -19,7 +19,7 @@
 |---|---|---|---|
 | `config` | 严格校验、默认值、错误聚合 | 同步读单文件 `config.json` | 无，只读 |
 | `cold-page` | 指纹、路径、Markdown 渲染、过期判定 | `node:fs/promises` 原子写、读回、按天清理 | 磁盘上的冷页文件 |
-| `summary` | 分块、提示词与凭据格式、显式纯程序抽取、按任务合并、冷却与熔断状态机 | 调注入的 `complete`，管超时 | 模型冷却与熔断状态 |
+| `summary` | 分块、提示词与凭据格式、失败分类、显式纯程序抽取、按任务合并、冷却与熔断状态机 | 调注入的 `complete`，管超时与准入判定 | 一份模型冷却与熔断状态（每个实例一份） |
 | `compaction` | 水位判定、双预算切点、热区 `context_edit` 挑选、可预热大输出与阶段划分、草稿拼装 | `turn_end` 异步预热去重、并发上限、`AbortController`、提交时读冷页 | 在途预热表 |
 | `extension` | 无 | pi 事件接线、命令转发、`git status` 快照 | 无，全部交给上面四个模块 |
 
@@ -80,9 +80,13 @@ cold-page -> config
 2. 系统提示词零改动：不注册工具、不加 `promptSnippet` 与 `promptGuidelines`。摘要请求不传工具，提示词里再禁一次。
 3. 先隔离再串行：预热产物按条目 ID 加内容指纹独立落盘，读时合并。在途预热按同一 key 去重并限并发，不共享可变草稿。
 4. `/tree` 与 `/fork` 现读分支：每次从 `getBranch()` 取，不信任内存状态。`session_shutdown` 与 `session_before_switch` 立即 `abortAll()`，不回写失效 `ctx`。
-5. 失败路径显式：未配模型、超时、整链失败、熔断、部分预热失败，各有自己的状态与可见提示，没有静默分支。
-6. 未配模型不擅自切纯程序：`toolMode` 或 `phaseMode` 设为 `"llm"` 且 `models` 为空时，该侧只提醒。纯程序抽取是用户显式选择。
-7. 改写只发生一次：同一条工具输出不重复替换，轮次缩减只做一次，替换与缩减都做完仍超硬顶才缩。
+5. 失败路径显式：未配模型、超时、整链失败、熔断、部分预热失败，各有自己的状态与可见提示，没有静默分支。失败先分类：确定性错误不重试，瞬时错误按 `retries` 重试。
+6. 熔断归属分离：预热与正式压缩各持一份健康状态。投机性预热失败只暂停预热，绝不推进正式压缩的冷却或熔断。
+7. 先判后写：准入判定在落盘之前，冷却期与熔断期零落盘。
+8. 提示不刷屏：只在刚发生失败时提示一次并带上原因，纯跳过静默。
+9. 未配模型不擅自切纯程序：`toolMode` 或 `phaseMode` 设为 `"llm"` 且 `models` 为空时，该侧只提醒。纯程序抽取是用户显式选择。
+10. 改写只发生一次：同一条工具输出不重复替换，轮次缩减只做一次，替换与缩减都做完仍超硬顶才缩。
+11. 冷页自带身份：落盘结果就是 `ArchivedPage`，路径带 kind 前缀。摘要里的指针是它的投影，不是另一份状态。
 
 ## 5. 测试 seam
 
@@ -91,6 +95,7 @@ cold-page -> config
 | seam | 用法 | 覆盖 |
 |---|---|---|
 | `extension` 端到端 | fake pi API、临时 `agentDir`、fake `git`，手动发事件 | 事件接线、低水位零 entry、系统提示词字节一致、`/tree`、`session_before_compact` 分流、命令、draft 提交与 `appendUsage` |
+| `extension` 真协议层 | 宿主 `ModelRuntime` + 内置 opencode-go provider，只在最底层 `fetch` 截请求 | `x-opencode-session`、`Authorization`、无 prompt cache、`reasoning_effort` |
 | `compaction` 纯规划 | 纯函数，表驱动，零 mock | 生效水位、切点、双预算取高、硬顶替换与缩减、预热阶段划分 |
 | `compaction` 预热协调器 | 注入 fake `complete` 与可控时钟，观察 `AbortSignal` | 同 key 去重、并发上限、`pending` / `ready` / `failed`、`abortAll()` |
 | `summary` 策略与状态机 | 注入 fake `complete` 记录请求，表驱动迁移 | 无工具双保险、分块、按任务合并、回退链、冷却、熔断、未配模型、纯程序抽取 |
@@ -98,7 +103,7 @@ cold-page -> config
 | `config` 校验与 README 对账 | 临时目录写 `config.json`，读两份 README 的配置块比对 `DEFAULTS` | 缺失全默认、严格 JSON、一次报全错误、未知字段、文档与代码一致 |
 | `test/boundary.test.ts` | 读源码 import 与 `scripts/import-graph.mjs` 比对 | 依赖方向、单一出口、fs 与宿主白名单、禁深引、四个非壳模块不读时钟与环境变量 |
 
-mock 只有三处：fake pi API、注入的 `complete`、fake `git`。时钟与随机从参数进。
+mock 只有三处：fake pi API、注入的 `complete`、fake `git`。时钟与随机从参数进。真协议层那条测试不 mock 任何 provider 代码，只替换最底层的 `fetch`。
 
 ## 6. 文档职责
 

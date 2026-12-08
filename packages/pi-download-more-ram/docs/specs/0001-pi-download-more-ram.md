@@ -27,7 +27,7 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 | `summarizer` | `toolMode` | `"llm" \| "programmatic"` | `"llm"` |
 | | `phaseMode` | `"llm" \| "programmatic"` | `"llm"` |
 | | `models` | `string[]` | `[]` |
-| | `reasoning?` | string | 无 |
+| | `reasoning?` | `"off" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | 无 |
 | | `retries` | number | 1 |
 | | `timeoutMs` | number | 120000 |
 | | `cooldownMs` | number | 300000 |
@@ -53,6 +53,7 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 - 数值字段必须是非负整数。`tokens`、`timeoutMs`、`chunkMaxTokens`、`maxConcurrency` 必须大于 0。
 - `pageRetentionMs: 0` 表示关闭清理，不是错误。
 - `models` 每项必须是非空字符串。重复项报错。
+- `reasoning` 只接受 pi 的思考级别：`"off"`、`"minimal"`、`"low"`、`"medium"`、`"high"`、`"xhigh"`、`"max"`。空白串与其他取值都报错。
 - `toolMode` 与 `phaseMode` 只接受 `"llm"` 与 `"programmatic"` 两个字符串字面量。
 - `referenceTemplate` 必须同时包含 `{topic}` 与 `{path}`。
 - 生效水位线取 `min(watermark.tokens, contextWindow - smallWindowReserveTokens)`。结果小于等于 0 时按 0 处理，等于每轮都达线，不报错退出。
@@ -61,10 +62,14 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 
 落盘路径：
 
-- 原件：`<agentDir>/pi-download-more-ram/pages/<sessionKey>/<entryId>-<fingerprint>.md`
-- 预热缓存：同目录 `<entryId>-<fingerprint>.summary.json`
+- 原件：`<agentDir>/pi-download-more-ram/pages/<sessionKey>/<kind>-<entryId>-<fingerprint>.md`
+- 预热缓存：同目录 `<kind>-<entryId>-<fingerprint>.summary.json`
+
+`kind` 是 `phase`、`turn` 或 `entry`：阶段预热写 `phase-` 页；压缩切点前的历史按轮写 `turn-` 页，一页一轮，锚定该轮首条条目；热区里被 `context_edit` 替换的条目按条写 `entry-` 页。前缀进文件名，同一个 `entryId` 只有一种语义。
 
 `sessionKey` 是会话 ID 的白名单替换结果：非 `[A-Za-z0-9._-]` 字符替换成 `_`，空 ID 用 `default`。`fingerprint` 是内容 SHA-256 的前 16 位十六进制。`sessionKey` 与 `entryId` 各自截断到最多 64 字符，配合 16 位指纹不会撞名，Windows 的 260 字符路径上限也不会越界。
+
+`ArchivedPage` 是落盘结果的形状：`path`、`kind`、`topic`、`entryIds`、`tokens`。`topic` 在该页写盘时按首条非空正文的首行算出，折叠空白并按 Unicode 码点截断到 80。
 
 写入规则：
 
@@ -79,7 +84,9 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 
 三个显式联合类型，不用布尔标志拼接。
 
-`SummarizerHealth`：`idle` | `cooling_down` | `circuit_open`
+`SummarizerHealth`：`idle` | `cooling_down` | `circuit_open`。预热与正式压缩各持一份，互不推进。
+
+`Gate`：`allow` | `unconfigured` | `cooling_down` | `circuit_open`。准入判定与写盘解耦：调用方先问 `admit(side, manual)`，再决定是否落页。冷却与熔断只挡自动请求，手动 `/compact` 放行一次；`unconfigured` 是这一侧压根没有总结器，手动也挡。
 
 `SummaryOutcome`：`ok` | `unconfigured` | `cooling_down` | `circuit_open` | `aborted` | `failed`
 
@@ -97,32 +104,45 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 | `cooling_down` | 冷却到期后再次失败，计数满 `maxConsecutiveFailures` | `circuit_open` |
 | `circuit_open` | 用户手动 `/compact` | 允许一次。成功回 `idle`，失败留在 `circuit_open` |
 
+失败时 `HealthState.lastError` 记下最后一次的真实原因；成功后清零，冷却到期只回 `idle`、保留计数与原因。
+
 `PrewarmState` 迁移：`pending` 到 `ready` 或 `failed`，不回到 `pending`。同 key 已有 `ready` 时直接复用，不再请求。
 
 ### 运行时边界
 
 - 低于生效水位线：`turn_end` 只 fire-and-forget 触发异步预热。零 entry 写入、零上下文改写、系统提示词零改动。
-- 摘要请求：经 `ctx.modelRegistry` 调 `complete`，不传工具定义。提示词用简短直白英文，明禁工具调用，并要求原样保留已有的本地路径指针，两道保险。不复述字段含义。
-- 路径指针：模型只产出 `{topic}` 与事实，不写路径。`When checking {topic}, read {path}` 的 `{path}` 由程序按本次冷页实际落盘结果确定性拼接，渲染后写进 draft。历史里已有的指针仍要求模型原样保留，程序不重算。依据见 [0007 调研](../research/0007-billion-context-lsm.md)。
-- 任一侧设为 `"llm"` 且 `models: []`：该侧只提醒，不自动切纯程序，返回 `unconfigured`。另一侧设为 `"programmatic"` 时照常执行，零模型请求。
-- 超时或报错：单次调用内按回退链换下一个模型，`retries + 1` 轮一次试完，轮间不等待。冷却只跨调用：整条链失败才进 `cooling_down`，冷却期内不再发自动请求。整条链失败就跳过本次压缩，不写 draft，失败计数加 1。
+- 摘要请求：经 `ctx.modelRegistry` 调 `streamSimple(...).result()`，只带 messages，不传工具定义。这条路径把输出上限设成模型的 `maxTokens`；openai 系 adapter 的 `complete` 不传时不发这个字段。提示词用简短直白英文，明禁工具调用。不复述字段含义。
+
+- 后台调用 options：必带 `signal`、`sessionId` 与 `cacheRetention: "none"`，不传 `headers`。`sessionId` 是会话内稳定一次的路由键：会话 ID 非空时为 `<sessionId>-ram`，为空时为新生成的 UUID。鉴权头与 opencode-go 的 `x-opencode-session` 由宿主的 `prepareRequest` / provider 包装器合并。`cacheRetention: "none"` 让一次性摘要不写 prompt cache。
+- 思考级别：`summarizer.reasoning` 不写或为 `"off"` 时不发 `reasoning`，沿用 provider 默认；其余取值在模型声明 `reasoning: true` 时原样作为 `reasoning` 发出，回退链里每个候选模型、每次预热与压缩调用都带同一个级别。档位是否被模型支持由 pi 按 `thinkingLevelMap` 收敛。
+- 失败判定：`stopReason` 为 `error`、`aborted` 或 `length` 都算本次调用失败，转成异常后进入回退链。`length` 覆盖输出预算耗尽、正文为空的情况。
+
+- 失败分类：确定性客户端与协议错误判 fatal——状态码 `400`、`401`、`403`、`404`、`405`、`409`、`413`、`422`，以及缺会话头与鉴权类文案。fatal 当场收手，不再跑第二轮回退。其余（超时、网络、`408`、`429`、`5xx`、判不出来的）判 transient，按 `retries` 重试。
+- 路径指针：模型只产出事实，不写路径也不写 topic。`## Pages` 由 compaction 层按本次 `ArchivedPage[]` 渲染：先一行目录，再给每个轮页一条 `When checking {topic}, read {path}`，上限 8 条，超出只写一行「另有 N 页在 <dir>」。`{path}` 只取落盘路径，`{topic}` 只取该页写盘时算出的 topic。模型抄写模板形状的整行事实被丢弃。依据见 [0007 调研](../research/0007-billion-context-lsm.md)。
+- 任一侧设为 `"llm"` 且 `models: []`：该侧在准入判定就返回 `unconfigured`，不落页、不请求；自动路径每个会话只提醒一次，手动 `/compact` 每次都答复。不自动切纯程序。另一侧设为 `"programmatic"` 时照常执行，零模型请求。
+- 超时或报错：单次调用内按回退链换下一个模型，transient 错误走满 `retries + 1` 轮，轮间不等待。冷却只跨调用：整条链失败才进 `cooling_down`，冷却期内不再发自动请求。整条链失败就跳过本次压缩，不写 draft，失败计数加 1，并把最后一次的真实原因一路带到提示与 `/ram-status`。
+
+- 准入判定前移：压缩在 `archiveBranch` 之前、预热在 `writePage` 之前调用 `admit(side, manual)`。未配模型、冷却期与熔断期都零落盘。
 - 外部取消：`signal` 已取消或在途被取消时立即收手，返回 `aborted`。不算失败、不计冷却、不给提示。
 - 达线提交：在 `agent_before_settle` 返回 `compaction` draft。切点按 `max(hotZone.minTokens, hotZone.minTurns)` 定热区。超 `hotZone.maxTokens` 硬顶时，先用 `context_edit` 把热区超大工具输出替换成摘要加本地路径，全替换完仍超才安全缩减轮次。draft 不带 `continue: true`，压缩完安静等用户下一条消息。
-- draft 内容：历史归档声明、凭据、`When checking <topic>, read <path>` 指针（`{path}` 取自冷页落盘路径，非模型文本）、按任务合并的旧摘要、可选的 `git status` 快照。用 `pi.appendUsage` 记账。
-- `session_before_compact`：pi 自动触发且未达本扩展水位线时返回 `{ cancel: true }`。已达线却切不出计划（整段历史都落在热区，例如单条超大工具输出）时返回 `undefined`，交回 pi 原生压缩兜底。手动 `/compact [focus]` 或已达线且有计划时走本扩展管线。
-- 命令：`/ram-status` 显示水位、预热状态、熔断状态，可带 focus prompt 手动触发压缩。`/compact [focus]` 的重点文本进摘要提示。不注册任何自定义 LLM 工具。
+- draft 内容：历史归档声明、凭据、按任务合并的旧摘要、由 `ArchivedPage[]` 渲染的 `## Pages` 段、可选的 `git status` 快照。`details` 是结构化索引 `{ directory, pages: ArchivedPage[] }`。`agent_before_settle` 路径用 `pi.appendUsage` 记账；`session_before_compact` 路径把同一次调用的 `usage` 交给宿主，由宿主写进 compaction entry。
+- `session_before_compact`：只有 `reason: "threshold"` 且未达本扩展水位线时返回 `{ cancel: true }`。`reason: "overflow"` 与手动 `/compact` 都不 cancel：超窗重试是 pi 中断回合后的恢复路径，cancel 会让它既不压缩也不重试。其余任何非 draft 结果（切不出计划、整链失败、冷却、熔断、外部取消）都返回 `undefined`，交回 pi 原生压缩兜底。手动 `/compact [focus]`、超窗重试或已达线且能产出 draft 时走本扩展管线。
+- 命令：`/ram-status` 显示四行——水位（含用量，宿主的 `tokens` 为 null 时按条目估算并标 `(estimated)`；会话未就绪时这一行写 `config:` 原因）、预热产物计数、预热健康、压缩健康；健康行包含失败数、剩余冷却时间（如有）与 `last error`。可带 focus prompt 手动触发压缩。`/compact [focus]` 的重点文本进摘要提示。不注册任何自定义 LLM 工具。
+
+- 通知：只在刚发生失败时提示一次，内容含最后一次的真实原因；本次同时触发 `circuit_open` 就把熔断与恢复办法并进同一条。纯跳过（冷却期、已开的熔断、外部取消）静默。未配模型的提醒按会话去重，自动路径一个会话只弹一条。
 - `/tree` 与 `/fork`：始终现读 `getBranch()`，不信任内存状态。`session_shutdown` 与 `session_before_switch` 立即 `abortAll()`，禁止回写失效 `ctx`。
 
 ### 失败路径
 
 | 触发 | 行为 | 用户可见 |
 |---|---|---|
-| 未配模型（设为 `llm` 的一侧） | 该侧不请求，返回 `unconfigured`；另一侧照常 | 一条提醒，说明如何配 `summarizer.models` |
-| 单次超时 | 换下一个模型，进入 `cooling_down` | 无，除非整链失败 |
-| 整链失败 | 跳过本次压缩，失败计数加 1 | 一条失败提示 |
-| 熔断 | 停止自动压缩，等手动触发或重启 | 一条熔断提示与恢复办法 |
+| 未配模型（设为 `llm` 的一侧） | 准入返回 `unconfigured`，不落页也不请求；另一侧照常 | 每个会话一条提醒，说明如何配 `summarizer.models` |
+| 单次超时 | 换下一个模型；transient 才走下一轮，fatal 当场收手 | 无，除非整链失败 |
+| 整链失败 | 跳过本次压缩，失败计数加 1，记下 `lastError` | 一条带原因的提示；同时触发熔断时并入同一条 |
+| 熔断 | 停止自动压缩，等手动触发或重启 | 跨入熔断那一次提示；之后跳过静默 |
+| 冷却期内自动压缩 | 不发请求，返回 `cooling_down`，不落页 | 无 |
 | 外部取消（shutdown、切分支） | 立即收手，返回 `aborted`，不写 draft、不计数、不进冷却 | 无 |
-| 部分预热失败 | 只丢弃失败 key，保留 `ready` 的产物 | 无 |
+| 部分预热失败 | 只丢弃失败 key，保留 `ready` 的产物；预热自己的熔断不影响正式压缩 | 无；原因进 `/ram-status` 与预热槽位 |
 
 ## 验收
 
@@ -148,7 +168,7 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 
 - 边界：`cold-page` 的指纹、路径与写入。
 - 输入：同一 `sessionKey`、`entryId` 与内容连写两次，再用不同内容写一次。会话 ID 含 `/` 与空格。
-- 输出：路径为 `<agentDir>/pi-download-more-ram/pages/<sessionKey>/<entryId>-<fingerprint>.md`，`sessionKey` 已做白名单替换。同内容第二次不写盘，`mtime` 不变。读回内容与写入全等。
+- 输出：路径为 `<agentDir>/pi-download-more-ram/pages/<sessionKey>/<kind>-<entryId>-<fingerprint>.md`，`sessionKey` 已做白名单替换。同内容第二次不写盘，`mtime` 不变。读回内容与写入全等。
 - 命令：`pnpm --filter pi-download-more-ram exec vitest run test/cold-page/store.test.ts`
 - 失败判据：二次写改 mtime、路径不含指纹、目标文件先出现后补内容、路径逃出 `agentDir`。
 
@@ -163,10 +183,10 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 ### AC5 摘要请求双保险与分块
 
 - 边界：`summary` 的提示词与分块。
-- 输入：4 条消息加一条旧摘要，一条已有的 `When checking <topic>, read <path>` 指针，`chunkMaxTokens` 设小值。注入 fake `complete` 记录请求，冷页落盘结果用 fake 桩。再加一例：首段回复没有 topic、第二段有。
-- 输出：请求不带工具定义。提示词是简短英文，禁调工具句只有一处，占位符只有 `{topic}`，不出现 `{path}`，历史归档声明原样出现，没有复述字段含义的句子。指针按 `referenceTemplate` 由程序渲染，`{path}` 等于冷页实际落盘路径，与模型返回文本无关。已写入摘要的历史指针逐字保留。`{topic}` 取第一个非空的 topic 段，换行与多余空白折叠成一行，按 Unicode 码点截断到 80（emoji 不会被切成孤立代理）。模型抄写的指针按模板结构整行丢弃，正常事实不误删。消息按顺序贪心装块，单条消息不拆，块内 token 和不超过 `chunkMaxTokens`：能整除时块数等于 `ceil(tokens / chunkMaxTokens)`，单条超预算时块数可以更多。拼接顺序稳定，首尾不丢。
+- 输入：4 条消息加一条旧摘要，`chunkMaxTokens` 设小值。注入 fake `complete` 记录请求。
+- 输出：请求不带工具定义。提示词是简短英文，禁调工具句只有一处，不含任何占位符，历史归档声明原样出现，没有复述字段含义的句子。模型只产出事实；渲染后的摘要正文没有 `## Pages`。模型抄写的指针按模板结构整行丢弃，正常事实不误删。旧摘要的事实与未完成项进提示词。消息按顺序贪心装块，单条消息不拆，块内 token 和不超过 `chunkMaxTokens`：能整除时块数等于 `ceil(tokens / chunkMaxTokens)`，单条超预算时块数可以更多。拼接顺序稳定，首尾不丢。
 - 命令：`pnpm --filter pi-download-more-ram exec vitest run test/summary/prompt.test.ts`
-- 失败判据：请求带工具、提示词要求模型写 `{path}`、提示词夹中文模板或冗余说明、禁调工具句重复、指针路径取自模型文本而非落盘结果、历史指针被改写、首段无 topic 时丢主题、分块丢尾部、拼接顺序随哈希变化。
+- 失败判据：请求带工具、提示词要求模型写路径或 topic、提示词夹中文模板或冗余说明、禁调工具句重复、摘要正文里出现指针、分块丢尾部、拼接顺序随哈希变化。
 
 ### AC6 回退、冷却与熔断
 
@@ -180,7 +200,7 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 
 - 边界：`summary` 的两侧模式分支。
 - 输入：`toolMode: "programmatic"`、`phaseMode: "llm"`、`models: []`，带超大工具输出与早期消息。再换成两侧都 `"llm"` 且 `models: []`。再换成两侧都 `"programmatic"`。两条旧摘要各含一个未完成项与一个已完成项。
-- 输出：第一种里工具输出走纯程序抽取，零模型请求；早期阶段返回 `unconfigured`，只产生一条提醒。第二种两侧都返回 `unconfigured`，零请求。第三种全部纯程序抽取，零请求。合并结果保留两个未完成项，已完成项去重。
+- 输出：第一种里工具输出走纯程序抽取，零模型请求；早期阶段的准入返回 `unconfigured`，只产生一条提醒。第二种两侧的准入都返回 `unconfigured`，零请求。第三种全部纯程序抽取，零请求。合并结果保留两个未完成项，已完成项去重。
 - 命令：`pnpm --filter pi-download-more-ram exec vitest run test/summary/merge.test.ts`
 - 失败判据：未配模型时自动把 `llm` 一侧切纯程序、`programmatic` 一侧仍发请求、两侧开关互相覆盖、合并丢未完成项、已完成项重复。
 
@@ -212,9 +232,9 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 
 - 边界：`extension` 接 `agent_before_settle`。
 - 输入：fake pi API，13 万 token 历史，`guidance.includeGitStatus: true`，fake `git` 返回固定快照。
-- 输出：返回一个 `compaction` draft，`firstKeptEntryId` 等于预期切点，`summary` 含归档声明、凭据与冷页路径，`details` 带页面路径列表（按首次出现去重），不带 `continue: true`。`pi.appendUsage` 调用一次，token 数大于 0；一次压缩分多块请求时，记录的用量是各块之和。
+- 输出：返回一个 `compaction` draft，`firstKeptEntryId` 等于预期切点，`summary` 含归档声明、凭据、`## Pages` 目录行与每个轮页一条指针，`details` 是 `{ directory, pages: ArchivedPage[] }` 结构化索引，不带 `continue: true`。切点前的历史按轮落页：两轮就是两页，不是十二条单条页。`pi.appendUsage` 调用一次，token 数大于 0；一次压缩分多块请求时，记录的用量是各块之和。
 - 命令：`pnpm --filter pi-download-more-ram exec vitest run test/extension/draft.test.ts`
-- 失败判据：不返回 draft、出现 `continue: true`、`tokensBefore` 由扩展填、路径缺失、`appendUsage` 未调用或重复调用。
+- 失败判据：不返回 draft、出现 `continue: true`、`tokensBefore` 由扩展填、路径缺失、`details` 仍是路径字符串数组、一条消息一页、`appendUsage` 未调用或重复调用。
 
 ### AC12 零改动与分支隔离
 
@@ -228,9 +248,17 @@ JSON 必须严格：注释、尾逗号、重复键、未知字段都算错误。
 
 - 边界：`extension` 的 `session_before_compact` 与命令。
 - 输入：未达线时 pi 触发 `session_before_compact`。已达线但整段历史落热区时再触发一次。手动 `/compact 只保留测试结论`。`/ram-status`。
-- 输出：未达线返回 `{ cancel: true }`。已达线却没有计划时返回 `undefined`，交回 pi 原生压缩。手动 focus 进入本扩展管线，focus 文本出现在摘要提示里。`/ram-status` 输出水位、预热、熔断三段，零 entry 写入。
+- 输出：未达线的阈值触发返回 `{ cancel: true }`；超窗重试不 cancel，交回 pi。已达线却没有计划、整链失败、冷却、熔断时都返回 `undefined`，交回 pi 原生压缩。手动 focus 进入本扩展管线，focus 文本出现在摘要提示里；成功时 draft 带本次调用的 `usage`。`/ram-status` 输出水位（含用量，null 时标 `(estimated)`）、预热计数、预热健康、压缩健康四行，零 entry 写入。失败只提示一次，冷却期内的再次跳过静默。
 - 命令：`pnpm --filter pi-download-more-ram exec vitest run test/extension/commands.test.ts` 与 `pnpm --filter pi-download-more-ram test:e2e`
-- 失败判据：未达线仍自动压缩、越线无计划时仍 cancel（堵死 pi 兜底，手动 `/compact` 同样算）、focus 丢失、命令写 entry、status 缺段、e2e 回合跑不通。
+- 失败判据：未达线仍自动压缩、任何非 draft 结果返回 cancel（堵死 pi 兜底，手动 `/compact` 同样算）、focus 丢失、命令写 entry、status 缺段或仍显示 `used unknown`、失败刷屏、e2e 回合跑不通。
+
+### AC14 真协议层契约
+
+- 边界：`extension` → 宿主 `ModelRuntime` → opencode-go provider 包装器 → openai-completions adapter → 最底层 `fetch`。
+- 输入：静态凭据、`opencode-go/beam-contributor`、`summarizer.reasoning: "max"`，把 `fetch` 换成只记录不联网的桩，返回一条 OpenAI 兼容 SSE。同一模型另发一条 `cacheRetention: "short"` 的对照请求。
+- 输出：真实请求打到 `https://opencode.ai/inference/go/openai/v1/chat/completions`；带非空且不等于主会话 ID 的 `x-opencode-session`；带 `Authorization`；body 有 `reasoning_effort`，没有 `prompt_cache_key` 与 `cache_control`；不写 `reasoning` 时 body 没有 `reasoning_effort`。对照请求证明该模型在默认 cacheRetention 下会写 `prompt_cache_key`。
+- 命令：`pnpm --filter pi-download-more-ram test:e2e`
+- 失败判据：请求缺 `x-opencode-session`、路由键等于主会话 ID、body 出现 `prompt_cache_key` 或 `cache_control`、`reasoning_effort` 缺失或未被 `model.reasoning` 过滤、测试需要真实 API key 或联网。
 
 ## 不做的
 
