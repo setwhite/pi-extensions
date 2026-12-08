@@ -144,6 +144,56 @@ describe("turn_end", () => {
 		expect(asked).toHaveLength(1);
 	});
 
+	it("records one usage entry per prewarm model call and none on reuse", async () => {
+		const dir = await tempAgentDir();
+		await writeConfig(dir, {
+			hotZone: { minTokens: 500, minTurns: 1 },
+			summarizer: { models: ["fake/model"], retries: 0 },
+			prewarm: { phaseMinTokens: 2_000 },
+		});
+		// 8 轮 × 800 token：热区留最后 1 轮，封存 5 600 token 切成 2 块 + 1 次合流。
+		const specs: { id: string; role: "user" | "assistant"; tokens: number }[] =
+			[];
+		for (let index = 0; index < 16; index += 1) {
+			specs.push({
+				id: `e${index}`,
+				role: index % 2 === 0 ? "user" : "assistant",
+				tokens: 400,
+			});
+		}
+		const host = fakeHost({ branch: branchOf(specs) });
+		createWiring({
+			env: { PI_CODING_AGENT_DIR: dir },
+			ask: async () => ({
+				text: "topic: build\nfacts:\n- exit code: 1",
+				provider: "fake",
+				model: "model",
+				usage: USAGE,
+			}),
+		})(host.host);
+		await host.fire("session_start", { reason: "startup" });
+
+		await host.fire("turn_end", { turnIndex: 0 });
+		await waitFor(() => host.usageRecords.length === 3);
+
+		expect(host.usageRecords.map((record) => record.kind)).toEqual([
+			"pi-download-more-ram",
+			"pi-download-more-ram",
+			"pi-download-more-ram",
+		]);
+		expect(host.usageRecords.map((record) => record.note)).toEqual([
+			"prewarm",
+			"prewarm",
+			"prewarm",
+		]);
+		expect(host.usageRecords[0]?.usage.totalTokens).toBe(2);
+
+		// 同一分支再触发一次 turn_end：全命中内存槽位，不得重复记账。
+		await host.fire("turn_end", { turnIndex: 1 });
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(host.usageRecords).toHaveLength(3);
+	});
+
 	it("writes no page while the prewarm summarizer is cooling down", async () => {
 		const dir = await tempAgentDir();
 		await writeConfig(dir, {

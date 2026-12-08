@@ -18,6 +18,7 @@ import { askViaRegistry } from "./model.ts";
 import type { ExtensionOptions } from "./options.ts";
 import { createWarmCoordinator } from "./prewarm-plan.ts";
 import { routingIdOf } from "./routing.ts";
+import { recordingComplete } from "./warm-usage.ts";
 
 /** 一个会话的全部壳：配置、健康状态、预热协调器与取消信号。 */
 export interface SessionScope {
@@ -106,7 +107,7 @@ export function openScope(
 	});
 	const warmSummarizer = createSummarizer({
 		config,
-		complete: bridge.complete,
+		complete: recordingComplete(bridge, binding.host),
 		now,
 	});
 	const controller = new AbortController();

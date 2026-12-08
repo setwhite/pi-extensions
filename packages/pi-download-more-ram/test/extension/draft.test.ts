@@ -149,10 +149,17 @@ describe("concurrent prewarm", () => {
 		const result = await settling;
 
 		expect(result[0]).toBeDefined();
-		expect(host.usageRecords).toHaveLength(1);
-		expect(host.usageRecords[0]?.provider).toBe("compact-provider");
-		expect(host.usageRecords[0]?.model).toBe("compact-model");
-		expect(host.usageRecords[0]?.usage.totalTokens).toBe(111);
+		// 预热与压缩各记各的：预热回复落在压缩期间也不改归属。
+		expect(host.usageRecords).toHaveLength(2);
+		const warm = host.usageRecords.find((record) => record.note === "prewarm");
+		const compact = host.usageRecords.find(
+			(record) => record.note === undefined,
+		);
+		expect(warm?.provider).toBe("prewarm-provider");
+		expect(warm?.usage.totalTokens).toBe(999);
+		expect(compact?.provider).toBe("compact-provider");
+		expect(compact?.model).toBe("compact-model");
+		expect(compact?.usage.totalTokens).toBe(111);
 	});
 });
 
@@ -220,9 +227,15 @@ describe("prewarm landing between chunks", () => {
 
 		expect(result[0]).toBeDefined();
 		expect(chunks).toBe(3);
-		expect(host.usageRecords).toHaveLength(1);
-		expect(host.usageRecords[0]?.provider).toBe("compact-provider");
-		expect(host.usageRecords[0]?.usage.totalTokens).toBe(333);
+		// 三块压缩合流成一条压缩记录；预热那条单独记，互不吞并。
+		const compact = host.usageRecords.find(
+			(record) => record.note === undefined,
+		);
+		expect(compact?.provider).toBe("compact-provider");
+		expect(compact?.usage.totalTokens).toBe(333);
+		expect(
+			host.usageRecords.filter((record) => record.note === "prewarm"),
+		).toHaveLength(1);
 	});
 });
 
@@ -641,7 +654,13 @@ describe("AC8 zero-recompute commit, mixed wait, and secondary compaction", () =
 		);
 
 		expect(prompts).toHaveLength(3);
-		expect(host.usageRecords).toHaveLength(0);
+		// 预热 3 次调用各记一条；全命中提交不再新增，合计仍是 3 条。
+		expect(host.usageRecords).toHaveLength(3);
+		expect(host.usageRecords.map((record) => record.note)).toEqual([
+			"prewarm",
+			"prewarm",
+			"prewarm",
+		]);
 		expect(compaction?.firstKeptEntryId).toBe("e12");
 		expect(compaction?.summary).toContain("prewarmed-reduced-fact");
 		expect(compaction?.summary).toContain("check rollout");
@@ -699,7 +718,7 @@ describe("AC8 zero-recompute commit, mixed wait, and secondary compaction", () =
 
 		expect(compaction?.firstKeptEntryId).toBe("e12");
 		expect(prompts).toHaveLength(3);
-		expect(host.usageRecords).toHaveLength(0);
+		expect(host.usageRecords).toHaveLength(3);
 	});
 
 	it("waits on in-flight pending chunks without resending and computes only missing chunks concurrently", async () => {
@@ -765,9 +784,16 @@ describe("AC8 zero-recompute commit, mixed wait, and secondary compaction", () =
 
 		expect(counts).toEqual({ c0: 1, c1: 1, c2: 1, c3: 1, reduce: 1 });
 		expect(maxMissingInFlight).toBe(2);
-		// 本次提交实际发了 c2 + c3 + reduce 共 3 次模型调用；c0、c1 绝不重复记账。
-		expect(host.usageRecords).toHaveLength(1);
-		expect(host.usageRecords[0]?.usage.totalTokens).toBe(3 * USAGE.totalTokens);
+		// 本次提交实际发了 c2 + c3 + reduce 共 3 次模型调用；c0、c1 只按预热各记一次。
+		const commitRecords = host.usageRecords.filter(
+			(record) => record.note === undefined,
+		);
+		expect(commitRecords).toHaveLength(1);
+		expect(commitRecords[0]?.usage.totalTokens).toBe(3 * USAGE.totalTokens);
+		// 预热侧：c0、c1 与它们的两块合流各记一条；提交侧另记一条 4 块合流。
+		expect(
+			host.usageRecords.filter((record) => record.note === "prewarm"),
+		).toHaveLength(3);
 		expect(compaction?.summary).toContain("merged-all-four-chunks");
 	});
 

@@ -36,6 +36,8 @@ function addUsage(first: ModelUsage, second: ModelUsage): ModelUsage {
 /** 模型桥：会话级共享的 complete 给预热用，压缩每次另开一份采集。 */
 export interface ModelBridge {
 	complete: Complete;
+	/** 单次调用原样返回回复：预热要逐次记账，不能像 complete 那样把 usage 丢掉。 */
+	call(request: CompletionRequest): Promise<ModelReply>;
 	capture(): UsageCapture;
 }
 
@@ -58,6 +60,7 @@ export function createModelBridge(
 		);
 	return {
 		complete: async (request) => (await call(request)).text,
+		call,
 		capture: () => {
 			let last: ModelReply | undefined;
 			let total: ModelUsage | undefined;
