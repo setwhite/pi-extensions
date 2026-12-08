@@ -30,6 +30,7 @@
 - 修：spec 的 AC3 路径补上 `kind` 前缀，与落盘路径一致。
 - 修：路径抽取先吃整段 token，再切在「扩展名 + 边界」处。`.next`、`.config`、`.venv`、`/a/b.md/c.d` 这类点号目录以前被当成文件名截断，还会回吐一条 `/static/x.js` 式的伪绝对路径；顺带认回 `#L12`、反引号、`b.min.js`、`path:12` 这些结尾。
 - 修：路径抽取的遮罩从「每命中一次重拼整行」改成单遍拼接，并按 10 条上限提前收手。1MB 单行 25k 条路径从 8.4 秒降到约 12 毫秒。
+- 改：预热阶段的模型调用逐次记入 `usage`（`note: "prewarm"`），缓存命中的槽位不发请求、不记账。以前预热花费在会话统计里恒为 0。
 - 改：预热与摘要升级为按轮封存块滚动预热加两阶段 Map-Reduce 合流。`turn_end` 并发预热热区前全部封存块并在全块就绪后自动预热无 `focus` 合流，到达水位线提交时复用内存、在途与磁盘 `.summary.json` 缓存（全命中时提交阶段零模型调用、零重复记账），仅并发补算缺失块；手动 `/compact <focus>` 复用已预热块摘要，只发一次带 `focus` 合流请求；二次及后续压缩将剥离旧外壳后的上代摘要传入合流。
 - 修：分支投影对齐宿主视图。`readBranch` 继承最新 `compaction.summary` 并按 `firstKeptEntryId` 截取活跃条目，应用活跃 `context_edit` 删除与替换，同时提取 `toolCall`、`custom_message` 与 `branch_summary`，并将纯正文与冷页渲染头解耦。
 - 修：切点、缩轮与冷页细节收口。切点与硬天花板缩轮严格落在完整轮边界，自动模式下热区加未封存零头不超硬顶时切点对齐最后封存块末尾；`session_before_compact` 禁止热区 `context_edit`；废弃 `phase-*.md`，预热只写受 `pageRetentionMs` 管辖的 `.summary.json` 缓存；空正文轮不落盘，纯工具轮以工具名列表作 `topic`；指针路径统一正斜杠加反引号并免疫 `$` 替换与 CommonMark 转义。
