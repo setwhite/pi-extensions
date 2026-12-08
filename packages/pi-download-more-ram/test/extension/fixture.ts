@@ -1,3 +1,5 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { type Config, DEFAULTS } from "../../src/config/index.ts";
 
@@ -92,6 +94,20 @@ export function deferred(): { wait: Promise<void>; release(): void } {
 		release = () => resolve();
 	});
 	return { wait, release };
+}
+
+/** pages/<session>/ 下的文件路径，用来断言落盘与冷却期零落盘。 */
+export async function pageFilesOf(agentDir: string): Promise<string[]> {
+	const pages = join(agentDir, "pi-download-more-ram", "pages");
+	const sessions = await readdir(pages).catch(() => [] as string[]);
+	const found: string[] = [];
+	for (const session of sessions) {
+		const names = await readdir(join(pages, session)).catch(
+			() => [] as string[],
+		);
+		found.push(...names.map((name) => join(pages, session, name)));
+	}
+	return found.sort();
 }
 
 export function tick(): Promise<void> {

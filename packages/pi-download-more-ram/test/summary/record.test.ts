@@ -8,7 +8,6 @@ const RECORD: SummaryRecord = {
 	facts: ["ran pnpm test"],
 	open: ["ship the parser"],
 	done: [],
-	pointers: ["When checking tests, read C:/cold/e-1-aaaa.md"],
 };
 
 /** 每一处不合法都算未命中：宁可重算，也不带半份摘要进上下文。 */
@@ -23,8 +22,6 @@ const MALFORMED: [string, unknown][] = [
 	["facts with a non-string", { ...RECORD, facts: ["ok", 2] }],
 	["a non-array open", { ...RECORD, open: {} }],
 	["a numeric done", { ...RECORD, done: 1 }],
-	["a string pointers", { ...RECORD, pointers: "When checking tests" }],
-	["pointers with a null", { ...RECORD, pointers: [null] }],
 	["every field missing", { notice: undefined, facts: undefined }],
 ];
 
@@ -44,13 +41,22 @@ describe("parseStoredRecord", () => {
 			"facts",
 			"open",
 			"done",
-			"pointers",
 		]);
+	});
+
+	it("drops an old pointer list instead of carrying it forward", () => {
+		const parsed = parseStoredRecord({
+			...RECORD,
+			pointers: ["When checking tests, read C:/cold/e-1-aaaa.md"],
+		});
+
+		expect(parsed).toEqual(RECORD);
+		expect(Object.keys(parsed ?? {})).not.toContain("pointers");
 	});
 
 	it("does not let a stored __proto__ reach the prototype", () => {
 		const stored = JSON.parse(
-			'{"notice":"n","facts":[],"open":[],"done":[],"pointers":[],"__proto__":{"polluted":true}}',
+			'{"notice":"n","facts":[],"open":[],"done":[],"__proto__":{"polluted":true}}',
 		);
 		const parsed = parseStoredRecord(stored);
 
@@ -59,9 +65,8 @@ describe("parseStoredRecord", () => {
 			facts: [],
 			open: [],
 			done: [],
-			pointers: [],
 		});
-		expect(Object.keys(parsed ?? {})).toHaveLength(5);
+		expect(Object.keys(parsed ?? {})).toHaveLength(4);
 		expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
 	});
 });

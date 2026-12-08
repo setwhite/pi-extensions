@@ -5,7 +5,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
+import type { ThinkingLevel } from "../src/config/index.ts";
 
 const SRC = fileURLToPath(new URL("../src", import.meta.url));
 const MODULES = ["config", "cold-page", "summary", "compaction", "extension"];
@@ -14,6 +16,19 @@ const LINE_BUDGET = 150;
 /** 只有 extension 是壳：其余四个模块的核不读时钟、环境变量与 home 目录。 */
 const SHELL_FREE = ["config", "cold-page", "summary", "compaction"];
 const CLOCK_OR_ENV = /Date\.now|new Date\(|\bhomedir\(|process\.env/;
+
+/**
+ * 思考级别是手抄宿主的：config 是叶子，不引宿主，漂移只能在这里编译失败。
+ * pi-ai 改档位而 settings.ts 没跟上时，tsc 停在这一行。
+ */
+type HostLevel = NonNullable<
+	NonNullable<
+		Parameters<ExtensionContext["modelRegistry"]["streamSimple"]>[2]
+	>["reasoning"]
+>;
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const LEVELS_MATCH_HOST: Same<ThinkingLevel, HostLevel> = true;
+void LEVELS_MATCH_HOST;
 
 /** 依赖白名单：模块 → 允许的非相对 import。没列出的模块什么都不许引。 */
 const ALLOWED_IMPORTS: Record<string, readonly string[]> = {

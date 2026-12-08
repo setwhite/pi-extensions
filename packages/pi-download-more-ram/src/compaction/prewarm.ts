@@ -1,5 +1,5 @@
 import type { SummaryRecord, SummarySide } from "../summary/index.ts";
-import { parseStoredRecord } from "../summary/index.ts";
+import { parseStoredRecord, reasonOf } from "../summary/index.ts";
 import type {
 	PrewarmCoordinator,
 	PrewarmDeps,
@@ -7,10 +7,11 @@ import type {
 	PrewarmTask,
 } from "./task.ts";
 
-/** 一个 key 的槽位：终态槽位带产物，失败槽位不带。 */
+/** 一个 key 的槽位：终态槽位带产物，失败槽位带原因。 */
 export interface Slot {
 	state: PrewarmState;
 	record?: SummaryRecord;
+	reason?: string;
 }
 
 /**
@@ -55,16 +56,13 @@ export function createPrewarm(deps: PrewarmDeps): PrewarmCoordinator {
 				return;
 			}
 			const record = await deps.summarize(task, controller.signal);
-			if (record === undefined) {
-				settle(slots, task.key, { state: "failed" });
-				return;
-			}
 			if (controller.signal.aborted) return;
 			await deps.writeCache(task, record);
 			if (controller.signal.aborted) return;
 			settle(slots, task.key, { state: "ready", record });
-		} catch {
-			settle(slots, task.key, { state: "failed" });
+		} catch (error) {
+			// 失败原因原样进槽位：/ram-status 与通知都靠它排障，不再只是一个计数。
+			settle(slots, task.key, { state: "failed", reason: reasonOf(error) });
 		} finally {
 			controllers.delete(task.key);
 			pump();
@@ -99,14 +97,15 @@ export function createPrewarm(deps: PrewarmDeps): PrewarmCoordinator {
 		},
 		state: (key) => slots.get(key)?.state,
 		record: (key) => slots.get(key)?.record,
+		reason: (key) => slots.get(key)?.reason,
 		abortAll: () => {
 			closed = true;
 			for (const task of queue.splice(0)) {
-				settle(slots, task.key, { state: "failed" });
+				settle(slots, task.key, { state: "failed", reason: "aborted" });
 			}
 			for (const [key, controller] of controllers) {
 				controller.abort();
-				settle(slots, key, { state: "failed" });
+				settle(slots, key, { state: "failed", reason: "aborted" });
 			}
 		},
 		pending: async () => {

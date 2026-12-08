@@ -29,7 +29,6 @@ const RECORD: SummaryRecord = {
 	facts: ["ran pnpm test"],
 	open: [],
 	done: [],
-	pointers: ["When checking tests, read C:/agent/e1-aaaa.md"],
 };
 
 /** 放行一批微任务：pump 与落盘都在 await 之后。 */
@@ -82,7 +81,7 @@ function fakePrewarm(options: FakeOptions = {}): Fake {
 			requests.push({ task, signal });
 			inFlight += 1;
 			peak = Math.max(peak, inFlight);
-			return new Promise<SummaryRecord | undefined>((resolve, reject) => {
+			return new Promise<SummaryRecord>((resolve, reject) => {
 				gates.push({ resolve, reject });
 			}).finally(() => {
 				inFlight -= 1;
@@ -137,6 +136,7 @@ function taskOf(
 		page: {
 			agentDir: "C:/agent",
 			sessionId: "s1",
+			kind: "entry",
 			entryId: key,
 			content: "m0",
 		},
@@ -354,6 +354,42 @@ describe("abortAll", () => {
 	});
 });
 
+describe("failure reasons", () => {
+	it("records why a key failed", async () => {
+		const fake = fakePrewarm();
+		fake.warm.request(taskOf("a"));
+		await tick();
+
+		await fake.rejectNext(new Error("backend down"));
+		await fake.warm.pending();
+
+		expect(fake.warm.state("a")).toBe("failed");
+		expect(fake.warm.reason("a")).toBe("backend down");
+	});
+
+	it("records aborted for every key dropped by abortAll", async () => {
+		const fake = fakePrewarm({ config: { prewarm: { maxConcurrency: 1 } } });
+		fake.warm.request(taskOf("a"));
+		fake.warm.request(taskOf("b"));
+		await tick();
+
+		fake.warm.abortAll();
+
+		expect(fake.warm.reason("a")).toBe("aborted");
+		expect(fake.warm.reason("b")).toBe("aborted");
+		await fake.releaseAll(RECORD);
+	});
+
+	it("keeps no reason on a ready key", async () => {
+		const fake = fakePrewarm();
+		fake.warm.request(taskOf("a"));
+		await tick();
+		await fake.releaseNext(RECORD);
+
+		expect(fake.warm.reason("a")).toBeUndefined();
+	});
+});
+
 describe("partial failure", () => {
 	it("marks only the failed key and keeps the ready product", async () => {
 		const fake = fakePrewarm({ config: { prewarm: { maxConcurrency: 2 } } });
@@ -386,6 +422,7 @@ describe("wiring with the real summarizer and cold page", () => {
 		const page: PageTarget = {
 			agentDir,
 			sessionId: "s1",
+			kind: "entry",
 			entryId: "e1-aaaa",
 			content: "m0",
 		};
@@ -397,10 +434,10 @@ describe("wiring with the real summarizer and cold page", () => {
 					const result = await summarizer.summarize({
 						side: task.side,
 						messages: [...task.messages],
-						coldPagePath: task.page.entryId,
 						signal,
 					});
-					return result.outcome === "ok" ? result.record : undefined;
+					if (result.outcome !== "ok") throw new Error(result.outcome);
+					return result.record;
 				},
 				readCache: (task) => readSummary(task.page),
 				writeCache: async (task, record) => {

@@ -23,11 +23,11 @@ export interface PrewarmTask {
 	page: PageTarget;
 }
 
-/** 注入的摘要调用：必须尊重 signal，失败返回 undefined 或抛错。 */
+/** 注入的摘要调用：必须尊重 signal，失败抛错（原因原样进槽位）。 */
 export type WarmSummary = (
 	task: PrewarmTask,
 	signal: AbortSignal,
-) => Promise<SummaryRecord | undefined>;
+) => Promise<SummaryRecord>;
 
 export interface PrewarmDeps {
 	config: Config;
@@ -42,6 +42,8 @@ export interface PrewarmCoordinator {
 	request(task: PrewarmTask): PrewarmStart;
 	state(key: string): PrewarmState | undefined;
 	record(key: string): SummaryRecord | undefined;
+	/** 失败原因：只在 failed 槽位上有，ready 与未知 key 都是 undefined。 */
+	reason(key: string): string | undefined;
 	/** 取消全部在途与排队任务；之后这个协调器不再受理新任务。 */
 	abortAll(): void;
 	/** 等所有在途任务收尾。 */

@@ -4,6 +4,23 @@ export const TOOL_MODES = ["llm", "programmatic"] as const;
 
 export type Mode = (typeof TOOL_MODES)[number];
 
+/** pi-ai 的 ThinkingLevel：SimpleStreamOptions.reasoning 只收这几个值。 */
+export const THINKING_LEVELS = [
+	"minimal",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max",
+] as const;
+
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+
+/** 配置层与 pi 的 thinkingLevel 同集合：多一个 off，表示不请求思考。 */
+export const MODEL_THINKING_LEVELS = ["off", ...THINKING_LEVELS] as const;
+
+export type ModelThinkingLevel = (typeof MODEL_THINKING_LEVELS)[number];
+
 export interface Config {
 	watermark: {
 		tokens: number;
@@ -19,7 +36,7 @@ export interface Config {
 		toolMode: Mode;
 		phaseMode: Mode;
 		models: string[];
-		reasoning?: string;
+		reasoning?: ModelThinkingLevel;
 		retries: number;
 		timeoutMs: number;
 		cooldownMs: number;

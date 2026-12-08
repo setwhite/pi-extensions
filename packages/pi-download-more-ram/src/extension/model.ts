@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { Complete, CompletionRequest } from "../summary/index.ts";
+import type { ThinkingLevel } from "../config/index.ts";
 import type { ModelUsage } from "./host.ts";
 import { textOf } from "./text.ts";
 
@@ -13,12 +13,18 @@ export interface ModelReply {
 	usage: ModelUsage;
 }
 
-/** 后台模型调用：注入后测试不碰 modelRegistry，生产走 askViaRegistry。 */
+/**
+ * 后台模型调用：注入后测试不碰 modelRegistry，生产走 askViaRegistry。
+ * reasoning 是已经在模型上生效的思考级别；off 与不配置在这里都已经收敛成 undefined。
+ * routingId 由会话壳算一次，整会话稳定。
+ */
 export type AskModel = (
 	ctx: ExtensionContext,
 	ref: string,
 	prompt: string,
 	signal: AbortSignal,
+	routingId: string,
+	reasoning?: ThinkingLevel,
 ) => Promise<ModelReply>;
 
 /** `provider/modelId` 直接找；只有 modelId 时在可用模型里按 id 唯一匹配。 */
@@ -41,14 +47,41 @@ function resolve(
 	return { model: found, provider: found.provider, modelId: found.id };
 }
 
-/** 摘要请求只带 messages：没有系统提示词，也没有工具声明。 */
-export const askViaRegistry: AskModel = async (ctx, ref, prompt, signal) => {
+/**
+ * 摘要请求只带 messages：没有系统提示词，也没有工具声明。
+ * 走 streamSimple 而不是 complete，因为思考级别只在 provider 中立的
+ * SimpleStreamOptions.reasoning 上；complete 的第三参是 API 专用选项，会丢掉它。
+ * options 必带 sessionId 与 cacheRetention: "none"：前者是 opencode-go 路由头的唯一来源，
+ * 后者让一次性摘要不写 prompt cache。headers 一律不传，鉴权与路由头由宿主合并。
+ */
+export const askViaRegistry: AskModel = async (
+	ctx,
+	ref,
+	prompt,
+	signal,
+	routingId,
+	reasoning,
+) => {
 	const { model, provider, modelId } = resolve(ctx.modelRegistry, ref);
-	const reply = await ctx.modelRegistry.complete(
-		model,
-		{ messages: [{ role: "user", content: prompt, timestamp: Date.now() }] },
-		{ signal },
-	);
+	const level = model.reasoning === true ? reasoning : undefined;
+	const reply = await ctx.modelRegistry
+		.streamSimple(
+			model,
+			{ messages: [{ role: "user", content: prompt, timestamp: Date.now() }] },
+			{
+				signal,
+				sessionId: routingId,
+				cacheRetention: "none",
+				...(level === undefined ? {} : { reasoning: level }),
+			},
+		)
+		.result();
+	// 流把 provider 错误写成 stopReason，不抛：不转成异常就会当成一条空摘要。
+	// length 也算失败：预算耗在思考上时 text 为空，写成摘要会替换掉整段历史。
+	const stop = reply.stopReason;
+	if (stop === "error" || stop === "aborted" || stop === "length") {
+		throw new Error(reply.errorMessage ?? `background model ${ref} ${stop}`);
+	}
 	return {
 		text: textOf(reply.content),
 		provider,
@@ -56,65 +89,3 @@ export const askViaRegistry: AskModel = async (ctx, ref, prompt, signal) => {
 		usage: reply.usage,
 	};
 };
-
-/**
- * 一次摘要调用自己的用量采集：每次调用一个闭包，回复只落进自己的槽。
- * 并发预热无论在什么时候返回，都碰不到压缩这次调用的采集。
- */
-export interface UsageCapture {
-	complete: Complete;
-	reply(): ModelReply | undefined;
-}
-
-/** 一次调用内多块请求的用量累加：token 与花费逐字段相加，provider 与 model 取最近一次。 */
-function addUsage(first: ModelUsage, second: ModelUsage): ModelUsage {
-	return {
-		...second,
-		input: first.input + second.input,
-		output: first.output + second.output,
-		cacheRead: first.cacheRead + second.cacheRead,
-		cacheWrite: first.cacheWrite + second.cacheWrite,
-		totalTokens: first.totalTokens + second.totalTokens,
-		cost: {
-			...second.cost,
-			input: first.cost.input + second.cost.input,
-			output: first.cost.output + second.cost.output,
-			cacheRead: first.cost.cacheRead + second.cost.cacheRead,
-			cacheWrite: first.cost.cacheWrite + second.cost.cacheWrite,
-			total: first.cost.total + second.cost.total,
-		},
-	};
-}
-
-/** 模型桥：会话级共享的 complete 给预热用，压缩每次另开一份采集。 */
-export interface ModelBridge {
-	complete: Complete;
-	capture(): UsageCapture;
-}
-
-export function createModelBridge(
-	ask: AskModel,
-	ctx: ExtensionContext,
-): ModelBridge {
-	const call = (request: CompletionRequest): Promise<ModelReply> =>
-		ask(ctx, request.model, request.prompt, request.signal);
-	return {
-		complete: async (request) => (await call(request)).text,
-		capture: () => {
-			let last: ModelReply | undefined;
-			let total: ModelUsage | undefined;
-			return {
-				complete: async (request) => {
-					last = await call(request);
-					total =
-						total === undefined ? last.usage : addUsage(total, last.usage);
-					return last.text;
-				},
-				reply: () =>
-					last === undefined || total === undefined
-						? undefined
-						: { ...last, usage: total },
-			};
-		},
-	};
-}

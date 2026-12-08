@@ -1,8 +1,8 @@
 import type { HostRegistrar } from "./host.ts";
 import { bindExtension } from "./main.ts";
-import type { ExtensionOptions } from "./scope.ts";
+import type { ExtensionOptions } from "./options.ts";
 
-export type { ExtensionOptions, HostEnv } from "./scope.ts";
+export type { ExtensionOptions, HostEnv } from "./options.ts";
 
 /**
  * 生产装配：唯一读 process.env 的地方。入口只需要一个 (host) => void，

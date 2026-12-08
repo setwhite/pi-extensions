@@ -18,7 +18,6 @@ import { createSummarizer } from "../../src/summary/index.ts";
 const REPLY = `topic: tests
 facts:
 - ran pnpm test`;
-const COLD_PAGE = "C:/cold/e-9-aaaa.md";
 const MESSAGES: TranscriptMessage[] = [
 	{ role: "user", text: "m0", tokens: 100 },
 ];
@@ -38,7 +37,7 @@ function configWith(summarizer: Partial<Config["summarizer"]> = {}): Config {
 	return config;
 }
 
-type Behavior = "ok" | "fail" | "hang";
+type Behavior = "ok" | "fail" | "hang" | "fatal";
 
 interface FakeChain {
 	complete: Complete;
@@ -51,6 +50,9 @@ function fakeChain(behavior: Record<string, Behavior>): FakeChain {
 		requests.push(request);
 		const mode = behavior[request.model] ?? "fail";
 		if (mode === "hang") return new Promise<string>(() => undefined);
+		if (mode === "fatal") {
+			return Promise.reject(new Error("400 MissingSessionID"));
+		}
 		if (mode === "fail") {
 			return Promise.reject(new Error(`model ${request.model} failed`));
 		}
@@ -72,7 +74,6 @@ async function summarize(
 	return summarizer.summarize({
 		side: "phase",
 		messages: MESSAGES,
-		coldPagePath: COLD_PAGE,
 		manual,
 		signal,
 	});
@@ -103,6 +104,8 @@ describe("fallback chain", () => {
 			"a",
 			"b",
 		]);
+		// 提示文案按首次尝试去重：第二轮不再重复 a、b。
+		expect(result.outcome === "failed" ? result.tried : []).toEqual(["a", "b"]);
 	});
 
 	it("moves to the next model when a request times out", async () => {
@@ -115,6 +118,64 @@ describe("fallback chain", () => {
 		expect(result.outcome).toBe("ok");
 		expect(fake.requests.map((request) => request.model)).toEqual(["a", "b"]);
 		expect(fake.requests[0]?.signal.aborted).toBe(true);
+	});
+});
+
+describe("deterministic failures", () => {
+	it("stops the chain on a client error instead of retrying it", async () => {
+		const fake = fakeChain({ a: "fatal", b: "ok" });
+		const summarizer = session(configWith({ retries: 1 }), fake.complete, {
+			now: 0,
+		});
+		const result = await summarize(summarizer);
+
+		expect(result.outcome).toBe("failed");
+		expect(fake.requests.map((request) => request.model)).toEqual(["a"]);
+		expect(result.outcome === "failed" ? result.error : "").toContain(
+			"MissingSessionID",
+		);
+	});
+
+	it("reports the last provider error of a failed chain", async () => {
+		const fake = fakeChain({ a: "fail", b: "fail" });
+		const summarizer = session(configWith(), fake.complete, { now: 0 });
+		const result = await summarize(summarizer);
+
+		expect(result.outcome === "failed" ? result.error : "").toBe(
+			"model b failed",
+		);
+		expect(result.health.lastError).toBe("model b failed");
+	});
+
+	it("clears the recorded reason after a success", async () => {
+		const behavior: Record<string, Behavior> = { a: "fail", b: "fail" };
+		const fake = fakeChain(behavior);
+		const clock = { now: 0 };
+		const summarizer = session(configWith(), fake.complete, clock);
+		await summarize(summarizer);
+		clock.now += 1000;
+		behavior.a = "ok";
+		const result = await summarize(summarizer);
+
+		expect(result.outcome).toBe("ok");
+		expect(result.health).toEqual(IDLE);
+		expect(result.health.lastError).toBeUndefined();
+	});
+});
+
+describe("admit", () => {
+	it("answers before any page is written and before any request", async () => {
+		const fake = fakeChain({ a: "fail", b: "fail" });
+		const clock = { now: 0 };
+		const summarizer = session(configWith(), fake.complete, clock);
+
+		expect(summarizer.admit("phase", false)).toBe("allow");
+		await summarize(summarizer);
+		expect(summarizer.admit("phase", false)).toBe("cooling_down");
+		expect(summarizer.admit("phase", true)).toBe("allow");
+		clock.now += 1000;
+		expect(summarizer.admit("phase", false)).toBe("allow");
+		expect(fake.requests).toHaveLength(2);
 	});
 });
 
@@ -133,6 +194,7 @@ describe("cooling down", () => {
 			health: "cooling_down",
 			failures: 1,
 			coolingUntil: 1000,
+			lastError: "model b failed",
 		});
 		expect(second.outcome).toBe("cooling_down");
 		expect(fake.requests).toHaveLength(requestsBefore);
@@ -153,9 +215,24 @@ describe("cooling down", () => {
 
 		expect(outcomes).toEqual(["failed", "failed", "failed"]);
 		expect(states).toEqual([
-			{ health: "cooling_down", failures: 1, coolingUntil: 1000 },
-			{ health: "cooling_down", failures: 2, coolingUntil: 2000 },
-			{ health: "circuit_open", failures: 3, coolingUntil: 0 },
+			{
+				health: "cooling_down",
+				failures: 1,
+				coolingUntil: 1000,
+				lastError: "model b failed",
+			},
+			{
+				health: "cooling_down",
+				failures: 2,
+				coolingUntil: 2000,
+				lastError: "model b failed",
+			},
+			{
+				health: "circuit_open",
+				failures: 3,
+				coolingUntil: 0,
+				lastError: "model b failed",
+			},
 		]);
 	});
 
@@ -190,6 +267,7 @@ describe("manual probe during the cooldown", () => {
 			health: "cooling_down",
 			failures: 2,
 			coolingUntil: 1000,
+			lastError: "model b failed",
 		});
 	});
 
@@ -243,6 +321,7 @@ describe("manual probe", () => {
 			health: "circuit_open",
 			failures: 3,
 			coolingUntil: 0,
+			lastError: "model b failed",
 		});
 		expect(fake.requests.length).toBeGreaterThan(requestsBefore);
 	});
@@ -310,17 +389,31 @@ describe("health transitions", () => {
 		).toBe("allow");
 	});
 
-	it("turns an expired cooldown back to idle and keeps the count", () => {
+	it("turns an expired cooldown back to idle and keeps the count and reason", () => {
 		expect(
-			settle({ health: "cooling_down", failures: 2, coolingUntil: 100 }, 100),
-		).toEqual({ health: "idle", failures: 2, coolingUntil: 0 });
+			settle(
+				{
+					health: "cooling_down",
+					failures: 2,
+					coolingUntil: 100,
+					lastError: "boom",
+				},
+				100,
+			),
+		).toEqual({
+			health: "idle",
+			failures: 2,
+			coolingUntil: 0,
+			lastError: "boom",
+		});
 	});
 
 	it("cools down on a failure below the threshold and opens at it", () => {
-		expect(recordFailure(IDLE, 500, 3, 1000)).toEqual({
+		expect(recordFailure(IDLE, 500, 3, 1000, "boom")).toEqual({
 			health: "cooling_down",
 			failures: 1,
 			coolingUntil: 1500,
+			lastError: "boom",
 		});
 		expect(
 			recordFailure(
@@ -328,8 +421,14 @@ describe("health transitions", () => {
 				0,
 				3,
 				1000,
+				"boom",
 			),
-		).toEqual({ health: "circuit_open", failures: 3, coolingUntil: 0 });
+		).toEqual({
+			health: "circuit_open",
+			failures: 3,
+			coolingUntil: 0,
+			lastError: "boom",
+		});
 	});
 
 	it("keeps the circuit open and the count after a failed probe", () => {
@@ -337,9 +436,10 @@ describe("health transitions", () => {
 			health: "circuit_open",
 			failures: 3,
 			coolingUntil: 0,
+			lastError: "boom",
 		};
 
-		expect(recordFailure(open, 0, 3, 1000)).toEqual(open);
+		expect(recordFailure(open, 0, 3, 1000, "later")).toEqual(open);
 	});
 
 	it("clears the count on success", () => {

@@ -1,12 +1,10 @@
-import { chunkMessages } from "./chunk.ts";
-import { completeWithFallback } from "./complete.ts";
 import type {
 	HealthState,
 	Summarizer,
 	SummarizerDeps,
 	SummaryRecord,
 	SummaryResult,
-	TranscriptMessage,
+	SummarySide,
 } from "./contract.ts";
 import {
 	gate,
@@ -15,13 +13,8 @@ import {
 	recordSuccess,
 	settle,
 } from "./health.ts";
+import { summarizeWithModel } from "./llm.ts";
 import { mergeSummaries, renderSummary } from "./merge.ts";
-import {
-	type ModelReply,
-	parseCompletion,
-	pointerShape,
-	summaryPrompt,
-} from "./prompt.ts";
 import {
 	modelRecord,
 	programmaticRecord,
@@ -31,17 +24,14 @@ import {
 /** 模块入口：一个会话一份健康状态，模型、时钟与冷页路径都由调用方注入。 */
 export function createSummarizer(deps: SummarizerDeps): Summarizer {
 	const { config } = deps;
+	const { guidance, summarizer } = config;
 	let state: HealthState = IDLE_HEALTH;
 
-	const promptFor = (
-		messages: readonly TranscriptMessage[],
-		previous: readonly SummaryRecord[] | undefined,
-	): string =>
-		summaryPrompt({
-			notice: config.guidance.archiveNotice,
-			messages,
-			previous,
-		});
+	const modeOf = (side: SummarySide) =>
+		side === "tool" ? summarizer.toolMode : summarizer.phaseMode;
+	/** 这一侧有没有总结器：纯程序随时可用，llm 要有模型。 */
+	const configured = (side: SummarySide) =>
+		modeOf(side) === "programmatic" || summarizer.models.length > 0;
 
 	const assemble = (
 		previous: readonly SummaryRecord[] | undefined,
@@ -53,21 +43,16 @@ export function createSummarizer(deps: SummarizerDeps): Summarizer {
 			state = settle(state, deps.now());
 			return state;
 		},
-		async summarize(request): Promise<SummaryResult> {
-			const { guidance, summarizer } = config;
+		admit: (side, manual) => {
 			state = settle(state, deps.now());
-			const mode =
-				request.side === "tool" ? summarizer.toolMode : summarizer.phaseMode;
-
-			if (mode === "programmatic") {
+			if (!configured(side)) return "unconfigured";
+			return gate(state, deps.now(), manual);
+		},
+		async summarize(request): Promise<SummaryResult> {
+			if (modeOf(request.side) === "programmatic") {
 				const record = assemble(
 					request.previous,
-					programmaticRecord(
-						guidance,
-						request.messages,
-						request.coldPagePath,
-						request.side,
-					),
+					programmaticRecord(guidance, request.messages),
 				);
 				return {
 					outcome: "ok",
@@ -76,7 +61,8 @@ export function createSummarizer(deps: SummarizerDeps): Summarizer {
 					health: state,
 				};
 			}
-			if (summarizer.models.length === 0) {
+			// 准入已经挡过一次；直接调 summarize 的调用方仍要拿到同一条提醒。
+			if (!configured(request.side)) {
 				return {
 					outcome: "unconfigured",
 					reminder: unconfiguredReminder(request.side),
@@ -96,36 +82,37 @@ export function createSummarizer(deps: SummarizerDeps): Summarizer {
 				return { outcome: "circuit_open", health: state };
 			}
 
-			const isPointer = pointerShape(guidance.referenceTemplate);
-			const replies: ModelReply[] = [];
-			const chunks = chunkMessages(request.messages, summarizer.chunkMaxTokens);
-			for (const chunk of chunks) {
-				const result = await completeWithFallback({
-					models: summarizer.models,
-					retries: summarizer.retries,
-					timeoutMs: summarizer.timeoutMs,
-					prompt: promptFor(chunk.messages, request.previous),
-					complete: request.complete ?? deps.complete,
-					signal: request.signal,
-				});
-				if (!result.ok) {
-					// 外部取消不是模型失败：不计数、不冷却，调用方静默收手。
-					if (result.aborted) return { outcome: "aborted", health: state };
-					state = recordFailure(
-						state,
-						deps.now(),
-						summarizer.maxConsecutiveFailures,
-						summarizer.cooldownMs,
-					);
-					return { outcome: "failed", tried: result.tried, health: state };
-				}
-				replies.push(parseCompletion(result.text, isPointer));
+			const result = await summarizeWithModel({
+				config,
+				messages: request.messages,
+				previous: request.previous,
+				complete: request.complete ?? deps.complete,
+				...(request.signal === undefined ? {} : { signal: request.signal }),
+			});
+			if (result.outcome === "aborted") {
+				// 外部取消不是模型失败：不计数、不冷却，调用方静默收手。
+				return { outcome: "aborted", health: state };
+			}
+			if (result.outcome === "failed") {
+				state = recordFailure(
+					state,
+					deps.now(),
+					summarizer.maxConsecutiveFailures,
+					summarizer.cooldownMs,
+					result.error,
+				);
+				return {
+					outcome: "failed",
+					tried: result.tried,
+					error: result.error,
+					health: state,
+				};
 			}
 
 			state = recordSuccess(state);
 			const record = assemble(
 				request.previous,
-				modelRecord(guidance, replies, request.coldPagePath),
+				modelRecord(guidance, result.replies),
 			);
 			return {
 				outcome: "ok",

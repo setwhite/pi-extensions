@@ -3,6 +3,7 @@
  * 全部由调用方以普通值传入，类型名是业务名词，不叫 types。
  */
 import type { Config } from "../config/index.ts";
+import type { Gate } from "./health.ts";
 
 /** 熔断状态机的位置。 */
 export type SummarizerHealth = "idle" | "cooling_down" | "circuit_open";
@@ -27,13 +28,12 @@ export interface CompletionRequest {
 /** 壳注入的模型调用；抛错或超时都靠它表示单次失败。 */
 export type Complete = (request: CompletionRequest) => Promise<string>;
 
-/** 一次摘要的结构化结果：凭据由模型给，指针由程序拼。 */
+/** 一次摘要的结构化结果：凭据由模型给，指针由 compaction 层按落盘结果拼。 */
 export interface SummaryRecord {
 	notice: string;
 	facts: string[];
 	open: string[];
 	done: string[];
-	pointers: string[];
 }
 
 /** 状态机的可变部分；迁移全是纯函数，见 health.ts。 */
@@ -41,14 +41,14 @@ export interface HealthState {
 	health: SummarizerHealth;
 	failures: number;
 	coolingUntil: number;
+	/** 最近一次失败的原因；初始状态与成功后都不带。 */
+	lastError?: string;
 }
 
 export interface SummaryRequest {
 	side: SummarySide;
 	messages: TranscriptMessage[];
 	previous?: SummaryRecord[];
-	/** 本次冷页实际落盘路径；指针里的 {path} 只取这个值。 */
-	coldPagePath: string;
 	/** 用户显式 /compact 时允许在 circuit_open 与 cooling_down 下探测一次。 */
 	manual?: boolean;
 	/** 本次调用专用的模型桥；不填走会话共享桥，压缩用它隔开自己的用量。 */
@@ -66,7 +66,13 @@ export type SummaryResult =
 	| { outcome: "cooling_down"; resumeAt: number; health: HealthState }
 	| { outcome: "circuit_open"; health: HealthState }
 	| { outcome: "aborted"; health: HealthState }
-	| { outcome: "failed"; tried: string[]; health: HealthState };
+	| {
+			outcome: "failed";
+			tried: string[];
+			/** 最后一次失败的真实原因，用于提示与 /ram-status。 */
+			error: string;
+			health: HealthState;
+	  };
 
 /** 结果分类从联合类型取出，与 SummarizerHealth 一样是显式字面量，不用布尔拼接。 */
 export type SummaryOutcome = SummaryResult["outcome"];
@@ -77,8 +83,13 @@ export interface SummarizerDeps {
 	now: () => number;
 }
 
-/** 模块入口的两个能力：生成摘要、查询健康状态。 */
+/** 模块入口的三个能力：放行判定、生成摘要、查询健康状态。 */
 export interface Summarizer {
+	/**
+	 * 准入判定：冷却与熔断只挡自动请求，手动一律放行一次；
+	 * 该侧没有可用总结器时手动也挡。写盘前先问它。
+	 */
+	admit(side: SummarySide, manual: boolean): Gate;
 	summarize(request: SummaryRequest): Promise<SummaryResult>;
 	health(): HealthState;
 }

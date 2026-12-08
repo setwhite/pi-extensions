@@ -1,13 +1,19 @@
 /** 单个对象分组的字段读取：类型错、越界、未知字段都记进 faults，值回落到默认。 */
 
-import { type Mode, TOOL_MODES } from "./settings.ts";
-
 export interface Fault {
 	readonly path: string;
 	readonly message: string;
 }
 
 export type Raw = Record<string, unknown>;
+
+/** 合法值的报错文案："a", "b" or "c"。 */
+function listed(values: readonly string[]): string {
+	const quoted = values.map((value) => JSON.stringify(value));
+	return quoted.length < 2
+		? (quoted[0] ?? "")
+		: `${quoted.slice(0, -1).join(", ")} or ${quoted.at(-1)}`;
+}
 
 export function isRaw(value: unknown): value is Raw {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -77,33 +83,18 @@ export class Group {
 		return value;
 	}
 
-	/** 可选字段：给了就得有内容，空串与纯空白等于「配了又没配」。 */
-	optionalText(key: string): string | undefined {
+	/** 集合内的枚举值原样返回；没配或集合外都回 undefined，后者记一条错误。 */
+	choice<T extends string>(key: string, allowed: readonly T[]): T | undefined {
 		const value = this.raw[key];
 		if (value === undefined) return undefined;
-		if (typeof value !== "string") {
-			this.report(key, "expected a string");
-			return undefined;
-		}
-		if (value.trim() === "") {
-			this.report(key, "expected a non-empty string");
-			return undefined;
-		}
-		return value;
-	}
-
-	mode(key: string, fallback: Mode): Mode {
-		const value = this.raw[key];
-		if (value === undefined) return fallback;
 		if (
-			typeof value !== "string" ||
-			!(TOOL_MODES as readonly string[]).includes(value)
+			typeof value === "string" &&
+			(allowed as readonly string[]).includes(value)
 		) {
-			const modes = TOOL_MODES.map((mode) => JSON.stringify(mode)).join(" or ");
-			this.report(key, `expected ${modes}`);
-			return fallback;
+			return value as T;
 		}
-		return value as Mode;
+		this.report(key, `expected ${listed(allowed)}`);
+		return undefined;
 	}
 
 	/** 指针模板必须同时含两个占位符，缺哪个报哪个。 */

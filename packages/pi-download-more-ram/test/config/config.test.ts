@@ -205,13 +205,30 @@ describe("loadConfig", () => {
 		);
 	});
 
-	it("rejects a blank reasoning value", () => {
-		for (const content of [
-			'{ "summarizer": { "reasoning": "" } }',
-			'{ "summarizer": { "reasoning": "   " } }',
+	it("accepts every pi thinking level for the background model", () => {
+		for (const level of [
+			"off",
+			"minimal",
+			"low",
+			"medium",
+			"high",
+			"xhigh",
+			"max",
 		]) {
-			expect(invalidMessage(content)).toContain(
-				"summarizer.reasoning: expected a non-empty string",
+			const directory = agentDirectory(
+				JSON.stringify({ summarizer: { reasoning: level } }),
+			);
+			expect(loadConfig(directory).summarizer.reasoning, level).toBe(level);
+		}
+	});
+
+	it("rejects a reasoning value that is not a pi thinking level", () => {
+		for (const value of ['""', '"   "', '"high "', '"HIGH"', '"ultra"', "3"]) {
+			expect(
+				invalidMessage(`{ "summarizer": { "reasoning": ${value} } }`),
+				value,
+			).toContain(
+				'summarizer.reasoning: expected "off", "minimal", "low", "medium", "high", "xhigh" or "max"',
 			);
 		}
 	});

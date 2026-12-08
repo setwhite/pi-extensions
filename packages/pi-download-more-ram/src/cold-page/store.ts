@@ -107,6 +107,7 @@ export async function filesFor(target: PageTarget): Promise<PageFiles> {
 	return pageFiles(
 		target.agentDir,
 		target.sessionId,
+		target.kind,
 		target.entryId,
 		fingerprint,
 	);

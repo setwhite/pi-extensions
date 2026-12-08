@@ -7,9 +7,7 @@ import type {
 } from "../../src/summary/contract.ts";
 import { createSummarizer } from "../../src/summary/index.ts";
 
-const COLD_PAGE = "C:/cold/e-9-aaaa.md";
-const REPLY = `topic: tests
-facts:
+const REPLY = `facts:
 - ran pnpm test`;
 const TOOL_OUTPUT: TranscriptMessage = {
 	role: "tool",
@@ -35,6 +33,34 @@ function recorder() {
 	return { complete, requests };
 }
 
+describe("admission", () => {
+	it("blocks the side with no summarizer, even for a manual /compact", () => {
+		const summarizer = createSummarizer({
+			config: configWith({ toolMode: "llm", phaseMode: "llm", models: [] }),
+			complete: recorder().complete,
+			now: () => 0,
+		});
+
+		expect(summarizer.admit("tool", false)).toBe("unconfigured");
+		expect(summarizer.admit("phase", true)).toBe("unconfigured");
+	});
+
+	it("admits a programmatic side without any model", () => {
+		const summarizer = createSummarizer({
+			config: configWith({
+				toolMode: "programmatic",
+				phaseMode: "llm",
+				models: [],
+			}),
+			complete: recorder().complete,
+			now: () => 0,
+		});
+
+		expect(summarizer.admit("tool", false)).toBe("allow");
+		expect(summarizer.admit("phase", false)).toBe("unconfigured");
+	});
+});
+
 describe("unconfigured llm side", () => {
 	it("returns unconfigured on both sides when models is empty", async () => {
 		const fake = recorder();
@@ -46,12 +72,10 @@ describe("unconfigured llm side", () => {
 		const tool = await summarizer.summarize({
 			side: "tool",
 			messages: [TOOL_OUTPUT],
-			coldPagePath: COLD_PAGE,
 		});
 		const phase = await summarizer.summarize({
 			side: "phase",
 			messages: TURNS,
-			coldPagePath: COLD_PAGE,
 		});
 
 		expect([tool.outcome, phase.outcome]).toEqual([
@@ -70,7 +94,6 @@ describe("unconfigured llm side", () => {
 		const result = await summarizer.summarize({
 			side: "phase",
 			messages: TURNS,
-			coldPagePath: COLD_PAGE,
 		});
 		const reminder = result.outcome === "unconfigured" ? result.reminder : "";
 
@@ -94,18 +117,18 @@ describe("programmatic side", () => {
 		const tool = await summarizer.summarize({
 			side: "tool",
 			messages: [TOOL_OUTPUT],
-			coldPagePath: COLD_PAGE,
 		});
 		const phase = await summarizer.summarize({
 			side: "phase",
 			messages: TURNS,
-			coldPagePath: COLD_PAGE,
 		});
 
 		expect(tool.outcome).toBe("ok");
 		expect(tool.outcome === "ok" ? tool.text : "").toContain(
-			`When checking pnpm test, read ${COLD_PAGE}`,
+			"command: pnpm test",
 		);
+		// 指针由 compaction 层按落盘结果渲染，摘要模块不再拼路径。
+		expect(tool.outcome === "ok" ? tool.text : "").not.toContain("## Pages");
 		expect(phase.outcome).toBe("unconfigured");
 		expect(fake.requests).toHaveLength(0);
 	});
@@ -124,12 +147,10 @@ describe("programmatic side", () => {
 		const tool = await summarizer.summarize({
 			side: "tool",
 			messages: [TOOL_OUTPUT],
-			coldPagePath: COLD_PAGE,
 		});
 		const phase = await summarizer.summarize({
 			side: "phase",
 			messages: TURNS,
-			coldPagePath: COLD_PAGE,
 		});
 
 		expect([tool.outcome, phase.outcome]).toEqual(["ok", "ok"]);
@@ -150,12 +171,10 @@ describe("programmatic side", () => {
 		const phase = await summarizer.summarize({
 			side: "phase",
 			messages: TURNS,
-			coldPagePath: COLD_PAGE,
 		});
 		const tool = await summarizer.summarize({
 			side: "tool",
 			messages: [TOOL_OUTPUT],
-			coldPagePath: COLD_PAGE,
 		});
 
 		expect(phase.outcome).toBe("ok");

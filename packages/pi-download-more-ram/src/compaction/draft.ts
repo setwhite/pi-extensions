@@ -1,5 +1,7 @@
+import type { ArchivedPage } from "../cold-page/index.ts";
 import type { Config } from "../config/index.ts";
 import type { CompactionPlan } from "./plan.ts";
+import { renderPages } from "./pointer.ts";
 
 /** 一条 context_edit 候选：把热区里的超大工具输出换成摘要加本地路径。 */
 export interface DraftEdit {
@@ -7,13 +9,23 @@ export interface DraftEdit {
 	replacement: string;
 }
 
+/**
+ * 本次压缩落盘的全部冷页：目录、结构化索引与按条目查。
+ * details 是索引 SSOT，摘要里的指针只是它的投影。
+ */
+export interface PageIndex {
+	directory: string;
+	pages: readonly ArchivedPage[];
+	byEntry: ReadonlyMap<string, ArchivedPage>;
+}
+
 export interface DraftInput {
 	config: Config;
 	plan: CompactionPlan;
-	/** 切点前摘要正文，由 summary 模块产出。 */
+	/** 切点前摘要正文，由 summary 模块产出；指针由本模块追加。 */
 	summary: string;
-	/** 条目 ID → 本次冷页落盘路径；指针里的路径只取这里。 */
-	pages: ReadonlyMap<string, string>;
+	/** 本次落盘结果：指针与 context_edit 的路径都只取这里。 */
+	pages: PageIndex;
 	/** 条目 ID → 替换时写进上下文的一句摘要；缺省按规模给通用说明。 */
 	notes?: ReadonlyMap<string, string>;
 	/** git status 快照，仅在 guidance.includeGitStatus 为真时写进摘要。 */
@@ -25,7 +37,7 @@ export interface CompactionDraft {
 	summary: string;
 	firstKeptEntryId: string;
 	contextEdits: readonly DraftEdit[];
-	details: { pages: string[] };
+	details: { directory: string; pages: ArchivedPage[] };
 }
 
 /** 替换文本：一句摘要加一行本地路径，模型回读只认这个路径。空白 note 等于没给。 */
@@ -41,12 +53,12 @@ function replacementFor(
 }
 
 /** 缺冷页就不许替换：换掉原文又不给路径等于把这段历史删掉。 */
-function pagePath(pages: ReadonlyMap<string, string>, entryId: string): string {
-	const path = pages.get(entryId);
-	if (path === undefined) {
+function pagePath(pages: PageIndex, entryId: string): string {
+	const page = pages.byEntry.get(entryId);
+	if (page === undefined) {
 		throw new Error(`compaction draft: no cold page for ${entryId}`);
 	}
-	return path;
+	return page.path;
 }
 
 function gitBlock(config: Config, gitStatus: string | undefined): string {
@@ -66,8 +78,17 @@ export function buildDraft(input: DraftInput): CompactionDraft {
 			edit.tokens,
 		),
 	}));
+	const pages =
+		input.pages.pages.length === 0
+			? ""
+			: renderPages(
+					input.pages.pages,
+					input.pages.directory,
+					input.config.guidance.referenceTemplate,
+				).join("\n");
 	const summary = [
 		input.summary.trim(),
+		pages,
 		gitBlock(input.config, input.gitStatus),
 	]
 		.filter((part) => part !== "")
@@ -77,6 +98,9 @@ export function buildDraft(input: DraftInput): CompactionDraft {
 		summary,
 		firstKeptEntryId: input.plan.firstKeptEntryId,
 		contextEdits,
-		details: { pages: [...new Set(input.pages.values())] },
+		details: {
+			directory: input.pages.directory,
+			pages: [...input.pages.pages],
+		},
 	};
 }

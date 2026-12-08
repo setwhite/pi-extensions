@@ -111,15 +111,15 @@ describe("a whole session", () => {
 		) as unknown as {
 			summary: string;
 			firstKeptEntryId: string;
-			details: { pages: string[] };
+			details: { directory: string; pages: { path: string }[] };
 		};
 
 		expect(compaction.firstKeptEntryId).toBe("e12");
 		expect(compaction.summary).toContain("## Git status");
 		expect(host.usageRecords).toHaveLength(1);
-		expect(compaction.details.pages.every((page) => existsSync(page))).toBe(
-			true,
-		);
+		expect(
+			compaction.details.pages.every((page) => existsSync(page.path)),
+		).toBe(true);
 		expect(host.branch).toHaveLength(branchBefore);
 
 		// 3. /tree 换分支：现读 getBranch()，旧分支的预热结果不落到新分支。
@@ -165,5 +165,73 @@ describe("a whole session", () => {
 		expect(prompts.at(-1)).toContain("只保留测试结论");
 		expect(manual.compaction?.summary).toContain("exit code: 1");
 		expect(summary).toContain("## Pages");
+	});
+});
+
+/**
+ * 真 registry 替身加真实 askViaRegistry：整条链只把 ctx.modelRegistry 换掉，
+ * 断言的是宿主实际收到的 streamSimple options，而不是测试自己注入的 ask。
+ */
+describe("the background model call", () => {
+	it("carries the configured reasoning level on every provider call", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "pi-ram-e2e-level-"));
+		try {
+			await mkdir(join(directory, "pi-download-more-ram"), { recursive: true });
+			await writeFile(
+				join(directory, "pi-download-more-ram", "config.json"),
+				JSON.stringify({
+					hotZone: { minTokens: 500, minTurns: 2, maxTokens: 64_000 },
+					prewarm: { phaseMinTokens: 800 },
+					summarizer: { models: ["fake/model"], retries: 0, reasoning: "max" },
+				}),
+				"utf8",
+			);
+			const calls: Record<string, unknown>[] = [];
+			const registry = {
+				find(provider: string, modelId: string) {
+					return { provider, id: modelId, reasoning: true };
+				},
+				getAvailable: () => [],
+				streamSimple(_model: unknown, _context: unknown, options: unknown) {
+					calls.push(options as Record<string, unknown>);
+					return {
+						result: async () => ({
+							role: "assistant",
+							content: [
+								{ type: "text", text: "topic: turn\nfacts:\n- exit code: 1" },
+							],
+							usage: USAGE,
+							stopReason: "stop",
+						}),
+					};
+				},
+			};
+			const host = fakeHost({
+				branch: branchOf(turnSpecs()),
+				usage: { tokens: 130_000, contextWindow: 200_000 },
+				registry,
+			});
+			createWiring({
+				env: { PI_CODING_AGENT_DIR: directory },
+				gitStatus: async () => undefined,
+			})(host.host);
+			await host.fire("session_start", { reason: "startup" });
+
+			// 预热也是同一座桥：两次后台请求都带 max。等调用登记，不等落盘。
+			await host.fire("turn_end", { turnIndex: 0 });
+			await waitFor(() => calls.length === 2);
+
+			await host.fire("agent_before_settle", { outcome: "completed" });
+
+			expect(calls).toHaveLength(3);
+			expect(calls.map((call) => call.reasoning)).toEqual([
+				"max",
+				"max",
+				"max",
+			]);
+			expect(host.usageRecords).toHaveLength(1);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
 	});
 });

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { dataDir } from "../config/index.ts";
-import type { PageFiles } from "./page.ts";
+import type { PageFiles, PageKind } from "./page.ts";
 
 /** spec 的会话键白名单：其余字符一律换成 `_`。 */
 const UNSAFE = /[^A-Za-z0-9._-]/g;
@@ -29,15 +29,27 @@ export function pagesDirectory(agentDir: string): string {
 	return join(dataDir(agentDir), "pages");
 }
 
-/** 原件与预热缓存同目录同前缀，只靠扩展名区分。 */
+/** 一个会话的冷页目录；一页都没写时 details.directory 也用它。 */
+export function sessionPagesDirectory(
+	agentDir: string,
+	sessionId: string,
+): string {
+	return join(pagesDirectory(agentDir), sessionKey(sessionId));
+}
+
+/**
+ * 原件与预热缓存同目录同前缀，只靠扩展名区分。
+ * 前缀写 kind：phase- / turn- / entry-，同 entryId 的两种语义从文件名层就分开。
+ */
 export function pageFiles(
 	agentDir: string,
 	sessionId: string,
+	kind: PageKind,
 	entryId: string,
 	fingerprint: string,
 ): PageFiles {
-	const directory = join(pagesDirectory(agentDir), sessionKey(sessionId));
-	const stem = `${segment(entryId, "entry")}-${fingerprint}`;
+	const directory = sessionPagesDirectory(agentDir, sessionId);
+	const stem = `${kind}-${segment(entryId, "entry")}-${fingerprint}`;
 	return {
 		directory,
 		page: join(directory, `${stem}.md`),

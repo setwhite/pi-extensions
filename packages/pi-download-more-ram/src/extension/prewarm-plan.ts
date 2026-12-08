@@ -5,9 +5,10 @@ import {
 	type PrewarmTask,
 } from "../compaction/index.ts";
 import type { Config } from "../config/index.ts";
-import type { Summarizer } from "../summary/index.ts";
+import { type Summarizer, unconfiguredReminder } from "../summary/index.ts";
 import { pageKey } from "./archive.ts";
 import { type BranchMessage, transcriptOf } from "./branch.ts";
+import { reasonOfResult } from "./reason.ts";
 
 /**
  * 早期小阶段：从头累计到 phaseMinTokens 的前缀。够不到门槛就没有阶段任务；
@@ -46,12 +47,20 @@ async function taskOf(
 		side,
 		tokens: transcript.reduce((total, message) => total + message.tokens, 0),
 		messages: transcript,
-		page: { agentDir, sessionId, entryId, content },
+		// 阶段预热写 phase- 页，超大工具输出写 entry- 页：名字自带语义。
+		page: {
+			agentDir,
+			sessionId,
+			kind: side === "phase" ? "phase" : "entry",
+			entryId,
+			content,
+		},
 	};
 }
 
 /**
  * 预热协调器：产物是原件加预热缓存两份文件，主键都是条目 ID 加内容指纹。
+ * 准入判定前移到这里：冷却期与熔断期一个字节都不落盘。
  * abortAll 之后协调器作废，由下一次 session_start 重建。
  */
 export function createWarmCoordinator(
@@ -61,14 +70,20 @@ export function createWarmCoordinator(
 	return createPrewarm({
 		config,
 		summarize: async (task, signal) => {
-			const files = await writePage(task.page);
+			const gate = summarizer.admit(task.side, false);
+			// 未配模型的槽位失败原因直接用配置提醒：/ram-status 是唯一的排障面。
+			if (gate === "unconfigured") {
+				throw new Error(unconfiguredReminder(task.side));
+			}
+			if (gate !== "allow") throw new Error(`prewarm ${gate}`);
+			await writePage(task.page);
 			const result = await summarizer.summarize({
 				side: task.side,
 				messages: [...task.messages],
-				coldPagePath: files.page,
 				signal,
 			});
-			return result.outcome === "ok" ? result.record : undefined;
+			if (result.outcome !== "ok") throw new Error(reasonOfResult(result));
+			return result.record;
 		},
 		readCache: (task) => readSummary(task.page),
 		writeCache: async (task, record) => {

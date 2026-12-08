@@ -5,8 +5,8 @@ function unique(items: readonly string[]): string[] {
 }
 
 /**
- * 按任务合并多份旧摘要：未完成项全留，已完成项与重复事实、重复指针只留第一次出现的那份。
- * 指针整行照抄，不重算、不改写。
+ * 按任务合并多份旧摘要：未完成项全留，已完成项与重复事实只留第一次出现的那份。
+ * 指针不在这里：它由 compaction 层按本次落盘结果渲染。
  */
 export function mergeSummaries(
 	records: readonly SummaryRecord[],
@@ -19,7 +19,6 @@ export function mergeSummaries(
 		facts: unique(records.flatMap((record) => record.facts)),
 		open: unique(records.flatMap((record) => record.open)),
 		done: unique(records.flatMap((record) => record.done)),
-		pointers: unique(records.flatMap((record) => record.pointers)),
 	};
 }
 
@@ -33,16 +32,12 @@ function section(
 	for (const item of items) lines.push(`- ${item}`);
 }
 
-/** 摘要正文：归档声明、凭据、任务、路径指针。指针是整行原样保留的句子，不加列表符号。 */
+/** 摘要正文：归档声明、凭据、任务。路径指针由 compaction 层追加。 */
 export function renderSummary(record: SummaryRecord): string {
 	const lines: string[] = [];
 	if (record.notice.trim() !== "") lines.push(record.notice);
 	section(lines, "Facts", record.facts);
 	section(lines, "Open", record.open);
 	section(lines, "Done", record.done);
-	if (record.pointers.length > 0) {
-		lines.push("", "## Pages");
-		for (const pointer of record.pointers) lines.push(pointer);
-	}
 	return lines.join("\n");
 }

@@ -1,7 +1,7 @@
 /** 六组字段各自的合法键与校验。组的顺序就是报错顺序，与 settings.ts 的声明一致。 */
 
 import type { Group } from "./fields.ts";
-import type { Config } from "./settings.ts";
+import { type Config, MODEL_THINKING_LEVELS, TOOL_MODES } from "./settings.ts";
 
 /** 模型列表：每项是不带首尾空白的非空串，且不许重复。空格挪进请求期才发现太晚。 */
 function modelsOf(
@@ -72,10 +72,10 @@ export function summarizerOf(
 ): Config["summarizer"] {
 	group.unknownFields(defaults, ["reasoning"]);
 	return {
-		toolMode: group.mode("toolMode", defaults.toolMode),
-		phaseMode: group.mode("phaseMode", defaults.phaseMode),
+		toolMode: group.choice("toolMode", TOOL_MODES) ?? defaults.toolMode,
+		phaseMode: group.choice("phaseMode", TOOL_MODES) ?? defaults.phaseMode,
 		models: modelsOf(group, "models", defaults.models),
-		reasoning: group.optionalText("reasoning"),
+		reasoning: group.choice("reasoning", MODEL_THINKING_LEVELS),
 		retries: group.integer("retries", defaults.retries, 0),
 		timeoutMs: group.integer("timeoutMs", defaults.timeoutMs, 1),
 		cooldownMs: group.integer("cooldownMs", defaults.cooldownMs, 0),

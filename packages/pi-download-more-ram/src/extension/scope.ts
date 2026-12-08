@@ -6,30 +6,18 @@ import {
 	type Config,
 	loadConfig,
 } from "../config/index.ts";
-import { createSummarizer, type Summarizer } from "../summary/index.ts";
+import {
+	createSummarizer,
+	reasonOf,
+	type Summarizer,
+} from "../summary/index.ts";
+import { createModelBridge, type UsageCapture } from "./bridge.ts";
 import { gitStatus } from "./git.ts";
 import type { HostRegistrar } from "./host.ts";
-import {
-	type AskModel,
-	askViaRegistry,
-	createModelBridge,
-	type UsageCapture,
-} from "./model.ts";
+import { askViaRegistry } from "./model.ts";
+import type { ExtensionOptions } from "./options.ts";
 import { createWarmCoordinator } from "./prewarm-plan.ts";
-
-/** 只读环境变量：agent 目录跟着 PI_CODING_AGENT_DIR，home 兜底用 USERPROFILE。 */
-export interface HostEnv {
-	PI_CODING_AGENT_DIR?: string | undefined;
-	HOME?: string | undefined;
-	USERPROFILE?: string | undefined;
-}
-
-export interface ExtensionOptions {
-	env: HostEnv;
-	ask?: AskModel;
-	gitStatus?: (cwd: string) => Promise<string | undefined>;
-	now?: () => number;
-}
+import { routingIdOf } from "./routing.ts";
 
 /** 一个会话的全部壳：配置、健康状态、预热协调器与取消信号。 */
 export interface SessionScope {
@@ -37,10 +25,18 @@ export interface SessionScope {
 	readonly config: Config;
 	readonly agentDir: string;
 	readonly sessionId: string;
+	/** 后台调用的路由键：由 sessionId 派生，会话内稳定。 */
+	readonly routingId: string;
 	readonly cwd: string;
 	readonly signal: AbortSignal;
+	/** 正式压缩的健康熔断：只由压缩自己的失败推进。 */
 	readonly summarizer: Summarizer;
+	/** 预热自己的健康熔断：投机性失败绝不能把正式压缩打进冷却。 */
+	readonly warmSummarizer: Summarizer;
 	readonly warm: PrewarmCoordinator;
+	/** 未配模型的提醒已经弹过：自动路径每会话只提醒一次。 */
+	reminded: boolean;
+	readonly now: () => number;
 	readonly gitStatus: () => Promise<string | undefined>;
 	/** 每次压缩一份独立采集：用量归属不靠共享槽。 */
 	captureUsage(): UsageCapture;
@@ -54,10 +50,6 @@ export interface Binding {
 	scope: SessionScope | undefined;
 	generation: number;
 	configError: string | undefined;
-}
-
-function messageOf(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /** 关闭当前会话壳：先 abort 在途模型与预热，再丢引用。计数由调用方决定。 */
@@ -90,31 +82,47 @@ export function openScope(
 	try {
 		config = loadConfig(directory);
 	} catch (error) {
-		binding.configError = messageOf(error);
+		binding.configError = reasonOf(error);
 		ctx.ui.notify(`pi-download-more-ram: ${binding.configError}`, "error");
 		return undefined;
 	}
 	binding.configError = undefined;
 
 	const now = binding.options.now ?? Date.now;
-	const bridge = createModelBridge(binding.options.ask ?? askViaRegistry, ctx);
+	const sessionId = ctx.sessionManager.getSessionId();
+	const routingId = routingIdOf(sessionId);
+	const bridge = createModelBridge(
+		binding.options.ask ?? askViaRegistry,
+		ctx,
+		config.summarizer.reasoning,
+		routingId,
+	);
 	const summarizer = createSummarizer({
 		config,
 		complete: bridge.complete,
 		now,
 	});
+	const warmSummarizer = createSummarizer({
+		config,
+		complete: bridge.complete,
+		now,
+	});
 	const controller = new AbortController();
-	const warm = createWarmCoordinator(config, summarizer);
+	const warm = createWarmCoordinator(config, warmSummarizer);
 	const cwd = ctx.cwd;
 	const scope: SessionScope = {
 		generation,
 		config,
 		agentDir: directory,
-		sessionId: ctx.sessionManager.getSessionId(),
+		sessionId,
+		routingId,
 		cwd,
 		signal: controller.signal,
 		summarizer,
+		warmSummarizer,
 		warm,
+		reminded: false,
+		now,
 		gitStatus: () => (binding.options.gitStatus ?? gitStatus)(cwd),
 		captureUsage: bridge.capture,
 		abort: () => {

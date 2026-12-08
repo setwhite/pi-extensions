@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { ArchivedPage } from "../../src/cold-page/index.ts";
 import { planCompaction } from "../../src/compaction/cut.ts";
-import { buildDraft } from "../../src/compaction/draft.ts";
+import { buildDraft, type PageIndex } from "../../src/compaction/draft.ts";
 import type { CompactionPlan } from "../../src/compaction/plan.ts";
 import { type ConfigOverrides, configWith, history, turns } from "./fixture.ts";
 
@@ -14,10 +15,29 @@ const ENTRIES = history([
 ]);
 
 const SUMMARY = "Archived session history.\n\n## Facts\n- ran pnpm test";
-const PAGES = new Map([
-	["e0", "C:/agent/pi-download-more-ram/pages/s1/e0-aaaa.md"],
-	["e17", "C:/agent/pi-download-more-ram/pages/s1/e17-bbbb.md"],
-]);
+const DIRECTORY = "C:/agent/pi-download-more-ram/pages/s1";
+const TURN_PAGE: ArchivedPage = {
+	path: `${DIRECTORY}/turn-e0-aaaa.md`,
+	kind: "turn",
+	topic: "the first turn",
+	entryIds: ["e0"],
+	tokens: 8_900,
+};
+const ENTRY_PAGE: ArchivedPage = {
+	path: `${DIRECTORY}/entry-e17-bbbb.md`,
+	kind: "entry",
+	topic: "build log",
+	entryIds: ["e17"],
+	tokens: 65_000,
+};
+const PAGES: PageIndex = {
+	directory: DIRECTORY,
+	pages: [TURN_PAGE, ENTRY_PAGE],
+	byEntry: new Map([
+		["e0", TURN_PAGE],
+		["e17", ENTRY_PAGE],
+	]),
+};
 const NOTES = new Map([["e17", "The build log of the failing run."]]);
 
 function planOf(overrides: ConfigOverrides = {}): CompactionPlan {
@@ -55,8 +75,7 @@ describe("buildDraft", () => {
 		expect(draftOf().contextEdits).toEqual([
 			{
 				targetId: "e17",
-				replacement:
-					"The build log of the failing run.\nRaw output: C:/agent/pi-download-more-ram/pages/s1/e17-bbbb.md",
+				replacement: `The build log of the failing run.\nRaw output: ${ENTRY_PAGE.path}`,
 			},
 		]);
 	});
@@ -70,7 +89,7 @@ describe("buildDraft", () => {
 		});
 
 		expect(draft.contextEdits[0]?.replacement).toContain("65000 tokens");
-		expect(draft.contextEdits[0]?.replacement).toContain("e17-bbbb.md");
+		expect(draft.contextEdits[0]?.replacement).toContain("entry-e17-bbbb.md");
 	});
 
 	it("falls back to the plain label for a blank note", () => {
@@ -84,29 +103,41 @@ describe("buildDraft", () => {
 			});
 
 			expect(draft.contextEdits[0]?.replacement).toBe(
-				"Tool output archived (65000 tokens).\nRaw output: C:/agent/pi-download-more-ram/pages/s1/e17-bbbb.md",
+				`Tool output archived (65000 tokens).\nRaw output: ${ENTRY_PAGE.path}`,
 			);
 		}
 	});
 
-	it("lists every cold page in details", () => {
-		expect(draftOf().details.pages).toEqual([...PAGES.values()]);
+	it("keeps the structured page index in details", () => {
+		expect(draftOf().details).toEqual({
+			directory: DIRECTORY,
+			pages: [TURN_PAGE, ENTRY_PAGE],
+		});
 	});
 
-	it("lists a shared page path once, in first-seen order", () => {
-		const pages = new Map([
-			["e0", "C:/agent/p0.md"],
-			["e17", "C:/agent/p17.md"],
-			["e1", "C:/agent/p0.md"],
-		]);
+	it("renders one pointer per turn page and keeps entry pages out of it", () => {
+		const summary = draftOf().summary;
+
+		expect(summary).toContain("## Pages");
+		expect(summary).toContain(`Pages directory: ${DIRECTORY}`);
+		expect(summary).toContain(
+			`When checking the first turn, read ${TURN_PAGE.path}`,
+		);
+		expect(summary).not.toContain(
+			`When checking build log, read ${ENTRY_PAGE.path}`,
+		);
+	});
+
+	it("adds no Pages block when nothing was archived", () => {
 		const draft = buildDraft({
 			config: configWith(),
-			plan: PLAN,
+			plan: { ...PLAN, edits: [] },
 			summary: SUMMARY,
-			pages,
+			pages: { directory: DIRECTORY, pages: [], byEntry: new Map() },
 		});
 
-		expect(draft.details.pages).toEqual(["C:/agent/p0.md", "C:/agent/p17.md"]);
+		expect(draft.summary).toBe(SUMMARY);
+		expect(draft.details).toEqual({ directory: DIRECTORY, pages: [] });
 	});
 
 	it("leaves tokensBefore and continue to the host", () => {
@@ -138,7 +169,7 @@ describe("buildDraft", () => {
 				config: configWith(),
 				plan: PLAN,
 				summary: SUMMARY,
-				pages: new Map(),
+				pages: { directory: DIRECTORY, pages: [], byEntry: new Map() },
 			}),
 		).toThrow(/e17/);
 	});

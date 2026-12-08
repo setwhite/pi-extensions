@@ -1,7 +1,23 @@
+/** 冷页的三种身份：阶段前缀、一轮对话、单条条目。 */
+export type PageKind = "phase" | "turn" | "entry";
+
+/**
+ * 一份落盘冷页的身份：写盘时定，摘要只是它的投影。
+ * kind 进文件名，同一个 entryId 不会再有两种语义。
+ */
+export interface ArchivedPage {
+	path: string;
+	kind: PageKind;
+	topic: string;
+	entryIds: string[];
+	tokens: number;
+}
+
 /** 一份冷页的定位：目录由调用方注入，指纹由内容算出，冷页核不碰环境变量与时钟。 */
 export interface PageTarget {
 	agentDir: string;
 	sessionId: string;
+	kind: PageKind;
 	entryId: string;
 	content: string;
 }

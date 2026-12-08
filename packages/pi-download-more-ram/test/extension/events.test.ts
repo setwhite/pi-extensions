@@ -144,6 +144,80 @@ describe("turn_end", () => {
 		expect(asked).toHaveLength(1);
 	});
 
+	it("writes no page while the prewarm summarizer is cooling down", async () => {
+		const dir = await tempAgentDir();
+		await writeConfig(dir, {
+			summarizer: { models: ["fake/model"], retries: 0 },
+			prewarm: { maxConcurrency: 1 },
+		});
+		const asked: string[] = [];
+		const host = fakeHost({
+			branch: branchOf([
+				{ id: "e0", role: "user", tokens: 100 },
+				{ id: "e1", role: "tool", tokens: 9_000 },
+			]),
+		});
+		createWiring({
+			env: { PI_CODING_AGENT_DIR: dir },
+			ask: async () => {
+				asked.push("x");
+				throw new Error("400 MissingSessionID");
+			},
+		})(host.host);
+		await host.fire("session_start", { reason: "startup" });
+
+		await host.fire("turn_end", { turnIndex: 0 });
+		await waitFor(() => asked.length === 1);
+		await waitFor(async () =>
+			(await pageFiles(dir)).some((name) => name.endsWith(".md")),
+		);
+		const written = await pageFiles(dir);
+
+		// 冷却期内新增一条大工具输出：准入判定在落盘之前，一个字节都不写。
+		host.setBranch(
+			branchOf([
+				{ id: "e0", role: "user", tokens: 100 },
+				{ id: "e1", role: "tool", tokens: 9_000 },
+				{ id: "e2", role: "tool", tokens: 9_000 },
+			]),
+		);
+		await host.fire("turn_end", { turnIndex: 1 });
+		// 等到三个槽位（阶段前缀、两条大工具输出）都落到 failed 再数文件。
+		await waitFor(async () => {
+			await host.runCommand("ram-status");
+			return /3 failed/.test(host.notifications.at(-1)?.message ?? "");
+		});
+
+		expect(asked).toHaveLength(1);
+		expect(await pageFiles(dir)).toEqual(written);
+	});
+
+	it("writes no page while the summarizer has no model", async () => {
+		const dir = await tempAgentDir();
+		await writeConfig(dir, {});
+		const asked: string[] = [];
+		const host = fakeHost({ branch: branchOf(BIG_TOOL) });
+		createWiring({
+			env: { PI_CODING_AGENT_DIR: dir },
+			ask: async () => {
+				asked.push("x");
+				throw new Error("must not be called");
+			},
+		})(host.host);
+		await host.fire("session_start", { reason: "startup" });
+
+		await host.fire("turn_end", { turnIndex: 0 });
+		await waitFor(async () => {
+			await host.runCommand("ram-status");
+			return /[1-9] failed/.test(host.notifications.at(-1)?.message ?? "");
+		});
+
+		expect(asked).toHaveLength(0);
+		expect(await pageFiles(dir)).toEqual([]);
+		// 槽位失败原因就是那条配置提醒：没有日志，状态行是唯一的排障面。
+		expect(host.notifications.at(-1)?.message).toContain("summarizer.models");
+	});
+
 	it("skips every prewarm task when prewarm is off", async () => {
 		const dir = await tempAgentDir();
 		await writeConfig(dir, { prewarm: { enabled: false } });
@@ -172,7 +246,7 @@ describe("turn_end", () => {
 });
 
 describe("agent_before_settle", () => {
-	it("reminds the user to configure summarizer.models instead of writing a draft", async () => {
+	it("reminds once about summarizer.models and writes no page", async () => {
 		const dir = await tempAgentDir();
 		await writeConfig(dir, { hotZone: { minTokens: 500, minTurns: 1 } });
 		const host = fakeHost({
@@ -187,13 +261,18 @@ describe("agent_before_settle", () => {
 		createWiring({ env: { PI_CODING_AGENT_DIR: dir } })(host.host);
 		await host.fire("session_start", { reason: "startup" });
 
-		const results = await host.fire("agent_before_settle", {
+		const first = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+		const second = await host.fire("agent_before_settle", {
 			outcome: "completed",
 		});
 
-		expect(results[0]).toBeUndefined();
+		expect([first[0], second[0]]).toEqual([undefined, undefined]);
 		expect(host.notifications).toHaveLength(1);
 		expect(host.notifications[0]?.message).toContain("summarizer.models");
+		// 未配模型在准入判定就挡下：两次 settle 都零落盘、零记账。
+		expect(await pageFiles(dir)).toEqual([]);
 		expect(host.usageRecords).toHaveLength(0);
 	});
 

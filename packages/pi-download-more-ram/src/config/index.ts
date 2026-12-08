@@ -3,7 +3,12 @@ import { parseConfig } from "./schema.ts";
 import { type Config, DEFAULTS } from "./settings.ts";
 
 export { agentDir, configFile, dataDir } from "./reader.ts";
-export type { Config, Mode } from "./settings.ts";
+export type {
+	Config,
+	Mode,
+	ModelThinkingLevel,
+	ThinkingLevel,
+} from "./settings.ts";
 export { DEFAULTS } from "./settings.ts";
 
 /**

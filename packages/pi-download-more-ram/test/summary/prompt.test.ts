@@ -7,14 +7,9 @@ import type {
 	TranscriptMessage,
 } from "../../src/summary/contract.ts";
 import { createSummarizer } from "../../src/summary/index.ts";
-import { renderReference } from "../../src/summary/prompt.ts";
 
-const COLD_PAGE = "C:/agent/pi-download-more-ram/pages/s1/e-9-aaaa.md";
-const DECOY = "C:/decoy/never-use.md";
-
-/** 模型回复的固定形状：一行 topic 加若干条事实。 */
-const REPLY = `topic: tests
-facts:
+/** 模型回复的固定形状：只有事实，路径与 topic 都不由模型写。 */
+const REPLY = `facts:
 - ran pnpm test
 - exit code 0`;
 
@@ -64,7 +59,6 @@ async function summarize(
 		side: "phase",
 		messages: overrides.messages ?? MESSAGES,
 		previous: overrides.previous,
-		coldPagePath: COLD_PAGE,
 	});
 }
 
@@ -101,15 +95,13 @@ describe("summary request", () => {
 		);
 	});
 
-	it("names only the {topic} placeholder and never asks for {path}", async () => {
+	it("asks for facts only, with no placeholder for the model to fill", async () => {
 		await summarize(summarizer);
 		const prompt = recorderStub.requests[0]?.prompt ?? "";
-		const placeholders = [
-			...new Set([...prompt.matchAll(/\{[^{}]*\}/g)].map((match) => match[0])),
-		];
 
-		expect(placeholders).toEqual(["{topic}"]);
-		expect(prompt).not.toContain("{path}");
+		expect([...prompt.matchAll(/\{[^{}]*\}/g)]).toEqual([]);
+		expect(prompt).toContain("facts:");
+		expect(prompt).not.toContain("topic:");
 	});
 
 	it("forbids tool calls exactly once", async () => {
@@ -145,34 +137,9 @@ describe("summary request", () => {
 	});
 });
 
-describe("local path pointer", () => {
-	it("renders {topic} from the model and {path} from the caller", () => {
-		expect(
-			renderReference("When checking {topic}, read {path}", "tests", COLD_PAGE),
-		).toBe(`When checking tests, read ${COLD_PAGE}`);
-	});
-
-	it("takes {topic} from the reply and {path} from the cold page", async () => {
+describe("summary body", () => {
+	it("keeps the model facts and renders no page pointer", async () => {
 		const stub = recorder(REPLY);
-		const summarizer = createSummarizer({
-			config: configWith(),
-			complete: stub.complete,
-			now: () => 0,
-		});
-		const result = await summarize(summarizer);
-		const pointer = `When checking tests, read ${COLD_PAGE}`;
-
-		expect(result.outcome).toBe("ok");
-		expect(result.outcome === "ok" ? result.text : "").toContain(pointer);
-	});
-
-	it("never adopts a pointer the model wrote itself", async () => {
-		const stub = recorder(
-			`topic: tests
-facts:
-- When checking tests, read ${DECOY}
-- ran pnpm test`,
-		);
 		const summarizer = createSummarizer({
 			config: configWith(),
 			complete: stub.complete,
@@ -181,97 +148,31 @@ facts:
 		const result = await summarize(summarizer);
 		const text = result.outcome === "ok" ? result.text : "";
 
-		expect(text).toContain(`When checking tests, read ${COLD_PAGE}`);
-		expect(text).not.toContain(DECOY);
-		expect(text.split("When checking").length - 1).toBe(1);
+		expect(text).toContain("- ran pnpm test");
+		expect(text).not.toContain("## Pages");
 	});
 
-	it("follows guidance.referenceTemplate", async () => {
-		const config = configWith();
-		config.guidance.referenceTemplate = "To revisit {topic}, open {path}";
-		const stub = recorder(REPLY);
-		const summarizer = createSummarizer({
-			config,
-			complete: stub.complete,
-			now: () => 0,
-		});
-		const result = await summarize(summarizer);
-
-		expect(result.outcome === "ok" ? result.text : "").toContain(
-			`To revisit tests, open ${COLD_PAGE}`,
-		);
-	});
-
-	it("keeps an existing pointer from the earlier summary verbatim", async () => {
-		const kept = "When checking config, read C:/cold/e-0-bbbb.md";
+	it("carries the earlier summary into the prompt", async () => {
 		const stub = recorder(REPLY);
 		const summarizer = createSummarizer({
 			config: configWith(),
 			complete: stub.complete,
 			now: () => 0,
 		});
-		const result = await summarize(summarizer, {
+		await summarize(summarizer, {
 			previous: [
 				{
 					notice: DEFAULTS.guidance.archiveNotice,
-					facts: [],
-					open: [],
+					facts: ["kept from the earlier run"],
+					open: ["Ship the parser"],
 					done: [],
-					pointers: [kept],
 				},
 			],
 		});
 
-		expect(result.outcome === "ok" ? result.text : "").toContain(kept);
-	});
-});
-
-describe("topic across chunks", () => {
-	it("takes the first non-empty topic instead of the first chunk", async () => {
-		const replies = [
-			"facts:\n- ran pnpm test",
-			"topic: second\nfacts:\n- exit 0",
-		];
-		let index = 0;
-		const stub = recorder(() => replies[index++] ?? "");
-		const summarizer = createSummarizer({
-			config: configWith({ chunkMaxTokens: 100 }),
-			complete: stub.complete,
-			now: () => 0,
-		});
-		const result = await summarize(summarizer);
-
-		expect(result.outcome === "ok" ? result.text : "").toContain(
-			`When checking second, read ${COLD_PAGE}`,
-		);
-	});
-
-	it("collapses whitespace in the topic", async () => {
-		const stub = recorder("topic:   auth    migration\nfacts:\n- ran it");
-		const summarizer = createSummarizer({
-			config: configWith(),
-			complete: stub.complete,
-			now: () => 0,
-		});
-		const result = await summarize(summarizer);
-
-		expect(result.outcome === "ok" ? result.text : "").toContain(
-			`When checking auth migration, read ${COLD_PAGE}`,
-		);
-	});
-
-	it("truncates a long topic to 80 characters", async () => {
-		const stub = recorder(`topic: ${"x".repeat(200)}\nfacts:\n- ran it`);
-		const summarizer = createSummarizer({
-			config: configWith(),
-			complete: stub.complete,
-			now: () => 0,
-		});
-		const result = await summarize(summarizer);
-
-		expect(result.outcome === "ok" ? result.text : "").toContain(
-			`When checking ${"x".repeat(80)}, read ${COLD_PAGE}`,
-		);
+		expect(stub.requests[0]?.prompt).toContain("Existing summary:");
+		expect(stub.requests[0]?.prompt).toContain("kept from the earlier run");
+		expect(stub.requests[0]?.prompt).toContain("Ship the parser");
 	});
 });
 
@@ -280,7 +181,7 @@ describe("model-written pointer filter", () => {
 		const config = configWith();
 		config.guidance.referenceTemplate = "Run {topic}, then read {path}";
 		const stub = recorder(
-			"topic: auth\nfacts:\n- Run auth, then read C:/decoy/never.md\n- exit code 1",
+			"facts:\n- Run auth, then read C:/decoy/never.md\n- exit code 1",
 		);
 		const summarizer = createSummarizer({
 			config,
@@ -291,17 +192,13 @@ describe("model-written pointer filter", () => {
 		const text = result.outcome === "ok" ? result.text : "";
 
 		expect(text).not.toContain("C:/decoy/never.md");
-		expect(text).toContain(
-			"Run auth, then read C:/agent/pi-download-more-ram/pages/s1/e-9-aaaa.md",
-		);
+		expect(text).toContain("exit code 1");
 	});
 
 	it("keeps a normal fact that merely starts like the template", async () => {
 		const config = configWith();
 		config.guidance.referenceTemplate = "Run {topic}, then read {path}";
-		const stub = recorder(
-			"topic: auth\nfacts:\n- Run the migration twice\n- exit code 1",
-		);
+		const stub = recorder("facts:\n- Run the migration twice\n- exit code 1");
 		const summarizer = createSummarizer({
 			config,
 			complete: stub.complete,
@@ -331,7 +228,7 @@ describe("chunked requests", () => {
 		expect(prompts[3]).toContain("m3");
 	});
 
-	it("renders a single new pointer for all chunks", async () => {
+	it("collects the facts of every chunk once", async () => {
 		const stub = recorder(REPLY);
 		const summarizer = createSummarizer({
 			config: configWith({ chunkMaxTokens: 100 }),
@@ -341,8 +238,6 @@ describe("chunked requests", () => {
 		const result = await summarize(summarizer);
 		const text = result.outcome === "ok" ? result.text : "";
 
-		expect(
-			text.split(`When checking tests, read ${COLD_PAGE}`).length - 1,
-		).toBe(1);
+		expect(text.split("ran pnpm test").length - 1).toBe(1);
 	});
 });

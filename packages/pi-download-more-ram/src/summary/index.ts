@@ -14,4 +14,9 @@ export type {
 	TranscriptMessage,
 } from "./contract.ts";
 export { createSummarizer } from "./engine.ts";
-export { parseStoredRecord } from "./record.ts";
+export { reasonOf } from "./failure.ts";
+export {
+	cleanTopic,
+	parseStoredRecord,
+	unconfiguredReminder,
+} from "./record.ts";

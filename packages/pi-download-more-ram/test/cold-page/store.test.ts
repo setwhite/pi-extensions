@@ -45,6 +45,7 @@ function target(
 	return {
 		agentDir,
 		sessionId: "sess/1",
+		kind: "entry",
 		entryId: "e-1",
 		content: BODY,
 		...overrides,
@@ -58,15 +59,17 @@ describe("writePage", () => {
 		const directory = join(agentDir, "pi-download-more-ram", "pages", "sess_1");
 
 		expect(files.directory).toBe(directory);
-		expect(files.page).toBe(join(directory, `e-1-${BODY_FP}.md`));
-		expect(files.summary).toBe(join(directory, `e-1-${BODY_FP}.summary.json`));
+		expect(files.page).toBe(join(directory, `entry-e-1-${BODY_FP}.md`));
+		expect(files.summary).toBe(
+			join(directory, `entry-e-1-${BODY_FP}.summary.json`),
+		);
 		expect(await readFile(files.page, "utf8")).toBe(BODY);
 	});
 
 	it("leaves no temporary file behind", async () => {
 		const files = await writePage(target(await temporaryAgentDir()));
 
-		expect(await readdir(files.directory)).toEqual([`e-1-${BODY_FP}.md`]);
+		expect(await readdir(files.directory)).toEqual([`entry-e-1-${BODY_FP}.md`]);
 	});
 });
 
@@ -89,7 +92,7 @@ describe("writePage twice", () => {
 		const first = await writePage(target(agentDir));
 		const second = await writePage(target(agentDir, { content: OTHER }));
 
-		expect(second.page).toBe(join(first.directory, `e-1-${OTHER_FP}.md`));
+		expect(second.page).toBe(join(first.directory, `entry-e-1-${OTHER_FP}.md`));
 		expect(await readPage(target(agentDir))).toBe(BODY);
 		expect(await readPage(target(agentDir, { content: OTHER }))).toBe(OTHER);
 	});
@@ -123,7 +126,7 @@ describe("writeSummary", () => {
 		const files = await writeSummary(target(agentDir), record);
 
 		expect(files.summary).toBe(
-			join(files.directory, `e-1-${BODY_FP}.summary.json`),
+			join(files.directory, `entry-e-1-${BODY_FP}.summary.json`),
 		);
 		expect(await readSummary(target(agentDir))).toEqual(record);
 	});
@@ -140,8 +143,8 @@ describe("writeSummary twice", () => {
 
 		expect(await readSummary(target(agentDir))).toEqual(record);
 		expect(await readdir(files.directory)).toEqual([
-			`e-1-${BODY_FP}.md`,
-			`e-1-${BODY_FP}.summary.json`,
+			`entry-e-1-${BODY_FP}.md`,
+			`entry-e-1-${BODY_FP}.summary.json`,
 		]);
 	});
 
@@ -180,8 +183,8 @@ describe("concurrent writers", () => {
 			notice: expect.stringMatching(/^[ab]19$/),
 		});
 		expect(await readdir(files.directory)).toEqual([
-			`e-1-${BODY_FP}.md`,
-			`e-1-${BODY_FP}.summary.json`,
+			`entry-e-1-${BODY_FP}.md`,
+			`entry-e-1-${BODY_FP}.summary.json`,
 		]);
 	});
 });
