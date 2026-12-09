@@ -1,0 +1,195 @@
+# SPEC 0001 · 按需调用的上下文压缩
+
+> 契约 = 水位线与热区、页、复用前缀整理、目录、压缩写入、失败与打断。改这些先改这里。
+> 字段、默认值、报错、命令细节看源码。为什么这么定，见 `docs/decisions/`。模块见 `docs/ARCHITECTURE.md`。术语见 `docs/GLOSSARY.md`。
+
+## 问题
+
+pi 1.8.0 的原生压缩在四处不合适。
+
+1. **时机**：`窗口 - 16384` 才触发（`dist/core/compaction/compaction.js:55`）。长会话到那时已经接近上下文腐烂区。
+2. **切点**：按 `keepRecentTokens`（默认 20000）向后累加，会切在一次提问中间（`docs/compaction.md:104` 明写切点落在 assistant 消息上）。
+3. **请求形状**：把整段历史 `serializeConversation()` 成一段文本，包进 `<conversation>`，配自己的 `SUMMARIZATION_SYSTEM_PROMPT`，且 `cacheRetention: "none"`（`dist/core/compaction/compaction.js:503-535`、`:485`）。每次全价重算。
+4. **输出**：一段自由叙事，没有回读入口。原文只在 session JSONL 里，摘要不给路径。
+
+结果是压缩后模型手里没有凭据，开始按叙事编造路径、退出码和结论。
+
+## 契约
+
+### 水位线与热区
+
+- 生效水位线 = `min(watermark.tokens, 窗口 - watermark.reserveTokens)`。小窗口模型自动降级，不需要单独配置。
+- 估算 ≥ 生效水位线时，在 `agent_before_settle` 提交压缩草稿。
+- 更早触发的原生阈值压缩在 `session_before_compact` 里 `cancel`。除了「连续跳过达上限」那一种情况，一律 `cancel`。
+- 热区 = 切点之后原样保留的条目，目标 `hotZone.tokens`。切点落在 pi turn 边界：`toolResult` 之后，或没有工具调用的 `assistant` 之后。绝不切在 `assistant(toolCall)` 与其 `toolResult` 之间。
+- 压缩后估算必须低于水位线。压完仍超就继续缩热区，不许出现「压了等于没压」。
+
+### 页
+
+页是落盘单位，与目录的语义分组无关。
+
+- 划分：从冷区第一轮正向累加 pi turn，累计到 `pages.minTokens` 或 `pages.maxBytes` 就封页，边界落在 pi turn 边界。单个 pi turn 本身超限时独立成页。
+- 路径：`<pages.dir>/<sessionId 前 8 位>/<分支叶子 id 前 8 位>/p<3 位序号>-t<from>-<to>-<8 位指纹>.md`。`pages.dir` 为空时用 `$PI_CODING_AGENT_DIR/pi-download-more-ram`。
+- 页号跨压缩递增，永不复用，永不改名。
+- 页文件格式：
+
+```markdown
+# p008
+task: 实现落地
+
+## t140  user
+开始写代码
+
+## t142  bash  pnpm test  exit=1
+...
+```
+
+页头只有两行：`# p<序号>` 与 `task: <最近一条 user 消息首行，截断 60 字>`。正文每个 pi turn 一个 `## t<n>  <role>  <tool>  exit=<code>` 标题，标题后原样贴内容。标题里没有的字段不写。
+
+- 写入时机：预热时写页；热区里被卸载的大工具结果在压缩时写页。
+- 原件不可变：同一路径再次写入直接跳过。
+
+### 复用前缀整理
+
+- 触发：`turn_end` 时估算 ≥ `生效水位线 - hotZone.tokens`，且当前没有在途整理。
+- 请求：`ctx.modelRegistry.streamSimple(model, { messages }, options)`，`messages` 必须是主会话当次 `llmMessages` 的原样拷贝。不传 `systemPrompt`、不传 `tools`、不插入任何标记、不改写任何消息。
+- `options` 必带主会话同一个 `sessionId` 与 `signal`；不传 `cacheRetention`（默认 `short`），确保落进主会话的缓存桶。
+- 唯一允许的追加：在 `messages` 末尾追加一条 `user` 消息，内容是尾部指令。
+- 尾部指令格式：
+
+```text
+Pages:
+p007  t120-138  cont. p006 [实现落地]
+p008  t139-158  cont. p006
+p009  t159-171  u: 配置校验怎么测
+p010  t172-189  cont. p009
+
+Output groups only:
+<pages> <topic>
+> <when> -> <page>
+Pages = single page or range.
+```
+
+页清单每页一行。`u:` 后面是该页内每条 user 消息首行，截断 `index.maxAnchorChars`；一页没有 user 消息时写 `cont. p<上一页>` 并在方括号里带任务原话；页内工具名并列在行尾。超过 3 条 user 行时省略为 `+N`。
+
+- 模型输出只解析三行一组的形状：`<pages> <topic>` 与若干 `> <when> -> <page>`。页号越界、缺 `>` 行、主题超过 `index.maxPointerChars` 的组整组丢弃并计数。整份输出解析为空时，回填一行程序兜底组。
+- 模型输出被 provider 截断时（`stopReason === "length"`）判本次失败，不落盘半份目录。
+
+### 目录
+
+进上下文的只有目录。两行式：
+
+```text
+## Pages
+- 实现落地
+  When checking 页文件怎么写, read `C:/.../p008-t139-158-2c9a.md`
+  When checking 配置校验怎么测, read `C:/.../p011-t175-191-6d31.md`
+```
+
+- 组行只有主题，不带页号、不带 token 数、不带轮次。
+- 指针行模板由 `prompt.pointer` 决定，默认 ``When checking {topic}, read `{path}` ``。路径一律绝对路径，正斜杠，反引号包裹。
+- 指针条数由模型决定，程序不设上限、不截断。
+- 旧行继承：新摘要 = 上一条本扩展 compaction 的 `summary` 原文 + 新组。上一条不是本扩展写的（`details.kind` 不匹配）时，把它当普通段落原样放在最前面，不往下拼目录。
+- 目录超 `index.budgetTokens` 时，在下一次预热期间把最旧的若干组写成 `index-<3 位序号>.md`，目录里换成一行：
+
+```text
+- 更早的历史：<最早若干组的主题，逗号分隔> …
+  When checking 早期 N 组（p001-p252）, read `C:/.../index-001.md`
+```
+
+搬迁是无损搬运，不删任何行。上下文里的目录因此恒定在预算内。
+
+### 压缩写入
+
+一次 boundary 返回一个 draft 数组，顺序固定：
+
+1. N 条 `context_edit`：热区里超过 `hotZone.maxToolResultTokens` 的 `toolResult`，`replacement` 为一行 `prompt.archived` 渲染结果，默认 ``When checking {about}, read `{path}` ``。同一条内容只替换一次。
+2. 一条 `compaction`：`summary` 为新目录，`firstKeptEntryId` 为热区首条，`details` 为 `{ kind: "pi-download-more-ram", version: 1, pages, groups, indexRef }`，`usage` 为本次整理请求的真实用量。
+
+压缩本身零模型调用。预热产物已就绪时，从判断到落盘只有字符串拼装与磁盘写。
+
+### 失败与打断
+
+| 场景 | 行为 |
+|---|---|
+| 预热请求 429 / 5xx / 网络 / 超时 | 后台按 `prewarm.backoffMs` 退避重试，最多 `prewarm.retries` 次 |
+| 预热 4xx 鉴权类、模型不存在 | 不重试，直接判失败 |
+| 到线时预热未完成 | 在边界上等待，上限 `prewarm.waitMs` |
+| 等待超时 | 跳过本轮压缩，提示一行；计数 +1 |
+| 用户 Esc 打断等待 | 本轮不压，不落盘，计数 +1 |
+| 连续跳过达 `compaction.maxSkips` | 放行 pi 原生压缩，直到下一次成功压缩后计数归零 |
+| `/tree` / `/fork` / 切换会话 | `abortAll()`，作废在途预热与等待；页留原目录不动 |
+| 压缩后仍高于水位线 | 继续缩热区，缩到下限仍超则跳过一次并计数 |
+| 没有页可归档 | 不写 compaction，不写空摘要 |
+
+### 配置
+
+`$PI_CODING_AGENT_DIR/pi-download-more-ram/config.json`，严格 JSON，未知字段与越界值一次报全，每条带字段路径。
+
+| 键 | 默认 | 作用 |
+|---|---|---|
+| `watermark.tokens` | `131072` | 固定水位线 |
+| `watermark.reserveTokens` | `16384` | 小窗口模型的安全余量 |
+| `watermark.enabled` | `true` | 关掉后本扩展完全不接管 |
+| `hotZone.tokens` | `32768` | 热区目标 |
+| `hotZone.maxToolResultTokens` | `8192` | 超过即卸载为指针 |
+| `pages.minTokens` | `16384` | 封页下限 |
+| `pages.maxBytes` | `49152` | 封页字节上限，先到者生效 |
+| `pages.dir` | `""` | 空则用 agent 目录 |
+| `pages.retentionDays` | `7` | 过期清理 |
+| `index.budgetTokens` | `8192` | 目录预算，超了搬迁 |
+| `index.maxAnchorChars` | `40` | 页清单里 user 首句截断 |
+| `index.maxPointerChars` | `60` | 单条主题上限 |
+| `prewarm.retries` | `3` | 重试次数 |
+| `prewarm.backoffMs` | `2000` | 退避基数 |
+| `prewarm.waitMs` | `180000` | 到线等待上限 |
+| `compaction.takeoverAuto` | `true` | 接管自动压缩 |
+| `compaction.takeoverManual` | `true` | 接管 `/compact` |
+| `compaction.maxSkips` | `3` | 连续跳过上限 |
+| `prompt.pagesHeader` | `"## Pages"` | 目录头 |
+| `prompt.pointer` | ``"When checking {topic}, read `{path}`"`` | 指针模板 |
+| `prompt.pageHeading` | `"# {id}"` | 页头模板 |
+| `prompt.taskLine` | `"task: {task}"` | 任务行模板 |
+| `prompt.archived` | ``"When checking {about}, read `{path}`"`` | 卸载占位模板 |
+| `log.level` | `"warn"` | `silent` / `warn` / `debug` |
+
+## 验收
+
+| AC | 行为 | 验证 |
+|---|---|---|
+| AC1 | 低于水位线零改动 | fake 宿主跑到 `水位线 - hotZone - 1`：会话无新增 entry，模型零调用 |
+| AC2 | 页边界落在 pi turn 边界 | 表驱动：任意 token 序列下边界全在 `toolResult` 或纯文本 `assistant` 之后；单轮超限独立成页；字节先到时按字节切 |
+| AC3 | 页文件格式 | 写出 `p001`：第 1 行 `# p001`，第 2 行 `task: …`，正文每 turn 一个 `## t<n>`；同路径二次写入不变 |
+| AC4 | 页清单 | 含页号、user 首句截断、`cont. p<上一页>`、工具名；无 user 的页带任务原话 |
+| AC5 | 前缀逐字节一致 | 组装的 `messages` 前 K 条与输入深比较相等，末尾恰好多 1 条 `user` |
+| AC6 | 输出解析 | 正常组解析成功；页号越界、缺 `>` 行、主题超长的组被丢弃并计数；全空时回填兜底组 |
+| AC7 | 目录渲染 | 两行式；指针路径绝对且文件存在；组行不含页号与 token 数 |
+| AC8 | 旧行逐字节继承 | 第二次压缩的 `summary` 以第一次的 `summary` 为前缀 |
+| AC9 | 两层目录 | 目录超预算时生成 `index-001.md`，上下文换成一行指针，原行全部进文件 |
+| AC10 | 压缩写入 | 到线一次写 1 条 `compaction` 与 N 条 `context_edit`；`firstKeptEntryId` 为热区首条；`details.kind` 正确 |
+| AC11 | 热区卸载 | 超阈值的 `toolResult` 换成一行指针并写页；同一条不重复替换 |
+| AC12 | 预热失败与等待 | 429 重试 3 次退避后放弃；到线等待；超时跳过并提示一行 |
+| AC13 | 打断 | 等待中 abort：零落盘，无 compaction，计数 +1 |
+| AC14 | 连续跳过上限 | 第 `maxSkips` 次跳过后不再 `cancel` 原生压缩 |
+| AC15 | 分支切换 | `session_before_switch` 时作废在途预热；页留在旧分支目录；新分支不认领 |
+| AC16 | 配置校验 | 未知字段、类型错、越界一次报全，每条带字段路径 |
+| AC17 | 请求形状 | fetch 级断言：无顶层 `systemPrompt`、无 `tools`、`sessionId` 与主请求相同、未传 `cacheRetention: "none"` |
+
+## 不做的
+
+- 不注册任何工具，不加 `promptSnippet` / `promptGuidelines`，系统提示词零改动。
+- 不用独立小模型，不实现并行分块。
+- 不做追加式段链，`context` 钩子保持不注册。
+- 不做回合中途压缩，只在边界动。
+- 不做向量检索或三视图索引，回读只靠 `read` / `grep` / `ls`。
+- 不接管子代理会话。
+- 不跨会话共享页。
+- 不做面板，只输出一行状态与失败提示。
+
+## 未决
+
+- 96K 到 128K 那 32K 余量够不够，要真机量一次整理请求的耗时与输出长度。
+- 缓存命中依赖 provider 断点位置，不是必然。需要一次实测 `cache_read` 数字。
+- 粗化时 index 文件的那一行主题，程序拼还是让模型写，未定。
+- `index-001.md` 自身超过一次 `read` 容量时的再折叠阈值未定。
+- 页保留期到期的断链如何处理，未定。

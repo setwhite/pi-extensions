@@ -1,0 +1,15 @@
+- [ ] 未开始
+- Spec: docs/specs/0001-demand-paging-compaction.md
+- 验收: AC9、AC12、AC13、AC14、AC15、AC17
+
+## 交付物
+
+- `src/prewarm.ts`：组装 `messages`（主会话 `llmMessages` 原样 + 末尾一条 `user`）、`streamSimple` 调用（同 `sessionId`、不传 `cacheRetention: "none"`）、退避重试、失败分类、`AbortController`、等待与超时。
+- 搬运：目录超 `index.budgetTokens` 时写出 `index-NNN.md`，目录里换成一行指针。原行全部进文件。
+- 守卫：连续跳过达 `compaction.maxSkips` 后放行原生压缩；`session_before_switch` / `session_before_fork` / `session_shutdown` 时 `abortAll()`。
+- 一行状态与失败提示。
+- `test/prewarm.test.ts`、`test/index-file.test.ts`、`test/e2e/fetch.test.ts`（fetch 级断言请求形状）。
+
+## 前置
+
+0002 完成。目录渲染与 boundary 提交可用。

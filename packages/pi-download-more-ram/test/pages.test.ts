@@ -1,0 +1,320 @@
+import {
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join, relative, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	type PageEntry,
+	type PagePlan,
+	type PageTurn,
+	planPages,
+	readPageMeta,
+	writePage,
+} from "../src/pages.ts";
+
+const temps: string[] = [];
+
+async function temporaryDir(): Promise<string> {
+	const directory = await mkdtemp(join(tmpdir(), "pi-download-more-ram-page-"));
+	temps.push(directory);
+	return directory;
+}
+
+afterEach(async () => {
+	for (const directory of temps.splice(0))
+		await rm(directory, { recursive: true, force: true });
+});
+
+function entry(
+	index: number,
+	role: string,
+	content: string,
+	extra: Partial<PageEntry> = {},
+): PageEntry {
+	return { index, role, content, ...extra };
+}
+
+function turn(...entries: PageEntry[]): PageTurn {
+	return { entries };
+}
+
+function onePage(...turns: PageTurn[]): PagePlan {
+	const [page] = planPages(turns, {
+		minTokens: 1_000_000,
+		maxBytes: 1_000_000,
+	});
+	if (page === undefined) throw new Error("expected one page");
+	return page;
+}
+
+describe("planPages", () => {
+	it("seals a page after the turn that reaches minTokens", () => {
+		const turns = [
+			turn(entry(1, "user", "x".repeat(400))),
+			turn(entry(2, "user", "x".repeat(400))),
+			turn(entry(3, "user", "x".repeat(400))),
+		];
+
+		const pages = planPages(turns, {
+			minTokens: 150,
+			maxBytes: 1_000_000,
+		});
+
+		expect(pages.map((page) => [page.number, page.from, page.to])).toEqual([
+			[1, 1, 2],
+			[2, 3, 3],
+		]);
+	});
+
+	it("uses the byte limit when it comes first", () => {
+		const turns = [
+			turn(entry(1, "user", "x".repeat(400))),
+			turn(entry(2, "user", "x".repeat(400))),
+			turn(entry(3, "user", "x".repeat(400))),
+		];
+
+		const pages = planPages(turns, {
+			minTokens: 1_000_000,
+			maxBytes: 500,
+		});
+
+		expect(pages.map((page) => [page.from, page.to])).toEqual([
+			[1, 2],
+			[3, 3],
+		]);
+	});
+
+	it("isolates a single turn that is already over the limit", () => {
+		const turns = [
+			turn(entry(1, "bash", "x".repeat(1_000))),
+			turn(entry(2, "user", "ok")),
+		];
+
+		const pages = planPages(turns, {
+			minTokens: 1_000_000,
+			maxBytes: 100,
+		});
+
+		expect(pages.map((page) => [page.from, page.to])).toEqual([
+			[1, 1],
+			[2, 2],
+		]);
+	});
+
+	it("seals the pending prefix before an over-limit byte turn", () => {
+		const turns = [
+			turn(entry(1, "user", "ok")),
+			turn(entry(2, "bash", "x".repeat(1_000))),
+		];
+
+		const pages = planPages(turns, {
+			minTokens: 1_000_000,
+			maxBytes: 100,
+		});
+
+		expect(pages.map((page) => [page.from, page.to])).toEqual([
+			[1, 1],
+			[2, 2],
+		]);
+	});
+
+	it("seals the pending prefix before an over-limit token turn", () => {
+		const turns = [
+			turn(entry(1, "user", "a")),
+			turn(entry(2, "user", "x".repeat(4_000))),
+		];
+
+		const pages = planPages(turns, {
+			minTokens: 100,
+			maxBytes: 1_000_000,
+		});
+
+		expect(pages.map((page) => [page.from, page.to])).toEqual([
+			[1, 1],
+			[2, 2],
+		]);
+	});
+
+	it("skips empty turns without losing the entry range", () => {
+		const pages = planPages(
+			[
+				turn(),
+				turn(entry(1, "user", "a"), entry(2, "assistant", "b")),
+				turn(entry(3, "assistant", "c")),
+			],
+			{ minTokens: 1_000_000, maxBytes: 1_000_000 },
+		);
+
+		expect(pages).toHaveLength(1);
+		expect(pages[0]).toMatchObject({ from: 1, to: 3 });
+		expect(pages[0]?.turns).toHaveLength(2);
+	});
+
+	it("numbers pages from firstPage", () => {
+		const turns = [
+			turn(entry(1, "user", "x".repeat(400))),
+			turn(entry(2, "user", "x".repeat(400))),
+			turn(entry(3, "user", "x".repeat(400))),
+		];
+
+		const pages = planPages(turns, {
+			minTokens: 150,
+			maxBytes: 1_000_000,
+			firstPage: 7,
+		});
+
+		expect(pages.map((page) => page.number)).toEqual([7, 8]);
+	});
+
+	it("uses the latest user first line as the page task", () => {
+		const page = onePage(
+			turn(entry(1, "user", "first\nbody")),
+			turn(entry(2, "assistant", "reply"), entry(3, "user", "second")),
+		);
+
+		expect(page.task).toBe("second");
+	});
+
+	it("truncates the task to 60 characters", () => {
+		const page = onePage(turn(entry(1, "user", "任".repeat(70))));
+
+		expect(page.task).toBe("任".repeat(60));
+		expect(Array.from(page.task)).toHaveLength(60);
+	});
+
+	it("carries the task into pages that have no user entry", () => {
+		const pages = planPages(
+			[turn(entry(1, "user", "plan")), turn(entry(2, "assistant", "reply"))],
+			{ minTokens: 1, maxBytes: 1_000_000 },
+		);
+
+		expect(pages.map((page) => page.task)).toEqual(["plan", "plan"]);
+	});
+});
+
+describe("writePage", () => {
+	it("writes the two-line header and one heading per entry", async () => {
+		const directory = await temporaryDir();
+		const page = onePage(
+			turn(
+				entry(140, "user", "开始写代码"),
+				entry(142, "bash", "boom", {
+					tool: "pnpm test",
+					exitCode: 1,
+				}),
+			),
+		);
+
+		const path = await writePage(page, {
+			dir: directory,
+			sessionId: "session-12345678",
+			branchLeafId: "leaf-abcdef12",
+		});
+
+		expect(await readFile(path, "utf8")).toBe(
+			"# p001\ntask: 开始写代码\n\n## t140  user\n开始写代码\n\n## t142  bash  pnpm test  exit=1\nboom\n",
+		);
+		const parts = relative(directory, path).split(sep);
+		expect(parts).toHaveLength(3);
+		expect(parts[0]).toBe("session-");
+		expect(parts[1]).toBe("leaf-abc");
+		expect(parts[2]).toMatch(/^p001-t140-142-[0-9a-f]{8}\.md$/);
+	});
+
+	it("skips the second write and keeps the mtime", async () => {
+		const directory = await temporaryDir();
+		const target = {
+			dir: directory,
+			sessionId: "s",
+			branchLeafId: "b",
+		};
+		const page = onePage(turn(entry(1, "user", "hello")));
+		const first = await writePage(page, target);
+		const before = await stat(first);
+		await delay(20);
+		const second = await writePage(page, target);
+		const after = await stat(second);
+
+		expect(second).toBe(first);
+		expect(after.mtimeMs).toBe(before.mtimeMs);
+		expect(await readdir(join(directory, "s", "b"))).toEqual([basename(first)]);
+	});
+
+	it("honors custom page templates", async () => {
+		const directory = await temporaryDir();
+		const page = onePage(turn(entry(1, "user", "hello")));
+		const path = await writePage(page, {
+			dir: directory,
+			sessionId: "s",
+			branchLeafId: "b",
+			prompt: { pageHeading: "Page {id}", taskLine: "Task: {task}" },
+		});
+
+		expect(await readFile(path, "utf8")).toContain(
+			"Page p001\nTask: hello\n\n## t1  user\nhello\n",
+		);
+		expect(await readPageMeta(path, "Task: {task}")).toEqual({
+			number: 1,
+			from: 1,
+			to: 1,
+			task: "hello",
+		});
+		expect(await readPageMeta(path)).toBeUndefined();
+	});
+
+	it("keeps hostile ids inside the pages directory", async () => {
+		const directory = await temporaryDir();
+		const page = onePage(turn(entry(1, "user", "hello")));
+		const path = await writePage(page, {
+			dir: directory,
+			sessionId: "../../escape",
+			branchLeafId: "..\\..\\x",
+		});
+
+		expect(path.startsWith(`${directory}${sep}`)).toBe(true);
+		expect(relative(directory, path).split(sep)).not.toContain("..");
+	});
+});
+
+describe("readPageMeta", () => {
+	it("reads the page number, range and task back", async () => {
+		const directory = await temporaryDir();
+		const page = onePage(
+			turn(
+				entry(140, "user", "任务"),
+				entry(142, "bash", "x", { tool: "pnpm test", exitCode: 1 }),
+			),
+		);
+		const path = await writePage(page, {
+			dir: directory,
+			sessionId: "s",
+			branchLeafId: "b",
+		});
+
+		expect(await readPageMeta(path)).toEqual({
+			number: 1,
+			from: 140,
+			to: 142,
+			task: "任务",
+		});
+	});
+
+	it("returns undefined for a missing or malformed page", async () => {
+		const directory = await temporaryDir();
+		const standard = join(directory, "p001-t1-1-abcdef12.md");
+		const other = join(directory, "random.md");
+		await writeFile(standard, "not a page\n");
+		await writeFile(other, "# p001\ntask: x\n\n## t1  user\nx\n");
+
+		expect(await readPageMeta(join(directory, "missing.md"))).toBeUndefined();
+		expect(await readPageMeta(standard)).toBeUndefined();
+		expect(await readPageMeta(other)).toBeUndefined();
+	});
+});
