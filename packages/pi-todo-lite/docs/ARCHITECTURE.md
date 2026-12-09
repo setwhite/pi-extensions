@@ -1,6 +1,6 @@
 # 架构 · pi-todo-lite
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块用法与取舍见 `docs/modules/`，字段与默认值以代码和测试为准。
+本文件写模块边界、依赖方向、不变量与测试 seam。模块页只写代码读不出的内容，见 `docs/modules/`，字段与默认值以代码和测试为准。
 
 ## 1. 命名与拆分规则
 
@@ -12,16 +12,16 @@
 
 ## 2. 模块
 
-| 模块 | 职责 | 内部文件 |
-|---|---|---|
-| `src/index.ts` | 入口（`package.json` 的 `pi.extensions`）。只默认导出 `piTodo`，转调 `createExtension`，并再导出 `compareByName` 供测试 | — |
-| [`config`](modules/config.md) | 读 `config.json`、默认值、校验、三处 clamp。只碰 `node:fs` / `node:path` / `node:os` | `types.ts` `defaults.ts` `key.ts` `reader.ts` `build.ts` `load.ts` |
-| [`plan`](modules/plan.md) | 计划语义：类型、校验、回放、给模型的文本。不 import 任何东西 | `types.ts` `validate.ts` `replay.ts` `format.ts` |
-| [`view`](modules/view.md) | 显示与文本：浮窗的行、底栏那一行、`/todos` 文本、markdown 导出与解析。只从 `plan/` 取类型 | `table.ts` `markdown.ts` |
-| [`tool`](modules/tool.md) | 工具注册、参数 schema、校验与提交 | `index.ts` `schema.ts` |
-| [`command`](modules/command.md) | `/todos` 子命令、参数补全、导出与导入的文件 IO | `index.ts` `complete.ts` `file.ts` `text.ts` |
-| [`overlay`](modules/overlay.md) | 浮窗、状态行、折叠与窄屏让位 | `index.ts` `widget.ts` |
-| [`extension`](modules/extension.md) | 组合根：配置、任务快照、工具、命令、浮窗与宿主事件 | `index.ts` |
+| 模块 | 职责 |
+|---|---|
+| `src/index.ts` | 入口。只默认导出 `piTodo`，转调 `createExtension`，并再导出 `compareByName` 供测试 |
+| [`config`](modules/config.md) | 读 `config.json`、默认值、校验、三处 clamp。只碰 `node:fs` / `node:path` / `node:os` |
+| [`plan`](modules/plan.md) | 计划语义：类型、校验、回放、给模型的文本。不 import 任何东西 |
+| [`view`](modules/view.md) | 显示与文本：浮窗行、底栏行、`/todos` 文本、markdown 导出与解析。只从 `plan/` 取类型 |
+| [`tool`](modules/tool.md) | 工具注册、参数 schema、校验与提交 |
+| [`command`](modules/command.md) | `/todos` 子命令、参数补全、导出与导入的文件 IO |
+| [`overlay`](modules/overlay.md) | 浮窗、状态行、折叠与窄屏让位 |
+| [`extension`](modules/extension.md) | 入口装配：配置、任务快照、工具、命令、浮窗与宿主事件 |
 
 ## 3. 依赖方向
 
@@ -38,7 +38,7 @@
 | `extension/` | `command/`、`config/`、`overlay/`、`plan/`、`tool/` |
 | `src/index.ts` | `command/`、`extension/` |
 
-单一出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：宿主包、`typebox`、`node:` 各允许出现在哪个文件，由它钉住。`edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`），改图时两边一起改。
+模块出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：宿主包、`typebox`、`node:` 各允许出现在哪个文件，由它钉住。`edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`），改图时两边一起改。
 
 宿主包只在 `src/index.ts`、`command/`、`extension/`、`overlay/`、`tool/` 以 `import type` 出现；`pi-tui` 的取值只在 `overlay/`，`command/` 与 `extension/` 只取类型；`typebox` 只在 `tool/`；`node:` 只在 `config/` 与 `command/`。浮窗需要的宽度截断在 `overlay/` 内完成，其余模块只收发普通值，测试不用 mock 宿主。
 
@@ -77,7 +77,7 @@ README 的配置示例故意抄一份 `DEFAULTS`，由 `test/docs.test.ts` 逐�
 | `README.md` / `README.zh-CN.md` | 是什么、功能、安装、配置、用法 | 模块签名、决策理由 |
 | `docs/specs/0001-pi-todo-lite.md` | 契约：用户故事、协议、验收表、不做的清单 | 字段表、模块划分 |
 | `docs/ARCHITECTURE.md` | 模块、依赖方向、不变量、seam、本表 | 字段表、决策理由、模块用法 |
-| `docs/modules/<module>.md` | 结构、用法、模块级不变量与取舍 | 依赖方向、字段表 |
+| `docs/modules/<module>.md` | 代码读不出的原因、顺序、副作用、不变量与取舍 | 依赖方向、字段表 |
 | `docs/decisions/` | 背景、定成什么、为什么、代价 | 字段表、契约细节 |
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
 | `CHANGELOG.md` | 各版本的用户可见变更 | 契约与理由 |

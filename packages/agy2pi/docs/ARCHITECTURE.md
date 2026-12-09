@@ -1,6 +1,6 @@
 # 架构 · agy2pi
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块用法与取舍见 [modules/cli.md](modules/cli.md)，契约见 [Spec 0003](../../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md)。
+本文件写模块边界、依赖方向、不变量与测试 seam。模块页只写代码读不出的内容，见 [modules/cli.md](modules/cli.md)，契约见 [Spec 0003](../../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md)。
 
 `agy2pi` 是无宿主 CLI：通过窄包出口复用 `pi-herdr-subagents-lite` 的 Core，把短命命令行当作 AGY 的异步派发通道。
 
@@ -78,7 +78,7 @@ mock 只有两处：注入的 `HerdrClient` 与 `runCommand`。不 mock 模块�
 |---|---|---|
 | `README.md` / `README.zh-CN.md` | 是什么、安装、用法、文档指针 | 模块签名、决策理由 |
 | `docs/ARCHITECTURE.md` | 模块、依赖方向、不变量、seam、本表 | 字段表、模块用法 |
-| `docs/modules/cli.md` | 结构、用法、模块级不变量与取舍 | 依赖方向、契约字段表 |
+| `docs/modules/cli.md` | 代码读不出的原因、顺序、副作用、不变量与取舍 | 依赖方向、契约字段表 |
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
 | `../../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md` | CLI 契约与验收 | 决策理由、内部签名 |
 

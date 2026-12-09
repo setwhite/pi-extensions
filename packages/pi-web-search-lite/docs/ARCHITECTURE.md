@@ -1,6 +1,6 @@
 # 架构 · pi-web-search-lite
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块内部签名、字段、异常以代码与测试为准，模块用法见 `docs/modules/`。
+本文件写模块边界、依赖方向、不变量与测试 seam。模块内部签名、字段、异常以代码与测试为准，模块页只写代码读不出的内容，见 `docs/modules/`。
 
 ## 1. 命名与拆分规则
 
@@ -13,17 +13,17 @@
 
 ## 2. 模块
 
-| 模块                                  | 职责                                                                                                                                                                                |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/index.ts`                        | 只默认导出 `piWebSearchLite`，转调 `createExtension`。不读配置、不注册工具                                                                                                          |
-| [`extension`](modules/extension.md)   | 组合根：读配置，按 `tools.*` / `activation` / `guidance.*` 注册两个工具；`deferred` 时在 `session_start` 激活内置 `tool_search`；启动时清理旧 spill。只有扩展入口，不导出可复用 API |
-| [`config`](modules/config.md)         | 加载、校验、clamp 配置文件，校验 provider 取值，合并 key 来源（env 优先）。不碰网络                                                                                                 |
-| [`http`](modules/http.md)             | 扩展自身出站 HTTP 的唯一出口：超时、UA、`AbortSignal`、错误归一化。代理由宿主的全局 fetch 负责，本模块不碰。不认 provider 语义                                                      |
-| [`ssrf`](modules/ssrf.md)             | 抓取前的静态 URL 判定：协议、主机名、字面量 IP，不做端口白名单。不解析 DNS、不发请求                                                                                                |
-| [`providers`](modules/providers.md)   | 把一次查询翻译成某搜索 API 的请求与统一结果形状。不认识提取器与工具层                                                                                                               |
-| [`handlers`](modules/handlers.md)     | 识别专用页面 URL。github 产出已清洗正文，自带 `gh` 子进程；reddit 只换域名后交给链。不命中返回 `null`，跳过返回 `skipped`                                                           |
-| [`extractors`](modules/extractors.md) | 按配置顺序尝试多个正文提取器，失败时汇总原因。不关心 URL 是普通页还是专用页                                                                                                         |
-| [`tools`](modules/tools.md)           | 编排以上模块，产出模型可读的 `content` 与渲染用 `details`。`render.ts` 负责 TUI 调用行与结果行，`result.ts` 是宿主能力的唯一 import 点                                              |
+| 模块                                  | 职责                                                                                                                                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`                        | 只默认导出 `piWebSearchLite`，转调 `createExtension`。不读配置、不注册工具                                                                                                            |
+| [`extension`](modules/extension.md)   | 入口装配：读配置，按 `tools.*` / `activation` / `guidance.*` 注册两个工具；`deferred` 时在 `session_start` 激活内置 `tool_search`；启动时清理旧 spill。只有扩展入口，不导出可复用 API |
+| [`config`](modules/config.md)         | 加载、校验、clamp 配置文件，校验 provider 取值，合并 key 来源（env 优先）。不碰网络                                                                                                   |
+| [`http`](modules/http.md)             | 扩展自身出站 HTTP 的唯一出口：超时、UA、`AbortSignal`、错误归一化。代理由宿主的全局 fetch 负责，本模块不碰。不认 provider 语义                                                        |
+| [`ssrf`](modules/ssrf.md)             | 抓取前的静态 URL 判定：协议、主机名、字面量 IP，不做端口白名单。不解析 DNS、不发请求                                                                                                  |
+| [`providers`](modules/providers.md)   | 把一次查询翻译成某搜索 API 的请求与统一结果形状。不认识提取器与工具层                                                                                                                 |
+| [`handlers`](modules/handlers.md)     | 识别专用页面 URL。github 产出已清洗正文，自带 `gh` 子进程；reddit 只换域名后交给链。不命中返回 `null`，跳过返回 `skipped`                                                             |
+| [`extractors`](modules/extractors.md) | 按配置顺序尝试多个正文提取器，失败时汇总原因。不关心 URL 是普通页还是专用页                                                                                                           |
+| [`tools`](modules/tools.md)           | 编排以上模块，产出模型可读的 `content` 与渲染用 `details`。`render.ts` 负责 TUI 调用行与结果行，`result.ts` 是宿主能力的唯一 import 点                                                |
 
 ## 3. 依赖方向
 
@@ -51,7 +51,7 @@ tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/r
 - 只能沿图中箭头依赖，禁止反向 import。`src/index.ts` 只依赖 `extension/`。`config/` 不 import 业务模块。`ssrf/` 不依赖仓库内其它模块。`http/` 只依赖 `ssrf/`。
 - `providers/` / `extractors/` / `handlers/` 三者互不依赖。需要组合时由 `tools/` 编排。
 - 宿主包 `@earendil-works/pi-coding-agent` 在生产代码里只出现三处：`src/index.ts` 与 `src/extension/index.ts` 的 `import type`，以及 `src/tools/result.ts`。`@earendil-works/pi-tui` 只在 `src/tools/render.ts`。
-- 上述边与单一出口由仓库根 `scripts/check-imports.mjs` 执行（`pnpm check:imports`）。改图时同步改本包 `scripts/import-graph.mjs` 的 `edges` / `singleImport`。
+- 上述边与模块出口由仓库根 `scripts/check-imports.mjs` 执行（`pnpm check:imports`）。改图时同步改本包 `scripts/import-graph.mjs` 的 `edges` / `singleImport`。
 
 ## 4. 不变量
 
@@ -79,7 +79,7 @@ tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/r
 | `CHANGELOG.md`                                        | 各发布版本的用户可见变更                           | 契约与理由                                           |
 | `docs/decisions/`（一条一文件）                       | 背景、决定了什么、为什么、不做什么                 | 字段表、契约细节                                     |
 | `docs/ARCHITECTURE.md`                                | 模块划分、依赖方向、不变量、seam、本表             | 模块内部签名与字段                                   |
-| `docs/modules/<模块>.md`                              | 结构、用法、模块级不变量与取舍                     | 其它模块的内容；代码或测试已表达的 API、契约、默认值 |
+| `docs/modules/<模块>.md`                              | 代码读不出的原因、顺序、副作用、不变量与取舍       | 其它模块的内容；代码或测试已表达的 API、契约、默认值 |
 | `docs/GLOSSARY.md`                                    | 本扩展特有术语的唯一命名来源                       | 实现细节                                             |
 
 内容归属冲突时以本表裁决。跨文档只允许指针，不允许复述内容。

@@ -1,6 +1,6 @@
 # 架构 · pi-ask-question-lite
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块用法与取舍见 `docs/modules/`，字段与默认值以代码和测试为准。
+本文件写模块边界、依赖方向、不变量与测试 seam。模块页只写代码读不出的内容，见 `docs/modules/`，字段与默认值以代码和测试为准。
 
 ## 1. 命名与拆分规则
 
@@ -12,16 +12,16 @@
 
 ## 2. 模块
 
-| 模块 | 职责 | 内部文件 |
-|---|---|---|
-| `src/index.ts` | 入口（`package.json` 的 `pi.extensions`）。只默认导出 `piAsk`，转调 `createExtension`，并再导出 `MARKDOWN_CACHE_LIMIT` 供测试 | — |
-| [`config`](modules/config.md) | 读 `pi-ask-question-lite/config.json`、默认值、校验（含按键格式、保留键与两两冲突）、`maxHeightRatio` 夹取 | `types.ts` `defaults.ts` `load.ts` `build.ts` `keys.ts` `reader.ts` |
-| [`schema`](modules/schema.md) | 把工具入参解析成 `Question[]`，硬错误带字段路径 | `index.ts` |
-| [`state`](modules/state.md) | 问答状态机：焦点、勾选、`note` / `custom` 草稿、折叠标志、推进、三个出口（`submit` / 提前提交 / `abort`） | `types.ts` `session.ts` `navigation.ts` `selection.ts` `notes.ts` `submit.ts` |
-| [`view`](modules/view.md) | 行渲染与文本：Tab 栏、选项、Custom / Confirm 行、就地编辑区、preview、键提示、折叠行、宽度截断与高度预算、聊天记录的调用行与结果摘要、给模型的英文摘要 | `display.ts` `panel.ts` `result.ts` `summary.ts` |
-| [`preview`](modules/preview.md) | 工具调用与结果文本、Markdown 缓存、`Text` 组件复用 | `index.ts` `markdown.ts` `text.ts` |
-| [`component`](modules/component.md) | 交互组件：渲染、按键分发、note 输入与 custom 编辑器 | `index.ts` `input.ts` |
-| [`extension`](modules/extension.md) | 工具注册、参数 schema、`renderCall` / `renderResult`、`execute` 与 `herdr:blocked` 配对 | `index.ts` |
+| 模块 | 职责 |
+|---|---|
+| `src/index.ts` | 入口。只默认导出 `piAsk`，转调 `createExtension`，并再导出 `MARKDOWN_CACHE_LIMIT` 供测试 |
+| [`config`](modules/config.md) | 读 `pi-ask-question-lite/config.json`、默认值、校验（含按键格式、保留键与两两冲突）、`maxHeightRatio` 夹取 |
+| [`schema`](modules/schema.md) | 把工具入参解析成 `Question[]`，硬错误带字段路径 |
+| [`state`](modules/state.md) | 问答状态机：焦点、勾选、`note` / `custom` 草稿、折叠标志、推进、三个出口 |
+| [`view`](modules/view.md) | 行渲染与文本：面板、选项、编辑区、preview、键提示、宽度截断、聊天记录与模型摘要 |
+| [`preview`](modules/preview.md) | 工具调用与结果文本、Markdown 缓存、`Text` 组件复用 |
+| [`component`](modules/component.md) | 交互组件：渲染、按键分发、note 输入与 custom 编辑器 |
+| [`extension`](modules/extension.md) | 工具注册、参数 schema、`renderCall` / `renderResult`、`execute` 与 `herdr:blocked` 配对 |
 
 ## 3. 依赖方向
 
@@ -36,7 +36,7 @@
 | `extension/` | `component/`、`config/`、`preview/`、`schema/`、`state/`、`view/` |
 | `src/index.ts` | `extension/`、`preview/` |
 
-宿主包与 `node:` 的单一出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：`@earendil-works/pi-coding-agent` 的取值只在 `preview/`，类型在 `component/`、`extension/` 与入口；`@earendil-works/pi-tui` 的取值在 `component/`、`extension/` 与 `preview/`；`typebox` 只在 `extension/`；`node:` 只在 `config/`。本地 `type` 边由 `typeOnlyIn` 钉住：`state/` 拿 `schema/`、`view/` 拿 `schema/` 与 `state/`、`component/` 拿 `schema/` 都必须是 `import type`。
+宿主包与 `node:` 的模块出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：`@earendil-works/pi-coding-agent` 的取值只在 `preview/`，类型在 `component/`、`extension/` 与入口；`@earendil-works/pi-tui` 的取值在 `component/`、`extension/` 与 `preview/`；`typebox` 只在 `extension/`；`node:` 只在 `config/`。本地 `type` 边由 `typeOnlyIn` 钉住：`state/` 拿 `schema/`、`view/` 拿 `schema/` 与 `state/`、`component/` 拿 `schema/` 都必须是 `import type`。
 
 `edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`）。改图时两边一起改。
 
@@ -77,7 +77,7 @@
 | `README.md` / `README.zh-CN.md` | 是什么、安装、配置、用法、限制 | 模块签名、决策理由 |
 | `docs/specs/` | 契约、格式、验收表、不做的 | 字段默认值细节 |
 | `docs/ARCHITECTURE.md` | 模块、依赖方向、不变量、seam、本表 | 字段表、决策理由、模块用法 |
-| `docs/modules/<module>.md` | 结构、用法、模块级不变量与取舍 | 依赖方向、字段表 |
+| `docs/modules/<module>.md` | 代码读不出的原因、顺序、副作用、不变量与取舍 | 依赖方向、字段表 |
 | `docs/decisions/` | 背景、决定了什么、为什么、代价 | 字段表、契约细节 |
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
 | `docs/audit/` | 独立验收结论与质量建议 | 契约细节 |

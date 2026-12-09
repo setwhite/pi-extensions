@@ -1,6 +1,6 @@
 # 架构 · pi-browser-use-lite
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块内部签名与字段以代码和测试为准，用法与取舍见 `docs/modules/`。
+本文件写模块边界、依赖方向、不变量与测试 seam。模块内部签名与字段以代码和测试为准；模块页只写代码读不出的内容，见 `docs/modules/`。
 
 ## 1. 命名与拆分规则
 
@@ -20,7 +20,7 @@
 | 模块 | 职责 |
 |---|---|
 | `src/index.ts` | 只默认导出 `piBrowserUseLite`，转调 `createExtension`。不读配置、不注册工具 |
-| [`extension`](modules/extension.md) | 组合根：读配置，建 policy / bridge / target / executors，按 `tools.*` 注册工具（默认 5 个，未授权时注册为不活动），挂 `/chrome` 命令与参数补全，授权变化时同步活动工具集，管会话开始与结束 |
+| [`extension`](modules/extension.md) | 入口装配：读配置，建 policy / bridge / target / executors，按 `tools.*` 注册工具（默认 5 个，未授权时注册为不活动），挂 `/chrome` 命令与参数补全，授权变化时同步活动工具集，管会话开始与结束 |
 | [`config`](modules/config.md) | 定位、加载、校验、clamp 配置文件。只依赖 `node:`，不碰网络与浏览器 |
 | [`protocol`](modules/protocol.md) | 桥的命令与结果信封类型、动作名表、错误类别与 hint、超时常量。动作名与错误 hint 的唯一来源，无依赖 |
 | [`bridge`](modules/bridge.md) | 本地 HTTP 桥：`/next` 长轮询、`/result`、`/command` 转发、`/status`、在途命令表、扩展版本闸。端口上先到者当 server，其余当 client 转发，owner 消失时抢端口升为 server。只依赖 `protocol/`，不认识工具语义 |
@@ -47,13 +47,13 @@
 
 路径相对 `src/`。
 
-- 只能沿边表依赖。`src/index.ts` 只依赖 `extension/`。
+- 只能沿依赖表依赖。`src/index.ts` 只依赖 `extension/`。
 - `config/`、`protocol/`、`format/`、`fs/` 不 import 任何业务模块。
 - `bridge/` 不认识工具语义，只搬运 action 名与参数。
 - `tools/` 是唯一组装模型可见文本的地方。下层只产出结构化错误与原因片段。
 - 模型文案与界面文案用英文。注释与文档用中文。
 
-边表与单一出口表只写一份：本包 `scripts/import-graph.mjs`。仓库根 `scripts/check-imports.mjs` 按它执行，入口是 `pnpm check:imports`。改依赖方向时改表，本节不复述。
+依赖表与模块出口表只写一份：本包 `scripts/import-graph.mjs`。仓库根 `scripts/check-imports.mjs` 按它执行，入口是 `pnpm check:imports`。改依赖方向时改表，本节不复述。
 
 ## 4. 不变量
 
@@ -102,7 +102,7 @@
 |---|---|---|
 | `docs/specs/` | 契约：工具、参数、命令、配置字段、错误类别、结果信封、非功能上限 | 模块划分、任务拆分、决策理由 |
 | `docs/ARCHITECTURE.md` | 模块职责、依赖方向、不变量、seam 清单、本表 | 模块内部签名与字段 |
-| `docs/modules/<module>.md` | 结构、用法、模块级不变量与取舍 | 其它模块的内容；代码或测试已表达的 API、契约、默认值 |
+| `docs/modules/<module>.md` | 代码读不出的原因、顺序、副作用、不变量与取舍 | 其它模块的内容；代码或测试已表达的 API、契约、默认值 |
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
 | `docs/decisions/` | 背景、决定了什么、为什么、砍了什么 | 字段表、契约细节 |
 | `docs/research/` | 外部世界的实测数据 | 本包的契约与决策 |

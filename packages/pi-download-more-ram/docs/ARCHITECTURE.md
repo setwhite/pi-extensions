@@ -1,6 +1,6 @@
 # 架构 · pi-download-more-ram
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块用法与取舍见 `docs/modules/`，字段与默认值以代码和测试为准。
+本文件写模块边界、依赖方向、不变量与测试 seam。模块页只写代码读不出的内容，见 `docs/modules/`，字段与默认值以代码和测试为准。
 
 ## 1. 命名与拆分规则
 
@@ -12,15 +12,15 @@
 
 ## 2. 模块
 
-| 模块 | 职责 | 内部文件 |
-|---|---|---|
-| `src/index.ts` | 入口（`package.json` 的 `pi.extensions`），只转发 `extension/index.ts` 的 `createWiring` 与默认导出 | — |
-| [`config`](modules/config.md) | 读 `config.json`、默认值、严格校验（未知字段与越界一次报全）。只碰 `node:fs` / `node:path` / `node:os` | `types.ts` `defaults.ts` `paths.ts` `load.ts` `build.ts` `reader.ts` |
-| [`pages`](modules/pages.md) | 页划分（纯函数）、页文件渲染、落盘、读元数据与页清单、页号与 index 编号、过期清理。唯一碰 `node:fs/promises` 的模块 | `types.ts` `plan.ts` `path.ts` `file.ts` `number.ts` `clean.ts` `io.ts` |
-| [`directory`](modules/directory.md) | 目录的纯逻辑：解析模型输出、渲染两行式、继承旧行、预算与搬运判定。不碰 fs、不碰宿主 | `types.ts` `parse.ts` `render.ts` `text.ts` |
-| [`plan`](modules/plan.md) | 纯决策：水位线判定、切点、热区卸载项、跳过与放行判定。入参出参都是普通值 | `index.ts` |
-| [`prewarm`](modules/prewarm.md) | 后台整理请求：组装尾部指令、调用 `streamSimple`、退避重试与失败分类、`AbortController`、等待与超时、拼装目录与搬运；成功后只产出待提交的页与 index，由接线层在确认压缩时提交 | `types.ts` `controller.ts` `attempt.ts` `assemble.ts` `commit.ts` |
-| [`extension`](modules/extension.md) | 接线：事件注册、草稿提交、预热产物提交、`appendUsage`、状态提示。唯一 import 宿主包的模块 | `types.ts` `index.ts` `settle.ts` `compact.ts` `prewarm.ts` `offload.ts` `project.ts` `details.ts` `artifact.ts` `status.ts` `paths.ts` `text.ts` |
+| 模块 | 职责 |
+|---|---|
+| `src/index.ts` | 入口，只转发 `extension/index.ts` 的 `createWiring` 与默认导出 |
+| [`config`](modules/config.md) | 读 `config.json`、默认值、严格校验。只碰 `node:fs` / `node:path` / `node:os` |
+| [`pages`](modules/pages.md) | 页划分、页文件渲染、落盘、读元数据与页清单、页号与 index 编号、过期清理。唯一碰 `node:fs/promises` 的模块 |
+| [`directory`](modules/directory.md) | 目录的纯逻辑：解析模型输出、渲染两行式、继承旧行、预算与搬运判定。不碰 fs、不碰宿主 |
+| [`plan`](modules/plan.md) | 纯决策：水位线、切点、热区卸载项、跳过与放行判定 |
+| [`prewarm`](modules/prewarm.md) | 后台整理请求：组装指令、调 `streamSimple`、退避重试、等待与超时、拼装目录与搬运；成功后只产出待提交的页与 index |
+| [`extension`](modules/extension.md) | 接线：事件注册、草稿提交、预热产物提交、`appendUsage`、状态提示。唯一 import 宿主包的模块 |
 
 ## 3. 依赖方向
 
@@ -36,7 +36,7 @@
 
 宿主包只在 `src/extension/` 与 `src/prewarm/types.ts`（只引类型）里 import。`node:fs` 只在 `src/config/load.ts`，`node:fs/promises` 只在 `src/pages/`，`node:os` 只在 `src/config/paths.ts`，`node:path` 只在 `src/config/paths.ts` 与 `src/pages/`。其余文件入参出参都是普通值，测试不需要 mock 宿主。
 
-上述单一出口由本包 `scripts/import-graph.mjs` 的 `singleImport` 钉住；`edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`）。
+上述模块出口由本包 `scripts/import-graph.mjs` 的 `singleImport` 钉住；`edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`）。
 
 ## 4. 不变量
 
@@ -78,7 +78,7 @@
 | `README.md` / `README.zh-CN.md` | 是什么、安装、配置、限制 | 模块边界、决策理由 |
 | `docs/specs/` | 契约、格式、验收表、不做的 | 字段默认值细节 |
 | `docs/ARCHITECTURE.md` | 模块、依赖方向、不变量、seam、本表 | 字段表、决策理由、模块用法 |
-| `docs/modules/<module>.md` | 结构、用法、模块级不变量与取舍 | 依赖方向、字段表 |
+| `docs/modules/<module>.md` | 代码读不出的原因、顺序、副作用、不变量与取舍 | 依赖方向、字段表 |
 | `docs/decisions/` | 问题、选项、选了、理由、代价 | 字段表、契约细节 |
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
 | `docs/research/` | 外部事实与调研结论 | 当前契约 |

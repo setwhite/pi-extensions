@@ -1,6 +1,6 @@
 # 0002 · pi-herdr-subagents-lite v2 架构契约（封板稿）
 
-本契约定义 `pi-herdr-subagents-lite` v2 的最终设计。v2 保留包名并全面复用 `herdr` 本地 Socket API 承担进程托管、事件推送、worktree 隔离、侧边栏展示与人工接管；扩展本体收口为无 UI 渲染、无内存投递队列的薄范式层（唯一的轮询是启动就绪：100ms 查一次 `agent.get`，预算 30 秒，见 §3 与 DEC-0073；待投递结算落盘在 outbox，见 DEC-0077），提供浅树约束、领域动态派生与单一前台提问收口。
+本契约定义 `pi-herdr-subagents-lite` v2 的最终设计。v2 保留包名并全面复用 `herdr` 本地 Socket API 承担进程托管、事件推送、worktree 隔离、侧边栏展示与人工接管；扩展本体只做无 UI 渲染、无内存投递队列的扩展层（唯一的轮询是启动就绪：100ms 查一次 `agent.get`，预算 30 秒，见 §3 与 DEC-0073；待投递结算落盘在 outbox，见 DEC-0077），提供浅树约束、领域动态派生与单一前台提问入口。
 
 ## 1. 核心原则
 
@@ -163,7 +163,7 @@ export interface RequestInputParameters {
 - `worktree` 失败回滚: `worktree.create` 成功但随后的 `agent.start` 失败时，立即调用 `worktree.remove` 清理孤儿 worktree；任务中途 `stop` 或 `failed` 时保留 worktree 供排查或人工接管。
 - 并发与幂等竞争: 按 `id` 串行化状态迁移；对已关闭或已取消的任务重复 `stop` 幂等返回成功；在 `interrupting` 期间收到多次 `steer`，仅保留最新一条消息在进入 `idle` 后投递。
 - 会话收尾清理: 父进程触发 `session_shutdown` 且原因命中 `closeChildrenOn` 时，批量调用 `pane.close` 清理所有仍在运行的子 pane；收尾前先摘掉投递口、取消合并窗口并丢弃 pending，不向已关闭的会话再写。已进 outbox 的结算不在收尾里投，留给下一次 `session_start` 补投。
-- 异常退出兜底: 子 pane 意外关闭时在途 `agent.wait` 回 `agent_not_running` / `agent_not_found`，父侧收口为 `failed` 并释放槽位，不依赖超时定时器。
+- 异常退出兜底: 子 pane 意外关闭时在途 `agent.wait` 回 `agent_not_running` / `agent_not_found`，父侧归为 `failed` 并释放槽位，不依赖超时定时器。
 - 长等取消: stop、closeChildren 与会话收尾唤醒 watcher 后，在途 `agent.wait` 立即 abort 并销毁 socket，不把旧长等挂到超时。
 - 子侧结构化错误: 回合 `outcome` 为 `aborted` / `error` 时，`result.json` 写 `state: "error"` 与 `errorKind`（`rate_limited` / `aborted` / `error`）加精简 `errorMessage`；父侧据此结算 `failed`、保留 pane、把分类与原因透传给主代理。不做自动切模型或自动重试（[DEC-0080](../decisions/0080-structured-child-error.md)）。
 - 卡死软提醒: `stallWarnMs` 作 `agent.wait` 的原生 `timeout_ms`。herdr 超时回 `error code: "timeout"`，客户端按窗口到期处理，投递一次 `notice: "stalled"` 后立刻重新挂 wait；不杀 pane、不改变运行态、不中断后续监听，每个静默窗口一次，`steer` 续跑重置计时（[DEC-0079](../decisions/0079-stall-warning.md)）。
@@ -191,7 +191,7 @@ export interface RequestInputParameters {
   - `extension`: 注入 fake `pi` 扩展 API，覆盖主侧工具注册、按配置拼 `--exclude-tools`，以及忙时只落盘、`turn_end` 注入与合并、`aborted` 保留 outbox、空闲 `sendMessage`、`agent_settled` 兜底与重复消费只投一次。
   - `protocol`: 临时目录加真实 fs，覆盖 runKey 生成、原子替换、`seq` 单调、每回合 `output-<seq>.md`、`questions.json` 保状态、outbox 去重与分会话上限。
   - `child`: 同一套 fake `pi`，覆盖只注册 `request_input`、`turn_end` 落盘、`outcome` 为 `error` / `aborted` 时写结构化错误。
-  - 分层约束（`test/boundary.test.ts` + `scripts/import-graph.mjs`）: Core 零 pi / 零 `typebox`、子侧零主侧依赖、每模块单一出口。
+  - 分层约束（`test/boundary.test.ts` + `scripts/import-graph.mjs`）: Core 零 pi / 零 `typebox`、子侧零主侧依赖、每个模块只从自己的 `index.ts` 导出。
   - 真机验收（`pnpm test:e2e`）: 在隔离 `herdr` session 中跑通 pane 中途被关、`request_input` 提问闭环与运行中 `steer` 打断转向；临时 agent dir 装 herdr 的 pi 集成，并断言客户端调用顺序 `startAgent` → `getAgent` → `prompt`。
 
 ## 8. 分阶段落地路径

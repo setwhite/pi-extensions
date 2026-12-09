@@ -16,7 +16,7 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
 
 ### 1. 模块边界与目录布局
 
-遵循仓库的单向依赖、单文件 150 行上限、零第三方运行时依赖与每模块单一出口约束：
+遵循仓库的单向依赖、单文件 150 行上限、零第三方运行时依赖与每个模块只从自己的 `index.ts` 导出的约束：
 
 - `packages/pi-herdr-subagents-lite`（纯 pi 扩展，**不带 `src/cli/`、不带 `bin`**）：
   - `package.json` 新增窄 `exports`，只暴露已有入口与四个 Core 模块，物理隔离 `extension` / `tool` / `child`：
