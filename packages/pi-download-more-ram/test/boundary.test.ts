@@ -1,0 +1,586 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import {
+	type AgentBeforeSettleEventResult,
+	type ContextUsage,
+	type ExtensionAPI,
+	type ExtensionContext,
+	SessionManager,
+} from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, expect, it } from "vitest";
+import { createWiring, type PreparedCompaction } from "../src/index.ts";
+
+type Message = Parameters<SessionManager["appendMessage"]>[0];
+
+const USAGE = {
+	input: 1,
+	output: 1,
+	cacheRead: 0,
+	cacheWrite: 0,
+	totalTokens: 2,
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
+
+type Spec =
+	| { kind: "user"; tokens: number }
+	| { kind: "assistant"; tokens: number; toolCall?: string }
+	| {
+			kind: "tool";
+			tokens: number;
+			toolCallId: string;
+			toolName?: string;
+	  };
+
+function user(text: string): Message {
+	return { role: "user", content: text, timestamp: 1 } as Message;
+}
+
+function assistant(spec: Extract<Spec, { kind: "assistant" }>): Message {
+	const content: unknown[] = [];
+	if (spec.tokens > 0)
+		content.push({ type: "text", text: "x".repeat(spec.tokens * 4) });
+	if (spec.toolCall !== undefined) {
+		content.push({
+			type: "toolCall",
+			id: spec.toolCall,
+			name: "bash",
+			arguments: { command: "pnpm test" },
+		});
+	}
+	return {
+		role: "assistant",
+		content,
+		api: "anthropic-messages",
+		provider: "fake",
+		model: "model",
+		usage: USAGE,
+		stopReason: spec.toolCall === undefined ? "stop" : "toolUse",
+		timestamp: 1,
+	} as Message;
+}
+
+function toolResult(spec: Extract<Spec, { kind: "tool" }>): Message {
+	return {
+		role: "toolResult",
+		toolCallId: spec.toolCallId,
+		toolName: spec.toolName ?? "bash",
+		content: [{ type: "text", text: "y".repeat(spec.tokens * 4) }],
+		isError: false,
+		timestamp: 1,
+	} as Message;
+}
+
+function append(manager: SessionManager, specs: readonly Spec[]): string[] {
+	return specs.map((spec) => {
+		if (spec.kind === "user")
+			return manager.appendMessage(user("u".repeat(spec.tokens * 4)));
+		if (spec.kind === "assistant")
+			return manager.appendMessage(assistant(spec));
+		return manager.appendMessage(toolResult(spec));
+	});
+}
+
+type Handler = (
+	event: Record<string, unknown> & { type: string },
+	ctx: ExtensionContext,
+) => unknown;
+
+interface Host {
+	api: ExtensionAPI;
+	ctx: ExtensionContext;
+	records: Parameters<ExtensionAPI["appendUsage"]>[0][];
+	notifications: { message: string; type?: string }[];
+	fire(event: string, payload?: Record<string, unknown>): Promise<unknown[]>;
+}
+
+function hostOf(manager: SessionManager, usage: ContextUsage): Host {
+	const handlers = new Map<string, Handler[]>();
+	const records: Host["records"] = [];
+	const notifications: Host["notifications"] = [];
+	const api = {
+		on(event: string, handler: Handler) {
+			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+			return () => undefined;
+		},
+		appendUsage(record: Host["records"][number]) {
+			records.push(record);
+		},
+	} as unknown as ExtensionAPI;
+	const ctx = {
+		mode: "tui",
+		hasUI: false,
+		cwd: "/work",
+		ui: {
+			notify(message: string, type?: string) {
+				notifications.push({ message, type });
+			},
+		},
+		sessionManager: manager,
+		model: { contextWindow: usage.contextWindow },
+		getContextUsage: () => usage,
+	} as unknown as ExtensionContext;
+	return {
+		api,
+		ctx,
+		records,
+		notifications,
+		async fire(event, payload = {}) {
+			const results: unknown[] = [];
+			for (const handler of handlers.get(event) ?? []) {
+				results.push(await handler({ type: event, ...payload }, ctx));
+			}
+			return results;
+		},
+	};
+}
+
+const temps: string[] = [];
+
+async function temporaryDir(prefix: string): Promise<string> {
+	const directory = await mkdtemp(
+		join(tmpdir(), `pi-download-more-ram-${prefix}-`),
+	);
+	temps.push(directory);
+	return directory;
+}
+
+async function setup(options: { hotZone?: number } = {}): Promise<{
+	manager: SessionManager;
+	host: Host;
+	configPath: string;
+	pagesDir: string;
+}> {
+	const dir = await temporaryDir("boundary");
+	const pagesDir = join(dir, "pages");
+	const configPath = join(dir, "config.json");
+	await writeFile(
+		configPath,
+		JSON.stringify({
+			watermark: { tokens: 1_000, reserveTokens: 0 },
+			hotZone: { tokens: options.hotZone ?? 800, maxToolResultTokens: 200 },
+			pages: { dir: pagesDir },
+			compaction: { maxSkips: 3 },
+			log: { level: "silent" },
+		}),
+		"utf8",
+	);
+	const manager = SessionManager.create("/work", join(dir, "sessions"));
+	const host = hostOf(manager, {
+		tokens: 1_500,
+		contextWindow: 2_000,
+		percent: 75,
+	});
+	return { manager, host, configPath, pagesDir };
+}
+
+function prepared(
+	pagesDir: string,
+	overrides: Partial<PreparedCompaction> = {},
+): PreparedCompaction {
+	const page = {
+		number: 1,
+		from: 1,
+		to: 2,
+		task: "实现落地",
+		path: join(pagesDir, "p001-t1-2-abcd1234.md"),
+	};
+	return {
+		pages: [page],
+		groups: [
+			{
+				from: 1,
+				to: 1,
+				topic: "实现落地",
+				pointers: [{ when: "页文件怎么写", path: page.path }],
+			},
+		],
+		usage: { provider: "fake", model: "model", usage: USAGE, note: "prewarm" },
+		...overrides,
+	};
+}
+
+afterEach(async () => {
+	for (const directory of temps.splice(0)) {
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+describe("agent_before_settle", () => {
+	it("changes nothing below the watermark", async () => {
+		const { manager, configPath } = await setup();
+		const ids = append(manager, [
+			{ kind: "user", tokens: 20 },
+			{ kind: "assistant", tokens: 20 },
+		]);
+		const host = hostOf(manager, {
+			tokens: 100,
+			contextWindow: 2_000,
+			percent: 5,
+		});
+		let preparedCalls = 0;
+		createWiring({
+			configPath,
+			prepared: () => {
+				preparedCalls += 1;
+				return undefined;
+			},
+		})(host.api);
+
+		const result = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toEqual([undefined]);
+		expect(preparedCalls).toBe(0);
+		expect(host.records).toHaveLength(0);
+		expect(manager.getBranch().map((entry) => entry.id)).toEqual(ids);
+	});
+
+	it("submits one compaction with the hot-zone head, directory, details and usage", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+
+		const [result] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+
+		expect(result?.entries).toHaveLength(1);
+		const compaction = result?.entries?.[0];
+		expect(compaction).toMatchObject({
+			type: "compaction",
+			firstKeptEntryId: ids[2],
+			details: {
+				kind: "pi-download-more-ram",
+				version: 1,
+			},
+		});
+		expect(compaction?.type).toBe("compaction");
+		if (compaction?.type !== "compaction")
+			throw new Error("missing compaction");
+		expect(compaction.summary.startsWith("## Pages")).toBe(true);
+		expect(compaction.summary).toContain("页文件怎么写");
+		expect(compaction.usage).toEqual(USAGE);
+		expect(host.records).toHaveLength(1);
+		expect(host.records[0]).toMatchObject({
+			kind: "pi-download-more-ram",
+			provider: "fake",
+			model: "model",
+			note: "prewarm",
+		});
+	});
+
+	it("replaces an oversized hot-zone tool result with one pointer and writes its page", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: "call-1" },
+			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+
+		const [result] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+
+		expect(result?.entries).toHaveLength(2);
+		const edit = result?.entries?.[0];
+		expect(edit).toMatchObject({
+			type: "context_edit",
+			targetId: ids[4],
+		});
+		if (edit?.type !== "context_edit" || edit.replacement === null) {
+			throw new Error("missing context edit");
+		}
+		const text = edit.replacement.content;
+		expect(Array.isArray(text)).toBe(true);
+		const pointer = Array.isArray(text) ? text[0] : undefined;
+		expect(pointer).toMatchObject({ type: "text" });
+		if (pointer?.type !== "text") throw new Error("missing pointer text");
+		expect(pointer.text).toContain("read `");
+		expect(pointer.text).toContain("/");
+		expect(pointer.text).not.toContain("\\");
+		const path = /read `([^`]+)`/.exec(pointer.text)?.[1];
+		expect(path).toBeDefined();
+		expect(existsSync(path ?? "")).toBe(true);
+		expect(await readFile(path ?? "", "utf8")).toContain("y".repeat(40));
+	});
+
+	it("continues page numbers after a compaction moves the leaf", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: "call-1" },
+			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+
+		const [first] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+		const edit = first?.entries?.find((entry) => entry.type === "context_edit");
+		const compaction = first?.entries?.find(
+			(entry) => entry.type === "compaction",
+		);
+		if (edit?.type !== "context_edit" || compaction?.type !== "compaction") {
+			throw new Error("missing first draft");
+		}
+		manager.appendContextEdit(edit.targetId, edit.replacement);
+		manager.appendCompaction(
+			compaction.summary,
+			compaction.firstKeptEntryId,
+			1_000,
+			compaction.details,
+			true,
+			compaction.usage,
+		);
+
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: "call-2" },
+			{ kind: "tool", tokens: 300, toolCallId: "call-2" },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		const [second] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+		const secondEdit = second?.entries?.find(
+			(entry) => entry.type === "context_edit",
+		);
+		if (
+			secondEdit?.type !== "context_edit" ||
+			secondEdit.replacement === null
+		) {
+			throw new Error("missing second context edit");
+		}
+		const text = secondEdit.replacement.content;
+		const pointer = Array.isArray(text) ? text[0] : undefined;
+		if (pointer?.type !== "text") throw new Error("missing pointer text");
+		const path = /read `([^`]+)`/.exec(pointer.text)?.[1];
+		expect(basename(path ?? "")).toMatch(/^p003-/);
+	});
+
+	it("writes one page per oversized tool result and numbers them in order", async () => {
+		const { manager, host, configPath, pagesDir } = await setup({
+			hotZone: 1_200,
+		});
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: "call-1" },
+			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: "call-2" },
+			{ kind: "tool", tokens: 300, toolCallId: "call-2" },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+
+		const [result] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+
+		expect(result?.entries?.map((entry) => entry.type)).toEqual([
+			"context_edit",
+			"context_edit",
+			"compaction",
+		]);
+		const edits = result?.entries?.filter(
+			(entry) => entry.type === "context_edit",
+		);
+		expect(edits?.map((entry) => entry.targetId)).toEqual([ids[4], ids[8]]);
+		const paths = edits?.map((entry) => {
+			const content = entry.replacement?.content;
+			const pointer = Array.isArray(content) ? content[0] : undefined;
+			return pointer?.type === "text"
+				? /read `([^`]+)`/.exec(pointer.text)?.[1]
+				: undefined;
+		});
+		expect(paths?.map((path) => basename(path ?? ""))).toEqual([
+			expect.stringMatching(/^p002-/),
+			expect.stringMatching(/^p003-/),
+		]);
+	});
+
+	it("does not replace a tool result that already has a context edit", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: "call-1" },
+			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		manager.appendContextEdit(ids[4] ?? "", {
+			content: [{ type: "text", text: "already archived" }],
+		});
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+
+		const [result] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+
+		expect(result?.entries?.map((entry) => entry.type)).toEqual(["compaction"]);
+	});
+
+	it("prepends the previous summary from this extension to the new groups", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		manager.appendCompaction(
+			"## Pages\n- 旧主题\n  When checking 旧, read `/old.md`",
+			ids[2] ?? "",
+			1_000,
+			{
+				kind: "pi-download-more-ram",
+				version: 1,
+				pages: [],
+				groups: [
+					{
+						from: 1,
+						to: 1,
+						topic: "旧主题",
+						pointers: [{ when: "旧", path: "/old.md" }],
+					},
+				],
+			},
+			true,
+			USAGE,
+		);
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+
+		const [result] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+
+		const compaction = result?.entries?.[0];
+		if (compaction?.type !== "compaction")
+			throw new Error("missing compaction");
+		expect(
+			compaction.summary.startsWith(
+				"## Pages\n- 旧主题\n  When checking 旧, read `/old.md`",
+			),
+		).toBe(true);
+		expect(compaction.summary.match(/^## Pages$/gm)).toHaveLength(1);
+	});
+
+	it("records the prepared usage once even when the same artifact is committed twice", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		const artifact = prepared(pagesDir);
+		createWiring({ configPath, prepared: () => artifact })(host.api);
+
+		await host.fire("agent_before_settle", { outcome: "completed" });
+		await host.fire("agent_before_settle", { outcome: "completed" });
+
+		expect(host.records).toHaveLength(1);
+	});
+
+	it("skips when no prewarmed directory is ready", async () => {
+		const { manager, host, configPath } = await setup();
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		createWiring({ configPath, prepared: () => undefined })(host.api);
+
+		const result = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toEqual([undefined]);
+	});
+});
+
+describe("session_before_compact", () => {
+	it("cancels the native threshold compaction and substitutes its own result", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+
+		const [result] = (await host.fire("session_before_compact", {
+			reason: "threshold",
+			preparation: { tokensBefore: 800 },
+			signal: new AbortController().signal,
+		})) as [{ cancel?: boolean; compaction?: Record<string, unknown> }];
+
+		expect(result?.cancel).toBe(true);
+		expect(result?.compaction).toMatchObject({
+			firstKeptEntryId: ids[2],
+			tokensBefore: 800,
+			details: { kind: "pi-download-more-ram" },
+		});
+		expect(result?.compaction?.usage).toEqual(USAGE);
+	});
+
+	it("takes over manual compaction even below the watermark", async () => {
+		const { manager, configPath, pagesDir } = await setup();
+		const ids = append(manager, [
+			{ kind: "user", tokens: 10 },
+			{ kind: "assistant", tokens: 10 },
+			{ kind: "user", tokens: 10 },
+			{ kind: "assistant", tokens: 10 },
+		]);
+		const low = hostOf(manager, {
+			tokens: 100,
+			contextWindow: 2_000,
+			percent: 5,
+		});
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(low.api);
+
+		const [result] = (await low.fire("session_before_compact", {
+			reason: "manual",
+			preparation: { tokensBefore: 100 },
+			signal: new AbortController().signal,
+		})) as [{ cancel?: boolean; compaction?: Record<string, unknown> }];
+
+		expect(result?.cancel).toBe(true);
+		expect(result?.compaction).toMatchObject({
+			firstKeptEntryId: ids[2],
+		});
+	});
+});

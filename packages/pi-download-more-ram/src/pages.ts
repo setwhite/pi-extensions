@@ -1,4 +1,11 @@
-import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	link,
+	mkdir,
+	readdir,
+	readFile,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { DEFAULTS } from "./config.ts";
 
@@ -10,6 +17,8 @@ const TASK_CHARS = 60;
 const FINGERPRINT_CHARS = 8;
 const SEGMENT_CHARS = 8;
 const SAFE_SEGMENT = /[^A-Za-z0-9._-]/g;
+const PAGE_FILE = /^p(\d+)-t(\d+)-(\d+)-[0-9a-f]{8}\.md$/;
+const NEXT_PAGE_FILE = ".next-page";
 
 /** 一条进页的会话条目；index 是分支里的条目序号，从 1 起。 */
 export type PageEntry = {
@@ -66,7 +75,7 @@ export type PageMeta = {
 };
 
 /** 估算口径：CJK 一字约 1 token，其余约 4 字符 1 token。 */
-function estimateTokens(text: string): number {
+export function estimateTokens(text: string): number {
 	const cjk = text.match(CJK)?.length ?? 0;
 	return cjk + Math.ceil((text.length - cjk) / 4);
 }
@@ -160,6 +169,7 @@ export async function writePage(
 	const path = pagePath(page, target, fingerprint);
 	await mkdir(dirname(path), { recursive: true });
 	await writeImmutable(path, content);
+	await rememberNextPage(target, page.number);
 	return path;
 }
 
@@ -169,7 +179,7 @@ export async function readPageMeta(
 	taskLine: string = DEFAULTS.prompt.taskLine,
 ): Promise<PageMeta | undefined> {
 	const name = basename(path);
-	const matched = /^p(\d+)-t(\d+)-(\d+)-[0-9a-f]{8}\.md$/.exec(name);
+	const matched = PAGE_FILE.exec(name);
 	if (matched === null) return undefined;
 	const content = await readText(path);
 	if (content === undefined) return undefined;
@@ -181,6 +191,88 @@ export async function readPageMeta(
 		to: Number(matched[3]),
 		task,
 	};
+}
+
+/**
+ * 下一个可用页号。页号跨压缩与分支递增：取页内计数器、本次产物与磁盘上全部页号的最大值。
+ * 计数器从不清零，页文件被清理后也不会复用旧号。
+ */
+export async function nextPageNumber(
+	target: Pick<PageWriteTarget, "dir" | "sessionId">,
+	used: readonly number[] = [],
+): Promise<number> {
+	const directory = sessionDirectory(target);
+	const counter = await readNextPage(directory);
+	const numbers = await pageNumbersInSession(directory);
+	return Math.max(
+		1,
+		counter,
+		...used.map((number) => number + 1),
+		...numbers.map((number) => number + 1),
+	);
+}
+
+function sessionDirectory(
+	target: Pick<PageWriteTarget, "dir" | "sessionId">,
+): string {
+	return join(target.dir, segment(target.sessionId));
+}
+
+async function readNextPage(directory: string): Promise<number> {
+	try {
+		const raw = await readFile(join(directory, NEXT_PAGE_FILE), "utf8");
+		const next = Number.parseInt(raw.trim(), 10);
+		return Number.isSafeInteger(next) && next > 0 ? next : 1;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return 1;
+		throw error;
+	}
+}
+
+async function rememberNextPage(
+	target: Pick<PageWriteTarget, "dir" | "sessionId">,
+	pageNumber: number,
+): Promise<void> {
+	const directory = sessionDirectory(target);
+	await mkdir(directory, { recursive: true });
+	const current = await readNextPage(directory);
+	if (pageNumber + 1 > current) {
+		await writeFile(
+			join(directory, NEXT_PAGE_FILE),
+			String(pageNumber + 1),
+			"utf8",
+		);
+	}
+}
+
+async function pageNumbersInSession(directory: string): Promise<number[]> {
+	const numbers: number[] = [];
+	for (const leaf of await leafNames(directory)) {
+		let names: string[];
+		try {
+			names = await readdir(join(directory, leaf));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+			throw error;
+		}
+		for (const name of names) {
+			const matched = PAGE_FILE.exec(name);
+			if (matched?.[1] !== undefined) numbers.push(Number(matched[1]));
+		}
+	}
+	return numbers;
+}
+
+async function leafNames(directory: string): Promise<string[]> {
+	try {
+		const entries = await readdir(directory, { withFileTypes: true });
+		return entries
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => entry.name);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
 }
 
 function renderPage(page: PagePlan, prompt: PagePrompts): string {

@@ -11,6 +11,7 @@ import { basename, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	nextPageNumber,
 	type PageEntry,
 	type PagePlan,
 	type PageTurn,
@@ -280,6 +281,62 @@ describe("writePage", () => {
 
 		expect(path.startsWith(`${directory}${sep}`)).toBe(true);
 		expect(relative(directory, path).split(sep)).not.toContain("..");
+	});
+});
+
+describe("nextPageNumber", () => {
+	it("continues after the largest page across leaf directories", async () => {
+		const directory = await temporaryDir();
+		const first = onePage(turn(entry(1, "user", "one")));
+		const second = onePage(turn(entry(2, "user", "two")));
+		await writePage(first, {
+			dir: directory,
+			sessionId: "s",
+			branchLeafId: "b1",
+		});
+		await writePage(
+			{ ...second, number: 2 },
+			{
+				dir: directory,
+				sessionId: "s",
+				branchLeafId: "b2",
+			},
+		);
+
+		expect(await nextPageNumber({ dir: directory, sessionId: "s" })).toBe(3);
+	});
+
+	it("counts pages from the artifact as used", async () => {
+		const directory = await temporaryDir();
+
+		expect(
+			await nextPageNumber({ dir: directory, sessionId: "s" }, [4, 9]),
+		).toBe(10);
+	});
+
+	it("keeps counting after the leaf directories are removed", async () => {
+		const directory = await temporaryDir();
+		const page = onePage(turn(entry(7, "user", "seven")));
+		await writePage(
+			{ ...page, number: 7 },
+			{ dir: directory, sessionId: "s", branchLeafId: "b" },
+		);
+		await rm(join(directory, "s", "b"), { recursive: true, force: true });
+
+		expect(await nextPageNumber({ dir: directory, sessionId: "s" })).toBe(8);
+	});
+
+	it("ignores files that are not page files", async () => {
+		const directory = await temporaryDir();
+		await writePage(onePage(turn(entry(1, "user", "hello"))), {
+			dir: directory,
+			sessionId: "s",
+			branchLeafId: "b",
+		});
+		await writeFile(join(directory, "s", "b", "p009-notes.md"), "foreign");
+		await writeFile(join(directory, "s", "b", "index-001.md"), "index");
+
+		expect(await nextPageNumber({ dir: directory, sessionId: "s" })).toBe(2);
 	});
 });
 
