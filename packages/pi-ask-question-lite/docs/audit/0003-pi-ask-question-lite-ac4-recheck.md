@@ -30,4 +30,4 @@
 
 ## 下一步
 
-`/skill:docs-commit` 提交；AC8 真机留在 `docs/todos/0002-smoke.md`。
+`/skill:docs-commit` 提交；AC8 真机验证未做。
