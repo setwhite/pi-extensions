@@ -6,6 +6,7 @@
 
 - `src/prewarm.ts`：组装 `messages`（主会话 `llmMessages` 原样 + 末尾一条 `user`）、`streamSimple` 调用（同 `sessionId`、不传 `cacheRetention: "none"`）、退避重试、失败分类、`AbortController`、等待与超时。
 - 搬运：目录超 `index.budgetTokens` 时写出 `index-NNN.md`，目录里换成一行指针。原行全部进文件。
+- 页号计数器：保留 `<pages.dir>/<session8>/.next-page`；清理过期页时不得删除或回退它。
 - 守卫：连续跳过达 `compaction.maxSkips` 后放行原生压缩；`session_before_switch` / `session_before_fork` / `session_shutdown` 时 `abortAll()`。
 - 一行状态与失败提示。
 - `test/prewarm.test.ts`、`test/index-file.test.ts`、`test/e2e/fetch.test.ts`（fetch 级断言请求形状）。

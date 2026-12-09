@@ -1,4 +1,4 @@
-- [ ] 未开始
+- [x] 已完成
 - Spec: docs/specs/0001-demand-paging-compaction.md
 - 验收: AC1、AC4、AC5、AC6、AC7、AC8、AC10、AC11
 
