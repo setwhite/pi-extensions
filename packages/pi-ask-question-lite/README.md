@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 ![pi-ask-question-lite: one ask call asking question 1 of 2, three options plus Custom, a preview on the right and the key hints on the bottom row](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
 
-By default the model asks 1–4 questions with 2–6 options each, and you answer with one keystroke. Esc aborts the whole turn: the model gets no answers and no second reply. The package has no runtime dependencies.
+By default the model asks 1–4 questions with 1–6 options each, and you answer with one keystroke. Esc aborts the whole turn: the model gets no answers and no second reply. The package has no runtime dependencies.
 
 ## Features
 
@@ -15,10 +15,10 @@ By default the model asks 1–4 questions with 2–6 options each, and you answe
 - `e` opens a note on the focused option. Single select keeps one note for the selected option; multi select keeps one note per option and drops it when you uncheck that option.
 - `Ctrl+Enter` submits the answered questions and marks the rest as skipped.
 - `Esc` aborts. The turn ends at once and the model gets no answers.
-- The tab bar labels each question with its `title` (or `Q1`, `Q2`…) and highlights the active one. The full `question` always renders below, wrapped to width.
+- The tab bar labels each question with its `tabLabel` (or `Q1`, `Q2`…) and highlights the active one. The full `question` always renders below, wrapped to width.
 - `Ctrl+]` collapses the panel to one line with progress; press it again to expand. Focus, answers and drafts stay. Change it with `keys.collapse`, or set `off` to disable.
 - An option can carry a `preview` in Markdown. Wide terminals show it beside the options, narrow ones stack it below.
-- In the chat, the call line is `Ask <title1 · title2>`. Each question gets one `✓ <title>: <answer>` line, with a note written as `<label> (note: …)`; skipped questions are dim `skipped`. `Ctrl+O` expands a result into full questions with per-option lines.
+- In the chat, the call line is `Ask <tabLabel1 · tabLabel2>`. Each question gets one `✓ <tabLabel>: <answer>` line, with a note written as `<label> (note: …)`; skipped questions are dim `skipped`. `Ctrl+O` expands a result into full questions with per-option lines.
 - The dialog takes the editor slot, never the chat. Height is capped by `ui.maxHeightRatio`.
 
 ## Install
@@ -44,15 +44,17 @@ The model calls the tool and you answer in the dialog.
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `questions` | array | yes | 1 to `limits.maxQuestions` questions (default 4). |
-| `questions[].title` | string | no | Short label for the question tab. Defaults to `Q1`, `Q2`… |
+| `questions[].tabLabel` | string | no | Tab label. Defaults to `Q1`, `Q2`… |
 | `questions[].question` | string | yes | The question text. Non-empty after trimming. |
-| `questions[].multiple` | boolean | no | Allow more than one selection. Default `false`. |
-| `questions[].options` | array | yes | 2 to `limits.maxOptions` options (default 6). |
-| `questions[].options[].label` | string | yes | Option label. Non-empty after trimming. |
-| `questions[].options[].detail` | string | no | One line of context under the label. |
-| `questions[].options[].preview` | string | no | Markdown shown beside the option. |
+| `questions[].multiSelect` | boolean | no | Default `false`. |
+| `questions[].options` | array | yes | 1 to `limits.maxOptions` options (default 6). |
+| `questions[].options[].label` | string | yes | Non-empty after trimming. |
+| `questions[].options[].reason` | string | no | Why pick this. Omit when the label says it. |
+| `questions[].options[].preview` | string | no | Markdown. |
 
 A wrong type or an unknown key at any level rejects the whole call. Options past 9 still render, but only 1–9 get digit shortcuts.
+
+When the model supports strict tool schemas, the provider constrains arguments to this schema while generating, so a malformed call never arrives. Other models fall back to plain tool calls.
 
 ### Shortcuts
 
@@ -95,11 +97,10 @@ Run `/reload` or restart pi after editing the config.
     "description": "Ask structured questions when user intent or trade-offs are unclear.",
     "promptSnippet": "",                             // tool-list line; empty = omitted
     "promptGuidelines": [
-      "tool-name: Check code, docs, or tools first; only ask when user intent or trade-offs are unclear.",
-      "tool-name: Ask only independent questions together; defer follow-ups that depend on earlier answers.",
-      "tool-name: Put the recommended option first, keep `label` short, and explain trade-offs in `detail`.",
-      "tool-name: Put concrete examples, code, or layouts in `preview` when options differ in behavior.",
-      "tool-name: Set `multiple: true` only when choices are not mutually exclusive."
+      "tool-name: Check code, docs, or tools first; ask only when intent or trade-offs are unclear.",
+      "tool-name: Ask independent questions together; defer follow-ups.",
+      "tool-name: Recommended option first. `reason` says why, not what.",
+      "tool-name: Use `preview` when options differ in behavior."
     ]
   }
 }

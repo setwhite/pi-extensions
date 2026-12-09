@@ -10,28 +10,28 @@ const question = {
 };
 
 describe("parseAskInput", () => {
-	it("把最小输入解析成强类型，multiple 缺省 false", () => {
+	it("把最小输入解析成强类型，multiSelect 缺省 false", () => {
 		expect(parseAskInput({ questions: [question] }, limits)).toEqual([
 			{
 				question: "Which approach?",
-				multiple: false,
+				multiSelect: false,
 				options: [{ label: "A" }, { label: "B" }],
 			},
 		]);
 	});
 
-	it("保留多题、多选、title、detail 与 preview", () => {
+	it("保留多题、多选、tabLabel、reason 与 preview", () => {
 		const parsed = parseAskInput(
 			{
 				questions: [
 					{
-						title: "Step 1",
+						tabLabel: "Step 1",
 						question: "Pick one",
-						options: [{ label: "A", detail: "a" }, { label: "B" }],
+						options: [{ label: "A", reason: "a" }, { label: "B" }],
 					},
 					{
 						question: "Pick many",
-						multiple: true,
+						multiSelect: true,
 						options: [{ label: "C", preview: "# C" }, { label: "D" }],
 					},
 				],
@@ -39,17 +39,17 @@ describe("parseAskInput", () => {
 			limits,
 		);
 		expect(parsed).toHaveLength(2);
-		expect(parsed[0]).toMatchObject({ title: "Step 1", multiple: false });
-		expect(parsed[1]?.multiple).toBe(true);
+		expect(parsed[0]).toMatchObject({ tabLabel: "Step 1", multiSelect: false });
+		expect(parsed[1]?.multiSelect).toBe(true);
 		expect(parsed[1]?.options[0]).toEqual({ label: "C", preview: "# C" });
 	});
 
-	it("去掉 label 与 question 前后的空白，空白 title 当作没写", () => {
+	it("去掉 label 与 question 前后的空白，空白 tabLabel 当作没写", () => {
 		const parsed = parseAskInput(
 			{
 				questions: [
 					{
-						title: "  ",
+						tabLabel: "  ",
 						question: "  Q  ",
 						options: [{ label: "  A  " }, { label: "B" }],
 					},
@@ -59,7 +59,7 @@ describe("parseAskInput", () => {
 		);
 		expect(parsed[0]).toEqual({
 			question: "Q",
-			multiple: false,
+			multiSelect: false,
 			options: [{ label: "A" }, { label: "B" }],
 		});
 	});
@@ -91,7 +91,16 @@ describe("parseAskInput", () => {
 		expect(parseAskInput(wide, limits)).toHaveLength(4);
 	});
 
-	it("0 题、5 题、1 选项、7 选项都抛错并点出字段", () => {
+	it("单选项直接放行，Custom 已覆盖「其它」", () => {
+		expect(
+			parseAskInput(
+				{ questions: [{ question: "Q", options: [{ label: "A" }] }] },
+				limits,
+			)[0]?.options,
+		).toEqual([{ label: "A" }]);
+	});
+
+	it("0 题、5 题、0 选项、7 选项都抛错并点出字段", () => {
 		expect(() => parseAskInput({ questions: [] }, limits)).toThrow(
 			/questions: expected at least 1/,
 		);
@@ -102,11 +111,8 @@ describe("parseAskInput", () => {
 			),
 		).toThrow(/questions: expected at most 4/);
 		expect(() =>
-			parseAskInput(
-				{ questions: [{ question: "Q", options: [{ label: "A" }] }] },
-				limits,
-			),
-		).toThrow(/questions\[0\]\.options: expected at least 2/);
+			parseAskInput({ questions: [{ question: "Q", options: [] }] }, limits),
+		).toThrow(/questions\[0\]\.options: expected at least 1 option/);
 		expect(() =>
 			parseAskInput(
 				{
@@ -171,8 +177,11 @@ describe("parseAskInput", () => {
 			/questions: expected an array, got string/,
 		);
 		expect(() =>
-			parseAskInput({ questions: [{ ...question, multiple: "yes" }] }, limits),
-		).toThrow(/questions\[0\]\.multiple: expected a boolean, got string/);
+			parseAskInput(
+				{ questions: [{ ...question, multiSelect: "yes" }] },
+				limits,
+			),
+		).toThrow(/questions\[0\]\.multiSelect: expected a boolean, got string/);
 	});
 
 	it("多个错误一次报完", () => {
@@ -189,6 +198,6 @@ describe("parseAskInput", () => {
 		})();
 		expect(error?.message).toMatch(/junk: unknown key/);
 		expect(error?.message).toMatch(/questions\[0\]\.question/);
-		expect(error?.message).toMatch(/options: expected at least 2/);
+		expect(error?.message).toMatch(/options: expected at least 1 option/);
 	});
 });

@@ -46,26 +46,20 @@ const ASK_PARAMETERS = Type.Object(
 		questions: Type.Array(
 			Type.Object(
 				{
-					title: Type.Optional(
-						Type.String({ description: "Short label for the question tab." }),
-					),
-					question: Type.String({ description: "The question to ask." }),
-					multiple: Type.Optional(
-						Type.Boolean({ description: "Allow more than one selection." }),
-					),
+					tabLabel: Type.Optional(Type.String({ description: "Tab label." })),
+					question: Type.String(),
+					multiSelect: Type.Optional(Type.Boolean()),
 					options: Type.Array(
 						Type.Object(
 							{
-								label: Type.String({ description: "Option label." }),
-								detail: Type.Optional(
+								label: Type.String(),
+								reason: Type.Optional(
 									Type.String({
-										description: "One line of context under the label.",
+										description: "Why pick this. Omit when the label says it.",
 									}),
 								),
 								preview: Type.Optional(
-									Type.String({
-										description: "Markdown shown beside the option.",
-									}),
+									Type.String({ description: "Markdown." }),
 								),
 							},
 							{ additionalProperties: false },
@@ -102,6 +96,8 @@ export default function piAsk(pi: ExtensionAPI): void {
 				: guidance(config.guidance.promptSnippet),
 		promptGuidelines: config.guidance.promptGuidelines.map(guidance),
 		parameters: ASK_PARAMETERS,
+		// 支持的模型在采样阶段就按 schema 生成，形状错误长不出来；不支持时回落到普通工具。
+		constrainedSampling: { type: "json_schema", strict: "prefer" },
 		exposure: "model-only",
 		renderCall(args, theme, context) {
 			const labels = Array.isArray(args.questions)

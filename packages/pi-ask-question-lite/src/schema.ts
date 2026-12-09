@@ -2,14 +2,14 @@
 
 export type Option = {
 	label: string;
-	detail?: string;
+	reason?: string;
 	preview?: string;
 };
 
 export type Question = {
-	title?: string;
+	tabLabel?: string;
 	question: string;
-	multiple: boolean;
+	multiSelect: boolean;
 	options: Option[];
 };
 
@@ -19,8 +19,8 @@ export type AskLimits = {
 };
 
 const TOP_KEYS = ["questions"];
-const QUESTION_KEYS = ["title", "question", "multiple", "options"];
-const OPTION_KEYS = ["label", "detail", "preview"];
+const QUESTION_KEYS = ["tabLabel", "question", "multiSelect", "options"];
+const OPTION_KEYS = ["label", "reason", "preview"];
 
 type Errors = string[];
 
@@ -72,7 +72,7 @@ function parseQuestion(
 ): Question {
 	const fallback: Question = {
 		question: "",
-		multiple: false,
+		multiSelect: false,
 		options: [],
 	};
 	if (!isRecord(input)) {
@@ -82,9 +82,9 @@ function parseQuestion(
 	checkKeys(input, path, QUESTION_KEYS, errors);
 
 	const question = readRequiredText(input.question, `${path}.question`, errors);
-	const title = readText(input.title, `${path}.title`, errors);
-	const multiple =
-		readBoolean(input.multiple, `${path}.multiple`, errors) ?? false;
+	const tabLabel = readText(input.tabLabel, `${path}.tabLabel`, errors);
+	const multiSelect =
+		readBoolean(input.multiSelect, `${path}.multiSelect`, errors) ?? false;
 	const options = parseOptions(
 		input.options,
 		`${path}.options`,
@@ -93,9 +93,9 @@ function parseQuestion(
 	);
 
 	return {
-		...(title === undefined ? {} : { title }),
+		...(tabLabel === undefined ? {} : { tabLabel }),
 		question,
-		multiple,
+		multiSelect,
 		options,
 	};
 }
@@ -110,17 +110,15 @@ function parseOptions(
 		errors.push(`${path}: expected an array, got ${describe(input)}`);
 		return [];
 	}
-	if (input.length < 2) {
-		errors.push(`${path}: expected at least 2 options, got ${input.length}`);
+	if (input.length < 1) {
+		errors.push(`${path}: expected at least 1 option`);
 	}
 	if (input.length > limits.maxOptions) {
 		errors.push(
 			`${path}: expected at most ${limits.maxOptions} options, got ${input.length}`,
 		);
 	}
-	if (input.length > 9) {
-		// 数字热键只有 1-9；再多的选项只能靠方向键，允许但界面不承诺热键。
-	}
+	// 数字热键只有 1-9；再多的选项只能靠方向键，允许但界面不承诺热键。
 	return input.map((item, index) =>
 		parseOption(item, `${path}[${index}]`, errors),
 	);
@@ -135,14 +133,14 @@ function parseOption(input: unknown, path: string, errors: Errors): Option {
 	checkKeys(input, path, OPTION_KEYS, errors);
 
 	const label = readRequiredText(input.label, `${path}.label`, errors);
-	const detail = readText(input.detail, `${path}.detail`, errors);
+	const reason = readText(input.reason, `${path}.reason`, errors);
 	const preview = readText(input.preview, `${path}.preview`, errors, {
 		trim: false,
 	});
 
 	return {
 		label,
-		...(detail === undefined ? {} : { detail }),
+		...(reason === undefined ? {} : { reason }),
 		...(preview === undefined ? {} : { preview }),
 	};
 }

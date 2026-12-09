@@ -2,6 +2,23 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
 
+## 0.2.0 — 2026-12-09
+
+**BREAKING**：入参字段改名，旧名不再接受。
+
+| 旧 | 新 |
+| --- | --- |
+| `questions[].title` | `questions[].tabLabel` |
+| `questions[].multiple` | `questions[].multiSelect` |
+| `questions[].options[].detail` | `questions[].options[].reason` |
+
+回放旧 transcript 时，调用行的题目标签退化成题干首行或 `Q1`；`reason` 与 `multiSelect` 不参与结果，回放不受影响。`docs/decisions/` 下的历史记录保留旧字段名，不回改。
+
+- 加：`constrainedSampling: { type: "json_schema", strict: "prefer" }`。支持严格采样的模型在生成阶段就按 schema 出参数，形状错误（把选项对象摊到题目层级这类）不再出现；不支持或 schema 不合子集的 provider 静默回落到原行为。
+- 改：`questions[].options` 允许 1 项。每题本来就有 `+ Custom…`，「给一个推荐项，或者自己写」不必再编第二个选项凑数。
+- 改：参数描述只留类型说不出的部分（`tabLabel` 留在哪个位置、`reason` 写什么、`preview` 是什么格式），删掉复述字段名的句子。默认 guidelines 从五条收到四条。
+- 改：`reason` 的语义收紧成「为什么选它」。复述 `label` 的一律省略，理由只在它不与选项名重复时才写。
+
 ## 0.1.8 — 2026-12-04
 
 - 修：并排布局在高度紧张时把题干高度扣了两次，选项被挤掉；多行题干的空行会切断右栏预览与竖线（DEC-0004、DEC-0007）。

@@ -5,12 +5,16 @@
 ## 命名
 
 **题（question）**:
-必填文本加若干选项，可带 `title`。一次调用 1 到 4 题。
+必填文本加若干选项，可带 `tabLabel`。一次调用 1 到 4 题。
 _别叫_: prompt、问题单
 
 **选项（option）**:
-`label` 加可选 `detail`、可选 `preview`。每题 2 到 6 个。
+`label` 加可选 `reason`、可选 `preview`。每题 1 到 6 个。
 _别叫_: choice、item
+
+**理由（reason）**:
+选项下方一行，回答为什么选它。`label` 已说清就不写。
+_别叫_: detail、description、补充
 
 **答案（answer）**:
 一题的结论：`selected` 下标、可选 `custom`、可选 `note`（单选）/ `notes`（多选，按选项下标）。
@@ -50,7 +54,7 @@ _别叫_: buffer、暂存
 
 **预览（preview）**:
 选项的 Markdown 原文。宽屏并排、窄屏堆叠。
-_别叫_: detail、description
+_别叫_: note、description
 
 **阻塞标记（blocked）**:
 `pi.events` 上的 `herdr:blocked` 事件。挂载前发 `active: true`，`finally` 发 `false`。

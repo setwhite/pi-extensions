@@ -1,6 +1,6 @@
 {
   "name": "pi-ask-question-lite",
-  "version": "0.1.8",
+  "version": "0.2.0",
   "description": "Pi ask extension: one structured question dialog, one Esc to abort.",
   "keywords": [
     "pi-package",

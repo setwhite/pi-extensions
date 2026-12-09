@@ -22,7 +22,7 @@ export type PanelLayout = {
 	editorLines?(width: number): string[];
 };
 
-type RowKind = "option" | "detail" | "note" | "custom" | "confirm" | "editor";
+type RowKind = "option" | "reason" | "note" | "custom" | "confirm" | "editor";
 type Row = { text: string; kind: RowKind; group: number };
 
 const DIVIDER = "─";
@@ -33,8 +33,8 @@ const CUSTOM_MARK = "+ ";
 const CONFIRM_LABEL = "→ Confirm";
 const NOTE_MARK = "↳ ";
 const EDITOR_BAR = "▎ ";
-/** detail 折到 4 行就收 …；再挤由 trimRows 按既有裁剪顺序统一收口。 */
-const MAX_DETAIL_LINES = 4;
+/** reason 折到 4 行就收 …；再挤由 trimRows 按既有裁剪顺序统一收口。 */
+const MAX_REASON_LINES = 4;
 /** 两栏各自的下限：再窄就只剩省略号，不如让对方先吃饱。 */
 const MIN_LEFT_COLUMN = 12;
 const MIN_RIGHT_COLUMN = 12;
@@ -133,7 +133,7 @@ function renderTabs(
 	style: PanelStyle,
 ): string {
 	const tabs = session.questions.map((question, index) => {
-		const label = oneLine(question.title ?? `Q${index + 1}`);
+		const label = oneLine(question.tabLabel ?? `Q${index + 1}`);
 		const answered = isAnsweredAt(session, index) ? "✓ " : "";
 		const text = `${answered}${index + 1} ${label}`;
 		return index === session.active
@@ -174,14 +174,14 @@ function hintFor(session: Session, layout: PanelLayout): string {
 	if (session.phase.kind === "custom")
 		return "enter save · shift+enter newline · esc back";
 
-	const multiple = slot(session.questions, session.active).multiple;
+	const multiSelect = slot(session.questions, session.active).multiSelect;
 	const parts = [
-		multiple ? "enter toggle" : "enter pick",
+		multiSelect ? "enter toggle" : "enter pick",
 		`${keys.annotate} note`,
 	];
 	if (session.questions.length > 1) {
 		parts.push("tab next", `${keys.submitEarly} submit`);
-	} else if (multiple) {
+	} else if (multiSelect) {
 		parts.push(`${keys.submitEarly} submit`);
 	}
 	if (keys.collapse !== undefined) parts.push(`${keys.collapse} collapse`);
@@ -197,7 +197,7 @@ function bodyRows(
 ): Row[] {
 	const question = slot(session.questions, session.active);
 	const selected = slot(session.selected, session.active);
-	const multi = question.multiple;
+	const multi = question.multiSelect;
 	const customGroup = question.options.length;
 	const confirmGroup = customGroup + 1;
 	const indent = " ".repeat(labelColumn(multi));
@@ -220,16 +220,16 @@ function bodyRows(
 			group: index,
 		});
 
-		if (option.detail !== undefined) {
+		if (option.reason !== undefined) {
 			for (const line of wrapBlock(
-				option.detail,
+				option.reason,
 				width - indent.length,
-				MAX_DETAIL_LINES,
+				MAX_REASON_LINES,
 				style,
 			))
 				body.push({
 					text: style.muted(style.truncate(`${indent}${line}`, width)),
-					kind: "detail",
+					kind: "reason",
 					group: index,
 				});
 		}
@@ -245,7 +245,7 @@ function bodyRows(
 				group: index,
 			});
 
-		// 补充说明就地编辑：紧贴该选项（含 detail）下方，不另占一行提示。
+		// 补充说明就地编辑：紧贴该选项（含 reason）下方，不另占一行提示。
 		if (editing === index) {
 			const editorWidth = Math.max(1, width - indent.length - NOTE_MARK.length);
 			for (const line of layout.editorLines?.(editorWidth) ?? [])
@@ -412,8 +412,8 @@ function splitColumns(
 }
 
 /**
- * 左栏要的宽度：题干、选项、detail、Custom/Confirm 先按满宽排一遍再量最宽行，
- * 长 detail 就不会在左栏还宽着时被折行。编辑中的输入行不算，否则每敲一个键
+ * 左栏要的宽度：题干、选项、reason、Custom/Confirm 先按满宽排一遍再量最宽行，
+ * 长 reason 就不会在左栏还宽着时被折行。编辑中的输入行不算，否则每敲一个键
  * 竖线就跟着跳。
  */
 function leftColumnNeed(
@@ -543,7 +543,7 @@ function composeContent(
 		};
 	}
 
-	// 堆叠：先裁 preview 行，再裁 detail 行，最后收选项窗口。
+	// 堆叠：先裁 preview 行，再裁 reason 行，最后收选项窗口。
 	const preview =
 		markdown === undefined ? [] : markdownLines(markdown, width, style);
 	const texts = body.map((row) => row.text);
@@ -571,13 +571,13 @@ function pinnedGroups(session: Session): number[] {
 	const count = slot(session.questions, session.active).options.length;
 	if (session.phase.kind === "note") return [session.phase.option];
 	if (session.phase.kind === "custom") return [count];
-	return slot(session.questions, session.active).multiple
+	return slot(session.questions, session.active).multiSelect
 		? [count, count + 1]
 		: [count];
 }
 
 /**
- * 先丢 detail / note 行，再按组收窗口：焦点组优先，其余按到焦点的距离补，
+ * 先丢 reason / note 行，再按组收窗口：焦点组优先，其余按到焦点的距离补，
  * 钉住的组永远留着。
  */
 function trimRows(
@@ -589,7 +589,7 @@ function trimRows(
 	const texts = (list: Row[]) => list.map((row) => row.text);
 	if (rows.length <= budget) return texts(rows);
 	const lean = rows.filter(
-		(row) => row.kind !== "detail" && row.kind !== "note",
+		(row) => row.kind !== "reason" && row.kind !== "note",
 	);
 	if (lean.length <= budget) return texts(lean);
 
@@ -631,9 +631,9 @@ function trimRows(
 	return texts(kept.length <= budget ? kept : kept.slice(kept.length - budget));
 }
 
-/** 调用行的题目标签：`title`，缺省取 question 首行。 */
+/** 调用行的题目标签：`tabLabel`，缺省取 question 首行。 */
 export type DisplayQuestion = {
-	title?: string;
+	tabLabel?: string;
 	question: string;
 	options: { label: string }[];
 };
@@ -741,7 +741,7 @@ function block(header: string, body: readonly string[]): string {
 	return [header, ...body.map((line) => `  ${line}`)].join("\n");
 }
 
-/** 完整题干；没有 title 且只有一行时它已经写在标题里了，不再重复。 */
+/** 完整题干；没有 tabLabel 且只有一行时它已经写在标题里了，不再重复。 */
 function questionLines(
 	question: DisplayQuestion | undefined,
 	label: string,
@@ -801,8 +801,8 @@ function withNote(label: string, note: string | undefined): string {
 }
 
 function displayTitle(question: DisplayQuestion, index: number): string {
-	const title = oneLine(question.title ?? "");
-	if (title !== "") return title;
+	const tabLabel = oneLine(question.tabLabel ?? "");
+	if (tabLabel !== "") return tabLabel;
 	const text = oneLine(question.question);
 	return text === "" ? `Q${index + 1}` : text;
 }

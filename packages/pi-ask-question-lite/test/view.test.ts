@@ -46,7 +46,7 @@ function question(
 ): Question {
 	return {
 		question: text,
-		multiple: false,
+		multiSelect: false,
 		options: labels.map((label) => ({ label })),
 		...extra,
 	};
@@ -85,7 +85,7 @@ describe("renderPanel", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
+				multiSelect: false,
 				options: [{ label: "A", preview: "p" }, { label: "B" }],
 			},
 		]);
@@ -101,15 +101,15 @@ describe("renderPanel", () => {
 		}
 	});
 
-	it("题干永远完整折行显示，title 只做 Tab 标签", () => {
+	it("题干永远完整折行显示，tabLabel 只做 Tab 标签", () => {
 		const session = createSession([
 			{
 				question: "Which one?\r\nExtra context line",
-				title: "MyTitle\nSecond",
-				multiple: false,
+				tabLabel: "MyTitle\nSecond",
+				multiSelect: false,
 				options: [{ label: "A\n隐藏的第二行" }, { label: "C" }],
 			},
-			question("Next question", ["D", "E"], { title: "Later" }),
+			question("Next question", ["D", "E"], { tabLabel: "Later" }),
 		]);
 		const lines = plain(renderPanel(session, { ...layout, width: 60 }, style));
 		expect(lines).toContain("Which one?");
@@ -123,8 +123,8 @@ describe("renderPanel", () => {
 	it("当前 Tab 用 accent 加粗加括号，其余 Tab 用 dim", () => {
 		const session = apply(
 			createSession([
-				question("First", ["A", "B"], { title: "风格" }),
-				question("Second", ["C", "D"], { title: "细节" }),
+				question("First", ["A", "B"], { tabLabel: "风格" }),
+				question("Second", ["C", "D"], { tabLabel: "细节" }),
 			]),
 			{ kind: "nextQuestion" },
 		);
@@ -136,8 +136,8 @@ describe("renderPanel", () => {
 	it("已答的 Tab 段带 ✓", () => {
 		const session = apply(
 			createSession([
-				question("First", ["A", "B"], { title: "First" }),
-				question("Second", ["C", "D"], { title: "Second" }),
+				question("First", ["A", "B"], { tabLabel: "First" }),
+				question("Second", ["C", "D"], { tabLabel: "Second" }),
 			]),
 			{ kind: "confirm" },
 		);
@@ -148,8 +148,8 @@ describe("renderPanel", () => {
 
 	it("单选用 › 与 ✓ 标记，不画 ○/●", () => {
 		let session = createSession([
-			question("One", ["A", "B"], { title: "One" }),
-			question("Two", ["C", "D"], { title: "Two" }),
+			question("One", ["A", "B"], { tabLabel: "One" }),
+			question("Two", ["C", "D"], { tabLabel: "Two" }),
 		]);
 		session = apply(
 			session,
@@ -165,7 +165,7 @@ describe("renderPanel", () => {
 
 	it("多选用 ■/□ 标勾选，光标行带 ›", () => {
 		const session = apply(
-			createSession([question("Pick many", ["A", "B"], { multiple: true })]),
+			createSession([question("Pick many", ["A", "B"], { multiSelect: true })]),
 			{ kind: "confirm" },
 		);
 		const lines = plain(renderPanel(session, { ...layout, width: 60 }, style));
@@ -175,7 +175,7 @@ describe("renderPanel", () => {
 
 	it("多选末尾有 Confirm 行：平时 dim，聚焦高亮", () => {
 		const session = createSession([
-			question("Pick many", ["A", "B"], { multiple: true }),
+			question("Pick many", ["A", "B"], { multiSelect: true }),
 		]);
 		const idle = renderPanel(session, { ...layout, width: 60 }, colored);
 		expect(idle.join("\n")).toContain("\x1b[2m       → Confirm\x1b[22m");
@@ -184,6 +184,22 @@ describe("renderPanel", () => {
 		expect(focused.focus).toEqual({ kind: "confirm" });
 		const lines = renderPanel(focused, { ...layout, width: 60 }, colored);
 		expect(lines.join("\n")).toContain("\x1b[35m›      → Confirm");
+	});
+
+	it("只有 1 个选项的多选题：Confirm 行照常在，Enter 只勾选不推进", () => {
+		const session = createSession([
+			question("Only one", ["A"], { multiSelect: true }),
+		]);
+		const lines = plain(renderPanel(session, { ...layout, width: 60 }, style));
+		expect(lines).toContain("› □ 1. A");
+		expect(lines).toContain("       → Confirm");
+
+		const picked = apply(session, { kind: "confirm" });
+		expect(picked.selected[0]).toEqual([0]);
+		expect(picked.phase.kind).toBe("list");
+
+		const finished = apply(picked, ...downs(2), { kind: "confirm" });
+		expect(finished.phase.kind).toBe("done");
 	});
 
 	it("Custom 未聚焦 dim，聚焦高亮", () => {
@@ -216,7 +232,7 @@ describe("renderPanel", () => {
 
 		const multi = plain(
 			renderPanel(
-				createSession([question("Q", ["A", "B"], { multiple: true })]),
+				createSession([question("Q", ["A", "B"], { multiSelect: true })]),
 				{ ...layout, width: 60 },
 				style,
 			),
@@ -231,13 +247,13 @@ describe("renderPanel", () => {
 		);
 	});
 
-	it("detail 与已落地的 note 缩进到 label 列", () => {
+	it("reason 与已落地的 note 缩进到 label 列", () => {
 		const session = apply(
 			createSession([
 				{
 					question: "Pick",
-					multiple: false,
-					options: [{ label: "A", detail: "detail A" }, { label: "B" }],
+					multiSelect: false,
+					options: [{ label: "A", reason: "reason A" }, { label: "B" }],
 				},
 				question("Next", ["C", "D"]),
 			]),
@@ -246,13 +262,13 @@ describe("renderPanel", () => {
 			{ kind: "prevQuestion" },
 		);
 		const lines = plain(renderPanel(session, { ...layout, width: 60 }, style));
-		expect(lines).toContain("     detail A");
+		expect(lines).toContain("     reason A");
 		expect(lines).toContain("     ↳ 选 A");
 	});
 
 	it("多选每个选项的 note 各自挂在它下面", () => {
 		const session = apply(
-			createSession([question("Pick", ["A", "B"], { multiple: true })]),
+			createSession([question("Pick", ["A", "B"], { multiSelect: true })]),
 			{ kind: "annotate" },
 			{ kind: "commitNote", text: "A 的理由" },
 			{ kind: "down" },
@@ -270,7 +286,7 @@ describe("renderPanel", () => {
 
 	it("重新编辑已落地的 note 时只画输入行，不重复旧值", () => {
 		const session = apply(
-			createSession([question("Pick", ["A", "B"], { multiple: true })]),
+			createSession([question("Pick", ["A", "B"], { multiSelect: true })]),
 			{ kind: "annotate" },
 			{ kind: "commitNote", text: "旧理由" },
 			{ kind: "annotate" },
@@ -289,7 +305,7 @@ describe("renderPanel", () => {
 
 	it("多选 note 就地编辑：输入行挂在该选项下方，焦点不跳走", () => {
 		const session = apply(
-			createSession([question("Pick", ["A", "B"], { multiple: true })]),
+			createSession([question("Pick", ["A", "B"], { multiSelect: true })]),
 			{ kind: "down" },
 			{ kind: "annotate" },
 		);
@@ -305,13 +321,13 @@ describe("renderPanel", () => {
 		expect(lines[option + 1]).toBe("       ↳ 写 B 的理由");
 	});
 
-	it("note 就地编辑：输入行紧跟该选项（detail 之后），不再有占行提示", () => {
+	it("note 就地编辑：输入行紧跟该选项（reason 之后），不再有占行提示", () => {
 		const session = apply(
 			createSession([
 				{
 					question: "Pick",
-					multiple: false,
-					options: [{ label: "A" }, { label: "B", detail: "detail B" }],
+					multiSelect: false,
+					options: [{ label: "A" }, { label: "B", reason: "reason B" }],
 				},
 			]),
 			{ kind: "down" },
@@ -327,7 +343,7 @@ describe("renderPanel", () => {
 		);
 		const option = lines.indexOf("› 2. B");
 		expect(option).toBeGreaterThan(-1);
-		expect(lines[option + 1]).toBe("     detail B");
+		expect(lines[option + 1]).toBe("     reason B");
 		expect(lines[option + 2]).toBe("     ↳ 写了一半");
 		expect(lines.some((line) => line.includes("note for option"))).toBe(false);
 	});
@@ -372,7 +388,7 @@ describe("renderPanel", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
+				multiSelect: false,
 				options: [
 					{ label: "A", preview: "line one\nline two" },
 					{ label: "B" },
@@ -397,7 +413,7 @@ describe("renderPanel", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
+				multiSelect: false,
 				options: [{ label: "A", preview: "p" }, { label: "B" }],
 			},
 		]);
@@ -420,7 +436,7 @@ describe("renderPanel", () => {
 					createSession([
 						{
 							question: "Pick",
-							multiple: false,
+							multiSelect: false,
 							options: [{ label, preview: "word ".repeat(40) }, { label: "B" }],
 						},
 					]),
@@ -443,7 +459,7 @@ describe("renderPanel", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
+				multiSelect: false,
 				options: [{ label: "L".repeat(80), preview: "p" }, { label: "B" }],
 			},
 		]);
@@ -473,7 +489,7 @@ describe("renderPanel", () => {
 				.filter((line) => line.includes("│"))
 				.map((line) => line.indexOf("│"));
 		const topLines = render(
-			createSession([{ question: "Pick", multiple: false, options }]),
+			createSession([{ question: "Pick", multiSelect: false, options }]),
 		);
 		const top = barColumns(topLines);
 		expect(top.length).toBeGreaterThan(0);
@@ -482,7 +498,7 @@ describe("renderPanel", () => {
 
 		const scrolled = render(
 			apply(
-				createSession([{ question: "Pick", multiple: false, options }]),
+				createSession([{ question: "Pick", multiSelect: false, options }]),
 				...downs(5),
 			),
 		);
@@ -490,14 +506,14 @@ describe("renderPanel", () => {
 		expect(barColumns(scrolled)).toEqual(top);
 	});
 
-	it("并排时不剥左栏颜色：选中项 accent，detail 保持 dim", () => {
+	it("并排时不剥左栏颜色：选中项 accent，reason 保持 dim", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
+				multiSelect: false,
 				options: [
-					{ label: "Alpha", detail: "detail alpha", preview: "line one" },
-					{ label: "Beta", detail: "detail beta" },
+					{ label: "Alpha", reason: "reason alpha", preview: "line one" },
+					{ label: "Beta", reason: "reason beta" },
 				],
 			},
 		]);
@@ -508,25 +524,25 @@ describe("renderPanel", () => {
 		);
 		const option = lines.find((line) => line.includes("1. Alpha"));
 		expect(option).toContain("\x1b[35m› 1. Alpha");
-		const detail = lines.find((line) => line.includes("detail alpha"));
-		expect(detail).toContain("\x1b[2m");
+		const reason = lines.find((line) => line.includes("reason alpha"));
+		expect(reason).toContain("\x1b[2m");
 		for (const line of lines)
 			expect(visibleWidth(line)).toBeLessThanOrEqual(120);
 	});
 
-	it("detail 高度充裕时最多折 4 行，多出的用 … 收尾", () => {
+	it("reason 高度充裕时最多折 4 行，多出的用 … 收尾", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
-				options: [{ label: "A", detail: "detail ".repeat(40) }, { label: "B" }],
+				multiSelect: false,
+				options: [{ label: "A", reason: "reason ".repeat(40) }, { label: "B" }],
 			},
 		]);
 		const lines = plain(
 			renderPanel(session, { ...layout, width: 40, height: 20 }, style),
 		);
 		const detailLines = lines.filter((line) =>
-			line.trimStart().startsWith("detail"),
+			line.trimStart().startsWith("reason"),
 		);
 		expect(detailLines).toHaveLength(4);
 		expect(detailLines[3]?.endsWith("…")).toBe(true);
@@ -538,7 +554,7 @@ describe("renderPanel", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
+				multiSelect: false,
 				options: [
 					{ label: "A", preview: "line one\nline two" },
 					{ label: "B" },
@@ -557,10 +573,10 @@ describe("renderPanel", () => {
 		expect(lines).toContain("line two");
 	});
 
-	it("超预算先裁 detail，行数不超过高度，提示行留在最后", () => {
+	it("超预算先裁 reason，行数不超过高度，提示行留在最后", () => {
 		const labels = ["A", "B", "C", "D", "E", "F"];
 		const long = question("Pick", labels, {
-			options: labels.map((label) => ({ label, detail: `detail of ${label}` })),
+			options: labels.map((label) => ({ label, reason: `reason of ${label}` })),
 		});
 		const lines = renderPanel(
 			createSession([long]),
@@ -569,18 +585,18 @@ describe("renderPanel", () => {
 		);
 		expect(lines.length).toBeLessThanOrEqual(10);
 		expect(lines.at(-1)).toContain("esc");
-		expect(lines.some((line) => line.includes("detail of"))).toBe(false);
+		expect(lines.some((line) => line.includes("reason of"))).toBe(false);
 	});
 
-	it("堆叠时先裁 preview，detail 与选项都留着", () => {
+	it("堆叠时先裁 preview，reason 与选项都留着", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
+				multiSelect: false,
 				options: [
 					{
 						label: "A",
-						detail: "detail A",
+						reason: "reason A",
 						preview: "p1\np2\np3\np4\np5\np6",
 					},
 					{ label: "B" },
@@ -592,23 +608,23 @@ describe("renderPanel", () => {
 			{ ...layout, width: 80, height: 12 },
 			style,
 		);
-		expect(lines.some((line) => line.includes("detail A"))).toBe(true);
+		expect(lines.some((line) => line.includes("reason A"))).toBe(true);
 		expect(lines.some((line) => line.includes("p2"))).toBe(true);
 		expect(lines.some((line) => line.includes("p6"))).toBe(false);
 	});
 
-	it("并排时两栏各自裁：左栏去 detail，右栏只留预算内的 preview", () => {
+	it("并排时两栏各自裁：左栏去 reason，右栏只留预算内的 preview", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
+				multiSelect: false,
 				options: [
 					{
 						label: "Alpha",
-						detail: "detail alpha",
+						reason: "reason alpha",
 						preview: "p1\np2\np3\np4\np5",
 					},
-					{ label: "Beta", detail: "detail beta" },
+					{ label: "Beta", reason: "reason beta" },
 				],
 			},
 		]);
@@ -619,7 +635,7 @@ describe("renderPanel", () => {
 		);
 		expect(lines.length).toBeLessThanOrEqual(6);
 		expect(lines.some((line) => line.includes("1. Alpha"))).toBe(true);
-		expect(lines.some((line) => line.includes("detail"))).toBe(false);
+		expect(lines.some((line) => line.includes("reason"))).toBe(false);
 		expect(lines.some((line) => line.includes("p1"))).toBe(true);
 		expect(lines.some((line) => line.includes("p5"))).toBe(false);
 		// 右栏从第 0 行起画，可用行数是题干那 1 行加 body 预算 3 行。
@@ -630,7 +646,7 @@ describe("renderPanel", () => {
 		const session = createSession([
 			{
 				question: "First line\nsecond line",
-				multiple: false,
+				multiSelect: false,
 				options: [
 					{ label: "A", preview: "p1\np2\np3\np4\np5\np6" },
 					{ label: "B" },
@@ -655,7 +671,7 @@ describe("renderPanel", () => {
 		const session = createSession([
 			{
 				question: "First line\nsecond line",
-				multiple: false,
+				multiSelect: false,
 				options: [{ label: "A", preview: "p1\np2" }, { label: "B" }],
 			},
 		]);
@@ -691,7 +707,7 @@ describe("renderPanel", () => {
 	it("选项多时收成围绕焦点的窗口，Custom 与 Confirm 留着", () => {
 		let session = createSession([
 			question("Pick", ["A", "B", "C", "D", "E", "F", "G", "H"], {
-				multiple: true,
+				multiSelect: true,
 			}),
 		]);
 		session = apply(session, ...downs(6));
@@ -714,10 +730,10 @@ describe("renderPanel", () => {
 			createSession([
 				{
 					question: "Pick",
-					multiple: false,
+					multiSelect: false,
 					options: ["A", "B", "C", "D", "E", "F"].map((label) => ({
 						label,
-						detail: `detail of ${label}`,
+						reason: `reason of ${label}`,
 					})),
 				},
 			]),
@@ -732,7 +748,7 @@ describe("renderPanel", () => {
 			),
 		);
 		expect(lines).toContain("     ↳ 在写");
-		expect(lines.some((line) => line.includes("detail of"))).toBe(false);
+		expect(lines.some((line) => line.includes("reason of"))).toBe(false);
 	});
 
 	it("单题单选的键提示只列真能用的键", () => {
@@ -773,7 +789,7 @@ describe("renderPanel", () => {
 	it("高度紧张触发裁剪时，题干与提示行上方的空行一起省掉", () => {
 		const labels = ["A", "B", "C", "D", "E", "F"];
 		const crowded = question("First line\nsecond line", labels, {
-			options: labels.map((label) => ({ label, detail: `detail of ${label}` })),
+			options: labels.map((label) => ({ label, reason: `reason of ${label}` })),
 		});
 		const lines = plain(
 			renderPanel(
@@ -841,7 +857,7 @@ describe("renderPanel", () => {
 
 	it("折叠再展开，题目、答案与草稿原样回来", () => {
 		let session = apply(
-			createSession([question("First", ["A", "B"], { title: "One" })]),
+			createSession([question("First", ["A", "B"], { tabLabel: "One" })]),
 			{ kind: "annotate" },
 			{ kind: "cancelNote", text: "草稿" },
 		);
@@ -872,7 +888,7 @@ describe("renderPanel", () => {
 
 	it("多选题的提示是 enter toggle 加 e note，单题省略 tab next", () => {
 		const one = renderPanel(
-			createSession([question("Q", ["A", "B"], { multiple: true })]),
+			createSession([question("Q", ["A", "B"], { multiSelect: true })]),
 			{ ...layout, width: 80 },
 			style,
 		);
@@ -882,7 +898,7 @@ describe("renderPanel", () => {
 
 		const two = renderPanel(
 			createSession([
-				question("First", ["A", "B"], { multiple: true }),
+				question("First", ["A", "B"], { multiSelect: true }),
 				question("Second", ["C", "D"]),
 			]),
 			{ ...layout, width: 120 },
@@ -927,10 +943,10 @@ describe("renderPanel", () => {
 				question("First", ["A", "B"]),
 				{
 					question: "Second\nwith a newline",
-					multiple: true,
+					multiSelect: true,
 					options: Array.from({ length: 6 }, (_, index) => ({
 						label: `选项 ${index + 1} ${"长".repeat(20)}`,
-						detail: index === 0 ? "detail\nline" : undefined,
+						reason: index === 0 ? "reason\nline" : undefined,
 						preview: index === 0 ? "preview\nline\nmore" : undefined,
 					})),
 				},
@@ -954,9 +970,9 @@ describe("renderPanel", () => {
 		const session = createSession([
 			{
 				question: "Pick",
-				multiple: false,
+				multiSelect: false,
 				options: [
-					{ label: "A", detail: "detail", preview: "hello world\nsecond" },
+					{ label: "A", reason: "reason", preview: "hello world\nsecond" },
 					{ label: "B" },
 				],
 			},
@@ -1017,10 +1033,10 @@ describe("renderPanel", () => {
 });
 
 describe("聊天记录", () => {
-	it("调用行用 title，缺省取 question 首行", () => {
+	it("调用行用 tabLabel，缺省取 question 首行", () => {
 		expect(
 			callLabels([
-				{ question: "Which one?", title: "风格", options: [] },
+				{ question: "Which one?", tabLabel: "风格", options: [] },
 				{ question: "细节？\n第二行", options: [] },
 			]),
 		).toBe("风格 · 细节？");
@@ -1028,7 +1044,7 @@ describe("聊天记录", () => {
 
 	it("结果每题一行，custom 与 note 跟着答案走", () => {
 		const questions = [
-			{ question: "First", title: "One", options: [{ label: "A" }] },
+			{ question: "First", tabLabel: "One", options: [{ label: "A" }] },
 			{ question: "Second", options: [{ label: "B" }] },
 		];
 		const lines = resultLines(
@@ -1088,7 +1104,7 @@ describe("聊天记录", () => {
 	it("展开态给出完整题干、选中项与 note，跳过项也带题干", () => {
 		const questions = [
 			{
-				title: "One",
+				tabLabel: "One",
 				question: "First\nsecond line",
 				options: [{ label: "A" }, { label: "B" }],
 			},
@@ -1132,7 +1148,7 @@ describe("聊天记录", () => {
 					{ index: 0, question: "Q", selected: [], custom: "自由文本" },
 				],
 			},
-			[{ title: "Q", question: "问题", options: [{ label: "A" }] }],
+			[{ tabLabel: "Q", question: "问题", options: [{ label: "A" }] }],
 		);
 		expect(lines).toEqual([
 			{
@@ -1148,7 +1164,7 @@ describe("聊天记录", () => {
 	it("跳过的题 dim 标 skipped，中止只有一行", () => {
 		expect(
 			resultLines({ aborted: false, answers: [], skipped: [0] }, [
-				{ question: "First", title: "One", options: [] },
+				{ question: "First", tabLabel: "One", options: [] },
 			]),
 		).toEqual([{ text: "One: skipped", kind: "skipped" }]);
 		expect(resultLines({ aborted: true, answers: [] }, [])).toEqual([
@@ -1161,7 +1177,7 @@ describe("summarize", () => {
 	it("写出题号、标签、custom 与 note", () => {
 		const questions = [
 			question("Pick one", ["A", "B"]),
-			question("Many", ["C", "D"], { multiple: true }),
+			question("Many", ["C", "D"], { multiSelect: true }),
 		];
 		let session = createSession(questions);
 		session = apply(

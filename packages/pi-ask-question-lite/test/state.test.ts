@@ -3,10 +3,14 @@ import type { Question } from "../src/schema.ts";
 import type { Action, Outcome, Session } from "../src/state.ts";
 import { createSession, isAnswered, reduce } from "../src/state.ts";
 
-function question(text: string, labels: string[], multiple = false): Question {
+function question(
+	text: string,
+	labels: string[],
+	multiSelect = false,
+): Question {
 	return {
 		question: text,
-		multiple,
+		multiSelect,
 		options: labels.map((label) => ({ label })),
 	};
 }

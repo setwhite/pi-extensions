@@ -184,6 +184,19 @@ describe("注册", () => {
 		}
 	});
 
+	it("声明严格采样，且当前 schema 真能进严格子集", () => {
+		useConfig();
+		const tool = firstTool(setup().tools);
+		expect(tool.constrainedSampling).toEqual({
+			type: "json_schema",
+			strict: "prefer",
+		});
+		// 严格子集不收这些关键字，混进来整条工具就静默退回非严格（见 docs/ARCHITECTURE.md）。
+		expect(JSON.stringify(tool.parameters)).not.toMatch(
+			/"(anyOf|oneOf|allOf|not|if|then|else|\$ref|patternProperties|dependencies|unevaluatedProperties|propertyNames|contains|prefixItems|maxItems|uniqueItems)":/,
+		);
+	});
+
 	it("默认不注册 promptSnippet", () => {
 		useConfig();
 		const { tools } = setup();
@@ -414,7 +427,7 @@ describe("多选", () => {
 			questions: [
 				{
 					question: "Pick many",
-					multiple: true,
+					multiSelect: true,
 					options: [{ label: "A" }, { label: "B" }],
 				},
 			],
@@ -447,7 +460,7 @@ describe("多选", () => {
 			questions: [
 				{
 					question: "Pick many",
-					multiple: true,
+					multiSelect: true,
 					options: [{ label: "A" }, { label: "B" }],
 				},
 			],
@@ -486,7 +499,7 @@ describe("多选", () => {
 			questions: [
 				{
 					question: "Pick many",
-					multiple: true,
+					multiSelect: true,
 					options: [{ label: "A" }, { label: "B" }],
 				},
 			],
@@ -638,7 +651,7 @@ describe("聊天记录", () => {
 		const component = renderCall?.(
 			{
 				questions: [
-					{ title: "风格", question: "Which one?", options: [] },
+					{ tabLabel: "风格", question: "Which one?", options: [] },
 					{ question: "细节？\n第二行", options: [] },
 				],
 			},
@@ -665,11 +678,11 @@ describe("聊天记录", () => {
 				args: {
 					questions: [
 						{
-							title: "风格",
+							tabLabel: "风格",
 							question: "Which one?",
 							options: [{ label: "A" }, { label: "B" }],
 						},
-						{ title: "细节", question: "Second", options: [{ label: "C" }] },
+						{ tabLabel: "细节", question: "Second", options: [{ label: "C" }] },
 					],
 				},
 			},
@@ -705,12 +718,12 @@ describe("聊天记录", () => {
 				args: {
 					questions: [
 						{
-							title: "One",
+							tabLabel: "One",
 							question: "First\nsecond",
 							options: [{ label: "A" }, { label: "B" }],
 						},
 						{
-							title: "Two",
+							tabLabel: "Two",
 							question: "Second question",
 							options: [{ label: "C" }],
 						},

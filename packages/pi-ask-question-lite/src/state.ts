@@ -165,10 +165,12 @@ export function buildAnswers(session: Session): Answer[] {
 		const first = selected[0];
 		const preview =
 			first === undefined ? undefined : slot(question.options, first).preview;
-		const notes = question.multiple ? pickedNotes(stored, selected) : undefined;
+		const notes = question.multiSelect
+			? pickedNotes(stored, selected)
+			: undefined;
 		const only = selected.length === 1 ? first : undefined;
 		const note =
-			question.multiple || only === undefined
+			question.multiSelect || only === undefined
 				? undefined
 				: stored[String(only)];
 		answers.push({
@@ -206,7 +208,7 @@ function move(session: Session, delta: number): Session {
 /** 行数 = 选项 + Custom（+ 多选题的 Confirm）。 */
 function rowCount(session: Session): number {
 	const question = slot(session.questions, session.active);
-	return question.options.length + (question.multiple ? 2 : 1);
+	return question.options.length + (question.multiSelect ? 2 : 1);
 }
 
 function focusRow(session: Session): number {
@@ -237,7 +239,7 @@ function confirm(session: Session): Session {
 	}
 	if (session.focus.kind === "confirm") return advance(session);
 	// 多选的 Enter 就是勾选，收题走 Confirm 行，避免一按 Enter 跳过本题。
-	if (slot(session.questions, session.active).multiple)
+	if (slot(session.questions, session.active).multiSelect)
 		return toggleOption(session, session.focus.index);
 	return advance(select(session, session.focus.index));
 }
@@ -246,7 +248,7 @@ function pickDigit(session: Session, value: number): Session {
 	const question = slot(session.questions, session.active);
 	const index = value - 1;
 	if (index < 0 || index >= question.options.length) return session;
-	if (question.multiple) return toggleOption(session, index);
+	if (question.multiSelect) return toggleOption(session, index);
 	return advance(select(session, index));
 }
 
@@ -299,7 +301,7 @@ function commitNote(session: Session, text: string): Session {
 	const option = session.phase.option;
 	const note = text.trim();
 	const selected = session.selected.map((entry) => [...entry]);
-	selected[session.active] = question.multiple
+	selected[session.active] = question.multiSelect
 		? [...new Set([...slot(selected, session.active), option])].sort(
 				(a, b) => a - b,
 			)
@@ -307,7 +309,7 @@ function commitNote(session: Session, text: string): Session {
 	const optionNotes = copyNotes(session.optionNotes);
 	const noteDrafts = copyNotes(session.noteDrafts);
 	// 单选只可能有选中项那一条，其他选项的旧 note 顺带清掉。
-	if (!question.multiple) optionNotes[session.active] = {};
+	if (!question.multiSelect) optionNotes[session.active] = {};
 	setNote(slot(optionNotes, session.active), String(option), note);
 	setNote(slot(noteDrafts, session.active), String(option), note);
 	const next: Session = {
@@ -318,7 +320,7 @@ function commitNote(session: Session, text: string): Session {
 		focus: { kind: "option", index: option },
 		phase: { kind: "list" },
 	};
-	return question.multiple ? next : advance(next);
+	return question.multiSelect ? next : advance(next);
 }
 
 function cancelNote(session: Session, text: string): Session {

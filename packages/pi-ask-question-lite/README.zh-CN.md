@@ -4,7 +4,7 @@
 
 ![pi-ask-question-lite：ask 正在问第 1 题（共 2 题），三个选项加 Custom，右边是所选选项的预览，底部一行是按键提示](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
 
-默认情况下模型问 1–4 题，每题 2–6 个选项，用户一次按键就给结论。Esc 整次中止本轮，模型不会再来一句，也拿不到半成品答案。本包没有运行时依赖。
+默认情况下模型问 1–4 题，每题 1–6 个选项，用户一次按键就给结论。Esc 整次中止本轮，模型不会再来一句，也拿不到半成品答案。本包没有运行时依赖。
 
 ## 功能
 
@@ -15,10 +15,10 @@
 - `e` 在当前选项上就地写补充说明。单选只为选中项保留一条；多选每个选项各记一条，取消勾选就一起清掉。
 - `Ctrl+Enter` 提交已答的题，其余标成 skipped。
 - `Esc` 中止。本轮立刻结束，模型拿不到任何答案。
-- Tab 栏用 `title`（缺省 `Q1`、`Q2`…）当标签并高亮当前题；完整 `question` 始终在下方按宽折行显示。
+- Tab 栏用 `tabLabel`（缺省 `Q1`、`Q2`…）当标签并高亮当前题；完整 `question` 始终在下方按宽折行显示。
 - `Ctrl+]` 把面板折叠成一行进度，再按一次展开；焦点、答案与草稿都保留。改 `keys.collapse` 换键，设 `off` 关闭。
 - 选项可以带 Markdown 的 `preview`。宽终端显示在选项右侧，窄终端堆叠在下方。
-- 聊天记录里调用行是 `Ask <title1 · title2>`。每题一行 `✓ <title>: <answer>`，补充说明写成 `<label> (note: …)`；没答的题 dim 标 `skipped`。按 `Ctrl+O` 展开成完整题干加逐条选项。
+- 聊天记录里调用行是 `Ask <tabLabel1 · tabLabel2>`。每题一行 `✓ <tabLabel>: <answer>`，补充说明写成 `<label> (note: …)`；没答的题 dim 标 `skipped`。按 `Ctrl+O` 展开成完整题干加逐条选项。
 - 对话框占编辑器槽位，不盖对话区。高度上限由 `ui.maxHeightRatio` 决定。
 
 ## 安装
@@ -44,15 +44,17 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `questions` | array | 是 | 1 到 `limits.maxQuestions` 题（默认 4）。 |
-| `questions[].title` | string | 否 | 题目 tab 的短标签。缺省用 `Q1`、`Q2`… |
+| `questions[].tabLabel` | string | 否 | Tab 标签。缺省用 `Q1`、`Q2`… |
 | `questions[].question` | string | 是 | 题干。去掉首尾空白后不能为空。 |
-| `questions[].multiple` | boolean | 否 | 允许多选。默认 `false`。 |
-| `questions[].options` | array | 是 | 2 到 `limits.maxOptions` 个选项（默认 6）。 |
-| `questions[].options[].label` | string | 是 | 选项名。去掉首尾空白后不能为空。 |
-| `questions[].options[].detail` | string | 否 | 选项名下方一行补充。 |
-| `questions[].options[].preview` | string | 否 | 显示在选项旁的 Markdown。 |
+| `questions[].multiSelect` | boolean | 否 | 默认 `false`。 |
+| `questions[].options` | array | 是 | 1 到 `limits.maxOptions` 个选项（默认 6）。 |
+| `questions[].options[].label` | string | 是 | 去掉首尾空白后不能为空。 |
+| `questions[].options[].reason` | string | 否 | 为什么选它。label 已经说清就不写。 |
+| `questions[].options[].preview` | string | 否 | Markdown。 |
 
 任意层级出现类型错或未知键，整次调用都被拒绝。选项超过 9 个仍能显示，但只有 1–9 有数字热键。
+
+模型支持严格工具 schema 时，参数在生成阶段就被约束成这份 schema，形状错的调用到不了这里。不支持的模型回落到普通工具调用。
 
 ### 快捷键
 
@@ -95,11 +97,10 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
     "description": "Ask structured questions when user intent or trade-offs are unclear.",
     "promptSnippet": "",                             // 工具清单那一行；空串 = 不出现
     "promptGuidelines": [
-      "tool-name: Check code, docs, or tools first; only ask when user intent or trade-offs are unclear.",
-      "tool-name: Ask only independent questions together; defer follow-ups that depend on earlier answers.",
-      "tool-name: Put the recommended option first, keep `label` short, and explain trade-offs in `detail`.",
-      "tool-name: Put concrete examples, code, or layouts in `preview` when options differ in behavior.",
-      "tool-name: Set `multiple: true` only when choices are not mutually exclusive."
+      "tool-name: Check code, docs, or tools first; ask only when intent or trade-offs are unclear.",
+      "tool-name: Ask independent questions together; defer follow-ups.",
+      "tool-name: Recommended option first. `reason` says why, not what.",
+      "tool-name: Use `preview` when options differ in behavior."
     ]
   }
 }

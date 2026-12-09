@@ -237,13 +237,12 @@ describe("loadConfig", () => {
 		expect(DEFAULTS.guidance.promptSnippet).toBe("");
 	});
 
-	it("默认 guidelines 五条，tool-name 占位只在开头", () => {
+	it("默认 guidelines 四条，tool-name 占位只在开头", () => {
 		expect(DEFAULTS.guidance.promptGuidelines).toEqual([
-			"tool-name: Check code, docs, or tools first; only ask when user intent or trade-offs are unclear.",
-			"tool-name: Ask only independent questions together; defer follow-ups that depend on earlier answers.",
-			"tool-name: Put the recommended option first, keep `label` short, and explain trade-offs in `detail`.",
-			"tool-name: Put concrete examples, code, or layouts in `preview` when options differ in behavior.",
-			"tool-name: Set `multiple: true` only when choices are not mutually exclusive.",
+			"tool-name: Check code, docs, or tools first; ask only when intent or trade-offs are unclear.",
+			"tool-name: Ask independent questions together; defer follow-ups.",
+			"tool-name: Recommended option first. `reason` says why, not what.",
+			"tool-name: Use `preview` when options differ in behavior.",
 		]);
 		for (const guideline of DEFAULTS.guidance.promptGuidelines) {
 			expect(guideline.slice("tool-name: ".length)).not.toContain("tool-name");
