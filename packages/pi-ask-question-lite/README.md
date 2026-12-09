@@ -120,8 +120,9 @@ An error names the absolute path and one `path: reason` line per fault. These ca
 
 | Document | Content |
 | --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency rules, test seams |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency rules, invariants, test seams |
 | [GLOSSARY](docs/GLOSSARY.md) | What each term means |
+| [Modules](docs/modules/) | Usage and trade-offs per module |
 | [Decisions](docs/decisions/README.md) | One file per decision |
 | [Spec](docs/specs/0001-pi-ask-question-lite.md) | Contract, acceptance criteria, non-goals |
 | [Research](docs/research/) | Host measurements behind Esc abort and key detection |

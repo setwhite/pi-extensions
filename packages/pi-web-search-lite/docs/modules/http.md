@@ -1,4 +1,4 @@
-# http/ — 扩展自身出站 HTTP 的唯一出口
+# http
 
 超时、UA、`AbortSignal`、错误归一化。**不认 provider 语义、不 import 宿主包**。gh 子进程不走本模块（见 [handlers.md](handlers.md)）。
 

@@ -1,6 +1,6 @@
-# tools/ — 工具层
+# tools
 
-`web_search` / `web_fetch` 的编排、模型可见信封与 TUI 渲染。宿主能力的 import 约束见 `docs/ARCHITECTURE.md` §2。两个工具的签名、信封字段、渲染文案与截断行为都在源码里，由 `test/tools/` 钉住。本文不复述。
+`web_search` / `web_fetch` 的编排、模型可见信封与 TUI 渲染。模块入口是 `src/tools/index.ts`，只导出 `createSearchTool`、`createFetchTool` 与 `pruneSpillRoot`，`src/index.ts` 只经它引用本模块。宿主能力的 import 约束见 `docs/ARCHITECTURE.md` §2。两个工具的签名、信封字段、渲染文案与截断行为都在源码里，由 `test/tools/` 钉住。本文不复述。
 
 ## 不变量
 

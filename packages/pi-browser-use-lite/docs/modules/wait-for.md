@@ -1,4 +1,4 @@
-# waitFor
+# wait-for
 
 `browser-extension/background/page/waitFor.js`
 

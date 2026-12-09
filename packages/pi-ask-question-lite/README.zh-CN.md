@@ -120,8 +120,9 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
 
 | 文档 | 内容 |
 | --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖规则、测试边界 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖规则、不变量、测试边界 |
 | [GLOSSARY](docs/GLOSSARY.md) | 每个词指什么 |
+| [Modules](docs/modules/) | 各模块用法与取舍 |
 | [Decisions](docs/decisions/README.md) | 一条决策一份文件 |
 | [Spec](docs/specs/0001-pi-ask-question-lite.md) | 契约、验收标准、不做的 |
 | [Research](docs/research/) | Esc 中止与按键识别背后的宿主机实测 |

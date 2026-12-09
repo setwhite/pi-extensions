@@ -1,4 +1,4 @@
-# providers/ — 搜索 provider 层
+# providers
 
 把一次查询翻译成某搜索 API 的请求与统一结果形状。**不认识 extractor 与工具层、不 import 宿主包**。出站请求一律经 `src/http/`。
 

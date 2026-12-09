@@ -135,8 +135,9 @@ An error names the absolute path and one `path: reason` line per fault. These ca
 
 | Document | Content |
 | --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules and dependency direction |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants and seams |
 | [GLOSSARY](docs/GLOSSARY.md) | Terms |
+| [Modules](docs/modules/) | Usage and trade-offs per module |
 | [Specs](docs/specs/) | Contract, acceptance criteria and the zero-height UI spec |
 | [Decisions](docs/decisions/) | One file per decision |
 | [Research](docs/research/) | Host overlay measurements |

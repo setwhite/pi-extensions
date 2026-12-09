@@ -1,4 +1,4 @@
-# config/
+# config
 
 配置文件的加载、校验与 clamp。只依赖 `node:` 标准库，不碰网络与宿主 API。
 

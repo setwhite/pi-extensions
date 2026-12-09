@@ -1,4 +1,4 @@
-# extractors/ — 提取器层
+# extractors
 
 `web_fetch` 的提取器链。链的顺序、跳过、顺延与全部失败的汇总语义见 [DEC-0002](../decisions/0002-extractor-chain-default.md)。实现与断言在 `src/extractors/index.ts`、`test/extractors/index.test.ts`。**不依赖 providers/ 与 handlers/**。出站请求一律经 `src/http/`。
 

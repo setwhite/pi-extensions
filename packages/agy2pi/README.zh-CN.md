@@ -159,8 +159,9 @@ stderr 一行 `<code>: <message>`，退出码 1。
 
 | 文档 | 写什么 |
 |---|---|
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 模块、依赖方向、单一出口 |
-| [cli.md](docs/cli.md) | 逐模块用法与取舍 |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 模块、依赖方向、不变量、单一出口 |
+| [GLOSSARY.md](docs/GLOSSARY.md) | 一个概念只用一个词 |
+| [modules/cli.md](docs/modules/cli.md) | 逐模块用法与取舍 |
 | [Spec 0003](../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md) | CLI 契约 |
 | [Rule](plugins/agy2pi-subagents/rules/AGENTS.md) | AGY 拿到的派发纪律 |
 | [Skill](plugins/agy2pi-subagents/skills/agy2pi/SKILL.md) | AGY 读的命令手册 |

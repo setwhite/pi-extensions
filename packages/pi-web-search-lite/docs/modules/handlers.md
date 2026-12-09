@@ -1,4 +1,4 @@
-# handlers/ — 专用页面 handler 层
+# handlers
 
 `web_fetch` 的第 0 步。命中后有两种做法：直接产出正文（github 调 `gh`），或只把 URL 换个域名（reddit 换 redlib）再交给提取器链。命中但跳过（未装 gh、未登录、命令失败、handler 被关掉）时返回 `skipped` 和原因。工具层在结果里注明后顺延。这是透明顺延，不是静默降级。本层不 clone、不落盘、不直接发 HTTP。
 

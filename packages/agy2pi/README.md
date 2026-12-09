@@ -159,8 +159,9 @@ Every invocation reads the file once at startup, so no reload is involved: the n
 
 | Document | Content |
 |---|---|
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, dependency direction, single exit |
-| [cli.md](docs/cli.md) | Per-module usage and trade-offs |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants, single exit |
+| [GLOSSARY.md](docs/GLOSSARY.md) | One name per concept |
+| [modules/cli.md](docs/modules/cli.md) | Per-module usage and trade-offs |
 | [Spec 0003](../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md) | The CLI contract |
 | [Rule](plugins/agy2pi-subagents/rules/AGENTS.md) | What AGY is told about dispatching |
 | [Skill](plugins/agy2pi-subagents/skills/agy2pi/SKILL.md) | The command reference AGY reads |

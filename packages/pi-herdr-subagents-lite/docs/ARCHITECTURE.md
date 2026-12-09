@@ -4,7 +4,7 @@
 
 ## 1. 命名与拆分规则
 
-- 模块名是职责的普通名词，小写、单数：`config`、`herdr`、`protocol`、`run`、`tool`、`extension`、`child`。禁用看不出职责的词：`utils`、`common`、`helpers`、`core`、`ports`、`service`、`manager`。
+- 本包模块名是职责的普通名词，小写、单数：`config`、`herdr`、`protocol`、`run`、`tool`、`extension`、`child`。禁用看不出职责的词：`utils`、`common`、`helpers`、`core`、`ports`、`service`、`manager`。仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
 - 「Core」「pi 薄壳」「子侧入口」只是分层说明里的名字，不是目录名，也不是分包名。
 - 一个模块一个目录，对外只经 `index.ts`。产品代码只从入口 import。测试可以直接 import 模块内文件，那正是 seam。
 - 模块内一个文件一件事，不用 `-er` / `-or` 结尾的施动者名。
@@ -66,7 +66,14 @@ run -> herdr
 - 子侧零主侧依赖：`child` 只 import `protocol`；宿主面仅 pi 的类型与 `typebox` schema。`src/index.ts` 按深度动态加载，子进程根本不加载主侧模块。
 - 上述边与单一出口由仓库根的 `scripts/check-imports.mjs` 执行（`pnpm check:imports`）。改图时同步改本包 `scripts/import-graph.mjs` 的 `edges` / `singleImport`。`test/boundary.test.ts` 直接断言分层：Core 零宿主依赖，`child` 零主侧依赖。
 
-## 4. 测试 seam
+## 4. 不变量
+
+- 三层边界是物理的：Core 零宿主依赖，`child` 零主侧依赖。同一条约束由 `scripts/import-graph.mjs` 与 `test/boundary.test.ts` 执行（[DEC-0078](decisions/0078-three-layer-boundaries.md)）。
+- 结果文件、`run.json` 与 outbox 只经 `protocol` 落盘。outbox 只投 `sessionId` 等于当前会话的条目。
+- 子侧零主侧依赖：`child` 只 import `protocol`，主侧模块不进子进程。
+- 不往主会话每轮注入上下文快照（保护前缀 KV Cache）。
+
+## 5. 测试 seam
 
 `test/` 按被测模块分目录：`config/` `herdr/` `protocol/` `run/` `tool/` `extension/` `child/`。装配与组合根的测试是 `test/index.test.ts`，分层约束是 `test/boundary.test.ts`。共享夹具放 `test/support/`。一个文件一个行为面，单文件同样 150 行上限。
 
@@ -84,7 +91,7 @@ run -> herdr
 
 mock 只有两处：注入的 `HerdrClient`、fake pi 扩展 API。不 mock 模块内部，不 mock Node fs。真实 herdr 行为变化时，先补[研究记录](research/README.md)再改代码。
 
-## 5. 文档职责
+## 6. 文档职责
 
 | 文件 | 只写 | 不写 |
 |---|---|---|
@@ -93,17 +100,15 @@ mock 只有两处：注入的 `HerdrClient`、fake pi 扩展 API。不 mock 模�
 | `docs/decisions/*.md` | 决策编号、理由、取消项、边界，一条一份 | 字段表、配置、命令行 |
 | `docs/specs/*.md` | 对外配置、工具、状态机、失败模式 | 决策理由、内部签名 |
 | `docs/GLOSSARY.md` | 本扩展特有术语的唯一命名来源 | 实现细节 |
-| `docs/modules/*.md` | 单个模块的用法与取舍 | 依赖方向、契约字段表 |
+| `docs/modules/*.md` | 结构、用法、模块级不变量与取舍 | 依赖方向、契约字段表 |
 | `docs/research/*.md` | 外部实测与参考记录，索引在 [research/README.md](research/README.md) | 当前契约 |
 
 归属冲突时以本表裁决。跨文档只允许指针，不允许复述。
 
-## 6. 约束
+## 7. 约束
 
-- 三层边界是物理的：Core 零宿主依赖，`child` 零主侧依赖，同一条约束由 `scripts/import-graph.mjs` 与 `test/boundary.test.ts` 执行（[DEC-0078](decisions/0078-three-layer-boundaries.md)）。
-- 扩展本体零 UI 渲染、零内存队列；状态展示交给 herdr 侧边栏。待投递的结算落在 `<dataDir>/outbox.json`，只投 `sessionId` 等于当前会话的条目。忙时由 `turn_end` 注入当前工具循环，空闲时由 `sendMessage` 唤醒，`agent_settled` / `session_start` 兜底（[DEC-0077](decisions/0077-outbox-before-delivery.md)、[DEC-0084](decisions/0084-turn-end-injection.md)）。
+- 扩展本体零 UI 渲染、零内存队列；状态展示交给 herdr 侧边栏。待投递的结算落在 `<dataDir>/outbox.json`。忙时由 `turn_end` 注入当前工具循环，空闲时由 `sendMessage` 唤醒，`agent_settled` / `session_start` 兜底（[DEC-0077](decisions/0077-outbox-before-delivery.md)、[DEC-0084](decisions/0084-turn-end-injection.md)）。
 - 轮询只有两处，都是 100ms 一拍：起 agent 前的就绪判定 `agent.get`（30 秒预算，[DEC-0073](decisions/0073-agent-get-readiness-poll.md)），以及 `agent.start` 撞 `agent_pane_busy` 时的退避重试（5 秒预算，[`research/0010`](research/0010-worktree-remove-and-pane-busy.md)）。两者等待期间都可被 `stop` / `shutdown` 立即取消（[DEC-0083](decisions/0083-cancellable-readiness-wait.md)）。
 - 卡死只发软提醒：`stallWarnMs` 作 `agent.wait` 的原生 `timeout_ms`，到点投一次 `notice: "stalled"`，不杀 pane、不改状态、不新增轮询（[DEC-0079](decisions/0079-stall-warning.md)）。
 - 每个非空回合落 `output-<seq>.md`，摘要按 `summaryMaxChars` 截断（[DEC-0082](decisions/0082-per-turn-output-file.md)）。`done` / `failed` / 默认 `stop` 都不删 worktree，只有显式 `removeWorktree: true` 才删；删的时候先 `worktree.remove` 再关 pane（[DEC-0081](decisions/0081-stop-worktree-cleanup.md)、[`research/0010`](research/0010-worktree-remove-and-pane-busy.md)）。
-- 不往主会话每轮注入上下文快照（保护前缀 KV Cache）。
 - 交付前 QA 跑 `pnpm check`，组成见 `package.json`。

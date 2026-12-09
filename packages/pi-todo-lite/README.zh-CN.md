@@ -135,8 +135,9 @@ pi -e /path/to/pi-todo-lite/src/index.ts # 只对本次进程生效
 
 | 文档 | 内容 |
 | --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块与依赖方向 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖方向、不变量与测试边界 |
 | [GLOSSARY](docs/GLOSSARY.md) | 术语表 |
+| [Modules](docs/modules/) | 各模块用法与取舍 |
 | [Specs](docs/specs/) | 契约、验收标准与零行高界面 spec |
 | [Decisions](docs/decisions/) | 一条决策一份文件 |
 | [Research](docs/research/) | 宿主浮窗能力实测 |
