@@ -7,8 +7,9 @@ export const title = "Import graph violates docs/ARCHITECTURE.md §2:";
 
 /** 允许的跨模块边：模块 -> 它可以直接 import 的模块（同模块内部不查）。 */
 export const edges = {
-	".": ["bridge", "commands", "config", "policy", "tools"],
+	".": ["extension"],
 	commands: ["bridge", "policy"],
+	extension: ["bridge", "commands", "config", "policy", "tools"],
 	bridge: ["protocol"],
 	policy: ["config"],
 	tools: ["bridge", "config", "format", "fs", "policy", "protocol"],
@@ -22,8 +23,8 @@ export const edges = {
 export const singleImport = [
 	{
 		specifier: /^@earendil-works\/pi-coding-agent$/,
-		only: ["src/index.ts", "src/tools/result.ts"],
-		typeOnlyIn: ["src/index.ts"],
+		only: ["src/index.ts", "src/extension/", "src/tools/result.ts"],
+		typeOnlyIn: ["src/index.ts", "src/extension/"],
 	},
 	{ specifier: /^node:(http|net)$/, only: ["src/bridge/"] },
 	{ specifier: /^node:fs(\/|$)/, only: ["src/config/", "src/fs/"] },

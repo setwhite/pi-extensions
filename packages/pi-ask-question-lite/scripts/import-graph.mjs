@@ -6,22 +6,32 @@ export const requireListed = true;
 export const title = "import 图违反 docs/ARCHITECTURE.md「模块」一节：";
 
 export const edges = {
-	".": ["config", "schema", "state", "view"],
+	".": ["extension", "preview"],
+	component: ["config", "preview", "schema", "state", "view"],
 	config: [],
+	extension: ["component", "config", "preview", "schema", "state", "view"],
+	preview: [],
 	schema: [],
 	state: ["schema"],
 	view: ["schema", "state"],
 };
 
 export const singleImport = [
-	{ specifier: /^@earendil-works\/pi-coding-agent$/, only: ["src/index.ts"] },
-	{ specifier: /^@earendil-works\/pi-tui$/, only: ["src/index.ts"] },
-	{ specifier: /^typebox$/, only: ["src/index.ts"] },
-	{ specifier: /^node:/, only: ["src/config/", "src/index.ts"] },
+	{
+		specifier: /^@earendil-works\/pi-coding-agent$/,
+		only: ["src/index.ts", "src/component/", "src/extension/", "src/preview/"],
+		typeOnlyIn: ["src/index.ts", "src/component/", "src/extension/"],
+	},
+	{
+		specifier: /^@earendil-works\/pi-tui$/,
+		only: ["src/component/", "src/extension/", "src/preview/"],
+	},
+	{ specifier: /^typebox$/, only: ["src/extension/"] },
+	{ specifier: /^node:/, only: ["src/config/"] },
 	// 本地类型边：只借形状，不借实现。
 	{
 		specifier: /^\.\.\/schema\/index\.ts$/,
-		typeOnlyIn: ["src/state/", "src/view/"],
+		typeOnlyIn: ["src/component/", "src/state/", "src/view/"],
 	},
 	{ specifier: /^\.\.\/state\/index\.ts$/, typeOnlyIn: ["src/view/"] },
 ];

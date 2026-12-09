@@ -1,0 +1,104 @@
+import type {
+	ExtensionAPI,
+	ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import type { KeyId } from "@earendil-works/pi-tui";
+import { registerTodoCommand } from "../command/index.ts";
+import { loadConfig } from "../config/index.ts";
+import { createOverlay, createWidgetConfig } from "../overlay/index.ts";
+import { replayTasks, STATE_CUSTOM_TYPE, type Task } from "../plan/index.ts";
+import { registerTodoTool } from "../tool/index.ts";
+
+export function createExtension(pi: ExtensionAPI): void {
+	const config = loadConfig();
+	const toolName = config.tools.todo.name;
+	const widgetConfig = createWidgetConfig(config);
+	/** 只经 commit / restore 改变；浮窗与底栏每次渲染读它。 */
+	let tasks: Task[] = [];
+	/** 自动清空这类路径拿不到 ctx，留一份最近会话的。 */
+	let activeCtx: ExtensionContext | undefined;
+	/** handler 按 ctx.cwd 解析 import 路径；补全拿不到 ctx，只能记最近一次会话的目录。 */
+	let sessionCwd = process.cwd();
+
+	const notify = (
+		ctx: ExtensionContext,
+		message: string,
+		type: "info" | "warning" | "error",
+	): void => {
+		if (typeof ctx.ui?.notify !== "function") return;
+		ctx.ui.notify(message, type);
+	};
+
+	const overlay = createOverlay({
+		config,
+		widgetConfig,
+		getTasks: () => tasks,
+		getActiveCtx: () => activeCtx,
+		notify,
+	});
+
+	const commit = (next: Task[], ctx?: ExtensionContext): void => {
+		pi.appendEntry(STATE_CUSTOM_TYPE, { tasks: next });
+		tasks = next;
+		if (ctx !== undefined) activeCtx = ctx;
+		// 表空了就别留个空框
+		if (next.length === 0) overlay.closePopup();
+		overlay.refresh();
+	};
+
+	const restore = (ctx: ExtensionContext): void => {
+		activeCtx = ctx;
+		tasks = replayTasks(ctx.sessionManager.getBranch());
+		overlay.restore();
+	};
+
+	registerTodoTool(pi, {
+		config,
+		toolName,
+		getTasks: () => tasks,
+		commit,
+	});
+
+	registerTodoCommand(pi, {
+		config,
+		toolName,
+		widgetConfig,
+		getTasks: () => tasks,
+		commit,
+		cwd: () => sessionCwd,
+		notify,
+	});
+
+	if (config.ui.shortcut.toggle !== "off") {
+		// 键位字符串原样交给 pi：它认不出的键匹配不上任何输入，不用我们校验
+		pi.registerShortcut(config.ui.shortcut.toggle as KeyId, {
+			description: "Toggle the todo widget",
+			handler: (ctx) => {
+				activeCtx = ctx;
+				overlay.toggle(ctx);
+			},
+		});
+	}
+
+	if (config.lifecycle.onFinish === "clear") {
+		pi.on("input", (_event, ctx) => {
+			if (
+				tasks.length === 0 ||
+				tasks.some((task) => task.status !== "completed")
+			)
+				return;
+			commit([], ctx);
+		});
+	}
+
+	pi.on("session_start", (_event, ctx) => {
+		sessionCwd = ctx.cwd;
+		restore(ctx);
+	});
+	pi.on("session_compact", (_event, ctx) => restore(ctx));
+	pi.on("session_tree", (_event, ctx) => restore(ctx));
+	pi.on("session_shutdown", (_event, ctx) => {
+		overlay.shutdown(ctx);
+		activeCtx = undefined;
+	});
+}
