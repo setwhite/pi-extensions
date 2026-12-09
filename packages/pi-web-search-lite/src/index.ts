@@ -6,9 +6,11 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "./config/index.ts";
-import { createFetchTool } from "./tools/fetch.ts";
-import { pruneSpillRoot } from "./tools/result.ts";
-import { createSearchTool } from "./tools/search.ts";
+import {
+	createFetchTool,
+	createSearchTool,
+	pruneSpillRoot,
+} from "./tools/index.ts";
 
 /** 宿主的按需发现入口；deferred 模式下必须处于激活集。 */
 const LOADER_TOOL = "tool_search";

@@ -19,7 +19,7 @@ import type {
 import type { AutocompleteItem, Component, TUI } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import piTodo, { compareByName } from "../src/index.ts";
-import { exportFileName } from "../src/view.ts";
+import { exportFileName } from "../src/view/index.ts";
 
 /** 只有「同名条目」那类用例需要它：真实文件系统列不出两个同名项。 */
 const readdirOverride = vi.hoisted(() => ({

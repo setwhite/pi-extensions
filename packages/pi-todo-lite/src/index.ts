@@ -20,14 +20,14 @@ import {
 	truncateToWidth,
 } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { type Config, loadConfig } from "./config.ts";
+import { type Config, loadConfig } from "./config/index.ts";
 import {
 	formatTasks,
 	replayTasks,
 	STATE_CUSTOM_TYPE,
 	type Task,
 	validateTasks,
-} from "./plan.ts";
+} from "./plan/index.ts";
 import {
 	ELLIPSIS,
 	exportFileName,
@@ -37,7 +37,7 @@ import {
 	renderWidget,
 	toMarkdown,
 	type WidgetConfig,
-} from "./view.ts";
+} from "./view/index.ts";
 
 const STATUS_KEY = "todo";
 

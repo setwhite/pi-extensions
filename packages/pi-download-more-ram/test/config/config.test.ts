@@ -1,0 +1,200 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadConfig, resolveConfigPath } from "../../src/config/index.ts";
+
+const temps: string[] = [];
+
+function configPath(content?: string): string {
+	const directory = mkdtempSync(join(tmpdir(), "pi-download-more-ram-config-"));
+	temps.push(directory);
+	const path = join(directory, "config.json");
+	if (content !== undefined) writeFileSync(path, content);
+	return path;
+}
+
+function invalidMessage(content: string): string {
+	try {
+		loadConfig({ configPath: configPath(content) });
+	} catch (error) {
+		return (error as Error).message;
+	}
+	throw new Error("loadConfig should reject this file");
+}
+
+afterEach(() => {
+	for (const directory of temps.splice(0))
+		rmSync(directory, { recursive: true, force: true });
+});
+
+describe("loadConfig", () => {
+	it("falls back to the documented defaults when the file is missing", () => {
+		expect(loadConfig({ configPath: configPath() })).toEqual({
+			watermark: { tokens: 131_072, reserveTokens: 16_384, enabled: true },
+			hotZone: { tokens: 32_768, maxToolResultTokens: 8_192 },
+			pages: {
+				minTokens: 16_384,
+				maxBytes: 49_152,
+				dir: "",
+				retentionDays: 7,
+			},
+			index: {
+				budgetTokens: 8_192,
+				maxAnchorChars: 40,
+				maxPointerChars: 60,
+			},
+			prewarm: { retries: 3, backoffMs: 2_000, waitMs: 180_000 },
+			compaction: {
+				takeoverAuto: true,
+				takeoverManual: true,
+				maxSkips: 3,
+			},
+			prompt: {
+				pagesHeader: "## Pages",
+				pointer: "When checking {topic}, read `{path}`",
+				pageHeading: "# {id}",
+				taskLine: "task: {task}",
+				archived: "When checking {about}, read `{path}`",
+			},
+			log: { level: "warn" },
+		});
+	});
+
+	it("keeps valid overrides and fills the missing fields", () => {
+		const config = loadConfig({
+			configPath: configPath(
+				JSON.stringify({
+					watermark: { tokens: 64_000 },
+					pages: { dir: "C:/pages", retentionDays: 0 },
+					log: { level: "debug" },
+					prompt: { pointer: "Check {topic} at {path}" },
+				}),
+			),
+		});
+
+		expect(config.watermark).toEqual({
+			tokens: 64_000,
+			reserveTokens: 16_384,
+			enabled: true,
+		});
+		expect(config.pages).toEqual({
+			minTokens: 16_384,
+			maxBytes: 49_152,
+			dir: "C:/pages",
+			retentionDays: 0,
+		});
+		expect(config.log.level).toBe("debug");
+		expect(config.prompt.pointer).toBe("Check {topic} at {path}");
+		expect(config.prompt.pageHeading).toBe("# {id}");
+	});
+
+	it("rejects an unknown field with its path", () => {
+		expect(invalidMessage('{ "hotZone": { "token": 1 } }')).toContain(
+			"hotZone.token: unknown field",
+		);
+	});
+
+	it("rejects a wrong type with its path", () => {
+		expect(invalidMessage('{ "pages": { "minTokens": "16k" } }')).toContain(
+			"pages.minTokens: expected an integer",
+		);
+	});
+
+	it("rejects a value below the lower bound", () => {
+		expect(invalidMessage('{ "index": { "maxAnchorChars": 0 } }')).toContain(
+			"index.maxAnchorChars: expected an integer >= 1",
+		);
+	});
+
+	it("rejects a negative value where zero is allowed", () => {
+		expect(invalidMessage('{ "prewarm": { "retries": -1 } }')).toContain(
+			"prewarm.retries: expected a non-negative integer",
+		);
+	});
+
+	it("rejects a log level outside the enum", () => {
+		expect(invalidMessage('{ "log": { "level": "info" } }')).toContain(
+			'log.level: expected "silent", "warn" or "debug"',
+		);
+	});
+
+	it("requires every placeholder a prompt template needs", () => {
+		const message = invalidMessage(
+			'{"prompt":{"pointer":"read {path}","pageHeading":"# page"}}',
+		);
+
+		expect(message).toContain("prompt.pointer: must contain {topic}");
+		expect(message).toContain("prompt.pageHeading: must contain {id}");
+	});
+
+	it("reports every fault in one pass, in schema order", () => {
+		const message = invalidMessage(
+			JSON.stringify({
+				log: { level: "info" },
+				prompt: { taskLine: "task" },
+				pages: { maxBytes: 0, minTokens: "x" },
+				hotZone: { nope: 1 },
+			}),
+		);
+
+		expect(
+			message
+				.split("\n")
+				.slice(1)
+				.map((line) => line.trim().split(": ")[0]),
+		).toEqual([
+			"hotZone.nope",
+			"pages.minTokens",
+			"pages.maxBytes",
+			"prompt.taskLine",
+			"log.level",
+		]);
+	});
+
+	it("rejects malformed JSON", () => {
+		expect(invalidMessage('{ "log": }')).toContain("<root>: invalid JSON");
+	});
+
+	it("never writes the file back", () => {
+		const path = configPath('{ "log": { "level": "info" } }');
+		const before = readFileSync(path, "utf8");
+		try {
+			loadConfig({ configPath: path });
+		} catch {
+			// 坏配置照抛，文件内容才是这里要看的。
+		}
+		expect(readFileSync(path, "utf8")).toBe(before);
+	});
+
+	it("returns a fresh copy of the defaults, not the shared constant", () => {
+		const path = configPath();
+		const config = loadConfig({ configPath: path });
+		config.watermark.tokens = 1;
+
+		expect(loadConfig({ configPath: path }).watermark.tokens).toBe(131_072);
+	});
+});
+
+describe("resolveConfigPath", () => {
+	it("puts config.json under the package directory in the agent dir", () => {
+		const directory = mkdtempSync(
+			join(tmpdir(), "pi-download-more-ram-agent-"),
+		);
+		temps.push(directory);
+
+		expect(resolveConfigPath({ env: { PI_CODING_AGENT_DIR: directory } })).toBe(
+			join(directory, "pi-download-more-ram", "config.json"),
+		);
+	});
+
+	it("lets a test point at one exact file", () => {
+		const directory = mkdtempSync(
+			join(tmpdir(), "pi-download-more-ram-agent-"),
+		);
+		temps.push(directory);
+		const path = join(directory, "custom.json");
+
+		expect(resolveConfigPath({ configPath: path })).toBe(path);
+	});
+});

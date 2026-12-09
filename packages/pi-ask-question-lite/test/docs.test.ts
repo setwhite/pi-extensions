@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DEFAULTS } from "../src/config.ts";
+import { DEFAULTS } from "../src/config/index.ts";
 
 // Windows 检出默认 core.autocrlf=true，文件到手是 CRLF —— 解析前先归一
 const read = (name: string): string =>

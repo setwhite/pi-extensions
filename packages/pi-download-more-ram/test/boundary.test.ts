@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWiring, type PreparedCompaction } from "../src/index.ts";
-import type { PrewarmStream } from "../src/prewarm.ts";
+import type { PrewarmStream } from "../src/prewarm/index.ts";
 
 type Message = Parameters<SessionManager["appendMessage"]>[0];
 

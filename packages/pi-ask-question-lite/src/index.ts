@@ -17,8 +17,8 @@ import {
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { type Config, loadConfig } from "./config.ts";
-import { parseAskInput, type Question } from "./schema.ts";
+import { type Config, loadConfig } from "./config/index.ts";
+import { parseAskInput, type Question } from "./schema/index.ts";
 import {
 	type Action,
 	type AskDetails,
@@ -26,7 +26,7 @@ import {
 	type Outcome,
 	reduce,
 	type Session,
-} from "./state.ts";
+} from "./state/index.ts";
 import {
 	callLabels,
 	expandedLines,
@@ -34,7 +34,7 @@ import {
 	renderPanel,
 	resultLines,
 	summarize,
-} from "./view.ts";
+} from "./view/index.ts";
 
 const PLACEHOLDER = "tool-name";
 const ELLIPSIS = "…";
