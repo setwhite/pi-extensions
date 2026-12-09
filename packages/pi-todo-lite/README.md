@@ -9,7 +9,7 @@ By default the model keeps one ordered task table in a corner overlay. The table
 ## Features
 
 - The model side has one tool, `todo(tasks)`. Each call submits the whole table and replaces the old one. `tasks: []` clears the table.
-- Pending tasks take lines first. Lines past `ui.widget.maxLines` collapse into `+N more`.
+- Pending tasks take the first lines. Lines past `ui.widget.maxLines` collapse into `+N more`.
 - `ui.mode` picks the display. `overlay` (default) puts the table in a corner overlay that never takes keyboard focus. `status` writes one line to the footer and shows the full table only on `alt+t`.
 - The overlay hides on narrow terminals and leaves one footer line instead. `ui.overlay` sets the anchor, the width, the margins and the width cutoff.
 - `alt+t` folds the overlay to one line (header plus the first in-progress task) and keeps the data. In `status` mode it opens and closes the table. `ui.widget` changes the glyphs, the header and the completed style.
@@ -135,9 +135,9 @@ An error names the absolute path and one `path: reason` line per fault. These ca
 
 | Document | Content |
 | --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants and seams |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants and test points |
 | [GLOSSARY](docs/GLOSSARY.md) | Terms |
-| [Modules](docs/modules/) | Usage and trade-offs per module |
+| [Modules](docs/modules/) | What code cannot tell |
 | [Specs](docs/specs/) | Contract, acceptance criteria and the zero-height UI spec |
 | [Decisions](docs/decisions/) | One file per decision |
 | [Research](docs/research/) | Host overlay measurements |

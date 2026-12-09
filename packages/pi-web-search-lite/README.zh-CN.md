@@ -4,17 +4,17 @@
 
 ![pi 会话：web_search 用 exa 搜到 5 条结果，web_fetch 紧接着抓到第一页正文](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-web-search-lite/assets/cover.png)
 
-本扩展给 pi 两个工具：`web_search` 搜网页，`web_fetch` 抓正文。出站请求跟随 pi 的代理设置（`httpProxy` 或 `HTTP(S)_PROXY`）。
+本扩展提供两个工具：`web_search` 搜网页，`web_fetch` 抓正文。出站请求跟随 pi 的代理设置（`httpProxy` 或 `HTTP(S)_PROXY`）。
 
 ## 功能
 
-- 搜索源八选一：tavily、brave、exa、firecrawl、perplexity、parallel、keenable、deepseek。不自动切换到另一个搜索源。
-- 按 `fetch.extractors` 的顺序抓取，默认链是 `html` → `jina`，两者都不需要 key。缺 key、报错或正文短于 `minChars` 就顺延到下一个。
-- GitHub 的仓库、文件、目录、issue、pull、release、commit、compare、actions run 页面走 `gh`，可选。其余 GitHub 页面走提取器链。`gh` 不在或没登录时，抓取回退到提取器链，结果里写明原因。
-- reddit 只换 redlib 域名，正文仍由提取器链抓。
+- 八个搜索源里选一个：tavily、brave、exa、firecrawl、perplexity、parallel、keenable、deepseek。不会自动切换到另一个。
+- 按 `fetch.extractors` 的顺序抓取，默认链是 `html` → `jina`，两者都不需要 key。缺 key、报错或正文短于 `minChars` 时改用下一个。
+- GitHub 的仓库、文件、目录、issue、pull、release、commit、compare、Actions run 页面在 `gh` 已安装并登录时交给它处理。其余 GitHub 页面用提取器链。`gh` 未安装或未登录时，抓取改用提取器链，结果里写明原因。
+- Reddit 只把域名换成 redlib 实例，正文仍由提取器链抓取。
 - 拒绝内网与回环地址，每一跳重定向都复查。判定只看 URL 字面量，不解析 DNS。
-- 超过上限就截断。`context.spillToFile` 为 true 时，全文落到 `<agent-dir>/pi-web-search-lite/spill/<会话 id>/`，路径回填进结果供 `read` 续读；7 天没动过的会话目录在启动时删掉。`spillToFile` 为 false 时不落盘，也不清理旧目录。
-- 工具名、单工具开关与全局 `activation` 都可配。`activation: "deferred"` 把两个工具交给宿主 `tool_search` 按需发现，省常驻上下文。
+- 超过上限就截断。`context.spillToFile` 为 true 时，全文写入 `<agent-dir>/pi-web-search-lite/spill/<会话 id>/`，路径写回结果，供 `read` 继续读取；7 天没动过的会话目录在启动时删掉。`spillToFile` 为 false 时不写入文件，也不清理旧目录。
+- 工具名、各工具开关和全局 `activation` 都可配置。`activation: "deferred"` 把两个工具交给宿主 `tool_search` 按需发现，减少常驻上下文。
 - `guidance` 可逐字段覆盖内置英文提示词。
 
 ## 安装
@@ -25,7 +25,7 @@ pi install npm:pi-web-search-lite
 
 需要 Node `>= 22.19`。先选一个搜索源，在配置文件或对应环境变量里填好它的 API key，再调用工具。
 
-`gh` 可选：装 GitHub CLI，再跑 `gh auth login`。`gh` 不可用时，GitHub 页面回退到提取器链。
+`gh` 可选：安装 GitHub CLI，再运行 `gh auth login`。`gh` 不可用时，GitHub 页面改用提取器链。
 
 升级用 `pi update --extensions`，卸载用 `pi remove <source>`。
 
@@ -37,10 +37,10 @@ pi install npm:pi-web-search-lite
 
 `web_search({ query, max_results? })`
 
-| 参数          | 类型    | 必填 | 说明                                                                                  |
-| ------------- | ------- | ---- | ------------------------------------------------------------------------------------- |
-| `query`       | string  | 是   | 搜索词。                                                                              |
-| `max_results` | integer | 否   | 结果条数，夹到 `1..search.maxResultsLimit`。缺省取 `search.defaultMaxResults`，即 5。 |
+| 参数          | 类型    | 必填 | 说明                                                                                    |
+| ------------- | ------- | ---- | --------------------------------------------------------------------------------------- |
+| `query`       | string  | 是   | 搜索词。                                                                                |
+| `max_results` | integer | 否   | 结果条数，限制在 `1..search.maxResultsLimit`。缺省取 `search.defaultMaxResults`，即 5。 |
 
 `web_fetch({ url, raw? })`
 
@@ -49,9 +49,9 @@ pi install npm:pi-web-search-lite
 | `url` | string  | 是   | http(s) 地址。内网与回环地址会被拒绝。                                                                              |
 | `raw` | boolean | 否   | 只在 `fetch.allowRaw: true` 时存在。传 true 返回原始响应体，跳过 GitHub handler 与提取器链，只过 `context.*` 截断。 |
 
-`web_search` 每条命中给一段：序号、标题、URL、摘要。零命中时打印 `No results returned.`
+`web_search` 每条结果给一段：序号、标题、URL、摘要。零命中时打印 `No results returned.`
 
-`web_fetch` 先给标题、`Source:`、`Extracted by:`（胜出的 handler 或提取器）、可能的跳过节，再给正文。正文被截断时结果里标明，并且 `spillToFile` 为 true 时一并给出全文路径。
+`web_fetch` 先给标题、`Source:`、`Extracted by:`（实际处理该页的 handler 或提取器）、可能出现的跳过说明，再给正文。正文被截断时结果里标明，并且 `spillToFile` 为 true 时一并给出全文路径。
 
 失败一律抛错。消息指到字段、HTTP 状态或超时来源。
 
@@ -59,7 +59,7 @@ pi install npm:pi-web-search-lite
 
 配置只有一个 JSON 文件：`<agent-dir>/pi-web-search-lite/config.json`。`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。修改配置后执行 `/reload` 或重启 pi 生效。文件不存在时全部取默认值。
 
-类型错、枚举值错或未知键都会让启动失败，消息指出字段。数值越界夹到允许区间。至少保留一个工具启用。示例里的 `//` 只用于讲解，实际文件必须是严格 JSON。
+类型错、枚举值错或未知键都会让启动失败，消息指出字段。数值越界限制在允许区间。至少保留一个工具启用。示例里的 `//` 只用于讲解，实际文件必须是严格 JSON。
 
 工具名：`tools.*.name` 必须匹配 `^[A-Za-z][A-Za-z0-9_-]*$`，两个工具的 name 不能相同，也不能占用宿主已有的工具名（`bash`、`edit`、`find`、`grep`、`ls`、`powershell`、`read`、`write`、`tool_search`）。
 
@@ -129,15 +129,15 @@ key 也可以放在环境变量里（`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_A
 			]
 		}
 	},
-	// 真正进模型的那道闸。内容超过任一上限就截断。null = 用宿主默认上限。写大于宿主上限的值不生效
+	// 进入模型前的最后一步。内容超过任一上限就截断。null = 用宿主默认上限。写大于宿主上限的值不生效
 	"context": {
 		"maxInlineChars": null, // 按字节截断（下限 1000。写小了会被抬到 1000）
 		"maxInlineLines": null, // 按行截断（下限 50）
-		"spillToFile": true // 截断时把完整文本写到 <agent-dir>/pi-web-search-lite/spill/<会话>/web-{search,fetch}-<时间戳>.md，路径回填进结果供 read 续读。false = 全文丢弃，也不清理旧目录。true 时，7 天没动过的会话目录在启动时删掉
+		"spillToFile": true // 截断时把完整文本写到 <agent-dir>/pi-web-search-lite/spill/<会话>/web-{search,fetch}-<时间戳>.md，路径写回结果供 read 继续读取。false = 全文丢弃，也不清理旧目录。true 时，7 天没动过的会话目录在启动时删掉
 	},
 	// 搜索条数：max_results 缺省取多少、最多允许多少
 	"search": { "defaultMaxResults": 5, "maxResultsLimit": 10 },
-	// 抓取：extractors 是提取器链。按顺序挨个试，第一个能用的胜出。缺 key、报错、正文太短都顺延下一个
+	// 抓取：extractors 是提取器链。按顺序逐个尝试，采用第一个可用的结果。缺 key、报错、正文太短都改用下一个
 	// 推荐顺序 html → 你的 provider → jina：html 与 jina 不需要 key。tavily / exa / firecrawl / parallel / keenable / deepseek 六家既是搜索源也是提取器
 	"fetch": {
 		"extractors": ["html", "jina"],
@@ -145,7 +145,7 @@ key 也可以放在环境变量里（`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_A
 		"allowRaw": false, // 打开后 web_fetch 才会多出 raw 参数（返回原始响应，跳过 handler 与提取器链）
 		"maxCharsPerPage": 150000 // 单页正文上限（不含 GitHub handler）
 	},
-	// 专用页面优先交给对应 handler。github 直接用 gh 的输出。reddit 只换域名后交给提取器链。跳过（失败或关掉）时顺延到下一步，原因作为注记打印在结果里
+	// 专用页面优先交给对应 handler。github 直接使用 gh 的输出。reddit 只换域名，再交给提取器链。跳过（失败或关掉）时改用下一步，原因作为注记打印在结果里
 	"handlers": {
 		"github": {
 			"enabled": true, // false = 完全不碰 gh。GitHub URL 走提取器链
@@ -165,22 +165,22 @@ key 也可以放在环境变量里（`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_A
 
 ## 文档
 
-| 文档                                 | 内容               |
-| ------------------------------------ | ------------------ |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块划分与依赖方向 |
-| [GLOSSARY](docs/GLOSSARY.md)         | 一个概念只用一个词 |
-| [Modules](docs/modules/)             | 每个模块的取舍与坑 |
-| [Decisions](docs/decisions/)         | 选型与「不做什么」 |
-| [CHANGELOG.md](CHANGELOG.md)         | 发布记录           |
+| 文档                                 | 内容                           |
+| ------------------------------------ | ------------------------------ |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖方向、不变量与测试点 |
+| [GLOSSARY](docs/GLOSSARY.md)         | 一个概念只用一个词             |
+| [Modules](docs/modules/)             | 代码读不出的内容               |
+| [Decisions](docs/decisions/)         | 选型与「不做什么」             |
+| [CHANGELOG.md](CHANGELOG.md)         | 发布记录                       |
 
 ## 致谢
 
 | 项目                                                                                                               | 借鉴内容                          |
 | ------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
 | [nicobailon/pi-web-access](https://github.com/nicobailon/pi-web-access)                                            | 提取器链、专用页面 handler 的思路 |
-| [juicesharp/rpiv-mono · rpiv-web-tools](https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-web-tools) | 薄 provider 层、提示词配置面      |
+| [juicesharp/rpiv-mono · rpiv-web-tools](https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-web-tools) | provider 适配层、提示词配置       |
 
-两个项目都是开源的。本扩展建在它们之上，谢谢作者。
+两个项目都是开源的。本扩展基于它们，谢谢作者。
 
 ## 许可证
 

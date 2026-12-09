@@ -8,10 +8,10 @@ Two tools for pi: `web_search` finds pages, `web_fetch` extracts text from a pag
 
 ## Features
 
-- One search provider out of eight: tavily, brave, exa, firecrawl, perplexity, parallel, keenable, deepseek. There is no fallback to another provider.
+- One of eight search providers: tavily, brave, exa, firecrawl, perplexity, parallel, keenable, deepseek. There is no fallback to another provider.
 - Fetching tries each entry of `fetch.extractors` in order. The default chain is `html` → `jina`, and neither entry needs a key. A missing key, an error or a body under `minChars` falls through to the next entry.
-- GitHub repo, file, directory, issue, pull, release, commit, compare and actions-run pages go through `gh`, which is optional. Other GitHub pages take the extractor chain. When `gh` is missing or not logged in, the fetch falls back to the extractor chain and the result says why.
-- Reddit only swaps in a redlib host, and the extractor chain still fetches the text.
+- GitHub repo, file, directory, issue, pull, release, commit, compare and Actions run pages use `gh` when it is installed and logged in. Other GitHub pages use the extractor chain. When `gh` is missing or not logged in, the fetch falls back to the extractor chain and the result says why.
+- For Reddit, only the host changes, to a redlib instance. The extractor chain still fetches the text.
 - Private and loopback addresses are rejected, and every redirect hop is re-checked. The check reads the URL literal only and does no DNS lookup.
 - An oversize result is truncated. With `context.spillToFile: true`, the full text goes to `<agent-dir>/pi-web-search-lite/spill/<session id>/` and the path comes back for `read`; session directories untouched for 7 days are pruned at startup. With `spillToFile: false` nothing is written and no pruning runs.
 - Tool names, per-tool switches and the global `activation` switch are configurable. `activation: "deferred"` hands discovery of both tools to the host's `tool_search`, which saves context.
@@ -23,7 +23,7 @@ Two tools for pi: `web_search` finds pages, `web_fetch` extracts text from a pag
 pi install npm:pi-web-search-lite
 ```
 
-Requires Node `>= 22.19`. Choose a search provider and set that provider's API key, in the config file or in the matching environment variable, before the first call.
+Requires Node `>= 22.19`. Before the first call, set a search provider and its API key, in the config file or in the matching environment variable.
 
 `gh` is optional: install GitHub CLI and run `gh auth login`. Without a working `gh`, GitHub pages fall back to the extractor chain.
 
@@ -78,7 +78,7 @@ With `activation: "deferred"`, the host's `tool_search` discovers both tools. If
 
 Keys can also come from environment variables (`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY` / `FIRECRAWL_API_KEY` / `PERPLEXITY_API_KEY` / `PARALLEL_API_KEY` / `KEENABLE_API_KEY` / `DEEPSEEK_API_KEY` / `JINA_API_KEY`). Environment variables win over the file, and `WEB_SEARCH_PROVIDER` overrides `provider`.
 
-**Full example**: all options follow, with comments. The key values, `userAgent` and the guidance fields are examples. All other values are the defaults.
+**Full example**: all options with comments. Key values, `userAgent` and the guidance fields are examples. All other values are the defaults.
 
 ```jsonc
 {
@@ -129,7 +129,7 @@ Keys can also come from environment variables (`TAVILY_API_KEY` / `BRAVE_API_KEY
 			]
 		}
 	},
-	// The last gate before the model. Content beyond either cap is truncated. null = host defaults. Values above the host caps have no effect
+	// Final limit before the model. Content beyond either cap is truncated. null = host defaults. Values above the host caps have no effect
 	"context": {
 		"maxInlineChars": null, // byte cap (lower bound 1000. Smaller values are raised to 1000)
 		"maxInlineLines": null, // line cap (lower bound 50)
@@ -165,13 +165,13 @@ Every key is optional. `src/config/schema.ts` and `src/config/validate.ts` hold 
 
 ## Docs
 
-| Document                             | Content                                    |
-| ------------------------------------ | ------------------------------------------ |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules and dependency direction           |
-| [GLOSSARY](docs/GLOSSARY.md)         | One name per concept                       |
-| [Modules](docs/modules/)             | Trade-offs and traps per module            |
-| [Decisions](docs/decisions/)         | Choices and what the extension does not do |
-| [CHANGELOG.md](CHANGELOG.md)         | Release notes                              |
+| Document                             | Content                                                   |
+| ------------------------------------ | --------------------------------------------------------- |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants and test points |
+| [GLOSSARY](docs/GLOSSARY.md)         | One name per concept                                      |
+| [Modules](docs/modules/)             | What code cannot tell                                     |
+| [Decisions](docs/decisions/)         | Choices and what the extension does not do                |
+| [CHANGELOG.md](CHANGELOG.md)         | Release notes                                             |
 
 ## Credits
 

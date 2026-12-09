@@ -8,16 +8,16 @@ Run each subagent as a separate pi process in its own herdr tab. One tool with f
 
 ## Features
 
-- A subagent is a separate pi process in a herdr tab, so a human can take the pane over at any time.
-- `spawn` returns at once. When the child settles, its answer arrives as one message. The settlement is first written to `<agent-dir>/pi-herdr-subagents-lite/outbox.json`, so a restart does not lose it. While the main session is busy, the next `turn_end` injects it into the running tool loop; while idle, it is handed to pi immediately. Settlements inside `aggregateWindowMs` merge into one message.
+- A human can take over the pane at any time.
+- `spawn` returns at once. When the child settles, its answer arrives as one message. The settlement is first written to `<agent-dir>/pi-herdr-subagents-lite/outbox.json`, so a restart does not lose it. While the main session is busy, the next `turn_end` injects it into the running tool loop; while idle, it goes to pi at once. Settlements inside `aggregateWindowMs` merge into one message.
 - Every turn with a non-empty answer is written to `output-<seq>.md`, one file per turn. The settlement carries that path plus an inline summary cut at `summaryMaxChars`.
 - A silent child is not a hang. `stallWarnMs` is the native timeout of the `agent.wait` long request: when it fires you get one `stalled` notice with the current status and how long the child has been silent. The pane keeps running, the run state does not change, and the wait re-arms. Each silent window warns once; `steer` resets the clock.
 - A child that hits HTTP 429, a rate limit or a quota, or that aborts its turn, settles as `failed` with `errorKind` (`rate_limited`, `aborted` or `error`) and a trimmed reason. The pane stays for takeover, and nothing switches models or retries on its own.
 - Depth is capped at one. A child registers only `request_input`; it cannot spawn grandchildren.
 - A child's question is recorded in `result.json`, never shown as a dialog in its pane. The parent either answers with `steer` or batches several children's questions into one `ask` call for you.
-- `worktree: true` gives a child its own checkout, so parallel writers never fight over the repository.
+- `worktree: true` gives a child its own checkout, so parallel writers never overwrite each other's files.
 - Zero UI rendering and zero per-turn context injection: the main session's prefix cache stays intact.
-- It talks to herdr over the local Socket, not through CLI subprocesses. The only polling is startup readiness: `agent.get` every 100ms until `interactive_ready`, capped at 30s.
+- It uses herdr's local Socket, not CLI subprocesses. The only polling is startup readiness: `agent.get` every 100ms until `interactive_ready`, capped at 30s.
 
 ## Install
 
@@ -78,7 +78,11 @@ Error codes: `invalid_id`, `duplicate_id`, `unknown_id`, `max_concurrent`, `not_
 
 ### Files
 
-`<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` holds `result.json`, `questions.json` and one `output-<seq>.md` per turn that produced a non-empty answer. `seq` is that turn's `result.json` sequence, so a later `steer` never overwrites an earlier answer; an empty turn writes no file. Undelivered settlements sit in `<agent-dir>/pi-herdr-subagents-lite/outbox.json`. The child session lives apart, at `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`, so a path handed to the parent agent never leads to the transcript. `runKey` is generated per spawn (`<ms timestamp>-<8 base36 chars>-<id>`): the same id in another parent session or a parallel spawn gets its own directories, so an old `result.json` never reaches a new run. Both trees are pruned at session start once older than `runRetentionMs`.
+- `<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` holds `result.json`, `questions.json` and one `output-<seq>.md` per turn with a non-empty answer. `seq` is that turn's `result.json` sequence, so a later `steer` never overwrites an earlier answer. An empty turn writes no file.
+- Undelivered settlements sit in `<agent-dir>/pi-herdr-subagents-lite/outbox.json`.
+- The child session lives at `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`, apart from the run files. A path handed to the parent agent never leads to the transcript.
+- `runKey` is generated per spawn (`<ms timestamp>-<8 base36 chars>-<id>`). The same id in another parent session or a parallel spawn gets its own directories, so an old `result.json` never reaches a new run.
+- Both trees are pruned at session start once older than `runRetentionMs`.
 
 ## Configuration
 
@@ -119,9 +123,9 @@ Run `/reload` or restart pi after editing the config.
 
 | Document | Content |
 |---|---|
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Module boundaries, dependency direction, testability |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Module boundaries, dependency direction, invariants and test points |
 | [GLOSSARY](docs/GLOSSARY.md) | The only source for terms |
-| [Modules](docs/modules/) | Usage and trade-offs per module |
+| [Modules](docs/modules/) | What code cannot tell |
 | [Decisions](docs/decisions/) | One file per decision |
 | [Spec 0001](docs/specs/0001-v1-contract.md) | The v1 contract, kept for history and deprecated |
 | [Spec 0002](docs/specs/0002_v2_architecture_spec.md) | The current v2 contract |

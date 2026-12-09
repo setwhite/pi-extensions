@@ -4,13 +4,13 @@ English | [简体中文](README.zh-CN.md)
 
 ![pi-browser-use-lite: chrome_see pulls the post links out of the logged-in Reddit tab on the left, while the pi session on the right drives it](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-browser-use-lite/assets/cover.png)
 
-Five `chrome_*` tools drive your own browser: the tabs you are already logged into, with your cookies and your sessions. The pi extension registers the tools and runs a local bridge on `127.0.0.1`; a companion Chrome extension polls that bridge and runs each command through `chrome.debugger`.
+Five `chrome_*` tools drive your own browser: the tabs you are logged into, with your cookies and sessions. The pi extension registers the tools and runs a local bridge on `127.0.0.1`; a companion Chrome extension polls that bridge and runs each command through `chrome.debugger`.
 
 ## Features
 
-- Five tools, one per job: `chrome_act` for interaction, `chrome_see` for reading, `chrome_tab` for tabs, `chrome_vision` for screenshots, `chrome_cdp` as the raw escape hatch.
+- Five tools, each with one job: `chrome_act` for interaction, `chrome_see` for reading, `chrome_tab` for tabs, `chrome_vision` for screenshots, `chrome_cdp` for raw CDP calls.
 - Each session gets its own browser window, and the tools never touch your own tabs. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true, which is the default.
-- That window opens unfocused. If a click or keystroke finds the page hidden, the extension enables focus emulation so Chrome accepts the input without raising the window. Reads never touch it.
+- The window opens unfocused. When a click or key press hits a hidden page, the extension enables focus emulation so Chrome accepts the input without raising the window. Reads never do this.
 - Input goes through trusted CDP events, so pages that reject synthetic events still react.
 - Console and network capture starts at navigation, not at the first read.
 - The tools stay out of the model's tool list until you run `/chrome authorize on`. Registration is inactive by default, so they also stay out of the codemode description.
@@ -212,9 +212,9 @@ The extension writes the default port to `bridge.port` on first install, so the 
 
 | Document | Content |
 |---|---|
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Module boundaries and seams; read it before changing the structure |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Module boundaries, dependency direction, invariants and test points |
 | [GLOSSARY](docs/GLOSSARY.md) | One name per concept |
-| [Modules](docs/modules/) | Trade-offs and traps per module |
+| [Modules](docs/modules/) | What code cannot tell |
 | [Spec](docs/specs/0001-tool-surface.md) | Tools, params, error classes, result envelope |
 | [Research](docs/research/) | Tool-surface cost measurements |
 | [Decisions](docs/decisions/) | Why the shape is what it is |
@@ -245,7 +245,7 @@ The extension reloads itself when the bridge reports a different version. After 
 
 | Project | Borrowed |
 |---|---|
-| [tianrendong/pi-chrome](https://github.com/tianrendong/pi-chrome) | The base of this package. It is pi-chrome v0.15.57, trimmed. The local bridge, the companion Chrome extension, the `/chrome` authorize flow and the CDP input layer come from it |
+| [tianrendong/pi-chrome](https://github.com/tianrendong/pi-chrome) | The base of this package: pi-chrome v0.15.57, trimmed. The local bridge, the Chrome extension, the `/chrome` authorize flow and the CDP input layer come from it |
 | [dondai44423/bladebro](https://github.com/dondai44423/bladebro) | The 5-tool decision and the tool-surface size guard. The chain differs: it starts its own Chromium, this package uses your browser |
 
 Both projects are open source. This package builds on them; thanks to the authors.

@@ -9,10 +9,10 @@ Six independently published packages: five pi extensions and one standalone CLI.
 | Package | What it does | Extra requirement |
 |---|---|---|
 | [pi-web-search-lite](packages/pi-web-search-lite/README.md) | `web_search` and `web_fetch`, with a configurable provider and fetch chain | One search provider key |
-| [pi-todo-lite](packages/pi-todo-lite/README.md) | One ordered task table in a corner overlay, taking no lines from the chat | None |
+| [pi-todo-lite](packages/pi-todo-lite/README.md) | One ordered task table in a corner overlay, outside the chat lines | None |
 | [pi-herdr-subagents-lite](packages/pi-herdr-subagents-lite/README.md) | pi subagents in herdr panes; results arrive later as messages | herdr, and a parent session inside a herdr pane |
 | [pi-browser-use-lite](packages/pi-browser-use-lite/README.md) | Five `chrome_*` tools that drive the browser you are already logged into, through a local bridge | A Chromium browser with the bundled extension loaded |
-| [pi-ask-question-lite](packages/pi-ask-question-lite/README.md) | `ask` puts 1–4 questions at once: single choice, multi choice, inline notes, Esc aborts the round | None |
+| [pi-ask-question-lite](packages/pi-ask-question-lite/README.md) | `ask` asks 1–4 questions at once: single choice, multi choice, inline notes. Esc aborts the turn | None |
 | [agy2pi](packages/agy2pi/README.md) | A standalone CLI that hands Antigravity CLI tasks to pi subagents in herdr panes. Not a pi extension | herdr, plus `pi-herdr-subagents-lite` in the local pi |
 
 ## Install
@@ -44,12 +44,12 @@ pnpm install # once at the root; all six packages share pnpm-lock.yaml
 
 ### Checks
 
-Four gates, all run from the repository root:
+Four checks, all run from the repository root:
 
 ```sh
-pnpm check         # the four below, in order
+pnpm check         # the four checks below, in order
 pnpm lint          # biome checks format and lint; warnings fail
-pnpm check:imports # dependency direction and single exits, from each package's scripts/import-graph.mjs
+pnpm check:imports # dependency direction and module exports, from each package's scripts/import-graph.mjs
 pnpm typecheck     # tsc --noEmit in every package
 pnpm test          # vitest; no network
 ```
@@ -62,7 +62,7 @@ pnpm -r --no-bail lint:fix
 
 ### One package and e2e
 
-When you touch one package, run its own four gates there:
+When you touch one package, run its own four checks there:
 
 ```sh
 pnpm -C packages/<pkg> check # lint, imports, typecheck and tests for that package
@@ -77,7 +77,7 @@ pnpm -C packages/pi-herdr-subagents-lite test:e2e  # isolated herdr session; nee
 pnpm -C packages/pi-browser-use-lite test:e2e      # an open browser with the extension already loaded
 ```
 
-E2E runs in neither `pnpm check` nor CI. The web-search suite needs a provider key and the open internet. The herdr suite starts its own named herdr session and a temporary agent directory, covers three real-machine paths only (pane closed mid-run, question round trip, steer while running), and skips as a group when herdr, pi or auth.json is missing. The browser-use suite starts no browser: it attaches to one that is already open with the extension loaded by hand.
+E2E runs in neither `pnpm check` nor CI. The web-search suite needs a provider key and the open internet. The herdr suite starts its own named herdr session and a temporary agent directory. It covers three real-machine paths: pane closed mid-run, question round trip, and steer while running. It skips as a group when herdr, pi or auth.json is missing. The browser-use suite starts no browser: it attaches to one that is already open with the extension loaded by hand.
 
 ```sh
 export PI_E2E_MODEL=<model> # model the e2e runs use
@@ -90,9 +90,9 @@ export PI_E2E_KEEP=1        # keep the e2e temp directory
 git config core.hooksPath .githooks # enable the commit hook
 ```
 
-pre-commit runs the three static gates (`pnpm lint`, `pnpm check:imports`, `pnpm typecheck`) and stops there; tests stay out. To include tests before a commit, run `pnpm -C packages/<pkg> check` first.
+pre-commit runs the three static checks (`pnpm lint`, `pnpm check:imports`, `pnpm typecheck`) and stops there; tests stay out. To include tests before a commit, run `pnpm -C packages/<pkg> check` first.
 
-CI runs all four gates on Linux (Node 22 and 24) and Windows (Node 22), see [ci.yml](.github/workflows/ci.yml).
+CI runs all four checks on Linux (Node 22 and 24) and Windows (Node 22), see [ci.yml](.github/workflows/ci.yml).
 
 ## Release
 
@@ -108,20 +108,18 @@ Every package keeps `docs/` next to its code. It stays out of the npm tarball an
 
 | Package | ARCHITECTURE | GLOSSARY | modules | decisions | specs | research | audit | todos |
 |---|---|---|---|---|---|---|---|---|
-| `agy2pi` | ✓ | — | — | — | — | — | — | — |
+| `agy2pi` | ✓ | ✓ | ✓ | — | — | — | — | — |
 | `pi-web-search-lite` | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | `pi-todo-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | — | — |
 | `pi-herdr-subagents-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
 | `pi-browser-use-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
 | `pi-ask-question-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-`agy2pi` keeps a flat `docs/` instead: `ARCHITECTURE.md` and `cli.md`, the per-module usage and trade-offs that no other package has.
-
 | Path | Content |
 |---|---|
-| `docs/ARCHITECTURE.md` | Modules, dependency direction, test seams |
+| `docs/ARCHITECTURE.md` | Modules, dependency direction, invariants and test points |
 | `docs/GLOSSARY.md` | The only source for terms |
-| `docs/modules/` | Trade-offs and traps per module |
+| `docs/modules/` | What code cannot tell |
 | `docs/decisions/` | One file per decision |
 | `docs/specs/` | External contracts |
 | `docs/research/` | Measurements of other systems |

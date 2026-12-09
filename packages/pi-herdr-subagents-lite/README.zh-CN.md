@@ -8,16 +8,16 @@
 
 ## 功能
 
-- 子代理是独立 pi 进程，跑在 herdr tab 里，人随时可以接管那个 pane。
-- `spawn` 立即返回。子代理结算后，答案作为一条消息回来。结算先写到 `<agent-dir>/pi-herdr-subagents-lite/outbox.json`，进程重启后从这里补投。主会话忙时，下一次 `turn_end` 把它注入正在跑的工具循环；空闲时立即交给 pi。`aggregateWindowMs` 内的多条结算合并成一条消息。
+- 人随时可以接管那个 pane。
+- `spawn` 立即返回。子代理结算后，答案作为一条消息回来。结算先写到 `<agent-dir>/pi-herdr-subagents-lite/outbox.json`，重启后从这里重新投递。主会话忙时，下一次 `turn_end` 把它注入正在跑的工具循环；空闲时立即交给 pi。`aggregateWindowMs` 内的多条结算合并成一条消息。
 - 每回合的非空回复都写进 `output-<seq>.md`，一回合一个文件。结算消息带这个路径，内联摘要按 `summaryMaxChars` 截断。
-- 子代理静默不等于卡死。`stallWarnMs` 是 `agent.wait` 长请求的原生超时：到点收到一条 `stalled` 提醒，带当前状态与已静默时长。pane 照常跑，run 状态不变，wait 接着重新挂上。每个静默窗口只提醒一次，`steer` 重置计时。
+- 子代理静默不等于卡死。`stallWarnMs` 是 `agent.wait` 长请求的原生超时：到点收到一条 `stalled` 提醒，带当前状态与已静默时长。pane 继续运行，run 状态不变，wait 接着重新挂上。每个静默窗口只提醒一次，`steer` 重置计时。
 - 子代理遇到 HTTP 429、rate limit 或 quota，或者自己中止回合，结算为 `failed`，带 `errorKind`（`rate_limited`、`aborted`、`error`）与精简原因。pane 保留供接管，不自动换模型，也不自动重试。
 - 深度上限为 1。子代理只注册 `request_input`，不能再派生子代理。
 - 子代理的提问写进 `result.json`，不在自己 pane 里弹对话框。主代理要么用 `steer` 回答，要么把几个子代理的问题合并成一次 `ask` 问你。
-- `worktree: true` 给子代理独立 checkout，并行写代码不会互相踩。
-- 零 UI 渲染、零每轮上下文注入：主会话前缀缓存保持完整。
-- 走 herdr 本地 Socket，不起 CLI 子进程。唯一的轮询是启动就绪：100ms 查一次 `agent.get` 到 `interactive_ready`，预算 30 秒。
+- `worktree: true` 给子代理独立 checkout，并行写代码不会互相覆盖。
+- 不做 UI 渲染，也不注入每轮上下文：主会话前缀缓存保持完整。
+- 通过 herdr 本地 Socket 通信，不启动 CLI 子进程。唯一的轮询在启动阶段：每 100ms 查一次 `agent.get`，直到 `interactive_ready`，最多等 30 秒。
 
 ## 安装
 
@@ -51,9 +51,9 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 
 - `steer` 对运行中的子代理先发 `esc` 打断当前回合，等它 idle 后再投递消息。
 - `inspect` 省略 `id` 时列出当前会话全部 run，带 `id` 只查那一个。它是唯一的进度查询面，不主动往上下文里塞状态。
-- `stop` 幂等，并关掉 pane。传 `{"action":"stop","id":"alpha","removeWorktree":true}` 会在关 pane 后顺手删掉 worktree，并回报 `worktreeCleanup`：`removed`、`kept`、`failed` 或 `not_applicable`。默认 `false`：`done`、`failed` 与默认 `stop` 绝不自动删 worktree，未合并的改动不会丢。
+- `stop` 幂等，并关掉 pane。传 `{"action":"stop","id":"alpha","removeWorktree":true}` 会在关 pane 后一并删掉 worktree，并回报 `worktreeCleanup`：`removed`、`kept`、`failed` 或 `not_applicable`。默认 `false`：`done`、`failed` 与默认 `stop` 绝不自动删 worktree，未合并的改动不会丢。
 
-`agy2pi` CLI 让 Antigravity CLI 也能派发同类子代理，并复用本包内核，见 [agy2pi](../agy2pi/README.zh-CN.md)。两边状态不互通：各自只管自己派发的子代理。
+`agy2pi` CLI 让 Antigravity CLI 也能派发同类子代理，并复用本包的核心代码，见 [agy2pi](../agy2pi/README.zh-CN.md)。两边状态不互通：各自只管自己派发的子代理。
 
 ### 工具
 
@@ -69,8 +69,8 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 | `worktree` | boolean | spawn | 否 | `true` = 建 worktree 并在其中运行。默认 `false`。 |
 | `tools` | string[] | spawn | 否 | 替换子代理的默认工具集；需要时保留 `codemode`。 |
 | `skills` | string[] | spawn | 否 | 追加 skill 路径。 |
-| `model` | string | spawn | 否 | 直接透传给子进程的 `pi` 参数。 |
-| `thinking` | string | spawn | 否 | 直接透传给子进程的 `pi` 参数。 |
+| `model` | string | spawn | 否 | 原样传给子进程的 `pi` 参数。 |
+| `thinking` | string | spawn | 否 | 原样传给子进程的 `pi` 参数。 |
 | `message` | string | steer | 是 | 打断当前回合后投递的正文。 |
 | `removeWorktree` | boolean | stop | 否 | `true` = 关 pane 后删掉 worktree。默认 `false`。 |
 
@@ -78,7 +78,11 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 
 ### 文件位置
 
-`<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` 下放 `result.json`、`questions.json`，以及每回合一个 `output-<seq>.md`——只要该回合回复非空。`seq` 就是该回合 `result.json` 的序号，所以后来的 `steer` 不会覆盖前序答案；空回复不写文件。还没投递的结算放在 `<agent-dir>/pi-herdr-subagents-lite/outbox.json`。子会话另放 `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，这样交给父代理的路径永远指不到会话正文。`runKey` 每次 spawn 重新生成（`<毫秒时间戳>-<8 位 base36>-<id>`）：同名 id 在另一个父会话或并行 spawn 里各占各的目录，旧 `result.json` 到不了新 run。两棵树都在会话启动时按 `runRetentionMs` 清理。
+- `<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` 下放 `result.json`、`questions.json`，以及每回合一个 `output-<seq>.md`，前提是该回合回复非空。`seq` 是该回合 `result.json` 的序号，所以后来的 `steer` 不会覆盖之前的答案。空回复不写文件。
+- 尚未投递的结算放在 `<agent-dir>/pi-herdr-subagents-lite/outbox.json`。
+- 子会话放在 `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，与 run 文件分开。交给父代理的路径指不到会话正文。
+- `runKey` 每次 spawn 重新生成（`<毫秒时间戳>-<8 位 base36>-<id>`）。同名 id 在另一个父会话或并行 spawn 里各用一套目录，旧 `result.json` 到不了新 run。
+- `runs/` 与 `sessions/` 两个目录都在会话启动时按 `runRetentionMs` 清理。
 
 ## 配置
 
@@ -113,15 +117,15 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 
 修改配置后执行 `/reload` 或重启 pi 生效。
 
-`closeChildrenOn` 列出哪些会话结束原因会关闭子代理 pane：`new`、`resume`、`fork`、`quit`、`reload`。父会话以列出的原因结束时，关掉它派生的子代理 pane；其它原因只停投递与监视，pane 留着。默认 `["quit", "reload"]`。
+`closeChildrenOn` 列出哪些会话结束原因会关闭子代理 pane：`new`、`resume`、`fork`、`quit`、`reload`。父会话以列出的原因结束时，关掉它派生的子代理 pane；其他原因只停投递与监视，pane 保留。默认 `["quit", "reload"]`。
 
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块边界、依赖方向与可测试性 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块边界、依赖方向、不变量与测试点 |
 | [GLOSSARY](docs/GLOSSARY.md) | 术语的唯一来源 |
-| [Modules](docs/modules/) | 各模块用法与取舍 |
+| [Modules](docs/modules/) | 代码读不出的内容 |
 | [Decisions](docs/decisions/) | 一条决策一份文件 |
 | [Spec 0001](docs/specs/0001-v1-contract.md) | 已废弃的 v1 契约，只留历史 |
 | [Spec 0002](docs/specs/0002_v2_architecture_spec.md) | 当前 v2 契约 |
@@ -132,11 +136,11 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 ## 开发
 
 ```bash
-pnpm check     # lint + 依赖图 + tsc + 单测
-pnpm test:e2e  # 真机：隔离 herdr session + 临时 agent dir，需要 herdr、pi 与 auth.json
+pnpm check     # lint + 依赖图 + tsc + 单元测试
+pnpm test:e2e  # 真实环境：隔离 herdr session + 临时 agent dir，需要 herdr、pi 与 auth.json
 ```
 
-`test:e2e` 不进 `pnpm check`。缺 `herdr`、`pi` 或 `~/.pi/agent/auth.json` 时整组跳过；`PI_E2E_KEEP=1` 保留临时目录，`PI_E2E_MODEL` 换子代理模型。
+`test:e2e` 不进 `pnpm check`。缺 `herdr`、`pi` 或 `~/.pi/agent/auth.json` 时整组跳过；`PI_E2E_KEEP=1` 保留临时目录，`PI_E2E_MODEL` 覆盖子代理模型。
 
 ## 致谢
 

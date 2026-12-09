@@ -4,15 +4,15 @@
 
 ![pi-todo-lite：右上角浮窗里的 Todo 表，左边是运行中的工具调用](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-todo-lite/assets/cover.png)
 
-默认情况下模型维护一张有序任务表，表显示在角落浮窗里，不占对话行数。compaction、切分支、`--continue` 之后，表照旧回放。本包没有运行时依赖。
+默认情况下，模型维护一张有序任务表，显示在角落浮窗里，不占对话行数。compaction、切分支或 `--continue` 之后，表会重新出现。本包没有运行时依赖。
 
 ## 功能
 
 - 模型侧只有一个工具 `todo(tasks)`。一次调用提交整张表，新表替换旧表。`tasks: []` 清空表。
-- 未完成的任务先占行。表超过 `ui.widget.maxLines` 行时，余下的行收成 `+N more`。
-- `ui.mode` 选展示方式。`overlay`（默认）把表放在角落浮窗里，永不抢键盘焦点。`status` 只在底栏写一行，按 `alt+t` 才弹出整张表。
+- 未完成的任务先占行。表超过 `ui.widget.maxLines` 行时，余下的行折叠成 `+N more`。
+- `ui.mode` 选展示方式。`overlay`（默认）把表放在角落浮窗里，不抢键盘焦点。`status` 只在底栏写一行，按 `alt+t` 才弹出整张表。
 - 终端太窄时浮窗自动隐藏，底栏留一行进度。`ui.overlay` 定角落位置、宽度、边距与这个宽度阈值。
-- `alt+t` 把浮窗压成一行（表头加第一条进行中的任务），任务数据不变。`status` 档下它开关整张表。`ui.widget` 改字形、表头与完成样式。
+- `alt+t` 把浮窗折叠成一行（表头加第一条进行中的任务），任务数据不变。`status` 模式下，它打开或关闭整张表。`ui.widget` 改符号、表头和完成样式。
 - 扩展注册四个命令：`/todos`、`/todos clear`、`/todos export`、`/todos import <file>`。
 
 ## 安装
@@ -39,7 +39,7 @@ pi -e /path/to/pi-todo-lite/src/index.ts # 只对本次进程生效
 | `tasks[].content` | string | 是 | 任务文本，一行，去掉首尾空白后不能为空。 |
 | `tasks[].status` | string | 是 | `pending`、`in_progress` 或 `completed`。 |
 
-`content` 拒绝控制字符、行分隔符与不可见（零宽）字符，长度受 `plan.maxSubjectChars` 限制（默认 120，按码点计数）。`plan.requireSingleInProgress: true` 时一次调用只准有一条 `in_progress`。
+`content` 拒绝控制字符、行分隔符与不可见（零宽）字符，长度受 `plan.maxSubjectChars` 限制（默认 120，按 Unicode 码点计数）。`plan.requireSingleInProgress: true` 时一次调用只准有一条 `in_progress`。
 
 类型错、未知键、表超过上限、任务字段有误或某项不是对象，整次调用都失败。表保持原样。
 
@@ -52,20 +52,20 @@ pi -e /path/to/pi-todo-lite/src/index.ts # 只对本次进程生效
 | `/todos export` | 把表写成 Markdown 清单，存到 `commands.export.dir`。 |
 | `/todos import <file>` | 用 Markdown 清单替换整张表。要求表为空。 |
 
-`/todos export` 按 `commands.export.fileNamePattern` 命名文件，`{timestamp}` 换成 `YYYYMMDD-HHmm`。同名时依次重试 `stem-2.md`、`stem-3.md`…最多 100 个名字，全占满才报错。任何情况下都不覆盖已有文件。模板生成的名字为空、是 `.`、`..`，或带路径分隔符时，导出报错。
+`/todos export` 按 `commands.export.fileNamePattern` 命名文件，`{timestamp}` 换成 `YYYYMMDD-HHmm`。名字被占用时依次尝试 `stem-2.md`、`stem-3.md`…最多 100 个名字，全部被占用才报错。任何情况下都不覆盖已有文件。模板生成的名字为空、是 `.`、`..`，或带路径分隔符时，导出报错。
 
 `/todos import <file>` 读 `- [ ]` 与 `- [x]` 行：`x` 记为 `completed`，其他标记记为 `pending`。其余行忽略。表必须为空，先跑 `/todos clear`。
 
-`/todos` 有参数补全。开始输入 `clear`、`export` 或 `import` 时列表弹出。Tab 收下当前项。`/todos import ` 之后列会话目录下的文件与目录。目录带 `/`。带空格的路径自动加引号。
+`/todos` 有参数补全。开始输入 `clear`、`export` 或 `import` 时列表弹出。按 Tab 选中当前项。`/todos import ` 之后列出会话目录下的文件与目录。目录以 `/` 结尾。带空格的路径自动加引号。
 
-别的扩展也可能注册 `/todos`，例如 `@ssk_dev/rpiv-todo-lean`。两个都装时先卸一个。工具名可改，命令名不可改。
+别的扩展也可能注册 `/todos`，例如 `@ssk_dev/rpiv-todo-lean`。两个都安装时，先卸载一个。工具名可改，命令名不可改。
 
 ### 快捷键
 
 | 键 | 作用 |
 | --- | --- |
-| `alt+t` | `overlay` 档：把浮窗压成一行，再按一次展开。`status` 档：开关整张表。 |
-| `q` / `Esc` | 关掉弹出的表（`status` 档）。 |
+| `alt+t` | `overlay` 模式：把浮窗折叠成一行，再按一次展开。`status` 模式：打开或关闭整张表。 |
+| `q` / `Esc` | 关掉弹出的表（`status` 模式）。 |
 
 `alt+t` 是 `ui.shortcut.toggle` 的默认值。设成 `off` 就不注册快捷键。
 
@@ -79,18 +79,18 @@ pi -e /path/to/pi-todo-lite/src/index.ts # 只对本次进程生效
 {
   "tools": { "todo": { "name": "todo" } },           // 工具名
   "plan": {
-    "maxTasks": 20,                                  // 表里最多几条，夹到 1–200；任务更多时这次调用失败
-    "maxSubjectChars": 120,                          // 每条最长多少字符，夹到 20–400
+    "maxTasks": 20,                                  // 表里最多几条，限制在 1–200；任务更多时这次调用失败
+    "maxSubjectChars": 120,                          // 每条最长多少字符，限制在 20–400
     "requireSingleInProgress": false                 // true = 只准一条 in_progress
   },
   "ui": {
     "mode": "overlay",                               // overlay（角落浮窗）/ status（底栏一行）
     "widget": {
       "enabled": true,                               // 是否画这张表
-      "maxLines": 9,                                 // 最多几行，夹到 3–10
+      "maxLines": 9,                                 // 最多几行，限制在 3–10
       "showCompleted": true,                         // 已完成的任务逐条列出
       "header": "Todo {done}/{total} · {doing} doing", // 表头模板，占位符 {done} {total} {doing}
-      "glyphs": { "pending": "[ ]", "inProgress": "[-]", "completed": "[x]" }, // 三种状态的字形
+      "glyphs": { "pending": "[ ]", "inProgress": "[-]", "completed": "[x]" }, // 三种状态的符号
       "completedStyle": "strikethrough"              // strikethrough / dim / plain
     },
     "overlay": {
@@ -119,15 +119,15 @@ pi -e /path/to/pi-todo-lite/src/index.ts # 只对本次进程生效
 }
 ```
 
-`lifecycle.onFinish` 决定干完的表怎么处理：
+`lifecycle.onFinish` 决定任务全部完成后怎么处理这张表：
 
 - `clear`（默认）：最后一条任务完成后表留在屏幕上，用户发出下一条消息时清空。
-- `model`：不自动清空。默认 guidelines 让模型干完发 `tasks: []`，它可以自己清。
-- `keep`：不自动清空，同时删掉发空表这条提示。表一直留着，直到 `/todos clear` 或下一次调用替换它。
+- `model`：不自动清空。默认 guidelines 让模型在完成时发送 `tasks: []`，由模型自己清空。
+- `keep`：不自动清空，也不再显示清空提示。表一直留着，直到 `/todos clear` 或下一次调用替换它。
 
 `tools.todo.name` 须匹配 `^[A-Za-z][A-Za-z0-9_]*$`。命令名固定是 `/todos`。
 
-`plan.maxTasks`、`plan.maxSubjectChars`、`ui.widget.maxLines` 夹到各自区间。`ui.overlay.width` 收正整数或 `1%` 到 `100%` 的百分比，超过 `100%` 抛错。`ui.shortcut.toggle` 收 `alt+t` 这类键名，或 `off`。
+`plan.maxTasks`、`plan.maxSubjectChars`、`ui.widget.maxLines` 限制到各自区间。`ui.overlay.width` 接受正整数或 `1%` 到 `100%` 的百分比，超过 `100%` 抛错。`ui.shortcut.toggle` 接受 `alt+t` 这类键名，或 `off`。
 
 报错时消息带绝对路径，每个错误一行 `字段路径: 原因`。下列情况抛出：JSON 损坏、键名未知、类型错、枚举值错、数字不是整数、`minTerminalWidth` 不是正整数、边距为负、宽度或快捷键非法。已删除的键如 `ui.widget.placement` 会报错并给出替代键名。
 
@@ -135,9 +135,9 @@ pi -e /path/to/pi-todo-lite/src/index.ts # 只对本次进程生效
 
 | 文档 | 内容 |
 | --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖方向、不变量与测试边界 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖方向、不变量与测试点 |
 | [GLOSSARY](docs/GLOSSARY.md) | 术语表 |
-| [Modules](docs/modules/) | 各模块用法与取舍 |
+| [Modules](docs/modules/) | 代码读不出的内容 |
 | [Specs](docs/specs/) | 契约、验收标准与零行高界面 spec |
 | [Decisions](docs/decisions/) | 一条决策一份文件 |
 | [Research](docs/research/) | 宿主浮窗能力实测 |

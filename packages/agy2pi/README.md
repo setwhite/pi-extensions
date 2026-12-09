@@ -6,14 +6,14 @@ A standalone CLI that hands Antigravity CLI (AGY) tasks to pi subagents running 
 
 ## Features
 
-- Dispatch is async by design. `spawn` opens a herdr pane, starts a separate `pi` process there, delivers the objective, and blocks until the child settles. `--no-wait` returns at once, and `wait` picks the run up later.
-- It is an ordinary Node program: no `pi install`, no tool registration, no host API. The CLI reuses the herdr core of [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) as a library, and `prepack` bundles it with esbuild into `dist/bin.js`.
+- The child runs on its own. `spawn` opens a herdr pane, starts a separate `pi` process, delivers the objective and waits for it to settle. `--no-wait` returns at once; `wait` picks the run up later.
+- It is an ordinary Node program: no `pi install`, no tool registration, no host API. The CLI reuses the herdr core of [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) as a library. `prepack` bundles it with esbuild into `dist/bin.js`.
 - `run.json` is CLI-only cross-process state. Only an `agy2pi` process writes `runs/<runKey>/run.json`, and every later `agy2pi` process reads it. A restarted CLI or a fresh CLI process takes an existing CLI run over by bumping `generation`; the older waiter prints `superseded` and exits 0. The pi extension never writes `run.json`, so it never takes a CLI run over, and `agy2pi` cannot take over a run the extension spawned inside pi.
 - The child pi process writes `result.json`, `questions.json` and `output-<seq>.md`. Both sides read those files, and neither side needs the other's process to be alive.
-- Long tasks never touch argv: `--objective-file` or `--objective-stdin` for the task, `--context-file` for background, `--message-file` or `--message-stdin` for a follow-up.
-- `--worktree` gives each child its own checkout, so parallel writers never fight over the repository.
+- Long text never goes through argv: `--objective-file` or `--objective-stdin` for the task, `--context-file` for background, `--message-file` or `--message-stdin` for a follow-up.
+- `--worktree` gives each child its own checkout, so parallel writers never overwrite each other's files.
 
-The plugin carries three parts:
+The plugin has three parts:
 
 | Part | Job |
 |---|---|
@@ -78,10 +78,10 @@ agy2pi install-plugin [--workspace]
 
 Notes:
 
-- There is no `--help` and no `--version`. No arguments, `--help` and `--version` all print the usage block on stderr and exit 1.
+- There is no `--help` or `--version`. No arguments, `--help` and `--version` all print the usage block to stderr and exit 1.
 - `<runKey|id>` takes either form. A runKey hits one directory exactly; a short id is resolved in the current directory first, then across all runs. Several matches end in `ambiguous_id`, so pass the runKey.
 - `inspect` without a target lists the current directory's live runs plus any run whose worktree is still on disk. `--history` adds final runs, newest first, capped at 20, with `(showing <n> of <total>)` when cut off. `--all` covers every directory and stacks with `--history`.
-- `inspect` appends `(pane gone)` when a run is still live on disk but its pane is gone: a kill the CLI never saw. `wait` records such a run as `failed`; `stop` closes it out.
+- `inspect` appends `(pane gone)` when a run is still live on disk but its pane is gone: a kill the CLI never saw. `wait` records such a run as `failed`; `stop` closes it.
 - `--remove-worktree` is the only thing that deletes a checkout. Keep it until you merge or discard the work.
 - `spawn --no-wait` and `steer --no-wait` print `[subagent <id>] running` and the runKey, then exit 0. When a steered run settles before the delivery lands, the settlement block is printed instead.
 
@@ -159,9 +159,9 @@ Every invocation reads the file once at startup, so no reload is involved: the n
 
 | Document | Content |
 |---|---|
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants, single exit |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants and module exports |
 | [GLOSSARY.md](docs/GLOSSARY.md) | One name per concept |
-| [modules/cli.md](docs/modules/cli.md) | Per-module usage and trade-offs |
+| [modules/cli.md](docs/modules/cli.md) | What code cannot tell |
 | [Spec 0003](../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md) | The CLI contract |
 | [Rule](plugins/agy2pi-subagents/rules/AGENTS.md) | What AGY is told about dispatching |
 | [Skill](plugins/agy2pi-subagents/skills/agy2pi/SKILL.md) | The command reference AGY reads |
@@ -174,7 +174,7 @@ The herdr core is not documented here. It lives in [pi-herdr-subagents-lite](../
 pnpm -C packages/agy2pi check
 ```
 
-Four gates in order: lint, import graph, typecheck, tests.
+Four checks in order: lint, import graph, typecheck, tests.
 
 Install the working copy globally:
 

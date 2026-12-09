@@ -4,16 +4,16 @@
 
 ![pi-browser-use-lite：左边是已登录的 Reddit 标签页，右边 pi 会话用 chrome_see 取出信息流里的帖子链接](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-browser-use-lite/assets/cover.png)
 
-五个 `chrome_*` 工具操作你自己的浏览器：你已经登录的标签页、你的 cookie 和会话。pi 扩展注册工具，并在 `127.0.0.1` 上跑一个本地桥；配套的 Chrome 扩展轮询这个桥，用 `chrome.debugger` 执行每条命令。
+五个 `chrome_*` 工具操作你自己的浏览器：已登录的标签页、cookie 和会话。pi 扩展注册工具，并在 `127.0.0.1` 上跑一个本地桥；配套的 Chrome 扩展轮询这个桥，用 `chrome.debugger` 执行每条命令。
 
 ## 功能
 
-- 五个工具各管一件事：`chrome_act` 操作页面，`chrome_see` 读取页面，`chrome_tab` 管标签页，`chrome_vision` 截图，`chrome_cdp` 是裸 CDP 逃生口。
-- 每个会话一个独立浏览器窗口，工具不碰你自己的标签页。会话结束时，本会话开的标签在 `policy.closeOwnTabsOnExit` 为 true（默认）时关掉。
-- 这个窗口不聚焦地打开。点击或打字时页面若不可见，扩展会开焦点模拟让 Chrome 接受输入，不把窗口带到前台。读操作不会打扰你。
+- 五个工具各管一件事：`chrome_act` 操作页面，`chrome_see` 读取页面，`chrome_tab` 管标签页，`chrome_vision` 截图，`chrome_cdp` 用于直接调用 CDP。
+- 每个会话一个独立浏览器窗口，工具不动你自己的标签页。会话结束时，本会话开的标签在 `policy.closeOwnTabsOnExit` 为 true（默认）时关掉。
+- 这个窗口以未聚焦状态打开。点击或按键遇到隐藏页面时，扩展会打开焦点模拟，让 Chrome 接受输入，但不把窗口切到前台。读操作不会碰它。
 - 输入走可信 CDP 事件，拒绝合成事件的页面也会响应。
 - 控制台与网络抓取从导航开始，不从第一次读取开始。
-- 授权前工具不进模型的工具表。默认注册为不活动，因此也不在 codemode 的描述里；`/chrome authorize on` 后出现。
+- 授权前工具不出现在模型的工具列表里。默认注册为未激活，因此也不在 codemode 的描述里；`/chrome authorize on` 后出现。
 - 每次失败都带类别和一句 `hint`，说明下一步做什么。
 
 ## 安装
@@ -24,7 +24,7 @@ pi install npm:pi-browser-use-lite
 
 需要 Node `>= 22.19` 与一个 Chromium 系浏览器。
 
-配套 Chrome 扩展就在包里。每个浏览器装一次：
+配套 Chrome 扩展就在包里。每个浏览器安装一次：
 
 1. 在 pi 里运行 `/chrome status`。扩展没连上时，回复会打印要加载的目录。
 2. 打开 `chrome://extensions`，开开发者模式，点「加载已解压的扩展程序」，选那个目录。
@@ -36,7 +36,7 @@ pi install npm:pi-browser-use-lite
 /chrome authorize on
 ```
 
-五个 `chrome_*` 工具只有授权后才出现。`/chrome authorize off` 会把它们再摘掉。授权随会话结束；想每个会话一开始就已授权，把 `policy.authorizeOnStart` 设为 true。输入 `/chrome ` 再按 Tab 列出子命令。
+五个 `chrome_*` 工具只有授权后才出现。`/chrome authorize off` 会再次移除它们。授权随会话结束；想每个会话一开始就已授权，把 `policy.authorizeOnStart` 设为 true。输入 `/chrome ` 再按 Tab 列出子命令。
 
 升级用 `pi update --extensions`，卸载用 `pi remove <source>`。已加载的浏览器扩展不用重装。
 
@@ -133,7 +133,7 @@ CDP 的结果原样返回，按 `output.evalChars` 截断。
 
 一个 JSON 文件：`<agent-dir>/pi-browser-use-lite/config.json`。`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。修改配置后执行 `/reload` 或重启 pi 生效。没有这个文件时全部取默认值。
 
-类型错或未知键会让启动失败，并一次列出所有坏字段。枚举值不认识时取默认值，数字越界夹到最近的边界。下面的注释只作解释，真正的文件必须是严格 JSON。
+类型错或未知键会让启动失败，并一次列出所有错误字段。枚举值不认识时取默认值，数字越界限制在最近的边界。下面的注释只作解释，真正的文件必须是严格 JSON。
 
 **最小配置**：不用写。五个工具在默认值下都能用。
 
@@ -206,15 +206,15 @@ CDP 的结果原样返回，按 `output.evalChars` 截断。
 2. 打开 `chrome://extensions`，点 pi-browser-use-lite 的 service worker 链接，在那控制台里跑 `chrome.storage.local.set({ "bridge.port": 18000 })`。
 3. 重载扩展。
 
-扩展在首次安装时把默认端口写进 `bridge.port`，那个键本来就在。存的值缺失或不是端口号时回落 `17318`。只改一侧，扩展就轮询一个没人监听的地址，所有工具报 `extension_missing`。
+扩展在首次安装时把默认端口写进 `bridge.port`，这个键原本就存在。存的值缺失或不是端口号时改用 `17318`。只改一侧，扩展就轮询一个没人监听的地址，所有工具报 `extension_missing`。
 
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块边界与 seam；改结构之前先读它 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块边界、依赖方向、不变量与测试点；改结构之前先读它 |
 | [GLOSSARY](docs/GLOSSARY.md) | 一个概念只用一个词 |
-| [Modules](docs/modules/) | 每个模块的取舍与坑 |
+| [Modules](docs/modules/) | 代码读不出的内容 |
 | [Spec](docs/specs/0001-tool-surface.md) | 工具、参数、错误类别、结果信封 |
 | [Research](docs/research/) | 工具面成本实测 |
 | [Decisions](docs/decisions/) | 为什么是这个形状 |
@@ -237,18 +237,18 @@ pnpm -C packages/pi-browser-use-lite test
 pnpm -C packages/pi-browser-use-lite test:e2e
 ```
 
-关掉其他装了本扩展的浏览器。两份扩展会抢同一个桥，命令落到先问的那一份。
+关闭其他加载了本扩展的浏览器。两个扩展实例会抢同一个桥，命令会发给先发起请求的那个。
 
-桥报出的版本与扩展不同的时候，扩展会自己重载。改了扩展代码但没升版本号时，去扩展页手动重载一次。
+桥报告的版本与扩展不同时，扩展会自行重载。改了扩展代码但没升版本号时，去扩展页手动重载一次。
 
 ## 致谢
 
 | 项目 | 借鉴内容 |
 |---|---|
-| [tianrendong/pi-chrome](https://github.com/tianrendong/pi-chrome) | 本包的底本。把它 v0.15.57 删减成现在这样。本地桥、配套 Chrome 扩展、`/chrome` 授权流程与 CDP 输入层都出自它 |
-| [dondai44423/bladebro](https://github.com/dondai44423/bladebro) | 5 个固定工具的取舍、工具面体积守卫。链路不同：它自起 Chromium，本包用你自己的浏览器 |
+| [tianrendong/pi-chrome](https://github.com/tianrendong/pi-chrome) | 本包的基础：基于 pi-chrome v0.15.57 删减而来。本地桥、Chrome 扩展、`/chrome` 授权流程与 CDP 输入层都出自它 |
+| [dondai44423/bladebro](https://github.com/dondai44423/bladebro) | 五个固定工具的选择、工具数量上限。实现不同：它自己启动 Chromium，本包用你自己的浏览器 |
 
-两个项目都是开源的。本扩展建在它们之上，谢谢作者。
+两个项目都是开源的。本扩展基于它们，谢谢作者。
 
 ## 许可证
 

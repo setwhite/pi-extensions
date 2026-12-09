@@ -4,21 +4,21 @@ English | [简体中文](README.zh-CN.md)
 
 ![pi-ask-question-lite: one ask call asking question 1 of 2, three options plus Custom, a preview on the right and the key hints on the bottom row](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
 
-By default the model asks 1–4 questions with 1–6 options each, and you answer with one keystroke. Esc aborts the whole turn: the model gets no answers and no second reply. The package has no runtime dependencies.
+The model asks 1–4 questions, each with 1–6 options. You answer with one key. Esc aborts the turn: the model gets no answers and no second reply. No runtime dependencies.
 
 ## Features
 
-- Single select: `Enter` picks the focused option; a digit picks that option. Both move to the next unanswered question.
-- Multi select: `Enter` toggles the focused option; a digit toggles that option. Walk down to `→ Confirm` and press `Enter` to finish the question.
+- Single select: `Enter` picks the focused option. A digit picks that option. Both move to the next unanswered question.
+- Multi select: `Enter` toggles the focused option. A digit toggles that option. Move to `→ Confirm` and press `Enter` to finish.
 - Every question has a `+ Custom…` row for free text. `Shift+Enter` adds a newline, `Enter` confirms.
-- The focused row is marked with `›`. The hint line lists only the keys the current mode can use, and `ui.showHints: false` hides it.
-- `e` opens a note on the focused option. Single select keeps one note for the selected option; multi select keeps one note per option and drops it when you uncheck that option.
+- The focused row starts with `›`. The hint line lists only keys that work in the current mode. `ui.showHints: false` hides it.
+- `e` opens a note on the focused option. Single select keeps one note on the selected option. Multi select keeps one note per option and drops it when you uncheck it.
 - `Ctrl+Enter` submits the answered questions and marks the rest as skipped.
 - `Esc` aborts. The turn ends at once and the model gets no answers.
 - The tab bar labels each question with its `tabLabel` (or `Q1`, `Q2`…) and highlights the active one. The full `question` always renders below, wrapped to width.
 - `Ctrl+]` collapses the panel to one line with progress; press it again to expand. Focus, answers and drafts stay. Change it with `keys.collapse`, or set `off` to disable.
 - An option can carry a `preview` in Markdown. Wide terminals show it beside the options, narrow ones stack it below.
-- In the chat, the call line is `Ask <tabLabel1 · tabLabel2>`. Each question gets one `✓ <tabLabel>: <answer>` line, with a note written as `<label> (note: …)`; skipped questions are dim `skipped`. `Ctrl+O` expands a result into full questions with per-option lines.
+- In the chat, the call line is `Ask <tabLabel1 · tabLabel2>`. Each question gets one `✓ <tabLabel>: <answer>` line. A note is written as `<label> (note: …)`; skipped questions show a dim `skipped`. `Ctrl+O` expands a result into full questions with per-option lines.
 - The dialog takes the editor slot, never the chat. Height is capped by `ui.maxHeightRatio`.
 
 ## Install
@@ -110,7 +110,7 @@ Run `/reload` or restart pi after editing the config.
 
 `guidance.promptSnippet` empty registers no tool-list line. `tool-name` in `guidance.description` and in each guideline becomes the tool name.
 
-Only `keys.collapse` accepts `off`. A key is modifiers in `ctrl+shift+alt+super` order, then one letter, digit, symbol or special key name. Keys the dialog already uses are reserved: arrows, `Tab`, `Shift+Tab`, `Enter`, `Esc`, `Space`, `1`–`9`, plus the legacy aliases `ctrl+m`, `ctrl+j`, `ctrl+i`, `ctrl+[` and `ctrl+h`. No two keys may repeat.
+Only `keys.collapse` accepts `off`. A key is a list of modifiers in `ctrl+shift+alt+super` order, then one letter, digit, symbol or special key name. These keys are reserved: arrows, `Tab`, `Shift+Tab`, `Enter`, `Esc`, `Space`, `1`–`9`, and the legacy aliases `ctrl+m`, `ctrl+j`, `ctrl+i`, `ctrl+[` and `ctrl+h`. No two keys may repeat.
 
 An error names the absolute path and one `path: reason` line per fault. These cases throw: invalid JSON, an unknown key, a wrong type, an integer below its minimum, a tool name that fails the pattern, a malformed key, a key the dialog already uses, and a key that repeats another.
 
@@ -120,9 +120,9 @@ An error names the absolute path and one `path: reason` line per fault. These ca
 
 | Document | Content |
 | --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency rules, invariants, test seams |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency rules, invariants and test points |
 | [GLOSSARY](docs/GLOSSARY.md) | What each term means |
-| [Modules](docs/modules/) | Usage and trade-offs per module |
+| [Modules](docs/modules/) | What code cannot tell |
 | [Decisions](docs/decisions/README.md) | One file per decision |
 | [Spec](docs/specs/0001-pi-ask-question-lite.md) | Contract, acceptance criteria, non-goals |
 | [Research](docs/research/) | Host measurements behind Esc abort and key detection |

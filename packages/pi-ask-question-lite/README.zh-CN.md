@@ -4,21 +4,21 @@
 
 ![pi-ask-question-lite：ask 正在问第 1 题（共 2 题），三个选项加 Custom，右边是所选选项的预览，底部一行是按键提示](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
 
-默认情况下模型问 1–4 题，每题 1–6 个选项，用户一次按键就给结论。Esc 整次中止本轮，模型不会再来一句，也拿不到半成品答案。本包没有运行时依赖。
+默认一次问 1–4 题，每题 1–6 个选项；你按一个键就能作答。Esc 中止整轮，模型拿不到答案，也不会再来一句。本包没有运行时依赖。
 
 ## 功能
 
-- 单选：`Enter` 选中当前项，数字键直接选第 N 项；随后自动跳到下一道未答题。
-- 多选：`Enter` 勾选/取消当前项，数字键勾选/取消第 N 项。走到 `→ Confirm` 按 `Enter` 收题。
+- 单选：`Enter` 选中当前项；数字键直接选第 N 项。两者都会跳到下一道未答题。
+- 多选：`Enter` 勾选或取消当前项；数字键勾选或取消第 N 项。移到 `→ Confirm` 按 `Enter` 提交该题。
 - 每题都有 `+ Custom…` 自由输入行。`Shift+Enter` 换行，`Enter` 提交。
-- 焦点行用 `›` 标。底部提示行只列当前模式真能用的键，`ui.showHints: false` 关掉这一行。
-- `e` 在当前选项上就地写补充说明。单选只为选中项保留一条；多选每个选项各记一条，取消勾选就一起清掉。
+- 焦点行前面是 `›`。底部提示行只列当前模式能用的键，`ui.showHints: false` 关掉这一行。
+- `e` 在当前选项上写补充说明。单选只为选中项保留一条；多选每个选项各记一条，取消勾选时一并清掉。
 - `Ctrl+Enter` 提交已答的题，其余标成 skipped。
 - `Esc` 中止。本轮立刻结束，模型拿不到任何答案。
-- Tab 栏用 `tabLabel`（缺省 `Q1`、`Q2`…）当标签并高亮当前题；完整 `question` 始终在下方按宽折行显示。
+- Tab 栏用 `tabLabel`（缺省 `Q1`、`Q2`…）当标签并高亮当前题；完整 `question` 始终在下方按宽度换行显示。
 - `Ctrl+]` 把面板折叠成一行进度，再按一次展开；焦点、答案与草稿都保留。改 `keys.collapse` 换键，设 `off` 关闭。
 - 选项可以带 Markdown 的 `preview`。宽终端显示在选项右侧，窄终端堆叠在下方。
-- 聊天记录里调用行是 `Ask <tabLabel1 · tabLabel2>`。每题一行 `✓ <tabLabel>: <answer>`，补充说明写成 `<label> (note: …)`；没答的题 dim 标 `skipped`。按 `Ctrl+O` 展开成完整题干加逐条选项。
+- 聊天记录里的调用行是 `Ask <tabLabel1 · tabLabel2>`。每题一行 `✓ <tabLabel>: <answer>`，补充说明写成 `<label> (note: …)`；没答的题用暗色标为 `skipped`。按 `Ctrl+O` 展开成完整题干和逐条选项。
 - 对话框占编辑器槽位，不盖对话区。高度上限由 `ui.maxHeightRatio` 决定。
 
 ## 安装
@@ -54,7 +54,7 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
 
 任意层级出现类型错或未知键，整次调用都被拒绝。选项超过 9 个仍能显示，但只有 1–9 有数字热键。
 
-模型支持严格工具 schema 时，参数在生成阶段就被约束成这份 schema，形状错的调用到不了这里。不支持的模型回落到普通工具调用。
+模型支持严格工具 schema 时，参数在生成阶段就被约束成这份 schema，形状错的调用到不了这里。不支持严格 schema 的模型改用普通工具调用。
 
 ### 快捷键
 
@@ -63,7 +63,7 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
 | `↑` / `↓` | 在选项、`+ Custom…` 与（多选）`→ Confirm` 之间移动 |
 | `Tab` / `Shift+Tab` / `←` / `→` | 切题 |
 | `1`–`9` | 选第 N 个选项（多选时切换勾选） |
-| `Enter` | 单选：选中并推进；多选：勾选/取消，或在 `→ Confirm` 上收题 |
+| `Enter` | 单选：选中并推进；多选：勾选/取消，或在 `→ Confirm` 上提交该题 |
 | `e` | 给当前选项写补充说明（`keys.annotate`） |
 | `Ctrl+Enter` | 提前提交（`keys.submitEarly`） |
 | `Ctrl+]` | 折叠 / 展开面板（`keys.collapse`） |
@@ -83,7 +83,7 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
     "maxOptions": 6                                  // 每题最多几个选项（整数 >= 2）
   },
   "ui": {
-    "maxHeightRatio": 0.45,                          // 对话框高度占比，夹到 0.2–0.8
+    "maxHeightRatio": 0.45,                          // 对话框高度占比，限制在 0.2–0.8
     "bell": true,                                    // 弹窗挂载时响一次
     "showHints": true,                               // 是否画底部快捷键行
     "preview": { "minSideBySideWidth": 100 }         // 窄于此宽度时预览改为堆叠（整数 >= 20）
@@ -106,25 +106,25 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
 }
 ```
 
-`tools.ask.name` 须匹配 `^[A-Za-z][A-Za-z0-9_]*$`。两个 limits 键只收整数。`ui.maxHeightRatio` 超出 0.2–0.8 时夹到边界，不报错。
+`tools.ask.name` 须匹配 `^[A-Za-z][A-Za-z0-9_]*$`。两个 limits 键只接受整数。`ui.maxHeightRatio` 超出 0.2–0.8 时限制到边界，不报错。
 
 `guidance.promptSnippet` 为空串时不注册工具清单那一行。`guidance.description` 与每条 guideline 里的 `tool-name` 都会换成工具名。
 
-只有 `keys.collapse` 另收 `off`。严格按键是修饰键按 `ctrl+shift+alt+super` 顺序，后面接单个字母、数字、符号或特殊键名。对话框已占用的键一律保留：方向键、`Tab`、`Shift+Tab`、`Enter`、`Esc`、`Space`、`1`–`9`，含老终端别名 `ctrl+m`、`ctrl+j`、`ctrl+i`、`ctrl+[`、`ctrl+h`。两个键也不能重复。
+只有 `keys.collapse` 另接受 `off`。按键写法是修饰键按 `ctrl+shift+alt+super` 顺序，后面接单个字母、数字、符号或特殊键名。对话框已占用的键不能再用：方向键、`Tab`、`Shift+Tab`、`Enter`、`Esc`、`Space`、`1`–`9`，以及旧终端别名 `ctrl+m`、`ctrl+j`、`ctrl+i`、`ctrl+[`、`ctrl+h`。两个键也不能重复。
 
 报错时消息带绝对路径，每个错误一行 `字段路径: 原因`。下列情况抛出：JSON 损坏、键名未知、类型错、整数低于下限、工具名不符合规则、按键格式非法、占用对话框已用的键、键位冲突。
 
-`keys.submitEarly` 默认 `ctrl+enter`，只有 Kitty 协议的终端能区分。老终端发裸 `\r`，这个键等同 `Enter`。介意就换一个。
+`keys.submitEarly` 默认 `ctrl+enter`，只有支持 Kitty 协议的终端能区分。旧终端发送裸 `\r`，这个键等同 `Enter`。需要区分就换一个键。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖规则、不变量、测试边界 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖规则、不变量与测试点 |
 | [GLOSSARY](docs/GLOSSARY.md) | 每个词指什么 |
-| [Modules](docs/modules/) | 各模块用法与取舍 |
+| [Modules](docs/modules/) | 代码读不出的内容 |
 | [Decisions](docs/decisions/README.md) | 一条决策一份文件 |
-| [Spec](docs/specs/0001-pi-ask-question-lite.md) | 契约、验收标准、不做的 |
+| [Spec](docs/specs/0001-pi-ask-question-lite.md) | 契约、验收标准、不做什么 |
 | [Research](docs/research/) | Esc 中止与按键识别背后的宿主机实测 |
 | [Audit](docs/audit/) | 一次一份验收记录 |
 | [Todos](docs/todos/) | 实施清单 |
