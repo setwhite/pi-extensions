@@ -5,20 +5,23 @@
 ## 1. 命名与拆分规则
 
 - 一个模块一个目录，对外只经 `index.ts`。`src/index.ts` 是入口，不算模块。
-- 模块名小写、职责名词：`config`、`schema`、`state`、`view`。
+- 模块名小写、职责名词：`config`、`schema`、`state`、`view`、`preview`、`component`、`extension`。
 - 模块内一个文件一件事；`types.ts` 只放该模块对外的契约。
-- 测试在 `test/<模块>/` 镜像。
+- 测试在 `test/<模块>/` 镜像；入口与组合模块由 `test/index.test.ts` 覆盖。
 - 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
 
 ## 2. 模块
 
 | 模块 | 职责 | 内部文件 |
 |---|---|---|
-| `src/index.ts` | 入口（`package.json` 的 `pi.extensions`）与接线：读配置 → 解析参数 → `mode` 闸 → `herdr:blocked` 配对 → 挂 `ctx.ui.custom` → 收结果或中止（Esc 与宿主 `signal`）。宿主包与渲染实现只在这里，含 `Markdown` 渲染本体、`(text, width)` 预览缓存与可打印文本判定 | — |
+| `src/index.ts` | 入口（`package.json` 的 `pi.extensions`）。只默认导出 `piAsk`，转调 `createExtension`，并再导出 `MARKDOWN_CACHE_LIMIT` 供测试 | — |
 | [`config`](modules/config.md) | 读 `pi-ask-question-lite/config.json`、默认值、校验（含按键格式、保留键与两两冲突）、`maxHeightRatio` 夹取 | `types.ts` `defaults.ts` `load.ts` `build.ts` `keys.ts` `reader.ts` |
 | [`schema`](modules/schema.md) | 把工具入参解析成 `Question[]`，硬错误带字段路径 | `index.ts` |
 | [`state`](modules/state.md) | 问答状态机：焦点、勾选、`note` / `custom` 草稿、折叠标志、推进、三个出口（`submit` / 提前提交 / `abort`） | `types.ts` `session.ts` `navigation.ts` `selection.ts` `notes.ts` `submit.ts` |
 | [`view`](modules/view.md) | 行渲染与文本：Tab 栏、选项、Custom / Confirm 行、就地编辑区、preview、键提示、折叠行、宽度截断与高度预算、聊天记录的调用行与结果摘要、给模型的英文摘要 | `display.ts` `panel.ts` `result.ts` `summary.ts` |
+| [`preview`](modules/preview.md) | 工具调用与结果文本、Markdown 缓存、`Text` 组件复用 | `index.ts` `markdown.ts` `text.ts` |
+| [`component`](modules/component.md) | 交互组件：渲染、按键分发、note 输入与 custom 编辑器 | `index.ts` `input.ts` |
+| [`extension`](modules/extension.md) | 工具注册、参数 schema、`renderCall` / `renderResult`、`execute` 与 `herdr:blocked` 配对 | `index.ts` |
 
 ## 3. 依赖方向
 
@@ -28,13 +31,16 @@
 | `schema/` | 无 |
 | `state/` | `schema/`（仅 `import type`） |
 | `view/` | `schema/`、`state/`（仅 `import type`） |
-| `src/index.ts` | `config/`、`schema/`、`state/`、`view/` |
+| `preview/` | 无 |
+| `component/` | `config/`、`preview/`、`schema/`（仅 `import type`）、`state/`、`view/` |
+| `extension/` | `component/`、`config/`、`preview/`、`schema/`、`state/`、`view/` |
+| `src/index.ts` | `extension/`、`preview/` |
 
-宿主包与 `node:` 的单一出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui`、`typebox` 只允许出现在 `src/index.ts`，`node:` 只允许 `src/config/` 与 `src/index.ts`。本地 `type` 边由 `typeOnlyIn` 钉住：`state/` 拿 `schema/`、`view/` 拿 `schema/` 与 `state/` 都必须是 `import type`。
+宿主包与 `node:` 的单一出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：`@earendil-works/pi-coding-agent` 的取值只在 `preview/`，类型在 `component/`、`extension/` 与入口；`@earendil-works/pi-tui` 的取值在 `component/`、`extension/` 与 `preview/`；`typebox` 只在 `extension/`；`node:` 只在 `config/`。本地 `type` 边由 `typeOnlyIn` 钉住：`state/` 拿 `schema/`、`view/` 拿 `schema/` 与 `state/`、`component/` 拿 `schema/` 都必须是 `import type`。
 
 `edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`）。改图时两边一起改。
 
-只有入口 import 宿主包，而且只取纯函数、组件与主题（`visibleWidth`、`truncateToWidth`、`wrapTextWithAnsi`、`getMarkdownTheme`、`Markdown`、`Text`、`Input`、`Editor`、`matchesKey`）。其余模块只收发普通值，测试不用 mock 宿主。
+渲染与按键能力集中在 `component/` 与 `preview/`，`extension/` 只做注册与执行；其余模块只收发普通值，测试不用 mock 宿主。
 
 ## 4. 不变量
 
@@ -44,7 +50,7 @@
 - 宽度与高度一律当参数传进 `view/`。它不读 `process.stdout`，也不 import 宿主。
 - 组件只有一个出口：`done(outcome)` 只调一次。Esc 与宿主 `signal` 都走这个出口（`cancel()` 幂等），进 `done` 之后的输入全部忽略。
 - 回放的旧记录可能没有 `questions`：`renderResult` 只信 `details`，参数缺失时退化成最小渲染，不抛。
-- `herdr:blocked` 的 `true` 与 `false` 只在 `index.ts` 的一次 `try/finally` 里成对出现。
+- `herdr:blocked` 的 `true` 与 `false` 只在 `extension/index.ts` 的一次 `try/finally` 里成对出现。
 - 预览的 Markdown 渲染结果按 `(text, width)` 缓存在组件里，上限 `MARKDOWN_CACHE_LIMIT`（见 [DEC-0013](decisions/0013-preview-render-cache.md)）。键必须同时带文本与列宽：只按文本缓存会让旧列宽的行画进新列，破坏 [DEC-0004](decisions/0004-side-by-side-trim.md) 与 [DEC-0007](decisions/0007-preview-column-top-aligned.md) 的两栏约束。
 - 可打印判定按整段文本走：输入法一次提交的多字符整段放行，出现任何 C0 / DEL / C1 控制字符就整段拒绝。规则与 pi-tui 的 `Input` 一致。
 
@@ -62,7 +68,7 @@
 | 文档 | `test/docs.test.ts` | README 配置块与 `DEFAULTS` 一致 |
 | 发布 | `test/package.test.ts` | `files` 与实际文件一致 |
 
-`test/index.test.ts` 用 fake api + fake ctx，不启真终端；不 mock 模块内部。
+`test/index.test.ts` 用 fake api + fake ctx，不启真终端；不 mock 模块内部。`component/`、`extension/`、`preview/` 不另建测试目录，行为由入口 seam 覆盖。
 
 ## 6. 文档职责
 

@@ -13,16 +13,17 @@
 
 ## 2. 模块
 
-| 模块                                  | 职责                                                                                                                                                                                                            |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/index.ts`                        | 读配置，按 `tools.*` / `activation` / `guidance.*` 注册两个工具。deferred 时在 `session_start` 激活内置 `tool_search`；宿主没有 `tool_search` 时，激活自身工具并 `console.warn`。只做扩展入口，不导出可复用 API |
-| [`config`](modules/config.md)         | 加载、校验、clamp 配置文件，校验 provider 取值，合并 key 来源（env 优先）。不碰网络                                                                                                                             |
-| [`http`](modules/http.md)             | 扩展自身出站 HTTP 的唯一出口：超时、UA、`AbortSignal`、错误归一化。代理由宿主的全局 fetch 负责，本模块不碰。不认 provider 语义                                                                                  |
-| [`ssrf`](modules/ssrf.md)             | 抓取前的静态 URL 判定：协议、主机名、字面量 IP，不做端口白名单。不解析 DNS、不发请求                                                                                                                            |
-| [`providers`](modules/providers.md)   | 把一次查询翻译成某搜索 API 的请求与统一结果形状。不认识提取器与工具层                                                                                                                                           |
-| [`handlers`](modules/handlers.md)     | 识别专用页面 URL。github 产出已清洗正文，自带 `gh` 子进程；reddit 只换域名后交给链。不命中返回 `null`，跳过返回 `skipped`                                                                                       |
-| [`extractors`](modules/extractors.md) | 按配置顺序尝试多个正文提取器，失败时汇总原因。不关心 URL 是普通页还是专用页                                                                                                                                     |
-| [`tools`](modules/tools.md)           | 编排以上模块，产出模型可读的 `content` 与渲染用 `details`。`render.ts` 负责 TUI 调用行与结果行，`result.ts` 是宿主能力的唯一 import 点                                                                          |
+| 模块                                  | 职责                                                                                                                                                                                |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`                        | 只默认导出 `piWebSearchLite`，转调 `createExtension`。不读配置、不注册工具                                                                                                          |
+| [`extension`](modules/extension.md)   | 组合根：读配置，按 `tools.*` / `activation` / `guidance.*` 注册两个工具；`deferred` 时在 `session_start` 激活内置 `tool_search`；启动时清理旧 spill。只有扩展入口，不导出可复用 API |
+| [`config`](modules/config.md)         | 加载、校验、clamp 配置文件，校验 provider 取值，合并 key 来源（env 优先）。不碰网络                                                                                                 |
+| [`http`](modules/http.md)             | 扩展自身出站 HTTP 的唯一出口：超时、UA、`AbortSignal`、错误归一化。代理由宿主的全局 fetch 负责，本模块不碰。不认 provider 语义                                                      |
+| [`ssrf`](modules/ssrf.md)             | 抓取前的静态 URL 判定：协议、主机名、字面量 IP，不做端口白名单。不解析 DNS、不发请求                                                                                                |
+| [`providers`](modules/providers.md)   | 把一次查询翻译成某搜索 API 的请求与统一结果形状。不认识提取器与工具层                                                                                                               |
+| [`handlers`](modules/handlers.md)     | 识别专用页面 URL。github 产出已清洗正文，自带 `gh` 子进程；reddit 只换域名后交给链。不命中返回 `null`，跳过返回 `skipped`                                                           |
+| [`extractors`](modules/extractors.md) | 按配置顺序尝试多个正文提取器，失败时汇总原因。不关心 URL 是普通页还是专用页                                                                                                         |
+| [`tools`](modules/tools.md)           | 编排以上模块，产出模型可读的 `content` 与渲染用 `details`。`render.ts` 负责 TUI 调用行与结果行，`result.ts` 是宿主能力的唯一 import 点                                              |
 
 ## 3. 依赖方向
 
@@ -30,11 +31,12 @@
 
 ```
 index.ts
-  ├─→ config/index.ts（不依赖任何业务模块）
-  ├─→ tools/search.ts ─→ providers/ ─┐
-  └─→ tools/fetch.ts ──→ extractors/ ─┴─→ http/index.ts ─→ ssrf/index.ts
-                       ├─→ handlers/（gh 子进程，不走 http/）
-                       └─→ ssrf/index.ts（入口 URL 校验）
+  └─→ extension/index.ts
+        ├─→ config/index.ts（不依赖任何业务模块）
+        └─→ tools/search.ts ─→ providers/ ─┐
+            tools/fetch.ts ──→ extractors/ ─┴─→ http/index.ts ─→ ssrf/index.ts
+                             ├─→ handlers/（gh 子进程，不走 http/）
+                             └─→ ssrf/index.ts（入口 URL 校验）
 tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/render.ts（pi-tui）
 ```
 
@@ -42,13 +44,13 @@ tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/r
 
 - 值边：`src/tools/{search,fetch}.ts → src/tools/render.ts`。这条边把 `renderCall` / `renderResult` 挂到工具定义上。
 - 运行时依赖：`src/http/index.ts` 调宿主的 `globalThis.fetch`，不是 import 边。代理与 dispatcher 由 pi 装好的那份 fetch 负责（[DEC-0015](decisions/0015-proxy-follows-pi.md)）。
-- type-only 边：`src/index.ts ⇢ 宿主 ExtensionAPI`；`src/tools/render.ts ⇢ src/tools/{search,fetch}.ts`，复用 `SearchDetails` / `SearchParams`、`FetchDetails` / `FetchParams`。
+- type-only 边：`src/index.ts ⇢ 宿主 ExtensionAPI`；`src/extension/index.ts ⇢ 宿主 ExtensionAPI`；`src/tools/render.ts ⇢ src/tools/{search,fetch}.ts`，复用 `SearchDetails` / `SearchParams`、`FetchDetails` / `FetchParams`。
 
 规则：
 
-- 只能沿图中箭头依赖，禁止反向 import。`config/` 不 import 业务模块。`ssrf/` 不依赖仓库内其它模块。`http/` 只依赖 `ssrf/`。
+- 只能沿图中箭头依赖，禁止反向 import。`src/index.ts` 只依赖 `extension/`。`config/` 不 import 业务模块。`ssrf/` 不依赖仓库内其它模块。`http/` 只依赖 `ssrf/`。
 - `providers/` / `extractors/` / `handlers/` 三者互不依赖。需要组合时由 `tools/` 编排。
-- 宿主包 `@earendil-works/pi-coding-agent` 在生产代码里只出现两处：`src/index.ts` 的 `import type { ExtensionAPI }`，与 `src/tools/result.ts`。`@earendil-works/pi-tui` 只在 `src/tools/render.ts`。
+- 宿主包 `@earendil-works/pi-coding-agent` 在生产代码里只出现三处：`src/index.ts` 与 `src/extension/index.ts` 的 `import type`，以及 `src/tools/result.ts`。`@earendil-works/pi-tui` 只在 `src/tools/render.ts`。
 - 上述边与单一出口由仓库根 `scripts/check-imports.mjs` 执行（`pnpm check:imports`）。改图时同步改本包 `scripts/import-graph.mjs` 的 `edges` / `singleImport`。
 
 ## 4. 不变量
@@ -66,6 +68,7 @@ tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/r
 - 测试统一放包根 `test/`。单文件模块的测试放根（如 `test/http.test.ts`），多文件模块建子目录（如 `test/providers/tavily.test.ts`），跨模块回归放 `test/regression/`，共享夹具用 `fixtures.ts` / `stub.ts`。
 - 只经模块的公开边界测；不 mock 模块内部协作者。断言运行时文案时，必须与源码英文一致。
 - 需要 key 与外网的真链路冒烟放 `test/e2e/`，只由 `pnpm test:e2e` 拉起，永不进 CI（[DEC-0012](decisions/0012-e2e-manual-only.md)）。
+- `extension/` 不单独立测试目录；注册与 deferred 激活由 `test/index.test.ts` 覆盖。
 - 发布物由 `test/package.test.ts` 与发布流水线的 tarball 断言守。
 
 ## 6. 文档职责

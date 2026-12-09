@@ -19,7 +19,8 @@
 
 | 模块 | 职责 |
 |---|---|
-| `src/index.ts` | 读配置，按 `tools.*` 注册工具（默认 5 个，未授权时注册为不活动），挂 `/chrome` 命令与其参数补全，授权变化时同步活动工具集。只有扩展入口，不导出可复用 API |
+| `src/index.ts` | 只默认导出 `piBrowserUseLite`，转调 `createExtension`。不读配置、不注册工具 |
+| [`extension`](modules/extension.md) | 组合根：读配置，建 policy / bridge / target / executors，按 `tools.*` 注册工具（默认 5 个，未授权时注册为不活动），挂 `/chrome` 命令与参数补全，授权变化时同步活动工具集，管会话开始与结束 |
 | [`config`](modules/config.md) | 定位、加载、校验、clamp 配置文件。只依赖 `node:`，不碰网络与浏览器 |
 | [`protocol`](modules/protocol.md) | 桥的命令与结果信封类型、动作名表、错误类别与 hint、超时常量。动作名与错误 hint 的唯一来源，无依赖 |
 | [`bridge`](modules/bridge.md) | 本地 HTTP 桥：`/next` 长轮询、`/result`、`/command` 转发、`/status`、在途命令表、扩展版本闸。端口上先到者当 server，其余当 client 转发，owner 消失时抢端口升为 server。只依赖 `protocol/`，不认识工具语义 |
@@ -46,7 +47,8 @@
 
 路径相对 `src/`。
 
-- 只能沿边表依赖。`config/`、`protocol/`、`format/`、`fs/` 不 import 任何业务模块。
+- 只能沿边表依赖。`src/index.ts` 只依赖 `extension/`。
+- `config/`、`protocol/`、`format/`、`fs/` 不 import 任何业务模块。
 - `bridge/` 不认识工具语义，只搬运 action 名与参数。
 - `tools/` 是唯一组装模型可见文本的地方。下层只产出结构化错误与原因片段。
 - 模型文案与界面文案用英文。注释与文档用中文。
@@ -55,7 +57,7 @@
 
 ## 4. 不变量
 
-- 未授权时工具仍注册，但标记为不活动；授权变化由入口同步活动工具集。
+- 未授权时工具仍注册，但标记为不活动；授权变化由 `extension/` 同步活动工具集。
 - `bridge/` 只搬动作名与参数，不认识工具语义，也不 import `tools/`。
 - 模型可见文本只由 `tools/` 组装；下层只给结构化错误与原因片段，错误类别必须在 `protocol/` 的表里。
 - `browser-extension/page/*.js` 必须自包含：不 `import`、不 `export`、不 `require`、不动态 `import()`。
@@ -91,6 +93,8 @@
 | `/chrome` 命令 | `src/commands/` 的子命令处理函数 | 给桥桩，看打印文本与会话状态 |
 | 页面脚本自包含 | `browser-extension/page/*.js` | 静态扫描源码，断无 `import`、`export`、`require`、动态 `import()` |
 | 扩展错误前缀 | `browser-extension/` 的 `.js` | 静态扫描 `new Error(\`<class>: …\`)`，断类别都在 `protocol/` 的表里 |
+
+`extension/` 不单独立测试目录，启动与关闭顺序由入口测试和各域 seam 一起覆盖。
 
 ## 6. 文档职责
 

@@ -7,6 +7,7 @@
 ## 模块
 
 - 一个模块一个目录，对外只经目录下的 `index.ts`。`src/index.ts` 是入口，不算模块。
+- 入口只做转发与入口分流，不读配置、不注册工具、不持有状态。装配、事件与生命周期放组合根模块（如 `extension/`）。
 - 模块名小写，用职责名词。集合型模块可用复数（`providers`、`handlers`、`pages`），领域缩写可用（`http`、`ssrf`、`fs`）。
 - 禁用看不出职责的名字：`utils`、`common`、`helpers`、`core`、`ports`、`service`、`manager`。
 - 模块内一个文件一件事，文件名写职责；不收杂物的 `utils.ts` / `helpers.ts` / `constants.ts`。

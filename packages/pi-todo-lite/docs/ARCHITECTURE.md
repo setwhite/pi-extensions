@@ -5,19 +5,23 @@
 ## 1. 命名与拆分规则
 
 - 一个模块一个目录，对外只经 `index.ts`。`src/index.ts` 是入口，不算模块。
-- 模块名小写、职责名词：`config`、`plan`、`view`。
+- 模块名小写、职责名词：`config`、`plan`、`view`、`tool`、`command`、`overlay`、`extension`。
 - 模块内一个文件一件事；`types.ts` 只放该模块对外的契约。
-- 测试在 `test/<模块>/` 镜像。
+- 测试在 `test/<模块>/` 镜像；入口与组合模块由 `test/index.test.ts` 覆盖。
 - 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
 
 ## 2. 模块
 
 | 模块 | 职责 | 内部文件 |
 |---|---|---|
-| `src/index.ts` | 入口（`package.json` 的 `pi.extensions`）与接线：读配置 → 注册工具、命令、事件、快捷键 → 挂浮窗 / 写 status / `appendEntry`。`/todos import` 与 `/todos export` 的文件 IO、宿主显示宽度与浮窗生命周期只在这里 | — |
+| `src/index.ts` | 入口（`package.json` 的 `pi.extensions`）。只默认导出 `piTodo`，转调 `createExtension`，并再导出 `compareByName` 供测试 | — |
 | [`config`](modules/config.md) | 读 `config.json`、默认值、校验、三处 clamp。只碰 `node:fs` / `node:path` / `node:os` | `types.ts` `defaults.ts` `key.ts` `reader.ts` `build.ts` `load.ts` |
 | [`plan`](modules/plan.md) | 计划语义：类型、校验、回放、给模型的文本。不 import 任何东西 | `types.ts` `validate.ts` `replay.ts` `format.ts` |
 | [`view`](modules/view.md) | 显示与文本：浮窗的行、底栏那一行、`/todos` 文本、markdown 导出与解析。只从 `plan/` 取类型 | `table.ts` `markdown.ts` |
+| [`tool`](modules/tool.md) | 工具注册、参数 schema、校验与提交 | `index.ts` `schema.ts` |
+| [`command`](modules/command.md) | `/todos` 子命令、参数补全、导出与导入的文件 IO | `index.ts` `complete.ts` `file.ts` `text.ts` |
+| [`overlay`](modules/overlay.md) | 浮窗、状态行、折叠与窄屏让位 | `index.ts` `widget.ts` |
+| [`extension`](modules/extension.md) | 组合根：配置、任务快照、工具、命令、浮窗与宿主事件 | `index.ts` |
 
 ## 3. 依赖方向
 
@@ -28,11 +32,15 @@
 | `config/` | 无 |
 | `plan/` | 无 |
 | `view/` | `plan/`（只取类型） |
-| `src/index.ts` | `config/`、`plan/`、`view/` |
+| `tool/` | `config/`、`plan/`、`view/` |
+| `command/` | `config/`、`plan/`、`view/` |
+| `overlay/` | `config/`、`plan/`、`view/` |
+| `extension/` | `command/`、`config/`、`overlay/`、`plan/`、`tool/` |
+| `src/index.ts` | `command/`、`extension/` |
 
 单一出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：宿主包、`typebox`、`node:` 各允许出现在哪个文件，由它钉住。`edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`），改图时两边一起改。
 
-只有入口 import 宿主包，且只取纯函数（`truncateToWidth` / `stripTerminalSequences`）。其余模块只收发普通值，测试不用 mock 宿主。
+宿主包只在 `src/index.ts`、`command/`、`extension/`、`overlay/`、`tool/` 以 `import type` 出现；`pi-tui` 的取值只在 `overlay/`，`command/` 与 `extension/` 只取类型；`typebox` 只在 `tool/`；`node:` 只在 `config/` 与 `command/`。浮窗需要的宽度截断在 `overlay/` 内完成，其余模块只收发普通值，测试不用 mock 宿主。
 
 ## 4. 不变量
 
@@ -60,7 +68,7 @@ README 的配置示例故意抄一份 `DEFAULTS`，由 `test/docs.test.ts` 逐�
 | 文档 | `test/docs.test.ts` | README 配置块与 `DEFAULTS` 逐字一致 |
 | 发布 | `test/package.test.ts` | `files` 与实际文件一致，测试与文档不发布 |
 
-`test/index.test.ts` 用 fake api + fake ctx，不启真终端；不 mock 模块内部。
+`test/index.test.ts` 用 fake api + fake ctx，不启真终端；不 mock 模块内部。`command/`、`extension/`、`overlay/`、`tool/` 不另建测试目录，行为由入口 seam 覆盖。
 
 ## 6. 文档职责
 
