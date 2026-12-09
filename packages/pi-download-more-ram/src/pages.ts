@@ -4,6 +4,9 @@ import {
 	readdir,
 	readFile,
 	rm,
+	rmdir,
+	stat,
+	unlink,
 	writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -18,7 +21,9 @@ const FINGERPRINT_CHARS = 8;
 const SEGMENT_CHARS = 8;
 const SAFE_SEGMENT = /[^A-Za-z0-9._-]/g;
 const PAGE_FILE = /^p(\d+)-t(\d+)-(\d+)-[0-9a-f]{8}\.md$/;
+const INDEX_FILE = /^index-(\d{3})\.md$/;
 const NEXT_PAGE_FILE = ".next-page";
+const DAY_MS = 86_400_000;
 
 /** 一条进页的会话条目；index 是分支里的条目序号，从 1 起。 */
 export type PageEntry = {
@@ -72,6 +77,18 @@ export type PageMeta = {
 	readonly from: number;
 	readonly to: number;
 	readonly task: string;
+};
+
+/** 页文件里能重建页清单的字段：user 首句与工具名。 */
+export type PageFileMeta = PageMeta & {
+	readonly anchors: readonly string[];
+	readonly tools: readonly string[];
+};
+
+/** 页文件内容与目标路径；预热先拿路径给模型，成功后再落盘。 */
+export type PreparedPageFile = {
+	readonly path: string;
+	readonly content: string;
 };
 
 /** 估算口径：CJK 一字约 1 token，其余约 4 字符 1 token。 */
@@ -158,19 +175,34 @@ function pagePath(
 	);
 }
 
+/** 预热用的路径预览：不落盘，路径与 writePage 完全一致。 */
+export async function pagePathFor(
+	page: PagePlan,
+	target: PageWriteTarget,
+): Promise<string> {
+	return (await preparePageFile(page, target)).path;
+}
+
 /** 原件落盘：同路径二次写入直接跳过，绝不覆盖。返回页文件的绝对路径。 */
 export async function writePage(
 	page: PagePlan,
 	target: PageWriteTarget,
 ): Promise<string> {
+	const prepared = await preparePageFile(page, target);
+	await mkdir(dirname(prepared.path), { recursive: true });
+	await writeImmutable(prepared.path, prepared.content);
+	await rememberNextPage(target, page.number);
+	return prepared.path;
+}
+
+async function preparePageFile(
+	page: PagePlan,
+	target: PageWriteTarget,
+): Promise<PreparedPageFile> {
 	const prompt = target.prompt ?? DEFAULTS.prompt;
 	const content = renderPage(page, prompt);
 	const fingerprint = await fingerprintOf(content);
-	const path = pagePath(page, target, fingerprint);
-	await mkdir(dirname(path), { recursive: true });
-	await writeImmutable(path, content);
-	await rememberNextPage(target, page.number);
-	return path;
+	return { path: pagePath(page, target, fingerprint), content };
 }
 
 /** 从页文件读回页号、轮次范围与任务行；缺失或不是标准页文件时返回 undefined。 */
@@ -191,6 +223,32 @@ export async function readPageMeta(
 		to: Number(matched[3]),
 		task,
 	};
+}
+
+/** 从页文件读回页号、轮次范围、任务行、user 首句与工具名；格式不符返回 undefined。 */
+export async function readPageListEntry(
+	path: string,
+	taskLine: string = DEFAULTS.prompt.taskLine,
+): Promise<PageFileMeta | undefined> {
+	const meta = await readPageMeta(path, taskLine);
+	const content = await readText(path);
+	if (meta === undefined || content === undefined) return undefined;
+	const anchors: string[] = [];
+	const tools: string[] = [];
+	let userContent = false;
+	for (const line of content.split(/\r?\n/).slice(2)) {
+		const heading = /^## t\d+ {2}(\S+)(?: {2}(.*))?$/.exec(line);
+		if (heading !== null) {
+			const role = heading[1] ?? "";
+			userContent = role === "user";
+			if (role !== "user" && role !== "assistant") tools.push(role);
+			continue;
+		}
+		if (!userContent || line.trim() === "") continue;
+		anchors.push(line.trim());
+		userContent = false;
+	}
+	return { ...meta, anchors, tools };
 }
 
 /**
@@ -223,9 +281,9 @@ async function readNextPage(directory: string): Promise<number> {
 		const raw = await readFile(join(directory, NEXT_PAGE_FILE), "utf8");
 		const next = Number.parseInt(raw.trim(), 10);
 		return Number.isSafeInteger(next) && next > 0 ? next : 1;
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return 1;
-		throw error;
+	} catch {
+		// 缺失、EACCES、EISDIR 与坏值同档：退回磁盘扫描，不让读计数器拖垮整轮压缩。
+		return 1;
 	}
 }
 
@@ -273,6 +331,99 @@ async function leafNames(directory: string): Promise<string[]> {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
 		throw error;
 	}
+}
+
+/** 目录搬运文件：<pages.dir>/<session8>/<leaf8>/index-<3 位序号>.md。 */
+export function indexPathFor(
+	target: Pick<PageWriteTarget, "dir" | "sessionId" | "branchLeafId">,
+	number: number,
+): string {
+	return join(
+		target.dir,
+		segment(target.sessionId),
+		segment(target.branchLeafId),
+		`index-${pad(number)}.md`,
+	);
+}
+
+/** 当前叶子目录里下一个 index 序号；已有 indexRef 时由调用方把它的序号一并传入。 */
+export async function nextIndexNumber(
+	target: Pick<PageWriteTarget, "dir" | "sessionId" | "branchLeafId">,
+	used: readonly number[] = [],
+): Promise<number> {
+	let largest = 0;
+	try {
+		for (const name of await readdir(
+			join(target.dir, segment(target.sessionId), segment(target.branchLeafId)),
+		)) {
+			const matched = INDEX_FILE.exec(name);
+			if (matched?.[1] !== undefined) {
+				largest = Math.max(largest, Number(matched[1]));
+			}
+		}
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	return Math.max(1, largest + 1, ...used.map((number) => number + 1));
+}
+
+/** 搬运行原样落盘；编号由 nextIndexNumber 保证不重复。 */
+export async function writeIndexFile(
+	target: Pick<PageWriteTarget, "dir" | "sessionId" | "branchLeafId">,
+	number: number,
+	content: string,
+): Promise<string> {
+	const path = indexPathFor(target, number);
+	await mkdir(dirname(path), { recursive: true });
+	await writeImmutable(path, content.endsWith("\n") ? content : `${content}\n`);
+	return path;
+}
+
+export async function readTextFile(path: string): Promise<string | undefined> {
+	return readText(path);
+}
+
+/**
+ * 清理当前会话超过 retentionDays 的页文件。只删标准页文件；
+ * <session8>/.next-page 永远不碰，空叶子目录清掉，页号仍向前推进。
+ */
+export async function cleanExpiredPages(
+	target: Pick<PageWriteTarget, "dir" | "sessionId">,
+	retentionDays: number,
+	now: number = Date.now(),
+): Promise<number> {
+	if (retentionDays <= 0) return 0;
+	const cutoff = now - retentionDays * DAY_MS;
+	const directory = sessionDirectory(target);
+	let removed = 0;
+	for (const leaf of await leafNames(directory)) {
+		const branch = join(directory, leaf);
+		let names: string[];
+		try {
+			names = await readdir(branch);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+			throw error;
+		}
+		for (const name of names) {
+			if (!PAGE_FILE.test(name)) continue;
+			const path = join(branch, name);
+			try {
+				const info = await stat(path);
+				if (info.mtimeMs >= cutoff) continue;
+				await unlink(path);
+				removed += 1;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			}
+		}
+		try {
+			if ((await readdir(branch)).length === 0) await rmdir(branch);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+	}
+	return removed;
 }
 
 function renderPage(page: PagePlan, prompt: PagePrompts): string {

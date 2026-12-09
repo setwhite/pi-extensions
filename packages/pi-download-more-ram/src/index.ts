@@ -10,59 +10,74 @@ import type {
 	SessionBoundaryDraft,
 	SessionEntry,
 	SessionProjection,
+	TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import { agentDir, type Config, dataDir, loadConfig } from "./config.ts";
 import {
 	type DirectoryGroup,
 	inheritSummary,
+	type PageListEntry,
 	type PageRef,
 } from "./directory.ts";
 import {
 	estimateTokens,
 	nextPageNumber,
 	type PageEntry,
+	type PagePlan,
+	type PageTurn,
+	pagePathFor,
 	planPages,
+	readPageListEntry,
 	writePage,
 } from "./pages.ts";
 import {
 	type CompactionPlan,
+	coldCutIndex,
+	effectiveWatermark,
 	historyTokens,
 	type PlanEntry,
 	planCompaction,
 	reachedWatermark,
 } from "./plan.ts";
+import {
+	commitPrewarm,
+	type PreparedCompaction,
+	type PreviousDirectory,
+	PrewarmController,
+	type PrewarmJob,
+	type PrewarmPage,
+	type PrewarmStream,
+} from "./prewarm.ts";
 
 const KIND = "pi-download-more-ram";
 const VERSION = 1;
 
-type Usage = Parameters<ExtensionAPI["appendUsage"]>[0]["usage"];
 type AgentMessage = ProjectedSessionEntry["messages"][number];
 
-/** 预热产物：边界只负责拼装，不再调模型。 */
-export type PreparedCompaction = {
-	readonly pages: readonly PageRef[];
-	readonly groups: readonly DirectoryGroup[];
-	readonly indexRef?: string;
-	readonly usage?: {
-		readonly provider: string;
-		readonly model: string;
-		readonly usage: Usage;
-		readonly note?: string;
-	};
-};
+export type { PreparedCompaction } from "./prewarm.ts";
 
 export type WiringOptions = {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly configPath?: string;
-	/** 预热结果来源；测试注入，T03 接到真实预热存储。 */
+	/** 预热结果来源；测试可注入固定产物，注入后不启动后台预热。 */
 	readonly prepared?: (ctx: ExtensionContext) => PreparedCompaction | undefined;
+	/** 预热依赖的测试替身；正常运行时留空。 */
+	readonly prewarm?: {
+		readonly stream?: PrewarmStream;
+		readonly now?: () => number;
+		readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+	};
 };
+
+const STATUS_KEY = "pi-download-more-ram";
 
 type State = {
 	config?: Config;
 	configError?: string;
 	reportedConfig: boolean;
 	recorded: WeakSet<object>;
+	controller?: PrewarmController;
+	skips: number;
 };
 
 type ViewEntry = {
@@ -91,10 +106,20 @@ export function createWiring(
 		const state: State = {
 			reportedConfig: false,
 			recorded: new WeakSet(),
+			skips: 0,
 		};
 
 		pi.on("session_start", (_event, ctx) => {
 			ensureConfig(state, options, ctx);
+			state.controller?.abortAll();
+			state.controller = undefined;
+			state.skips = 0;
+			clearStatus(ctx);
+		});
+
+		pi.on("turn_end", async (event, ctx) => {
+			ensureConfig(state, options, ctx);
+			await triggerPrewarm(state, ctx, event, options);
 		});
 
 		pi.on("agent_before_settle", async (event, ctx) => {
@@ -106,6 +131,21 @@ export function createWiring(
 			ensureConfig(state, options, ctx);
 			return compact(state, ctx, event, options, pi);
 		});
+
+		pi.on("session_compact", (_event, ctx) => {
+			state.controller?.abortAll();
+			state.skips = 0;
+			clearStatus(ctx);
+		});
+
+		const abort = (ctx: ExtensionContext): void => {
+			state.controller?.abortAll();
+			clearStatus(ctx);
+		};
+		pi.on("session_before_switch", (_event, ctx) => abort(ctx));
+		pi.on("session_before_fork", (_event, ctx) => abort(ctx));
+		pi.on("session_before_tree", (_event, ctx) => abort(ctx));
+		pi.on("session_shutdown", (_event, ctx) => abort(ctx));
 	};
 }
 
@@ -151,16 +191,23 @@ async function settle(
 	const history = historyTokens(view.entries, usage?.tokens ?? null);
 	if (!reachedWatermark(config, contextWindow, history)) return undefined;
 
-	const artifact = options.prepared?.(ctx);
-	if (!usable(artifact)) return undefined;
+	const artifact =
+		options.prepared?.(ctx) ??
+		(await waitForPrewarm(state, ctx, options, config, branch));
+	if (!usable(artifact)) {
+		if (options.prepared === undefined) state.skips += 1;
+		return undefined;
+	}
 
 	const previous = latestCompaction(branch);
 	const ours = isOurs(previous);
-	const summary = inheritSummary(
-		previous === undefined ? undefined : { summary: previous.summary, ours },
-		artifact.groups,
-		config.prompt,
-	);
+	const summary =
+		artifact.summary ??
+		inheritSummary(
+			previous === undefined ? undefined : { summary: previous.summary, ours },
+			artifact.groups,
+			config.prompt,
+		);
 	const plan = planCompaction({
 		config,
 		entries: view.entries,
@@ -169,8 +216,38 @@ async function settle(
 		summaryTokens: estimateTokens(summary),
 		pointerTokens: pointerTokens(config),
 	});
-	if (plan.kind !== "plan") return undefined;
+	if (plan.kind !== "plan") {
+		if (plan.kind === "skip") state.skips += 1;
+		return undefined;
+	}
+	if (!branch.some((entry) => entry.id === plan.plan.firstKeptEntryId)) {
+		state.skips += 1;
+		return undefined;
+	}
+	const firstKept = view.byId.get(plan.plan.firstKeptEntryId);
+	if (
+		artifact.coveredTo !== undefined &&
+		firstKept !== undefined &&
+		firstKept.rawIndex > artifact.coveredTo
+	) {
+		state.skips += 1;
+		return undefined;
+	}
 
+	if (ctx.signal?.aborted === true) {
+		state.skips += 1;
+		return undefined;
+	}
+	try {
+		await commitPrewarm(artifact, config);
+	} catch (error) {
+		state.controller?.abortAll();
+		ctx.ui.notify(
+			`pi-download-more-ram: failed to write a page: ${messageOf(error)}`,
+			"error",
+		);
+		return undefined;
+	}
 	let written: Awaited<ReturnType<typeof writeOffloadPages>>;
 	try {
 		written = await writeOffloadPages(
@@ -205,6 +282,8 @@ async function settle(
 	});
 
 	recordUsage(pi, state, artifact);
+	state.skips = 0;
+	clearStatus(ctx);
 	return { entries };
 }
 
@@ -223,22 +302,23 @@ async function compact(
 			: config.compaction.takeoverAuto;
 	if (!takeover) return undefined;
 
-	const artifact = options.prepared?.(ctx);
-	if (!usable(artifact)) return { cancel: true };
-
 	const usage = ctx.getContextUsage();
 	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
 	if (contextWindow === undefined || contextWindow <= 0) return undefined;
 
 	const branch = ctx.sessionManager.getBranch();
 	const view = project(branch, ctx.sessionManager.buildSessionProjection());
+	const artifact = options.prepared?.(ctx) ?? readyPrewarm(state, ctx, branch);
+	if (!usable(artifact)) return skipCompaction(state, config);
 	const previous = latestCompaction(branch);
 	const ours = isOurs(previous);
-	const summary = inheritSummary(
-		previous === undefined ? undefined : { summary: previous.summary, ours },
-		artifact.groups,
-		config.prompt,
-	);
+	const summary =
+		artifact.summary ??
+		inheritSummary(
+			previous === undefined ? undefined : { summary: previous.summary, ours },
+			artifact.groups,
+			config.prompt,
+		);
 	const plan = planCompaction({
 		config,
 		entries: view.entries,
@@ -249,9 +329,36 @@ async function compact(
 		manual: event.reason === "manual",
 		allowOffload: false,
 	});
-	if (plan.kind !== "plan") return { cancel: true };
+	if (plan.kind !== "plan") {
+		return plan.kind === "skip"
+			? skipCompaction(state, config)
+			: { cancel: true };
+	}
+	if (!branch.some((entry) => entry.id === plan.plan.firstKeptEntryId)) {
+		return skipCompaction(state, config);
+	}
+	const firstKept = view.byId.get(plan.plan.firstKeptEntryId);
+	if (
+		artifact.coveredTo !== undefined &&
+		firstKept !== undefined &&
+		firstKept.rawIndex > artifact.coveredTo
+	) {
+		return skipCompaction(state, config);
+	}
 
+	if (event.signal.aborted) return { cancel: true };
+	try {
+		await commitPrewarm(artifact, config);
+	} catch (error) {
+		state.controller?.abortAll();
+		ctx.ui.notify(
+			`pi-download-more-ram: failed to write a page: ${messageOf(error)}`,
+			"error",
+		);
+		return { cancel: true };
+	}
 	recordUsage(pi, state, artifact);
+	state.skips = 0;
 	return {
 		cancel: true,
 		compaction: {
@@ -262,6 +369,15 @@ async function compact(
 			usage: artifact.usage?.usage,
 		},
 	};
+}
+
+function skipCompaction(
+	state: State,
+	config: Config,
+): SessionBeforeCompactResult | undefined {
+	if (state.skips >= config.compaction.maxSkips) return undefined;
+	state.skips += 1;
+	return { cancel: true };
 }
 
 function usable(
@@ -463,13 +579,380 @@ function detailsOf(
 	written: readonly PageRef[],
 ): Record<string, unknown> {
 	const previousGroups = ours ? groupsOf(previous) : [];
+	const previousPages = ours ? pagesOf(previous) : [];
+	const indexRef =
+		artifact.indexRef ?? (ours ? indexRefOf(previous) : undefined);
 	return {
 		kind: KIND,
 		version: VERSION,
-		pages: [...artifact.pages, ...written],
-		groups: [...previousGroups, ...artifact.groups],
-		...(artifact.indexRef === undefined ? {} : { indexRef: artifact.indexRef }),
+		pages: uniquePages([...previousPages, ...artifact.pages, ...written]),
+		groups: artifact.detailsGroups ?? [...previousGroups, ...artifact.groups],
+		...(indexRef === undefined ? {} : { indexRef }),
 	};
+}
+
+function uniquePages(pages: readonly PageRef[]): PageRef[] {
+	const byPath = new Map<string, PageRef>();
+	for (const page of pages) byPath.set(page.path, page);
+	return [...byPath.values()].sort((left, right) => left.number - right.number);
+}
+
+function pagesOf(entry: CompactionEntry | undefined): PageRef[] {
+	const details = entry?.details;
+	if (!isRecord(details) || details.kind !== KIND) return [];
+	return Array.isArray(details.pages) ? (details.pages as PageRef[]) : [];
+}
+
+function indexRefOf(entry: CompactionEntry | undefined): string | undefined {
+	const details = entry?.details;
+	if (!isRecord(details) || details.kind !== KIND) return undefined;
+	return typeof details.indexRef === "string" ? details.indexRef : undefined;
+}
+
+function ensureController(
+	state: State,
+	ctx: ExtensionContext,
+	options: WiringOptions,
+): PrewarmController | undefined {
+	if (options.prepared !== undefined) return undefined;
+	if (state.controller !== undefined) return state.controller;
+	const stream: PrewarmStream =
+		options.prewarm?.stream ??
+		((model, context, streamOptions) =>
+			ctx.modelRegistry.streamSimple(model, context, streamOptions));
+	state.controller = new PrewarmController({
+		stream,
+		...(options.prewarm?.now === undefined ? {} : { now: options.prewarm.now }),
+		...(options.prewarm?.sleep === undefined
+			? {}
+			: { sleep: options.prewarm.sleep }),
+	});
+	return state.controller;
+}
+
+function prewarmKey(
+	ctx: ExtensionContext,
+	branch: readonly SessionEntry[],
+): string | undefined {
+	const root = branch[0]?.id;
+	return root === undefined
+		? undefined
+		: `${ctx.sessionManager.getSessionId()}:${root}`;
+}
+
+function readyPrewarm(
+	state: State,
+	ctx: ExtensionContext,
+	branch: readonly SessionEntry[],
+): PreparedCompaction | undefined {
+	const key = prewarmKey(ctx, branch);
+	return key === undefined ? undefined : state.controller?.readyFor(key);
+}
+
+async function waitForPrewarm(
+	state: State,
+	ctx: ExtensionContext,
+	options: WiringOptions,
+	config: Config,
+	branch: readonly SessionEntry[],
+): Promise<PreparedCompaction | undefined> {
+	const controller = ensureController(state, ctx, options);
+	if (controller === undefined) return undefined;
+	const key = prewarmKey(ctx, branch);
+	if (key === undefined) return undefined;
+	setStatus(ctx, "waiting for prewarm…");
+	const result = await controller.wait(key, config.prewarm.waitMs, ctx.signal);
+	switch (result.kind) {
+		case "ready":
+			clearStatus(ctx);
+			return result.artifact;
+		case "timeout":
+			ctx.ui.notify(
+				"pi-download-more-ram: prewarm timed out; skipped compaction",
+				"warning",
+			);
+			break;
+		case "failed":
+			ctx.ui.notify(
+				`pi-download-more-ram: prewarm failed: ${result.message}`,
+				"warning",
+			);
+			break;
+		case "none":
+			ctx.ui.notify(
+				"pi-download-more-ram: no prewarmed directory; skipped compaction",
+				"warning",
+			);
+			break;
+		case "aborted":
+			break;
+	}
+	clearStatus(ctx);
+	return undefined;
+}
+
+async function triggerPrewarm(
+	state: State,
+	ctx: ExtensionContext,
+	event: TurnEndEvent,
+	options: WiringOptions,
+): Promise<void> {
+	const config = state.config;
+	if (config?.watermark.enabled !== true) return;
+	const usage = ctx.getContextUsage();
+	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
+	if (contextWindow === undefined || contextWindow <= 0) return;
+	const branch = ctx.sessionManager.getBranch();
+	const view = project(branch, ctx.sessionManager.buildSessionProjection());
+	const history = historyTokens(view.entries, usage?.tokens ?? null);
+	if (
+		history <
+		effectiveWatermark(config, contextWindow) - config.hotZone.tokens
+	)
+		return;
+
+	const cut = coldCutIndex(view.entries, config.hotZone.tokens);
+	if (cut === undefined) return;
+	const key = prewarmKey(ctx, branch);
+	if (key === undefined) return;
+	const controller = ensureController(state, ctx, options);
+	if (controller === undefined || controller.hasInflight(key)) return;
+	let job: PrewarmJob | undefined;
+	try {
+		job = await buildPrewarmJob(
+			ctx,
+			event,
+			config,
+			view,
+			key,
+			cut,
+			options,
+			controller.readyFor(key),
+		);
+	} catch (error) {
+		ctx.ui.notify(
+			`pi-download-more-ram: prewarm setup failed: ${messageOf(error)}`,
+			"warning",
+		);
+		return;
+	}
+	if (job === undefined) return;
+	controller.start(job);
+	setStatus(ctx, "prewarming directory…");
+}
+
+async function buildPrewarmJob(
+	ctx: ExtensionContext,
+	event: TurnEndEvent,
+	config: Config,
+	view: BranchView,
+	key: string,
+	cut: number,
+	options: WiringOptions,
+	base: PreparedCompaction | undefined,
+): Promise<PrewarmJob | undefined> {
+	const branch = ctx.sessionManager.getBranch();
+	const previousEntry = latestCompaction(branch);
+	const ours = isOurs(previousEntry);
+	const detailsPages = ours ? pagesOf(previousEntry) : [];
+	const basePages = base?.pages ?? [];
+	const previousPages = uniquePages([...detailsPages, ...basePages]);
+	const previousGroups =
+		base?.detailsGroups ??
+		base?.groups ??
+		(ours ? groupsOf(previousEntry) : []);
+	const alreadyPaged = previousPages.reduce(
+		(max, page) => Math.max(max, page.to),
+		0,
+	);
+	const cold = view.entries.slice(0, cut).flatMap((entry) => {
+		const item = view.byId.get(entry.id);
+		return item === undefined || item.rawIndex + 1 <= alreadyPaged
+			? []
+			: [item];
+	});
+	if (cold.length === 0) return undefined;
+
+	const sessionId = ctx.sessionManager.getSessionId();
+	const target = {
+		dir: pagesDir(config, options),
+		sessionId,
+		branchLeafId: ctx.sessionManager.getLeafId() ?? "default",
+		prompt: config.prompt,
+	};
+	const firstPage = await nextPageNumber(
+		target,
+		previousPages.map((page) => page.number),
+	);
+	const plans = planPages(pageTurns(cold), {
+		minTokens: config.pages.minTokens,
+		maxBytes: config.pages.maxBytes,
+		firstPage,
+	});
+	if (plans.length === 0) return undefined;
+
+	let previousNumber = previousPages.reduce(
+		(max, page) => Math.max(max, page.number),
+		0,
+	);
+	const planned: PrewarmPage[] = [];
+	const fresh: PageRef[] = [];
+	for (const plan of plans) {
+		const entry = pageListOfPlan(
+			plan,
+			previousNumber === 0 ? undefined : previousNumber,
+		);
+		const path = await pagePathFor(plan, target);
+		planned.push({ page: plan, target, entry });
+		fresh.push({
+			number: entry.number,
+			from: entry.from,
+			to: entry.to,
+			task: entry.task,
+			anchors: entry.anchors,
+			tools: entry.tools,
+			path,
+		});
+		previousNumber = entry.number;
+	}
+
+	const messages = event.context?.llmMessages ?? [];
+	const model = ctx.model;
+	if (messages.length === 0 || model === undefined) return undefined;
+	const previousList = await pageListOfPrevious(
+		previousPages,
+		config.prompt.taskLine,
+	);
+	const pageList = withPrevious([
+		...previousList,
+		...planned.map((item) => item.entry),
+	]);
+	const previousSummary = base?.summary ?? previousEntry?.summary;
+	const previousIndexRef = base?.indexRef ?? indexRefOf(previousEntry);
+	const previous: PreviousDirectory = {
+		...(previousSummary === undefined ? {} : { summary: previousSummary }),
+		ours: base === undefined ? ours : true,
+		groups: previousGroups,
+		...(previousIndexRef === undefined ? {} : { indexRef: previousIndexRef }),
+	};
+	return {
+		key,
+		messages,
+		model,
+		sessionId,
+		pageRefs: uniquePages([...previousPages, ...fresh]),
+		pageList,
+		pages: planned,
+		carried: uniquePages(basePages),
+		fresh,
+		previous,
+		target,
+		config,
+	};
+}
+
+function pageTurns(entries: readonly ViewEntry[]): PageTurn[] {
+	const turns: PageTurn[] = [];
+	let current: PageEntry[] = [];
+	const pending = new Set<string>();
+	const flush = (): void => {
+		if (current.length === 0) return;
+		turns.push({ entries: current });
+		current = [];
+	};
+	for (const entry of entries) {
+		current.push(pageEntryOf(entry));
+		if (entry.plan.kind === "assistant") {
+			for (const id of entry.plan.toolCallIds ?? []) pending.add(id);
+		}
+		if (
+			entry.plan.kind === "toolResult" &&
+			entry.plan.toolCallId !== undefined
+		) {
+			pending.delete(entry.plan.toolCallId);
+		}
+		if (
+			pending.size === 0 &&
+			(entry.plan.kind === "assistant" || entry.plan.kind === "toolResult")
+		) {
+			flush();
+		}
+	}
+	flush();
+	return turns;
+}
+
+function pageEntryOf(entry: ViewEntry): PageEntry {
+	return {
+		index: entry.rawIndex + 1,
+		role:
+			entry.plan.kind === "toolResult"
+				? (entry.toolName ?? "tool")
+				: entry.plan.kind,
+		content: entry.text,
+		...(entry.command === undefined ? {} : { tool: entry.command }),
+	};
+}
+
+function pageListOfPlan(
+	plan: PagePlan,
+	previous: number | undefined,
+): PageListEntry {
+	const entries = plan.turns.flatMap((turn) => turn.entries);
+	return {
+		number: plan.number,
+		from: plan.from,
+		to: plan.to,
+		task: plan.task,
+		anchors: entries
+			.filter((entry) => entry.role === "user")
+			.map((entry) => firstLine(entry.content)),
+		tools: entries
+			.filter((entry) => entry.role !== "user" && entry.role !== "assistant")
+			.map((entry) => entry.role),
+		...(previous === undefined ? {} : { previous }),
+	};
+}
+
+async function pageListOfPrevious(
+	pages: readonly PageRef[],
+	taskLine: string,
+): Promise<PageListEntry[]> {
+	const entries: PageListEntry[] = [];
+	for (const page of pages) {
+		let anchors = page.anchors;
+		let tools = page.tools;
+		if (anchors === undefined || tools === undefined) {
+			const meta = await readPageListEntry(page.path, taskLine);
+			anchors = meta?.anchors ?? [];
+			tools = meta?.tools ?? [];
+		}
+		entries.push({
+			number: page.number,
+			from: page.from,
+			to: page.to,
+			task: page.task,
+			anchors,
+			tools,
+		});
+	}
+	return entries;
+}
+
+function withPrevious(entries: readonly PageListEntry[]): PageListEntry[] {
+	const sorted = [...entries].sort((left, right) => left.number - right.number);
+	return sorted.map((entry, index) => ({
+		...entry,
+		...(index === 0 ? {} : { previous: sorted[index - 1]?.number }),
+	}));
+}
+
+function setStatus(ctx: ExtensionContext, text: string): void {
+	ctx.ui.setStatus?.(STATUS_KEY, text);
+}
+
+function clearStatus(ctx: ExtensionContext): void {
+	ctx.ui.setStatus?.(STATUS_KEY, undefined);
 }
 
 function latestCompaction(

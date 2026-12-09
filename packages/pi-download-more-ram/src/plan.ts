@@ -107,6 +107,21 @@ export function cutPoints(entries: readonly PlanEntry[]): number[] {
 	return cuts.filter((cut) => cut < entries.length);
 }
 
+/** 预热切点：先留出不超过 hotZone.tokens 的最长后缀，冷区到切点为止。 */
+export function coldCutIndex(
+	entries: readonly PlanEntry[],
+	hotZoneTokens: number,
+): number | undefined {
+	const cuts = cutPoints(entries);
+	if (cuts.length === 0) return undefined;
+	const suffix = new Array<number>(entries.length + 1).fill(0);
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		suffix[index] = (suffix[index + 1] ?? 0) + (entries[index]?.tokens ?? 0);
+	}
+	const found = cuts.findIndex((cut) => (suffix[cut] ?? 0) <= hotZoneTokens);
+	return cuts[found < 0 ? cuts.length - 1 : found];
+}
+
 /** 热区里每一条超过阈值的工具结果都换一次；已经换过的不再进候选。 */
 export function selectOffloads(
 	hotZone: readonly PlanEntry[],

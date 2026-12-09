@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWiring, type PreparedCompaction } from "../src/index.ts";
+import type { PrewarmStream } from "../src/prewarm.ts";
 
 type Message = Parameters<SessionManager["appendMessage"]>[0];
 
@@ -92,13 +93,19 @@ interface Host {
 	ctx: ExtensionContext;
 	records: Parameters<ExtensionAPI["appendUsage"]>[0][];
 	notifications: { message: string; type?: string }[];
+	statuses: Map<string, string | undefined>;
 	fire(event: string, payload?: Record<string, unknown>): Promise<unknown[]>;
 }
 
-function hostOf(manager: SessionManager, usage: ContextUsage): Host {
+function hostOf(
+	manager: SessionManager,
+	usage: ContextUsage,
+	options: { stream?: PrewarmStream; signal?: AbortSignal } = {},
+): Host {
 	const handlers = new Map<string, Handler[]>();
 	const records: Host["records"] = [];
 	const notifications: Host["notifications"] = [];
+	const statuses: Host["statuses"] = new Map();
 	const api = {
 		on(event: string, handler: Handler) {
 			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
@@ -116,9 +123,14 @@ function hostOf(manager: SessionManager, usage: ContextUsage): Host {
 			notify(message: string, type?: string) {
 				notifications.push({ message, type });
 			},
+			setStatus(key: string, text: string | undefined) {
+				statuses.set(key, text);
+			},
 		},
 		sessionManager: manager,
 		model: { contextWindow: usage.contextWindow },
+		modelRegistry: { streamSimple: options.stream },
+		signal: options.signal,
 		getContextUsage: () => usage,
 	} as unknown as ExtensionContext;
 	return {
@@ -126,6 +138,7 @@ function hostOf(manager: SessionManager, usage: ContextUsage): Host {
 		ctx,
 		records,
 		notifications,
+		statuses,
 		async fire(event, payload = {}) {
 			const results: unknown[] = [];
 			for (const handler of handlers.get(event) ?? []) {
@@ -146,7 +159,13 @@ async function temporaryDir(prefix: string): Promise<string> {
 	return directory;
 }
 
-async function setup(options: { hotZone?: number } = {}): Promise<{
+async function setup(
+	options: {
+		hotZone?: number;
+		prewarm?: { retries?: number; backoffMs?: number; waitMs?: number };
+		index?: { budgetTokens?: number };
+	} = {},
+): Promise<{
 	manager: SessionManager;
 	host: Host;
 	configPath: string;
@@ -160,8 +179,10 @@ async function setup(options: { hotZone?: number } = {}): Promise<{
 		JSON.stringify({
 			watermark: { tokens: 1_000, reserveTokens: 0 },
 			hotZone: { tokens: options.hotZone ?? 800, maxToolResultTokens: 200 },
-			pages: { dir: pagesDir },
+			pages: { dir: pagesDir, retentionDays: 0 },
 			compaction: { maxSkips: 3 },
+			...(options.prewarm === undefined ? {} : { prewarm: options.prewarm }),
+			...(options.index === undefined ? {} : { index: options.index }),
 			log: { level: "silent" },
 		}),
 		"utf8",
@@ -513,6 +534,84 @@ describe("agent_before_settle", () => {
 		expect(host.records).toHaveLength(1);
 	});
 
+	it("carries previous pages forward in details.pages", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		const firstArtifact = prepared(pagesDir, {
+			pages: [
+				{
+					number: 1,
+					from: 1,
+					to: 2,
+					task: "第一页",
+					path: join(pagesDir, "p001-t1-2-abcd1234.md"),
+				},
+			],
+		});
+		createWiring({ configPath, prepared: () => firstArtifact })(host.api);
+
+		const [first] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+		const compaction = first?.entries?.find(
+			(entry) => entry.type === "compaction",
+		);
+		if (compaction?.type !== "compaction")
+			throw new Error("missing compaction");
+		manager.appendCompaction(
+			compaction.summary,
+			compaction.firstKeptEntryId,
+			1_000,
+			compaction.details,
+			true,
+			compaction.usage,
+		);
+
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		const secondArtifact = prepared(pagesDir, {
+			pages: [
+				{
+					number: 2,
+					from: 5,
+					to: 6,
+					task: "第二页",
+					path: join(pagesDir, "p002-t5-6-efab5678.md"),
+				},
+			],
+		});
+		const secondHost = hostOf(manager, {
+			tokens: 1_500,
+			contextWindow: 2_000,
+			percent: 75,
+		});
+		createWiring({
+			configPath,
+			prepared: () => secondArtifact,
+		})(secondHost.api);
+		const [second] = (await secondHost.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+		const next = second?.entries?.find((entry) => entry.type === "compaction");
+		if (next?.type !== "compaction")
+			throw new Error("missing second compaction");
+		expect(
+			(next.details as { pages: { number: number }[] }).pages.map(
+				(page) => page.number,
+			),
+		).toEqual([1, 2]);
+		expect(ids).toHaveLength(4);
+	});
+
 	it("skips when no prewarmed directory is ready", async () => {
 		const { manager, host, configPath } = await setup();
 		append(manager, [
@@ -582,5 +681,353 @@ describe("session_before_compact", () => {
 		expect(result?.compaction).toMatchObject({
 			firstKeptEntryId: ids[2],
 		});
+	});
+});
+
+function prewarmEntries(manager: SessionManager): string[] {
+	return append(manager, [
+		{ kind: "user", tokens: 100 },
+		{ kind: "assistant", tokens: 100 },
+		{ kind: "user", tokens: 100 },
+		{ kind: "assistant", tokens: 100 },
+		{ kind: "user", tokens: 100 },
+		{ kind: "assistant", tokens: 100 },
+	]);
+}
+
+function answer(text: string): ReturnType<PrewarmStream> {
+	return {
+		result: async () => ({
+			role: "assistant",
+			content: [{ type: "text", text }],
+			api: "anthropic-messages",
+			provider: "fake",
+			model: "model",
+			usage: USAGE,
+			stopReason: "stop",
+			timestamp: 1,
+		}),
+	} as unknown as ReturnType<PrewarmStream>;
+}
+
+function pendingAnswer(): ReturnType<PrewarmStream> {
+	return {
+		result: () => new Promise(() => undefined),
+	} as unknown as ReturnType<PrewarmStream>;
+}
+
+function llmMessages(): Parameters<NonNullable<PrewarmStream>>[1]["messages"] {
+	return [{ role: "user", content: "主会话", timestamp: 1 }];
+}
+
+describe("prewarm wiring", () => {
+	it("waits at the boundary and commits the prewarmed directory", async () => {
+		const { manager, configPath, pagesDir } = await setup();
+		const ids = prewarmEntries(manager);
+		const host = hostOf(
+			manager,
+			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+			{
+				stream: (() =>
+					answer(
+						"p001-001 实现落地\n> 页文件怎么写 -> p001",
+					)) as unknown as PrewarmStream,
+			},
+		);
+		createWiring({ configPath })(host.api);
+
+		await host.fire("turn_end", {
+			context: { llmMessages: llmMessages() },
+			message: { role: "assistant" },
+			outcome: "completed",
+		});
+		const [result] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+
+		const compaction = result?.entries?.find(
+			(entry) => entry.type === "compaction",
+		);
+		if (compaction?.type !== "compaction")
+			throw new Error("missing compaction");
+		expect(compaction.firstKeptEntryId).toBe(ids[2]);
+		expect(compaction.summary).toContain("实现落地");
+		expect(compaction.summary).toContain("页文件怎么写");
+		const details = compaction.details as {
+			pages: { path: string }[];
+			kind: string;
+		};
+		expect(details.kind).toBe("pi-download-more-ram");
+		expect(details.pages).toHaveLength(1);
+		expect(existsSync(details.pages[0]?.path ?? "")).toBe(true);
+		expect(await readFile(details.pages[0]?.path ?? "", "utf8")).toContain(
+			"## t1  user",
+		);
+		expect(host.statuses.get("pi-download-more-ram")).toBeUndefined();
+		expect(host.records).toHaveLength(1);
+		expect(pagesDir).toContain("pages");
+	});
+
+	it("reuses the ready artifact and writes its page once at settle", async () => {
+		const { manager, configPath, pagesDir } = await setup();
+		prewarmEntries(manager);
+		let calls = 0;
+		const stream = (() => {
+			calls += 1;
+			return answer("p001-001 实现落地\n> 页文件怎么写 -> p001");
+		}) as unknown as PrewarmStream;
+		const host = hostOf(
+			manager,
+			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+			{ stream },
+		);
+		createWiring({ configPath })(host.api);
+		const turn = {
+			context: { llmMessages: llmMessages() },
+			message: { role: "assistant" },
+			outcome: "completed",
+		};
+
+		const session = manager.getSessionId().slice(0, 8);
+		await host.fire("turn_end", turn);
+		await host.fire("turn_end", turn);
+		const [result] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+
+		expect(calls).toBe(1);
+		expect(result?.entries?.some((entry) => entry.type === "compaction")).toBe(
+			true,
+		);
+		const leaf = manager.getLeafId() ?? "";
+		const files = await readdir(join(pagesDir, session, leaf));
+		expect(files.filter((name) => name.endsWith(".md"))).toHaveLength(1);
+	});
+
+	it("moves the directory into index-001.md at the boundary", async () => {
+		const { manager, configPath } = await setup({
+			index: { budgetTokens: 20 },
+		});
+		prewarmEntries(manager);
+		const host = hostOf(
+			manager,
+			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+			{
+				stream: (() =>
+					answer(
+						"p001-001 实现落地\n> 页文件怎么写 -> p001",
+					)) as unknown as PrewarmStream,
+			},
+		);
+		createWiring({ configPath })(host.api);
+
+		await host.fire("turn_end", {
+			context: { llmMessages: llmMessages() },
+			message: { role: "assistant" },
+			outcome: "completed",
+		});
+		const [result] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+		const compaction = result?.entries?.find(
+			(entry) => entry.type === "compaction",
+		);
+		if (compaction?.type !== "compaction")
+			throw new Error("missing compaction");
+
+		expect(compaction.summary).toContain("- 更早的历史：");
+		expect(compaction.summary).toContain("index-001.md");
+		const indexRef = (compaction.details as { indexRef?: string }).indexRef;
+		expect(indexRef).toContain("index-001.md");
+		const index = await readFile(indexRef ?? "", "utf8");
+		expect(index).toContain("- 实现落地");
+	});
+
+	it("times out at the boundary, skips compaction and hints once", async () => {
+		const { manager, configPath } = await setup({
+			prewarm: { waitMs: 10 },
+		});
+		prewarmEntries(manager);
+		const before = manager.getBranch().map((entry) => entry.id);
+		const host = hostOf(
+			manager,
+			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+			{ stream: (() => pendingAnswer()) as unknown as PrewarmStream },
+		);
+		createWiring({ configPath })(host.api);
+
+		await host.fire("turn_end", {
+			context: { llmMessages: llmMessages() },
+			message: { role: "assistant" },
+			outcome: "completed",
+		});
+		const result = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toEqual([undefined]);
+		expect(manager.getBranch().map((entry) => entry.id)).toEqual(before);
+		expect(host.notifications).toHaveLength(1);
+		expect(host.notifications[0]?.message).toContain("timed out");
+		expect(host.notifications[0]?.type).toBe("warning");
+		await host.fire("session_shutdown", { reason: "quit" });
+	});
+
+	it("skips once when Esc aborts the wait and still counts the skip", async () => {
+		const { manager, configPath, pagesDir } = await setup();
+		prewarmEntries(manager);
+		const abort = new AbortController();
+		const host = hostOf(
+			manager,
+			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+			{
+				stream: (() => pendingAnswer()) as unknown as PrewarmStream,
+				signal: abort.signal,
+			},
+		);
+		createWiring({ configPath })(host.api);
+
+		await host.fire("turn_end", {
+			context: { llmMessages: llmMessages() },
+			message: { role: "assistant" },
+			outcome: "completed",
+		});
+		const pending = host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+		abort.abort();
+
+		expect(await pending).toEqual([undefined]);
+		expect(host.notifications).toEqual([]);
+		expect(existsSync(pagesDir)).toBe(false);
+		const [compactResult] = (await host.fire("session_before_compact", {
+			reason: "threshold",
+			preparation: { tokensBefore: 1_500 },
+			signal: new AbortController().signal,
+		})) as [{ cancel?: boolean }];
+		expect(compactResult?.cancel).toBe(true);
+		await host.fire("session_shutdown", { reason: "quit" });
+	});
+
+	it("lets native compaction through after maxSkips", async () => {
+		const { manager, configPath } = await setup();
+		prewarmEntries(manager);
+		const host = hostOf(manager, {
+			tokens: 1_500,
+			contextWindow: 2_000,
+			percent: 75,
+		});
+		createWiring({ configPath })(host.api);
+
+		const results: { cancel?: boolean }[] = [];
+		for (let index = 0; index < 4; index += 1) {
+			const [result] = (await host.fire("session_before_compact", {
+				reason: "threshold",
+				preparation: { tokensBefore: 1_500 },
+				signal: new AbortController().signal,
+			})) as [{ cancel?: boolean }];
+			results.push(result ?? {});
+		}
+
+		expect(results.map((result) => result.cancel)).toEqual([
+			true,
+			true,
+			true,
+			undefined,
+		]);
+	});
+
+	it("discards a prewarm that resolves after Esc", async () => {
+		const { manager, configPath, pagesDir } = await setup({
+			prewarm: { waitMs: 5_000 },
+		});
+		prewarmEntries(manager);
+		const abort = new AbortController();
+		const host = hostOf(
+			manager,
+			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+			{
+				signal: abort.signal,
+				stream: (() => ({
+					result: async () => {
+						await new Promise((resolve) => setTimeout(resolve, 40));
+						return answer("p001-001 实现落地\n> 页文件怎么写 -> p001").result();
+					},
+				})) as unknown as PrewarmStream,
+			},
+		);
+		createWiring({ configPath })(host.api);
+		await host.fire("turn_end", {
+			context: { llmMessages: llmMessages() },
+			message: { role: "assistant" },
+			outcome: "completed",
+		});
+		const pending = host.fire("agent_before_settle", { outcome: "completed" });
+		abort.abort();
+
+		expect(await pending).toEqual([undefined]);
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		expect(existsSync(pagesDir)).toBe(false);
+		expect(host.notifications).toEqual([]);
+	});
+
+	it("counts plan skips and eventually lets native compaction through", async () => {
+		const { manager, configPath, pagesDir } = await setup();
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 600 },
+			{ kind: "user", tokens: 600 },
+			{ kind: "assistant", tokens: 600 },
+		]);
+		const host = hostOf(manager, {
+			tokens: 1_500,
+			contextWindow: 2_000,
+			percent: 75,
+		});
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+
+		const results: { cancel?: boolean }[] = [];
+		for (let index = 0; index < 6; index += 1) {
+			const [result] = (await host.fire("session_before_compact", {
+				reason: "threshold",
+				preparation: { tokensBefore: 1_500 },
+				signal: new AbortController().signal,
+			})) as [{ cancel?: boolean }];
+			results.push(result ?? {});
+		}
+
+		expect(results.map((result) => result.cancel)).toEqual([
+			true,
+			true,
+			true,
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+
+	it("drops the in-flight prewarm on branch switch", async () => {
+		const { manager, configPath } = await setup();
+		prewarmEntries(manager);
+		const host = hostOf(
+			manager,
+			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+			{ stream: (() => pendingAnswer()) as unknown as PrewarmStream },
+		);
+		createWiring({ configPath })(host.api);
+
+		await host.fire("turn_end", {
+			context: { llmMessages: llmMessages() },
+			message: { role: "assistant" },
+			outcome: "completed",
+		});
+		await host.fire("session_before_switch", { reason: "new" });
+		const result = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toEqual([undefined]);
+		expect(host.notifications[0]?.message).toContain("no prewarmed");
+		await host.fire("session_shutdown", { reason: "quit" });
 	});
 });

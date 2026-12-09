@@ -1,9 +1,11 @@
 import {
+	mkdir,
 	mkdtemp,
 	readdir,
 	readFile,
 	rm,
 	stat,
+	utimes,
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,11 +13,13 @@ import { basename, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	cleanExpiredPages,
 	nextPageNumber,
 	type PageEntry,
 	type PagePlan,
 	type PageTurn,
 	planPages,
+	readPageListEntry,
 	readPageMeta,
 	writePage,
 } from "../src/pages.ts";
@@ -326,6 +330,18 @@ describe("nextPageNumber", () => {
 		expect(await nextPageNumber({ dir: directory, sessionId: "s" })).toBe(8);
 	});
 
+	it("falls back to scanning when the counter cannot be read", async () => {
+		const directory = await temporaryDir();
+		await mkdir(join(directory, "s", ".next-page"), { recursive: true });
+		await mkdir(join(directory, "s", "b"), { recursive: true });
+		await writeFile(
+			join(directory, "s", "b", "p005-t1-1-abcdef12.md"),
+			"# p005\n",
+		);
+
+		expect(await nextPageNumber({ dir: directory, sessionId: "s" })).toBe(6);
+	});
+
 	it("ignores files that are not page files", async () => {
 		const directory = await temporaryDir();
 		await writePage(onePage(turn(entry(1, "user", "hello"))), {
@@ -373,5 +389,61 @@ describe("readPageMeta", () => {
 		expect(await readPageMeta(join(directory, "missing.md"))).toBeUndefined();
 		expect(await readPageMeta(standard)).toBeUndefined();
 		expect(await readPageMeta(other)).toBeUndefined();
+	});
+});
+
+describe("readPageListEntry", () => {
+	it("reconstructs anchors and tool names from a page file", async () => {
+		const directory = await temporaryDir();
+		const path = await writePage(
+			onePage(
+				turn(
+					entry(1, "user", "开始写代码"),
+					entry(2, "bash", "ok", { tool: "pnpm test" }),
+					entry(3, "user", "配置校验"),
+				),
+			),
+			{ dir: directory, sessionId: "s", branchLeafId: "b" },
+		);
+
+		expect(await readPageListEntry(path)).toEqual({
+			number: 1,
+			from: 1,
+			to: 3,
+			task: "配置校验",
+			anchors: ["开始写代码", "配置校验"],
+			tools: ["bash"],
+		});
+	});
+});
+
+describe("cleanExpiredPages", () => {
+	it("removes expired pages but keeps the page counter and fresh pages", async () => {
+		const directory = await temporaryDir();
+		const target = { dir: directory, sessionId: "s", branchLeafId: "b" };
+		const oldPath = await writePage(
+			onePage(turn(entry(1, "user", "old"))),
+			target,
+		);
+		const freshPath = await writePage(
+			{ ...onePage(turn(entry(2, "user", "fresh"))), number: 2 },
+			target,
+		);
+		const now = Date.now();
+		await utimes(
+			oldPath,
+			new Date(now - 8 * 86_400_000),
+			new Date(now - 8 * 86_400_000),
+		);
+
+		expect(
+			await cleanExpiredPages({ dir: directory, sessionId: "s" }, 7, now),
+		).toBe(1);
+		expect(await stat(oldPath).catch(() => undefined)).toBeUndefined();
+		expect(await stat(freshPath)).toBeDefined();
+		expect(await readFile(join(directory, "s", ".next-page"), "utf8")).toBe(
+			"3",
+		);
+		expect(await nextPageNumber({ dir: directory, sessionId: "s" })).toBe(3);
 	});
 });

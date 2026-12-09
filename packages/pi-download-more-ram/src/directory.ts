@@ -19,6 +19,10 @@ export type PageRef = {
 	readonly task: string;
 	/** 绝对路径；渲染前统一成正斜杠。 */
 	readonly path: string;
+	/** 页内 user 首句；旧页可能缺失，预热时从文件补。 */
+	readonly anchors?: readonly string[];
+	/** 页内工具名；旧页可能缺失，预热时从文件补。 */
+	readonly tools?: readonly string[];
 };
 
 export type DirectoryPointer = {
@@ -227,11 +231,12 @@ export function renderDirectory(
 	groups: readonly DirectoryGroup[],
 	prompts: DirectoryPrompts,
 ): string {
-	const body = renderGroups(groups, prompts);
+	const body = renderGroupLines(groups, prompts);
 	return body === "" ? "" : `${prompts.pagesHeader}\n${body}`;
 }
 
-function renderGroups(
+/** 只渲染组行，不含 ## Pages；搬运文件与目录正文共用。 */
+export function renderGroupLines(
 	groups: readonly DirectoryGroup[],
 	prompts: DirectoryPrompts,
 ): string {
@@ -263,7 +268,7 @@ export function inheritSummary(
 	if (directory === "" || previous.summary === "") return directory;
 	const separator = previous.summary.endsWith("\n") ? "" : "\n";
 	if (previous.ours) {
-		return `${previous.summary}${separator}${renderGroups(groups, prompts)}`;
+		return `${previous.summary}${separator}${renderGroupLines(groups, prompts)}`;
 	}
 	return `${previous.summary}${separator}\n${directory}`;
 }
