@@ -111,6 +111,30 @@ it("AC3: see 在判定行与变更行之后附快照", async () => {
 	expect(result.details?.snapshot).toStrictEqual({ mode: "text" });
 });
 
+it("batch 的步骤直接用单步字段", async () => {
+	const { run, sent } = harness();
+
+	const result = await run("chrome_act", {
+		action: "batch",
+		steps: [{ action: "click", ref: "e1" }],
+	});
+
+	expect(result.isError).toBeUndefined();
+	expect(nth(sent, 0).params.ref).toBe("e1");
+});
+
+it("type 不会静默忽略其他动作的 ref", async () => {
+	const { run, sent } = harness();
+	const result = await run("chrome_act", {
+		action: "type",
+		text: "abc",
+		ref: "e1",
+	});
+
+	expect(result.isError).toBe(true);
+	expect(sent).toEqual([]);
+});
+
 it("AC2: batch 某步失败且没有 optional 时中止，并指出第几步", async () => {
 	const { run, sent } = harness({
 		reply: (_action, params) => {
@@ -122,9 +146,9 @@ it("AC2: batch 某步失败且没有 optional 时中止，并指出第几步", a
 	const result = await run("chrome_act", {
 		action: "batch",
 		steps: [
-			{ action: "click", args: { ref: "e1" } },
-			{ action: "type", args: { text: "boom" } },
-			{ action: "click", args: { ref: "e3" } },
+			{ action: "click", ref: "e1" },
+			{ action: "type", text: "boom" },
+			{ action: "click", ref: "e3" },
 		],
 	});
 
@@ -150,8 +174,8 @@ it("AC2: optional 的步骤失败不影响后续", async () => {
 	const result = await run("chrome_act", {
 		action: "batch",
 		steps: [
-			{ action: "type", args: { text: "boom" }, optional: true },
-			{ action: "click", args: { ref: "e3" } },
+			{ action: "type", text: "boom", optional: true },
+			{ action: "click", ref: "e3" },
 		],
 	});
 
@@ -167,7 +191,7 @@ it("AC4: batch 超过 50 步报 bad_args，且不发任何命令", async () => {
 	const { run, sent } = harness();
 	const steps = Array.from({ length: 51 }, () => ({
 		action: "click",
-		args: { ref: "e1" },
+		ref: "e1",
 	}));
 
 	const result = await run("chrome_act", { action: "batch", steps });
@@ -291,8 +315,8 @@ it("缺必填参数时在宿主侧报 bad_args，一条命令都不发", async (
 		],
 		[{ action: "click" }, "bad_args: click needs ref, selector or x with y"],
 		[
-			{ action: "drag", from_ref: "e1" },
-			"bad_args: drag needs to_ref, to_selector or to_x with to_y",
+			{ action: "drag", from: { ref: "e1" } },
+			"bad_args: drag to needs ref, selector or x with y",
 		],
 	];
 
@@ -317,7 +341,7 @@ it("参数不对时连标签解析都不发", async () => {
 	expect(sent).toStrictEqual([]);
 });
 
-it("合法但少见的参数不误判：type 只给 press、drag 空 ref 按 selector", async () => {
+it("合法但少见的参数不误判：type 只给 press、drag 用 selector 和坐标", async () => {
 	const typed = harness();
 	await typed.run("chrome_act", { action: "type", press: "Enter" });
 	expect(nth(typed.sent, 0).action).toBe("page.type");
@@ -326,10 +350,8 @@ it("合法但少见的参数不误判：type 只给 press、drag 空 ref 按 sel
 	const dragged = harness();
 	const result = await dragged.run("chrome_act", {
 		action: "drag",
-		from_ref: "",
-		from_selector: "#a",
-		to_x: 1,
-		to_y: 2,
+		from: { selector: "#a" },
+		to: { x: 1, y: 2 },
 	});
 	expect(textOf(result).split("\n")[0]).toBe("ok: drag selector=#a -> x=1 y=2");
 	expect(nth(dragged.sent, 0).params).toMatchObject({
@@ -344,9 +366,9 @@ it("AC2: batch 某步缺参数时整批不发命令，并指出第几步", async
 	const result = await run("chrome_act", {
 		action: "batch",
 		steps: [
-			{ action: "click", args: { ref: "e1" } },
+			{ action: "click", ref: "e1" },
 			{ action: "navigate" },
-			{ action: "click", args: { ref: "e3" } },
+			{ action: "click", ref: "e3" },
 		],
 	});
 
@@ -368,11 +390,11 @@ it("batch 没有步骤时报 bad_args", async () => {
 	expect(sent).toStrictEqual([]);
 });
 
-it("子步骤的 tab 与数字参数不过 schema 时也在宿主侧挡下", async () => {
+it("子步骤的 tab 与数字参数类型错误时，执行器不发命令", async () => {
 	const badTab = harness();
 	const tabResult = await badTab.run("chrome_act", {
 		action: "batch",
-		steps: [{ action: "click", args: { ref: "e1", tab: 8 } }],
+		steps: [{ action: "click", ref: "e1", tab: 8 }],
 	});
 	expect(textOf(tabResult).split("\n")[0]).toBe(
 		"bad_args: step 1 of 1: tab must be a non-empty string",
@@ -382,7 +404,7 @@ it("子步骤的 tab 与数字参数不过 schema 时也在宿主侧挡下", asy
 	const badNumber = harness();
 	const numberResult = await badNumber.run("chrome_act", {
 		action: "batch",
-		steps: [{ action: "scroll", args: { dy: "300" } }],
+		steps: [{ action: "scroll", dy: "300" }],
 	});
 	expect(textOf(numberResult).split("\n")[0]).toBe(
 		"bad_args: step 1 of 1: scroll dy must be a number",
@@ -390,12 +412,10 @@ it("子步骤的 tab 与数字参数不过 schema 时也在宿主侧挡下", asy
 	expect(badNumber.sent).toStrictEqual([]);
 });
 
-it("AC10: chrome_act 的默认规则里有一条讲 see 多花 token", () => {
-	const rule = TOOL_SPECS.chrome_act.promptGuidelines.find(
-		(line) => line.includes("see") && line.includes("token"),
+it("AC10: 只在需要更新页面时请求快照", () => {
+	expect(TOOL_SPECS.chrome_act.promptGuidelines).toContain(
+		"Request see only if you need the updated page.",
 	);
-
-	expect(rule).toBeDefined();
 });
 
 it("AC4: batch 的步骤不能再是 batch", async () => {
@@ -404,8 +424,8 @@ it("AC4: batch 的步骤不能再是 batch", async () => {
 	const result = await run("chrome_act", {
 		action: "batch",
 		steps: [
-			{ action: "click", args: { ref: "e1" } },
-			{ action: "batch", args: { steps: [] } },
+			{ action: "click", ref: "e1" },
+			{ action: "batch", steps: [] },
 		],
 	});
 
@@ -446,8 +466,8 @@ it("AC2: 子步骤没写 tab 时继承顶层的 tab", async () => {
 		action: "batch",
 		tab: "8",
 		steps: [
-			{ action: "click", args: { ref: "e1" } },
-			{ action: "click", args: { ref: "e2", tab: "9" } },
+			{ action: "click", ref: "e1" },
+			{ action: "click", ref: "e2", tab: "9" },
 		],
 	});
 
@@ -468,7 +488,7 @@ it("AC2: 顶层与子步骤都没写 tab 时不给扩展塞 tabId", async () => 
 
 	await run("chrome_act", {
 		action: "batch",
-		steps: [{ action: "click", args: { ref: "e1" } }],
+		steps: [{ action: "click", ref: "e1" }],
 	});
 
 	expect(nth(sent, 0).params).not.toHaveProperty("tabId");
@@ -485,7 +505,7 @@ it("AC3: batch 结束后支持顶层 see", async () => {
 	const result = await run("chrome_act", {
 		action: "batch",
 		see: "text",
-		steps: [{ action: "click", args: { ref: "e1" } }],
+		steps: [{ action: "click", ref: "e1" }],
 	});
 
 	expect(sent.map((item) => item.action)).toStrictEqual([
@@ -511,8 +531,8 @@ it("AC2: batch 里 navigate 的超时被剩余预算夹住", async () => {
 	await run("chrome_act", {
 		action: "batch",
 		steps: [
-			{ action: "click", args: { ref: "e1" } },
-			{ action: "navigate", args: { url: "https://a" } },
+			{ action: "click", ref: "e1" },
+			{ action: "navigate", url: "https://a" },
 		],
 	});
 
@@ -534,10 +554,12 @@ it("AC9: batch 里 wait 的等待超时被剩余预算夹住，kind 与 value �
 	await run("chrome_act", {
 		action: "batch",
 		steps: [
-			{ action: "click", args: { ref: "e1" } },
+			{ action: "click", ref: "e1" },
 			{
 				action: "wait",
-				args: { kind: "selector", value: "#done", timeout_ms: 15_000 },
+				kind: "selector",
+				value: "#done",
+				timeout_ms: 15_000,
 			},
 		],
 	});
@@ -564,8 +586,8 @@ it("AC2: batch 的预算用尽时停在下一步并报 timeout", async () => {
 	const result = await run("chrome_act", {
 		action: "batch",
 		steps: [
-			{ action: "click", args: { ref: "e1" } },
-			{ action: "click", args: { ref: "e2" } },
+			{ action: "click", ref: "e1" },
+			{ action: "click", ref: "e2" },
 		],
 	});
 

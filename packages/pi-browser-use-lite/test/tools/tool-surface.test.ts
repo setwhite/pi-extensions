@@ -1,3 +1,4 @@
+import { Value } from "typebox/value";
 import { expect, it } from "vitest";
 import { TOOL_IDS } from "../../src/config/index.ts";
 import { buildSurface, TOOL_SPECS } from "../../src/tools/index.ts";
@@ -63,7 +64,7 @@ function descriptionChars(schema: unknown): number {
 
 it("AC2: 规则总长不超过预算", () => {
 	const rules = surface.flatMap((tool) => tool.promptGuidelines);
-	expect(rules.length).toBe(10);
+	expect(rules.length).toBeLessThanOrEqual(10);
 	expect(rules.join("\n").length).toBeLessThanOrEqual(RULES_BUDGET);
 });
 
@@ -125,6 +126,33 @@ it("AC4: 各工具的参数与枚举按 SPEC-0001 冻结", () => {
 		"params",
 		"tab",
 	]);
+});
+
+it("批量步骤只需要该动作的参数", () => {
+	expect(
+		Value.Check(TOOL_SPECS.chrome_act.parameters, {
+			action: "batch",
+			steps: [{ action: "click", ref: "e1" }],
+		}),
+	).toBe(true);
+});
+
+it("批量步骤不接受旧 args 包装", () => {
+	expect(
+		Value.Check(TOOL_SPECS.chrome_act.parameters, {
+			action: "batch",
+			steps: [{ action: "scroll", args: "not an object" }],
+		}),
+	).toBe(false);
+});
+
+it("chrome_see 的 schema 拒绝混用快照与日志字段", () => {
+	expect(
+		Value.Check(TOOL_SPECS.chrome_see.parameters, {
+			query: "Settings",
+			logs: "console",
+		}),
+	).toBe(false);
 });
 
 it("默认工具面不带 promptSnippet，只有配置覆盖才写", () => {

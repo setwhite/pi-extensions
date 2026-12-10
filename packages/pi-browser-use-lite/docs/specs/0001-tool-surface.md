@@ -30,18 +30,18 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 |---|---|---|
 | `navigate` | `url`、`init_script` | 导航并等加载 |
 | `click` | `ref` / `selector` / `x`+`y` | 真实鼠标点击 |
-| `type` | `text`、`replace`、`press` | 追加；`replace` 先清空 |
+| `type` | `text` 或 `press`，可带 `replace` | 向当前焦点输入。`replace` 先清空 |
 | `fill` | `fields` | 逐字段整体替换 |
 | `press` | `key` | 单键或组合键。组合键写成 `Ctrl+A`。单字符键按 `KeyboardEvent.key` 区分大小写：`a` 与 `A` 是两个键。除表里的键名外支持 `Space`、`" "` 与 `F1`-`F12` |
 | `hover` | `ref` / `selector` / 坐标 | 指针移动 |
-| `drag` | `from_*`、`to_*` | 指针拖拽 |
+| `drag` | `from`、`to` | 指针拖拽。每端选 `{ ref }`、`{ selector }` 或 `{ x, y }` |
 | `scroll` | `dy`、`dx` | 滚轮事件 |
 | `upload` | `paths` | 截获 file chooser |
 | `eval` | `js` | 页面求值 |
 | `wait` | `kind`、`value`、`timeout_ms` | `kind` 取 `selector` / `expression` / `text` |
-| `batch` | `steps`、`see` | 顺序执行；步骤可带 `optional`，动作取其余 11 个之一（不能再是 `batch`），没写 `tab` 时用顶层的 |
+| `batch` | `steps`、`see` | 顺序执行。步骤与单步用同一组字段，不套 `args`。步骤可带 `optional`，不能再是 `batch`，未写 `tab` 时用顶层的 |
 
-**`chrome_see`** — 读取。`mode` 取 `refs`（默认）、`text`、`changes`、`full`。
+**`chrome_see`** — 选快照、日志列表或单条网络请求。快照不带 `logs`、`request_id` 或 `clear`。`mode` 取 `refs`（默认）、`text`、`changes`、`full`。
 
 | mode | 给什么 | 默认上限 |
 |---|---|---|
@@ -63,7 +63,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | `selector` | 按 CSS 选择器深查单个元素 |
 | `logs` | `console` 或 `network` |
 | `request_id` | 取单条请求详情 |
-| `clear` | 读完清空该日志 |
+| `clear` | 读完清空日志列表；不能和 `request_id` 一起传 |
 
 日志按标签页各存一份，从该标签页本次导航的 `webNavigation.onCommitted` 起抓，跨后续同标签页的导航保留，直到 `clear`。`console` 记级别、文本、时间，上限 500 条，满了丢最旧的。`network` 记方法、URL、状态、耗时，上限 1,000 条，满了丢最旧的。请求体与响应体各截到 200,000 字符。`request_id` 取单条详情。抓不到就往 `logs` 的头部写一行说明，不阻塞导航。
 

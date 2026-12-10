@@ -59,12 +59,12 @@ Upgrade with `pi update --extensions`, remove with `pi remove <source>`. The loa
 | `press` | string | no | `type` | Key to send after typing, such as `Enter`. |
 | `fields` | array | yes for `fill` | `fill` | `{ ref?, selector?, value }` per field; `value` replaces the current content. |
 | `key` | string | yes for `press` | `press` | Key to press on its own, chords included. |
-| `from_ref` `from_selector` `from_x` `from_y` `to_*` | string / number | yes for `drag` | `drag` | Start and end point, each as a ref, selector or coordinates. |
+| `from`, `to` | object | yes for `drag` | `drag` | Each is `{ ref }`, `{ selector }` or `{ x, y }` in viewport CSS pixels. |
 | `dx` `dy` | number | no | `scroll` | Scroll delta in CSS pixels; default 0. Positive `dy` scrolls down, positive `dx` scrolls right. |
 | `paths` | string[] | yes for `upload` | `upload` | Absolute paths; the next file chooser receives them. |
 | `js` | string | yes for `eval` | `eval` | JavaScript awaited in the page, so it may return a promise. |
 | `kind` `value` `timeout_ms` | string / string / number | yes for `wait` | `wait` | `kind` is `selector`, `expression` or `text`; `value` is what to wait for; `timeout_ms` defaults to 15000. |
-| `steps` | array | yes for `batch` | `batch` | At most 50 steps of `{ action, optional?, args? }`. No nested batch. A failure stops the batch unless the step is `optional`. |
+| `steps` | array | yes for `batch` | `batch` | 1–50 single-action objects, such as `{ action: "click", ref: "e1" }`. Steps inherit `tab` if omitted. No nested batch. A failure stops the batch unless the step is `optional`. |
 
 `chrome_see({ mode?, ... })`
 
@@ -74,9 +74,9 @@ Upgrade with `pi update --extensions`, remove with `pi remove <source>`. The loa
 | `query` | string | no | What you are looking for, in natural language; returns refs. |
 | `ref` | string | no | Ref to inspect in depth. |
 | `selector` | string | no | CSS selector to inspect instead of a ref. |
-| `logs` | string | no | `console` or `network`. Sending it switches the call from a snapshot to log records. |
-| `request_id` | string | no | Id of one network request; returns its full record with bodies. |
-| `clear` | boolean | no | Empty the log after reading it. |
+| `logs` | string | no | `console` or `network`. Do not combine with snapshot fields. |
+| `request_id` | string | no | Read one network request with its captured bodies. Do not combine with snapshot fields. |
+| `clear` | boolean | no | Empty a log list after reading it. Requires `logs` without `request_id`. |
 | `tab` | string | no | Tab id, URL substring or title substring. |
 
 `chrome_tab({ action, tab?, url? })`

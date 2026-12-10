@@ -1,6 +1,6 @@
 /**
  * `chrome_act`：把 action 翻成动作与 params，调桥，把结果翻成判定行、变更行与可选快照。
- * `batch` 在这里递归执行，用的是同一份翻法。
+ * `batch` 先检查所有步骤，再用单步的执行路径依次运行。
  */
 
 import {
@@ -12,8 +12,13 @@ import {
 } from "../../format/index.ts";
 import type { ActionName } from "../../protocol/index.ts";
 import { classify, errorInfo } from "../errors.ts";
-import { WAIT_KINDS } from "../index.ts";
 import { okResult, type ToolResult } from "../result.ts";
+import {
+	DEFAULT_WAIT_MS,
+	extraActField,
+	MAX_BATCH_STEPS,
+	WAIT_KINDS,
+} from "../schema.ts";
 import {
 	call,
 	changedOf,
@@ -27,12 +32,6 @@ import {
 } from "./common.ts";
 import { snapshotOf } from "./see.ts";
 
-/** `batch` 的步数上限。SPEC-0001 非功能：50 步。 */
-export const MAX_BATCH_STEPS = 50;
-
-/** `wait` 的默认上限。SPEC-0001 非功能：15 秒。 */
-export const DEFAULT_WAIT_MS = 15_000;
-
 /** `chrome_act` 的参数。字段名按 SPEC-0001 的动作表。 */
 export interface ActParams {
 	action: string;
@@ -41,12 +40,15 @@ export interface ActParams {
 	[key: string]: unknown;
 }
 
-/** `batch` 的一步。`args` 与顶层调用的参数同名。 */
 interface BatchStep {
-	action: string;
-	optional?: boolean;
-	args?: Record<string, unknown>;
+	params: ActParams;
+	optional: boolean;
 }
+
+type Locator =
+	| { ref: string }
+	| { selector: string }
+	| { x: number; y: number };
 
 /** 一步的动作计划：发哪条命令、带什么参数、判定行怎么写、超时多少。 */
 interface ActPlan {
@@ -67,6 +69,14 @@ export async function runAct(
 	if (params.action === "batch") return runBatch(ctx, params, timeoutMs);
 	// 先查参数：解析 tab 与发命令都要过桥，注定失败的调用不该占一趟往返。
 	assertArgs(params);
+	return runOne(ctx, params, timeoutMs);
+}
+
+async function runOne(
+	ctx: RunContext,
+	params: ActParams,
+	timeoutMs?: number,
+): Promise<ToolResult> {
 	const plan = await planOf(ctx, params, timeoutMs);
 	const result = await call(ctx, plan.command, plan.params, plan.timeoutMs);
 	if (plan.recordsTarget) {
@@ -123,11 +133,7 @@ async function runBatch(
 				done.join("\n"),
 			);
 		try {
-			const result = await runAct(
-				ctx,
-				{ ...stepArgs(step, params.tab), action: step.action },
-				remaining,
-			);
+			const result = await runOne(ctx, step.params, remaining);
 			done.push(textOf(result));
 		} catch (cause) {
 			const info = cause instanceof ExecError ? cause.info : classify(cause);
@@ -159,44 +165,44 @@ async function runBatch(
  */
 function batchStepsOf(params: ActParams): BatchStep[] {
 	assertTabParam(params.tab);
+	assertFields(params);
 	if (!Array.isArray(params.steps) || params.steps.length === 0)
 		throw badArgs("batch needs a non-empty steps array");
-	const steps = params.steps as BatchStep[];
+	const steps: unknown[] = params.steps;
 	if (steps.length > MAX_BATCH_STEPS)
 		throw badArgs(
 			`batch takes at most ${MAX_BATCH_STEPS} steps, got ${steps.length}`,
 		);
-	// schema 已经挡掉嵌套，这里再挡一次：工具参数来自模型，schema 校验与执行器之间的缝不该靠 schema 守。
-	const nested = steps.findIndex((step) => step.action === "batch");
-	if (nested >= 0)
-		throw badArgs(
-			`step ${nested + 1} of ${steps.length} cannot be a batch step`,
-		);
-	for (const [index, step] of steps.entries()) {
+	return steps.map((step, index) => {
+		const where = `step ${index + 1} of ${steps.length}`;
+		if (!isRecord(step) || typeof step.action !== "string")
+			throw badArgs(`${where} needs an action`);
+		if (step.action === "batch")
+			throw badArgs(`${where} cannot be a batch step`);
+
+		const { optional, action, ...fields } = step;
+		const input = { ...fields, action } as ActParams;
+		if (input.tab === undefined && params.tab !== undefined)
+			input.tab = params.tab;
 		try {
-			assertArgs({ ...stepArgs(step, params.tab), action: step.action });
+			if (optional !== undefined && typeof optional !== "boolean")
+				throw badArgs("optional must be a boolean");
+			assertArgs(input);
 		} catch (cause) {
 			if (!(cause instanceof ExecError)) throw cause;
 			throw new ExecError({
 				...cause.info,
-				message: `step ${index + 1} of ${steps.length}: ${cause.info.message}`,
+				message: `${where}: ${cause.info.message}`,
 			});
 		}
-	}
-	return steps;
+		return { params: input, optional: optional === true };
+	});
 }
 
-/**
- * 一步的参数。子步骤没写 `tab` 时用顶层的：整批常常只打一个标签，
- * 每步抄一遍 `args.tab` 是纯噪声；写了就按子步骤的来。
- */
-function stepArgs(
-	step: BatchStep,
-	tab: string | undefined,
-): Record<string, unknown> {
-	const args = step.args ?? {};
-	if (tab === undefined || args.tab !== undefined) return args;
-	return { ...args, tab };
+function assertFields(params: ActParams): void {
+	const unexpected = extraActField(params.action, params);
+	if (unexpected !== undefined)
+		throw badArgs(`${params.action} does not take ${unexpected}`);
 }
 
 /** 动作之后附一次快照。单动作与 `batch` 共用这一份：正文顺序与 details 形状都只有一处。 */
@@ -224,14 +230,14 @@ function badArgs(message: string): ExecError {
  */
 function assertArgs(params: ActParams): void {
 	assertTabParam(params.tab);
+	assertFields(params);
 	switch (params.action) {
 		case "navigate":
 			requiredText(params.url, "navigate url");
 			return;
 		case "click":
 		case "hover":
-			// 与 planOf 共用一份定位检查：写错定位方式只在 locatorOf 里报一次。
-			locatorOf(params);
+			targetOf(params, params.action);
 			return;
 		case "type":
 			if (params.text !== undefined && typeof params.text !== "string")
@@ -247,19 +253,10 @@ function assertArgs(params: ActParams): void {
 			if (!Array.isArray(fields) || fields.length === 0)
 				throw badArgs("fill needs a non-empty fields array");
 			for (const [index, field] of fields.entries()) {
-				const item = field as {
-					ref?: unknown;
-					selector?: unknown;
-					x?: unknown;
-					y?: unknown;
-					value?: unknown;
-				};
-				if (typeof item.value !== "string")
-					throw badArgs(`fill field ${index + 1} needs a string value`);
-				if (!fieldTarget(item))
-					throw badArgs(
-						`fill field ${index + 1} needs ref, selector or x with y`,
-					);
+				const where = `fill field ${index + 1}`;
+				if (!isRecord(field) || typeof field.value !== "string")
+					throw badArgs(`${where} needs a string value`);
+				targetOf(field, where);
 			}
 			return;
 		}
@@ -269,8 +266,8 @@ function assertArgs(params: ActParams): void {
 				throw badArgs("press key must be a non-empty string");
 			return;
 		case "drag":
-			pointOf(params, "from_");
-			pointOf(params, "to_");
+			targetOf(params.from, "drag from");
+			targetOf(params.to, "drag to");
 			return;
 		case "scroll":
 			optionalNumber(params.dx, "scroll dx");
@@ -302,7 +299,6 @@ function assertArgs(params: ActParams): void {
 	}
 }
 
-/** 公共参数 `tab`。子步骤的 `args` 不过 schema，类型在这里补一道。 */
 function assertTabParam(tab: unknown): void {
 	if (tab !== undefined) requiredText(tab, "tab");
 }
@@ -332,18 +328,8 @@ function nonEmpty(value: unknown): value is string {
 	return typeof value === "string" && value !== "";
 }
 
-/** `fill` 的一个字段有没有可用的定位方式：ref、selector 或 x+y。 */
-function fieldTarget(field: {
-	ref?: unknown;
-	selector?: unknown;
-	x?: unknown;
-	y?: unknown;
-}): boolean {
-	return (
-		nonEmpty(field.ref) ||
-		nonEmpty(field.selector) ||
-		(typeof field.x === "number" && typeof field.y === "number")
-	);
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -379,13 +365,13 @@ async function planOf(
 		}
 		case "click":
 		case "hover": {
-			const locator = locatorOf(params);
+			const target = targetOf(params, params.action);
 			return {
 				command: params.action === "click" ? "page.click" : "page.hover",
-				params: { ...tab, ...locator.params },
-				line: `ok: ${params.action} ${locator.label}`,
+				params: { ...tab, ...target },
+				line: `ok: ${params.action} ${targetLabel(target)}`,
 				timeoutMs: limit,
-				ref: locator.ref,
+				ref: "ref" in target ? target.ref : undefined,
 			};
 		}
 		case "type":
@@ -414,18 +400,16 @@ async function planOf(
 				line: `ok: press ${String(params.key)}`,
 				timeoutMs: limit,
 			};
-		case "drag":
+		case "drag": {
+			const from = targetOf(params.from, "drag from");
+			const to = targetOf(params.to, "drag to");
 			return {
 				command: "page.drag",
-				params: {
-					...tab,
-					from: pointOf(params, "from_"),
-					to: pointOf(params, "to_"),
-					steps: config.input.dragSteps,
-				},
-				line: `ok: drag ${pointText(params, "from_")} -> ${pointText(params, "to_")}`,
+				params: { ...tab, from, to, steps: config.input.dragSteps },
+				line: `ok: drag ${targetLabel(from)} -> ${targetLabel(to)}`,
 				timeoutMs: limit,
 			};
+		}
 		case "scroll":
 			return {
 				command: "page.scroll",
@@ -488,54 +472,31 @@ function withinBudget(original: number, budget: number | undefined): number {
 	return budget === undefined ? original : Math.min(original, budget);
 }
 
-/** 一次调用的定位方式：`ref`、`selector` 或 `x`+`y`。缺了就报 `bad_args`。 */
-function locatorOf(params: ActParams): {
-	params: Record<string, unknown>;
-	label: string;
-	ref?: string;
-} {
-	if (typeof params.ref === "string" && params.ref !== "")
-		return {
-			params: { ref: params.ref },
-			label: `ref=${params.ref}`,
-			ref: params.ref,
-		};
-	if (typeof params.selector === "string" && params.selector !== "")
-		return {
-			params: { selector: params.selector },
-			label: `selector=${params.selector}`,
-		};
-	if (typeof params.x === "number" && typeof params.y === "number")
-		return {
-			params: { x: params.x, y: params.y },
-			label: `x=${params.x} y=${params.y}`,
-		};
-	throw badArgs(`${params.action} needs ref, selector or x with y`);
+/** 一次只能用一个定位方式；坐标必须成对。 */
+function targetOf(input: unknown, where: string): Locator {
+	if (isRecord(input)) {
+		const { ref, selector, x, y } = input;
+		if (x === undefined && y === undefined) {
+			if (nonEmpty(ref) && selector === undefined) return { ref };
+			if (nonEmpty(selector) && ref === undefined) return { selector };
+		} else if (
+			ref === undefined &&
+			selector === undefined &&
+			typeof x === "number" &&
+			Number.isFinite(x) &&
+			typeof y === "number" &&
+			Number.isFinite(y)
+		) {
+			return { x, y };
+		}
+	}
+	throw badArgs(`${where} needs ref, selector or x with y`);
 }
 
-/** `from_*` 与 `to_*` 两组参数各成一个点。缺定位就报 `bad_args`。 */
-function pointOf(
-	params: ActParams,
-	prefix: "from_" | "to_",
-): Record<string, unknown> {
-	const ref = params[`${prefix}ref`];
-	if (nonEmpty(ref)) return { ref };
-	const selector = params[`${prefix}selector`];
-	if (nonEmpty(selector)) return { selector };
-	const x = params[`${prefix}x`];
-	const y = params[`${prefix}y`];
-	if (typeof x === "number" && typeof y === "number") return { x, y };
-	throw badArgs(
-		`drag needs ${prefix}ref, ${prefix}selector or ${prefix}x with ${prefix}y`,
-	);
-}
-
-function pointText(params: ActParams, prefix: "from_" | "to_"): string {
-	const ref = params[`${prefix}ref`];
-	if (nonEmpty(ref)) return `ref=${ref}`;
-	const selector = params[`${prefix}selector`];
-	if (nonEmpty(selector)) return `selector=${selector}`;
-	return `x=${String(params[`${prefix}x`])} y=${String(params[`${prefix}y`])}`;
+function targetLabel(locator: Locator): string {
+	if ("ref" in locator) return `ref=${locator.ref}`;
+	if ("selector" in locator) return `selector=${locator.selector}`;
+	return `x=${locator.x} y=${locator.y}`;
 }
 
 function formatDelta(params: ActParams): string {

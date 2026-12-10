@@ -10,8 +10,9 @@ import {
 	snapshotText,
 	valueText,
 } from "../../format/index.ts";
+import { errorInfo } from "../errors.ts";
 import { okResult, type ToolResult } from "../result.ts";
-import { call, type RunContext, tabParams } from "./common.ts";
+import { call, ExecError, type RunContext, tabParams } from "./common.ts";
 
 /** `chrome_see` 的参数。日志与快照共用。 */
 export interface SeeParams {
@@ -31,8 +32,25 @@ export async function runSee(
 	params: SeeParams,
 	timeoutMs?: number,
 ): Promise<ToolResult> {
-	if (params.logs !== undefined || params.request_id !== undefined)
-		return runLogs(ctx, params, timeoutMs);
+	const hasLogs = params.logs !== undefined;
+	const hasRequest = params.request_id !== undefined;
+	const hasSnapshot = [
+		params.mode,
+		params.query,
+		params.ref,
+		params.selector,
+	].some((value) => value !== undefined);
+	if ((hasLogs || hasRequest) && hasSnapshot)
+		throw new ExecError(
+			errorInfo("bad_args", "choose a snapshot or logs, not both"),
+		);
+	if (params.clear !== undefined && (!hasLogs || hasRequest))
+		throw new ExecError(errorInfo("bad_args", "clear needs a log list"));
+	if (hasRequest && params.logs === "console")
+		throw new ExecError(
+			errorInfo("bad_args", "request_id is only for network logs"),
+		);
+	if (hasLogs || hasRequest) return runLogs(ctx, params, timeoutMs);
 
 	const snapshot = await snapshotOf(ctx, params, timeoutMs);
 	return okResult(snapshotText(snapshot), detailsOf(snapshot));

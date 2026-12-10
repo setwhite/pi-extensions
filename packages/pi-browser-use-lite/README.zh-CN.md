@@ -59,12 +59,12 @@ pi install npm:pi-browser-use-lite
 | `press` | string | 否 | `type` | 打完字再发的键，例如 `Enter`。 |
 | `fields` | array | `fill` 必填 | `fill` | 每个字段 `{ ref?, selector?, value }`；`value` 覆盖原内容。 |
 | `key` | string | `press` 必填 | `press` | 单独按下的键，组合键也行。 |
-| `from_ref` `from_selector` `from_x` `from_y` `to_*` | string / number | `drag` 必填 | `drag` | 起点与终点，各自用 ref、选择器或坐标。 |
+| `from`、`to` | object | `drag` 必填 | `drag` | 各填 `{ ref }`、`{ selector }` 或 `{ x, y }`。坐标用视口 CSS 像素。 |
 | `dx` `dy` | number | 否 | `scroll` | 滚动量（CSS 像素），默认 0。`dy` 为正向下，`dx` 为正向右。 |
 | `paths` | string[] | `upload` 必填 | `upload` | 绝对路径；下一次文件选择框会收到它们。 |
 | `js` | string | `eval` 必填 | `eval` | 在页面里执行的 JavaScript，会 await，所以可以返回 promise。 |
 | `kind` `value` `timeout_ms` | string / string / number | `wait` 必填 | `wait` | `kind` 取 `selector`、`expression` 或 `text`；`value` 是等什么；`timeout_ms` 默认 15000。 |
-| `steps` | array | `batch` 必填 | `batch` | 最多 50 步，每步 `{ action, optional?, args? }`。不能嵌套 batch。某步失败即停，除非该步标了 `optional`。 |
+| `steps` | array | `batch` 必填 | `batch` | 1 至 50 个单步对象，如 `{ action: "click", ref: "e1" }`。步骤未传 `tab` 时继承顶层值。不能嵌套 batch。某步失败即停，除非该步标了 `optional`。 |
 
 `chrome_see({ mode?, ... })`
 
@@ -74,9 +74,9 @@ pi install npm:pi-browser-use-lite
 | `query` | string | 否 | 用自然语言说找什么；返回 refs。 |
 | `ref` | string | 否 | 要深查的 ref。 |
 | `selector` | string | 否 | 用 CSS 选择器代替 ref 深查。 |
-| `logs` | string | 否 | `console` 或 `network`。带上它就改读日志，不再返回快照。 |
-| `request_id` | string | 否 | 某条网络请求的 id；返回带响应体的完整记录。 |
-| `clear` | boolean | 否 | 读完清空日志。 |
+| `logs` | string | 否 | `console` 或 `network`。不要与快照字段混用。 |
+| `request_id` | string | 否 | 读取一条网络请求及捕获的请求体、响应体。不要与快照字段混用。 |
+| `clear` | boolean | 否 | 读完清空日志列表。需要 `logs`，不能带 `request_id`。 |
 | `tab` | string | 否 | 标签 id、URL 子串或标题子串。 |
 
 `chrome_tab({ action, tab?, url? })`

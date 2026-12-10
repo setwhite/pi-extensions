@@ -118,6 +118,29 @@ it("logs 为空时给一行说明，不回空正文", async () => {
 	expect(result.details).toMatchObject({ logs: "console", count: 0 });
 });
 
+it.each([
+	[
+		{ query: "Settings", logs: "console" },
+		"choose a snapshot or logs, not both",
+	],
+	[{ clear: true }, "clear needs a log list"],
+	[
+		{ logs: "network", request_id: "r1", clear: true },
+		"clear needs a log list",
+	],
+	[
+		{ logs: "console", request_id: "r1" },
+		"request_id is only for network logs",
+	],
+])("拒绝混用字段 %j，且不发命令", async (params, message) => {
+	const { run, sent } = harness();
+
+	const result = await run("chrome_see", params);
+
+	expect(textOf(result).split("\n")[0]).toBe(`bad_args: ${message}`);
+	expect(sent).toEqual([]);
+});
+
 it("request_id 取单条请求详情", async () => {
 	const { run, sent } = harness({
 		reply: () => ({ url: "https://a", body: "x" }),
