@@ -1,6 +1,8 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import type { GuidanceFace } from "../config/index.ts";
 import { errorText, writeChildResult } from "../protocol/index.ts";
 import { childFailure } from "./error.ts";
+import { guidanceFromEnv } from "./guidance.ts";
 import { createRequestInputTool } from "./tool.ts";
 import type { ChildRegistrar, ChildTurnEndEvent } from "./types.ts";
 
@@ -8,6 +10,8 @@ export interface ChildOptions {
 	runDir: string | undefined;
 	/** 深度 1 护栏：子侧永远不注册 spawn，深度不足时干脆什么都不注册。 */
 	depth: number;
+	/** 父侧配置里的 guidance.request_input；缺省从 PI_SUBAGENT_GUIDANCE 读。 */
+	guidance?: GuidanceFace;
 }
 
 export function textOf(message: unknown): string {
@@ -39,10 +43,12 @@ function errorMessageOf(message: unknown): string | undefined {
 /** 子代理侧：只注册提问工具，并在每个回合结束同步落盘。 */
 export function registerChild(pi: ChildRegistrar, options: ChildOptions): void {
 	const { runDir, depth } = options;
+	const guidance =
+		options.guidance ?? guidanceFromEnv(process.env.PI_SUBAGENT_GUIDANCE);
 	if (runDir === undefined || runDir === "" || depth < 1) {
 		return;
 	}
-	pi.registerTool(createRequestInputTool({ runDir }));
+	pi.registerTool(createRequestInputTool({ runDir, guidance }));
 
 	pi.on("turn_end", async (event: ChildTurnEndEvent, ctx) => {
 		try {

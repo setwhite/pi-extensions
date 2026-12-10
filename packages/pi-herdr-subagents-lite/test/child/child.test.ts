@@ -19,6 +19,36 @@ describe("child extension", () => {
 		expect(tools.map((tool) => tool.name)).toEqual(["request_input"]);
 	});
 
+	it("applies the guidance env to the tool", () => {
+		const { pi, tools } = fakePi();
+
+		process.env.PI_SUBAGENT_GUIDANCE = JSON.stringify({
+			description: "Ask me.",
+		});
+		try {
+			registerChild(pi, { runDir: tempDir(), depth: 1 });
+		} finally {
+			delete process.env.PI_SUBAGENT_GUIDANCE;
+		}
+
+		expect(tools[0]?.description).toBe("Ask me.");
+	});
+
+	it("keeps the default text when the guidance env is broken", () => {
+		const { pi, tools } = fakePi();
+
+		process.env.PI_SUBAGENT_GUIDANCE = '{"promptGuidelines":"nope"}';
+		try {
+			registerChild(pi, { runDir: tempDir(), depth: 1 });
+		} finally {
+			delete process.env.PI_SUBAGENT_GUIDANCE;
+		}
+
+		expect(tools[0]?.description).toBe(
+			"Ask the agent that started you; the answer arrives as a message.",
+		);
+	});
+
 	it("writes the assistant text on every turn end", async () => {
 		const runDir = tempDir();
 		const { pi, fire } = fakePi();

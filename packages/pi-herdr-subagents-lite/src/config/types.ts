@@ -18,7 +18,21 @@ export const CONFIG_KEYS = [
 	"stallWarnMs",
 	"closeChildrenOn",
 	"runRetentionMs",
+	"guidance",
 ] as const;
+
+/** 一个工具面的默认文案覆盖；缺省字段回退内置文案。 */
+export interface GuidanceFace {
+	description?: string;
+	promptSnippet?: string;
+	promptGuidelines?: string[];
+}
+
+/** 键是固定工具 id，不随 toolName 改名。 */
+export interface Guidance {
+	subagent?: GuidanceFace & { spawnNote?: string };
+	request_input?: GuidanceFace;
+}
 
 export interface Config {
 	enabled: boolean;
@@ -31,4 +45,5 @@ export interface Config {
 	stallWarnMs: number;
 	closeChildrenOn: ShutdownReason[];
 	runRetentionMs: number;
+	guidance: Guidance;
 }

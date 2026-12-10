@@ -109,13 +109,17 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
   // 默认 ["quit", "reload"]。可选值：new、resume、fork、quit、reload。
   "closeChildrenOn": ["quit", "reload"],
   // 默认 2592000000（30 天），范围 0..31536000000 毫秒。0 = 不清理。
-  "runRetentionMs": 2592000000
+  "runRetentionMs": 2592000000,
+  // 默认 {}。按工具 id 覆盖内置提示词：subagent 支持 description、promptSnippet、promptGuidelines、spawnNote；request_input 支持前三项。空串清空文本，空数组清空规则。
+  "guidance": {}
 }
 ```
 
 严格 JSON，加载时读一次。未知键、类型不对或数值越界都会在加载时中止扩展，并一次性报出所有问题。
 
 修改配置后执行 `/reload` 或重启 pi 生效。
+
+`guidance` 逐字段替换内置英文提示词，缺省字段保留默认值。空串 `""` 清空文本字段，空数组 `[]` 清空规则；默认规则里的 `tool-name` 会换成配置的工具名。键是固定 id `subagent` 与 `request_input`，改工具名不影响它们。
 
 `closeChildrenOn` 列出哪些会话结束原因会关闭子代理 pane：`new`、`resume`、`fork`、`quit`、`reload`。父会话以列出的原因结束时，关掉它派生的子代理 pane；其他原因只停投递与监视，pane 保留。默认 `["quit", "reload"]`。
 
@@ -130,6 +134,7 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 | [Spec 0001](docs/specs/0001-v1-contract.md) | 已废弃的 v1 契约，只留历史 |
 | [Spec 0002](docs/specs/0002_v2_architecture_spec.md) | 当前 v2 契约 |
 | [Spec 0003](docs/specs/0003-agy2pi-cli.md) | agy2pi CLI 与 AGY Skill 契约 |
+| [Spec 0004](docs/specs/0004-model-facing-prompts.md) | 两侧模型面提示词 |
 | [Research](docs/research/) | herdr 与 pi 的实测记录 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本说明 |
 

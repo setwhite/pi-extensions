@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { readGuidance } from "./guidance.ts";
 import { configFile } from "./paths.ts";
 import { isRaw, type Raw, Reader } from "./reader.ts";
 import { CONFIG_KEYS, type Config } from "./types.ts";
@@ -11,7 +12,12 @@ export {
 	runsDir,
 	sessionsDir,
 } from "./paths.ts";
-export type { Config, ShutdownReason } from "./types.ts";
+export type {
+	Config,
+	Guidance,
+	GuidanceFace,
+	ShutdownReason,
+} from "./types.ts";
 export { CONFIG_KEYS, SHUTDOWN_REASONS } from "./types.ts";
 
 const DAY_MS = 86_400_000;
@@ -35,6 +41,7 @@ function parse(raw: Raw, file: string): Config {
 			0,
 			365 * DAY_MS,
 		),
+		guidance: readGuidance(raw.guidance, reader.problems),
 	};
 	if (reader.problems.length > 0) {
 		throw new Error(`invalid config ${file}: ${reader.problems.join("; ")}`);

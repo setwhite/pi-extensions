@@ -43,7 +43,7 @@ const strings = {
 	items: { type: "string", minLength: 1 },
 } as const;
 
-/** 只写模型猜不到或容易猜反的字段；id/objective/context/cwd/model/thinking 看名字就够。 */
+/** 只写模型猜不到或容易猜反的字段；id/objective/context/cwd 看名字就够。 */
 export const parameters = Type.Unsafe<SubagentParameters>({
 	type: "object",
 	oneOf: [
@@ -68,8 +68,18 @@ export const parameters = Type.Unsafe<SubagentParameters>({
 					...strings,
 					description: "Extra skill paths.",
 				},
-				model: { type: "string", minLength: 1 },
-				thinking: { type: "string", minLength: 1 },
+				model: {
+					type: "string",
+					minLength: 1,
+					description:
+						"Omit unless the user named a model; the child then uses the default from pi settings.",
+				},
+				thinking: {
+					type: "string",
+					minLength: 1,
+					description:
+						"Omit unless the user asked for a level; the child then uses the default from pi settings.",
+				},
 			},
 			required: ["action", "id", "objective"],
 		},
@@ -102,7 +112,11 @@ export const parameters = Type.Unsafe<SubagentParameters>({
 			properties: {
 				action: { type: "string", const: "stop" },
 				id: ID,
-				removeWorktree: { type: "boolean" },
+				removeWorktree: {
+					type: "boolean",
+					description:
+						"Deletes the run's worktree after closing the pane; default false.",
+				},
 			},
 			required: ["action", "id"],
 		},

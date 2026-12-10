@@ -12,6 +12,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
 		stallWarnMs: 0,
 		closeChildrenOn: ["quit", "reload"],
 		runRetentionMs: 0,
+		guidance: {},
 		...overrides,
 	};
 }

@@ -90,6 +90,7 @@ v1 时代的决策（profile、inbox、turn 事件、轮询存活检测）保留
 ## 工具与配置
 
 - [0011](0011-config-surface.md) 可配置项
+- [0085](0085-guidance-config.md) 提示词覆盖按 `guidance` 分组，逐字段回退
 - [0067](0067-herdr-call-bounds.md) herdr 调用有超时，abort 贯穿
 - [0069](0069-profile-unknown-fields.md) profile 未知字段报错
 - [0034](0034-single-tool.md) 模型面只有一个工具，两个 action

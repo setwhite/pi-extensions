@@ -61,7 +61,7 @@ run -> herdr
 - `herdr` 只认 `node:net`，不知道 run、工具与状态机。
 - `run` 不 import pi，也不拼 pi 的 argv / env：命令边界在 `run/child.ts`（只声明 `kind` / `args` / `env` 三个位置），pi 的具体值由 `extension/pi-child.ts` 注入。`herdr.startAgent` 的 `kind` 同样由调用方传。
 - 宿主包 `@earendil-works/pi-coding-agent` 只允许出现在 `src/index.ts`、`extension/types.ts`、`tool/index.ts`、`child/index.ts`、`child/tool.ts`，且除 `src/index.ts` 外都是 type-only。`typebox` 只在 `tool/schema.ts` 与 `child/tool.ts`。
-- 子侧零主侧依赖：`child` 只 import `protocol`；宿主面仅 pi 的类型与 `typebox` schema。`src/index.ts` 按深度动态加载，子进程根本不加载主侧模块。
+- 子侧零主侧依赖：`child` 只 import `protocol`，以及 `config` 的类型（运行期不读配置）；宿主面仅 pi 的类型与 `typebox` schema。`src/index.ts` 按深度动态加载，子进程根本不加载主侧模块。
 - 上述边与模块出口由仓库根的 `scripts/check-imports.mjs` 执行（`pnpm check:imports`）。改图时同步改本包 `scripts/import-graph.mjs` 的 `edges` / `singleImport`。`test/boundary.test.ts` 直接断言分层：Core 零宿主依赖，`child` 零主侧依赖。
 
 ## 4. 不变量

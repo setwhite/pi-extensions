@@ -12,7 +12,7 @@ export const MAIN_SESSION_ID = "session-main";
 
 export interface FakePi {
 	pi: ExtensionRegistrar;
-	tools: Array<{ name: string }>;
+	tools: Array<{ name: string; description?: string }>;
 	messages: Array<{ message: AgentMessage; options: SendOptions | undefined }>;
 	notifications: Array<{ message: string; type: string | undefined }>;
 	ctx: SessionContext;
@@ -52,7 +52,7 @@ export function fakePi(): FakePi {
 			list.push(handler);
 			handlers.set(event, list);
 		},
-		registerTool(tool: { name: string }) {
+		registerTool(tool: { name: string; description?: string }) {
 			tools.push(tool);
 		},
 		sendMessage(message: AgentMessage, options?: SendOptions) {

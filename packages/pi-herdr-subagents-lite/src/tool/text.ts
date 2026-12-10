@@ -1,23 +1,25 @@
 import type { Config } from "../config/index.ts";
 
-const DEFAULT_DESCRIPTION = "Run and manage background subagents.";
+const DEFAULT_DESCRIPTION =
+	"Run pi subagents in herdr panes; results arrive later as messages.";
 
 const DEFAULT_GUIDELINES = [
-	"spawn is async; do not repeat the work or poll.",
-	"Split only for long, noisy, or parallel domain work; keep batching in codemode and tight reasoning here.",
-	"On needs_input, steer the answer if known; else ask the user and steer it back.",
+	"tool-name: spawn returns at once; do not wait, sleep, or poll.",
+	"tool-name: split off long, noisy, or parallel work; keep quick reads and decisions here.",
+	"tool-name: on needs_input, answer with steer; ask the user first when it is their call.",
 ];
 
-/** spawn 成功即交接；这句只出现在这一次结果里，占的上下文最小。 */
-export const SPAWN_NOTE =
-	"Dispatched. Do not duplicate; end turn or continue other work.";
+const DEFAULT_SPAWN_NOTE = "Do not duplicate; do other work or end the turn.";
 
+/** tool-name 占位符在注册时换成实际工具名，改名后规则跟着改。 */
 export function toolText(config: Config) {
+	const guidance = config.guidance.subagent ?? {};
 	return {
-		description: DEFAULT_DESCRIPTION,
-		promptSnippet: "",
-		promptGuidelines: DEFAULT_GUIDELINES.map(
-			(line) => `${config.toolName}: ${line}`,
+		description: guidance.description ?? DEFAULT_DESCRIPTION,
+		promptSnippet: guidance.promptSnippet ?? "",
+		promptGuidelines: (guidance.promptGuidelines ?? DEFAULT_GUIDELINES).map(
+			(line) => line.replaceAll("tool-name", config.toolName),
 		),
+		spawnNote: guidance.spawnNote ?? DEFAULT_SPAWN_NOTE,
 	};
 }

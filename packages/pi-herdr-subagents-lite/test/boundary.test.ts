@@ -60,7 +60,7 @@ describe("three-layer boundaries", () => {
 		expect(violations).toEqual([]);
 	});
 
-	it("child imports protocol and itself, never herdr/run/tool/extension or node:net", () => {
+	it("child imports protocol, config types and itself, never herdr/run/tool/extension or node:net", () => {
 		const violations: string[] = [];
 		for (const file of filesUnder(join(SRC, "child"))) {
 			for (const spec of specifiersOf(file)) {

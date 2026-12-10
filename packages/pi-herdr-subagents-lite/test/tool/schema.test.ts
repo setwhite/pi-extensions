@@ -29,7 +29,10 @@ describe("tool schema", () => {
 	it("describes only the fields whose name is not enough", () => {
 		expect(described().sort()).toEqual([
 			"message",
+			"model",
+			"removeWorktree",
 			"skills",
+			"thinking",
 			"tools",
 			"worktree",
 		]);
@@ -48,14 +51,25 @@ describe("tool schema", () => {
 		);
 		expect(all.skills?.description).toBe("Extra skill paths.");
 		expect(all.message?.description).toBe("Interrupts a running child first.");
+		expect(all.model?.description).toBe(
+			"Omit unless the user named a model; the child then uses the default from pi settings.",
+		);
+		expect(all.thinking?.description).toBe(
+			"Omit unless the user asked for a level; the child then uses the default from pi settings.",
+		);
+		expect(all.removeWorktree?.description).toBe(
+			"Deletes the run's worktree after closing the pane; default false.",
+		);
 	});
 });
 
 describe("tool text", () => {
 	const text = toolText(testConfig());
 
-	it("sends a one-line description", () => {
-		expect(text.description).toBe("Run and manage background subagents.");
+	it("says how results come back", () => {
+		expect(text.description).toBe(
+			"Run pi subagents in herdr panes; results arrive later as messages.",
+		);
 	});
 
 	it("sends no prompt snippet", () => {
@@ -71,13 +85,19 @@ describe("tool text", () => {
 
 	it("tells the parent to stop after a spawn", () => {
 		expect(text.promptGuidelines[0]).toBe(
-			"subagent: spawn is async; do not repeat the work or poll.",
+			"subagent: spawn returns at once; do not wait, sleep, or poll.",
+		);
+	});
+
+	it("tells the parent when to split off work", () => {
+		expect(text.promptGuidelines[1]).toBe(
+			"subagent: split off long, noisy, or parallel work; keep quick reads and decisions here.",
 		);
 	});
 
 	it("tells the parent how to answer needs_input", () => {
 		expect(text.promptGuidelines.join("\n")).toMatch(
-			/on needs_input, steer the answer if known/i,
+			/on needs_input, answer with steer/i,
 		);
 	});
 });

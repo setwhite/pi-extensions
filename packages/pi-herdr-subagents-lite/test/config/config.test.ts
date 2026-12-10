@@ -32,6 +32,7 @@ describe("loadConfig", () => {
 			stallWarnMs: 900000,
 			closeChildrenOn: ["quit", "reload"],
 			runRetentionMs: 2592000000,
+			guidance: {},
 		});
 	});
 

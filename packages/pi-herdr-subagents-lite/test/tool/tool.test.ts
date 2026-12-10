@@ -59,9 +59,54 @@ describe("subagent tool", () => {
 			id: "alpha",
 			status: "running",
 		});
-		expect(note).toBe(
-			"Dispatched. Do not duplicate; end turn or continue other work.",
-		);
+		expect(note).toBe("Do not duplicate; do other work or end the turn.");
+	});
+
+	it("prints no blank line when the spawn note is cleared", async () => {
+		const config = testConfig({
+			guidance: { subagent: { spawnNote: "" } },
+		});
+		const custom = createSubagentTool({
+			config,
+			service: stubService(),
+			inHerdr: true,
+		});
+		const result = await (
+			custom as unknown as {
+				execute(
+					id: string,
+					params: unknown,
+				): Promise<{ content: Array<{ text: string }> }>;
+			}
+		).execute("call", { action: "spawn", id: "alpha", objective: "go" });
+
+		expect(result.content[0]?.text).toBe('{"id":"alpha","status":"running"}');
+	});
+
+	it("takes the spawn note and description from guidance", async () => {
+		const config = testConfig({
+			guidance: {
+				subagent: { description: "Custom.", spawnNote: "Awaiting." },
+			},
+		});
+		const custom = createSubagentTool({
+			config,
+			service: stubService(),
+			inHerdr: true,
+		});
+
+		expect(custom.description).toBe("Custom.");
+		const result = await (
+			custom as unknown as {
+				execute(
+					id: string,
+					params: unknown,
+				): Promise<{
+					content: Array<{ text: string }>;
+				}>;
+			}
+		).execute("call", { action: "spawn", id: "alpha", objective: "go" });
+		expect((result.content[0]?.text ?? "").split("\n")[1]).toBe("Awaiting.");
 	});
 
 	it("forwards steer and stop arguments", async () => {

@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import type { GuidanceFace } from "../config/index.ts";
 import {
 	agentDir,
 	loadConfig,
@@ -50,6 +51,15 @@ export interface MainEnv {
 	HERDR_WORKSPACE_ID?: string;
 }
 
+/** 配置只读一次：坏配置在加载时已报错，这里不再让 spawn 抛裸错。 */
+function childGuidance(directory: string): GuidanceFace | undefined {
+	try {
+		return loadConfig(directory).guidance.request_input;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * pi 主壳的默认装配：读一次环境变量，保留 <agent-dir>/<package> 的向后兼容布局。
  * 子侧入口不经过这里，因此子进程不会加载 herdr Socket 客户端。
@@ -72,7 +82,7 @@ export function createMainExtension(
 		runsDir: () => runsDir(directory),
 		sessionsDir: () => sessionsDir(directory),
 		outboxFile: () => outboxFile(directory),
-		child: createPiChild(),
+		child: createPiChild({ guidance: childGuidance(directory) }),
 		inHerdr: env.HERDR_ENV === "1",
 		...(env.HERDR_WORKSPACE_ID === undefined
 			? {}

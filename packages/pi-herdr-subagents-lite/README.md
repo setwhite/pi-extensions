@@ -109,13 +109,17 @@ One global file: `<agent-dir>/pi-herdr-subagents-lite/config.json`. `<agent-dir>
   // Default ["quit", "reload"]. Values: new, resume, fork, quit, reload.
   "closeChildrenOn": ["quit", "reload"],
   // Default 2592000000 (30 days), range 0..31536000000 ms. 0 = never prune.
-  "runRetentionMs": 2592000000
+  "runRetentionMs": 2592000000,
+  // Default {}. Per-tool prompt overrides, keyed by tool id: subagent takes description, promptSnippet, promptGuidelines and spawnNote; request_input takes the first three. "" clears a text, [] clears the rules.
+  "guidance": {}
 }
 ```
 
 Strict JSON, read once at load. An unknown key, a wrong type or an out-of-range number stops the extension at load with one message naming every problem.
 
 Run `/reload` or restart pi after editing the config.
+
+`guidance` replaces the built-in English prompt text per field. Omitted fields keep the default. `""` clears a text field, `[]` clears the rules, and `tool-name` inside a default guideline is replaced by the configured tool name. Keys are the fixed ids `subagent` and `request_input`; renaming the tool does not rename them.
 
 `closeChildrenOn` lists the shutdown reasons that close child panes. When the parent session ends with a listed reason (`new`, `resume`, `fork`, `quit`, `reload`), its child panes close. Any other reason leaves the panes running and only stops delivery and watching. Default `["quit", "reload"]`.
 
@@ -130,6 +134,7 @@ Run `/reload` or restart pi after editing the config.
 | [Spec 0001](docs/specs/0001-v1-contract.md) | The v1 contract, kept for history and deprecated |
 | [Spec 0002](docs/specs/0002_v2_architecture_spec.md) | The current v2 contract |
 | [Spec 0003](docs/specs/0003-agy2pi-cli.md) | The agy2pi CLI and AGY skill contract |
+| [Spec 0004](docs/specs/0004-model-facing-prompts.md) | The model-facing prompt text on both sides |
 | [Research](docs/research/) | Measurements of herdr and pi |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 

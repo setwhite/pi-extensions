@@ -9,13 +9,13 @@ import {
 	viewFace,
 } from "../run/index.ts";
 import { parameters, type SubagentParameters } from "./schema.ts";
-import { SPAWN_NOTE, toolText } from "./text.ts";
+import { toolText } from "./text.ts";
 
 export type SubagentTool = ToolDefinition<typeof parameters>;
 
 function ok(payload: unknown, note?: string) {
 	const text =
-		note === undefined
+		note === undefined || note === ""
 			? JSON.stringify(payload)
 			: `${JSON.stringify(payload)}\n${note}`;
 	return {
@@ -45,10 +45,13 @@ export function createSubagentTool({
 	service,
 	inHerdr,
 }: SubagentToolDeps) {
+	const text = toolText(config);
 	return {
 		name: config.toolName,
 		label: "Subagent",
-		...toolText(config),
+		description: text.description,
+		promptSnippet: text.promptSnippet,
+		promptGuidelines: text.promptGuidelines,
 		parameters,
 		async execute(_toolCallId: string, params: SubagentParameters) {
 			if (!inHerdr) {
@@ -61,7 +64,7 @@ export function createSubagentTool({
 				const runs = service();
 				switch (params.action) {
 					case "spawn":
-						return ok(spawnFace(await runs.spawn(params)), SPAWN_NOTE);
+						return ok(spawnFace(await runs.spawn(params)), text.spawnNote);
 					case "steer":
 						return ok(steerFace(await runs.steer(params.id, params.message)));
 					case "stop":

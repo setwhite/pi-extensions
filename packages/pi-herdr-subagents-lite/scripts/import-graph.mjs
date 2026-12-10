@@ -11,12 +11,12 @@ export const title = "Import graph violates docs/ARCHITECTURE.md §3:";
  * 三层边界：
  * - Core：config / herdr / protocol / run，宿主无关；
  * - pi 薄壳：tool / extension；
- * - 子侧协议：child，只允许依赖 protocol。
+ * - 子侧协议：child，只允许依赖 protocol，以及 config 的类型。
  * 允许的跨模块边：模块 -> 它可以直接 import 的模块（同模块内部不查）。
  */
 export const edges = {
 	".": ["child", "extension"],
-	child: ["child", "protocol"],
+	child: ["child", "config", "protocol"],
 	config: ["config"],
 	herdr: ["herdr"],
 	protocol: ["protocol"],
@@ -71,4 +71,6 @@ export const singleImport = [
 			/\.\.\/(config|herdr|protocol|run|tool|extension|child)\/(?!index\.ts)[a-z-]+\.ts$/,
 		only: [],
 	},
+	// 子侧只拿 config 的类型：运行期读配置会把 Core 拖进子进程。
+	{ specifier: /^\.\.\/config\//, typeOnlyIn: ["src/child/"] },
 ];

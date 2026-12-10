@@ -1,5 +1,6 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import type { GuidanceFace } from "../config/index.ts";
 import { type ChildQuestion, writeChildResult } from "../protocol/index.ts";
 
 export interface RequestInputParameters {
@@ -19,7 +20,11 @@ export const inputParameters = Type.Unsafe<RequestInputParameters>({
 				properties: {
 					question: { type: "string", minLength: 1 },
 					context: { type: "string" },
-					options: { type: "array", items: { type: "string", minLength: 1 } },
+					options: {
+						type: "array",
+						items: { type: "string", minLength: 1 },
+						description: "Answers the user may pick; recommended first.",
+					},
 				},
 				required: ["question"],
 			},
@@ -34,18 +39,27 @@ export type RequestInputTool = ToolDefinition<typeof inputParameters>;
 
 export interface RequestInputDeps {
 	runDir: string;
+	/** 父侧配置里的 guidance.request_input；缺省用内置文案。 */
+	guidance?: GuidanceFace;
 }
 
+const DEFAULT_DESCRIPTION =
+	"Ask the agent that started you; the answer arrives as a message.";
+
+const DEFAULT_GUIDELINES = [
+	"tool-name: ask every independent question in one call, and never ask in prose.",
+];
+
 /** 子代理唯一的人工出口：问题落盘后结束回合，由主代理合并成一次 ask。 */
-export function createRequestInputTool({ runDir }: RequestInputDeps) {
+export function createRequestInputTool({ runDir, guidance }: RequestInputDeps) {
 	return {
 		name: REQUEST_INPUT_TOOL,
 		label: "Request Input",
-		description:
-			"Ask the orchestrator a question, then end your turn and wait for the answer.",
-		promptGuidelines: [
-			"request_input: use this instead of asking in prose; the orchestrator relays human answers.",
-		],
+		description: guidance?.description ?? DEFAULT_DESCRIPTION,
+		promptSnippet: guidance?.promptSnippet ?? "",
+		promptGuidelines: (guidance?.promptGuidelines ?? DEFAULT_GUIDELINES).map(
+			(line) => line.replaceAll("tool-name", REQUEST_INPUT_TOOL),
+		),
 		parameters: inputParameters,
 		async execute(_toolCallId: string, params: RequestInputParameters) {
 			const seq = await writeChildResult(runDir, {
@@ -56,7 +70,7 @@ export function createRequestInputTool({ runDir }: RequestInputDeps) {
 				content: [
 					{
 						type: "text" as const,
-						text: `questions recorded (seq ${seq}). End the turn now; the orchestrator will steer the answer back.`,
+						text: `recorded (seq ${seq}). End the turn.`,
 					},
 				],
 				details: { seq },
