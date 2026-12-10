@@ -2,6 +2,11 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 0.15.1 — 2026-12-10
+
+- 修：`subagent` 在 Anthropic 请求里保留 `action`、`id` 等参数声明。Pi 仍按动作校验，调用格式不变。
+- 改：父侧和子侧提示词更短。说明 `worktree` 创建独立工作树，以及 `removeWorktree` 可能丢失未合并改动。
+
 ## 0.15.0 — 2026-12-10
 
 - 新增配置 `guidance`：按固定工具 id 分组覆盖模型面提示词（[DEC-0085](docs/decisions/0085-guidance-config.md)）。`subagent` 支持 `description`、`promptSnippet`、`promptGuidelines`、`spawnNote`，`request_input` 支持前三项。逐字段回退内置文案，`""` 清空文本，`[]` 清空规则，未知键加载报错，默认规则里的 `tool-name` 换成实际工具名。
