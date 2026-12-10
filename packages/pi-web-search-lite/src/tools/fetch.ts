@@ -188,8 +188,7 @@ export function createFetchTool(
 ): ToolDefinition<TSchema, FetchDetails> {
 	const properties: Record<string, TSchema> = {
 		url: Type.String({
-			description:
-				"http(s) URL to fetch; private and loopback addresses are rejected",
+			description: "HTTP(S) only. Reject private and loopback addresses.",
 		}),
 	};
 	if (config.fetch.allowRaw) {
@@ -197,7 +196,7 @@ export function createFetchTool(
 		properties.raw = Type.Optional(
 			Type.Boolean({
 				description:
-					"true = return the raw response body, skipping the GitHub handler and the extractor chain",
+					"Skip extraction and return the response body. Default false.",
 			}),
 		);
 	}
@@ -209,15 +208,17 @@ export function createFetchTool(
 		// 默认不发：这一行与 guidelines 重复，pi 把 undefined 与 "" 都归一化成不发
 		promptSnippet: guidance.promptSnippet,
 		promptGuidelines: guidance.promptGuidelines ?? [
-			`${toolName}: use to get full text of a URL, e.g. docs or URLs found by ${searchToolName}.`,
+			`${toolName}: Open a source URL from ${searchToolName} when snippets are not enough.`,
 		],
 	};
 
 	return {
 		name: toolName,
 		label: "Web Fetch",
-		description: guidance.description ?? "Extract content of URL.",
-		parameters: Type.Object(properties),
+		description:
+			guidance.description ??
+			"Extract readable content from a URL. Long output may be truncated.",
+		parameters: Type.Object(properties, { additionalProperties: false }),
 		...guidanceFields,
 		renderCall: renderFetchCall,
 		renderResult: renderFetchResult,

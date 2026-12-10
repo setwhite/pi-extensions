@@ -23,7 +23,7 @@ export const inputParameters = Type.Unsafe<RequestInputParameters>({
 					options: {
 						type: "array",
 						items: { type: "string", minLength: 1 },
-						description: "Answers the user may pick; recommended first.",
+						description: "Put the recommended option first.",
 					},
 				},
 				required: ["question"],
@@ -44,10 +44,10 @@ export interface RequestInputDeps {
 }
 
 const DEFAULT_DESCRIPTION =
-	"Ask the agent that started you; the answer arrives as a message.";
+	"Send questions to the parent agent. Answers arrive as messages.";
 
 const DEFAULT_GUIDELINES = [
-	"tool-name: ask every independent question in one call, and never ask in prose.",
+	"tool-name: Ask independent questions together. Do not ask in prose.",
 ];
 
 /** 子代理唯一的人工出口：问题落盘后结束回合，由主代理合并成一次 ask。 */

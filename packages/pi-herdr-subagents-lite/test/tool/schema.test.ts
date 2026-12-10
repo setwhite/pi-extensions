@@ -26,6 +26,18 @@ function described(): string[] {
 }
 
 describe("tool schema", () => {
+	it("exposes the action and its inputs as top-level properties", () => {
+		expect(parameters).toMatchObject({
+			properties: {
+				action: { enum: ["spawn", "steer", "inspect", "stop"] },
+				id: { type: "string" },
+				objective: { type: "string" },
+				message: { type: "string" },
+			},
+			required: ["action"],
+		});
+	});
+
 	it("describes only the fields whose name is not enough", () => {
 		expect(described().sort()).toEqual([
 			"message",
@@ -47,7 +59,7 @@ describe("tool schema", () => {
 			"Replaces default tool set; keep codemode if present.",
 		);
 		expect(all.worktree?.description).toBe(
-			"Set true when child may write to this repo.",
+			"Create a separate Git worktree. Omit to run in cwd.",
 		);
 		expect(all.skills?.description).toBe("Extra skill paths.");
 		expect(all.message?.description).toBe("Interrupts a running child first.");
@@ -58,7 +70,7 @@ describe("tool schema", () => {
 			"Omit unless the user asked for a level; the child then uses the default from pi settings.",
 		);
 		expect(all.removeWorktree?.description).toBe(
-			"Deletes the run's worktree after closing the pane; default false.",
+			"Default false. Removal may discard unmerged changes.",
 		);
 	});
 });
@@ -68,7 +80,7 @@ describe("tool text", () => {
 
 	it("says how results come back", () => {
 		expect(text.description).toBe(
-			"Run pi subagents in herdr panes; results arrive later as messages.",
+			"Run pi subagents in herdr panes. Results arrive as messages.",
 		);
 	});
 
@@ -85,19 +97,19 @@ describe("tool text", () => {
 
 	it("tells the parent to stop after a spawn", () => {
 		expect(text.promptGuidelines[0]).toBe(
-			"subagent: spawn returns at once; do not wait, sleep, or poll.",
+			"subagent: After spawn, do not wait or poll.",
 		);
 	});
 
 	it("tells the parent when to split off work", () => {
 		expect(text.promptGuidelines[1]).toBe(
-			"subagent: split off long, noisy, or parallel work; keep quick reads and decisions here.",
+			"subagent: Delegate long, noisy, or parallel work. Keep quick checks local.",
 		);
 	});
 
 	it("tells the parent how to answer needs_input", () => {
 		expect(text.promptGuidelines.join("\n")).toMatch(
-			/on needs_input, answer with steer/i,
+			/on needs_input, reply with steer/i,
 		);
 	});
 });

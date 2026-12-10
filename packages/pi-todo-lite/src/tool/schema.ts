@@ -1,21 +1,30 @@
 import { Type } from "typebox";
+import type { Config } from "../config/index.ts";
+import { STATUSES } from "../plan/index.ts";
 
-// additionalProperties: false 与 plan.ts 的未知键拒绝同一件事
-export const TOOL_PARAMETERS = Type.Object(
-	{
-		tasks: Type.Array(
-			Type.Object(
+export function buildParameters(plan: Config["plan"]) {
+	const order =
+		"Send tasks in order, including unchanged tasks. An empty list clears it.";
+	return Type.Object(
+		{
+			tasks: Type.Array(
+				Type.Object(
+					{
+						content: Type.String({
+							description: `Write one short imperative line. Limit ${plan.maxSubjectChars} characters after trimming.`,
+						}),
+						status: Type.Enum(STATUSES),
+					},
+					{ additionalProperties: false },
+				),
 				{
-					content: Type.String(),
-					status: Type.Union([
-						Type.Literal("pending"),
-						Type.Literal("in_progress"),
-						Type.Literal("completed"),
-					]),
+					maxItems: plan.maxTasks,
+					description: plan.requireSingleInProgress
+						? `${order} Use at most one in_progress task.`
+						: order,
 				},
-				{ additionalProperties: false },
 			),
-		),
-	},
-	{ additionalProperties: false },
-);
+		},
+		{ additionalProperties: false },
+	);
+}

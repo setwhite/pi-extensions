@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { AskComponent } from "../component/index.ts";
 import { loadConfig } from "../config/index.ts";
 import { textComponent } from "../preview/index.ts";
-import { parseAskInput } from "../schema/index.ts";
+import { type AskLimits, parseAskInput } from "../schema/index.ts";
 import type { AskDetails, Outcome } from "../state/index.ts";
 import {
 	callLabels,
@@ -15,44 +15,58 @@ import {
 
 const PLACEHOLDER = "tool-name";
 
-const ASK_PARAMETERS = Type.Object(
-	{
-		questions: Type.Array(
-			Type.Object(
-				{
-					tabLabel: Type.Optional(Type.String({ description: "Tab label." })),
-					question: Type.String(),
-					multiSelect: Type.Optional(Type.Boolean()),
-					options: Type.Array(
-						Type.Object(
-							{
-								label: Type.String(),
-								reason: Type.Optional(
-									Type.String({
-										description: "Why pick this. Omit when the label says it.",
-									}),
-								),
-								preview: Type.Optional(
-									Type.String({ description: "Markdown." }),
-								),
-							},
-							{ additionalProperties: false },
+function buildParameters(limits: AskLimits) {
+	return Type.Object(
+		{
+			questions: Type.Array(
+				Type.Object(
+					{
+						tabLabel: Type.Optional(Type.String()),
+						question: Type.String(),
+						multiSelect: Type.Optional(
+							Type.Boolean({ description: "Omit for single-select." }),
 						),
-					),
+						options: Type.Array(
+							Type.Object(
+								{
+									label: Type.String(),
+									reason: Type.Optional(
+										Type.String({
+											description:
+												"Why pick this. Omit when the label says it.",
+										}),
+									),
+									preview: Type.Optional(
+										Type.String({ description: "Markdown." }),
+									),
+								},
+								{ additionalProperties: false },
+							),
+							{
+								minItems: 1,
+								description: `At most ${limits.maxOptions} per question.`,
+							},
+						),
+					},
+					{ additionalProperties: false },
+				),
+				{
+					minItems: 1,
+					description: `At most ${limits.maxQuestions} per call.`,
 				},
-				{ additionalProperties: false },
 			),
-		),
-	},
-	{ additionalProperties: false },
-);
+		},
+		{ additionalProperties: false },
+	);
+}
 
 export function createExtension(pi: ExtensionAPI): void {
 	const config = loadConfig();
 	const toolName = config.tools.ask.name;
 	const guidance = (text: string) => text.replaceAll(PLACEHOLDER, toolName);
 
-	pi.registerTool<typeof ASK_PARAMETERS, AskDetails>({
+	const parameters = buildParameters(config.limits);
+	pi.registerTool<typeof parameters, AskDetails>({
 		name: toolName,
 		label: "Ask",
 		description: guidance(config.guidance.description),
@@ -61,7 +75,7 @@ export function createExtension(pi: ExtensionAPI): void {
 				? undefined
 				: guidance(config.guidance.promptSnippet),
 		promptGuidelines: config.guidance.promptGuidelines.map(guidance),
-		parameters: ASK_PARAMETERS,
+		parameters,
 		// 支持的模型在采样阶段就按 schema 生成，形状错误长不出来；不支持时回落到普通工具。
 		constrainedSampling: { type: "json_schema", strict: "prefer" },
 		exposure: "model-only",

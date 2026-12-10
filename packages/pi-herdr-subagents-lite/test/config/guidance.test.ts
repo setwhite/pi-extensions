@@ -30,7 +30,7 @@ describe("guidance config", () => {
 
 		expect(config.guidance).toEqual({ subagent: { spawnNote: "Awaiting." } });
 		expect(toolText(config).description).toBe(
-			"Run pi subagents in herdr panes; results arrive later as messages.",
+			"Run pi subagents in herdr panes. Results arrive as messages.",
 		);
 		expect(toolText(config).promptSnippet).toBe("");
 		expect(toolText(config).promptGuidelines).toHaveLength(3);

@@ -45,7 +45,7 @@
 ## 4. 不变量
 
 - 工具入参只在 `schema/` 解析一次。`Question[]` 之后的层不再校验，坏数据到不了界面。
-- `ASK_PARAMETERS` 声明 `constrainedSampling: { type: "json_schema", strict: "prefer" }`：支持严格采样的模型按 schema 生成参数，形状错误长不出来。别再往这份 schema 里加 `Type.Union`（`anyOf` 带对象或数组变体）或 `maxItems`：前者被严格子集直接拒绝，后者 Anthropic 的严格模式不收；`minItems` 只在 0 或 1 时放行。两者都会让整条工具静默退回非严格。
+- 问答工具声明 `constrainedSampling: { type: "json_schema", strict: "prefer" }`：支持严格采样的模型按 schema 生成参数，形状错误长不出来。别再往这份 schema 里加 `Type.Union`（`anyOf` 带对象或数组变体）或 `maxItems`：前者被严格子集直接拒绝，后者 Anthropic 的严格模式不收；`minItems` 只在 0 或 1 时放行。两者都会让整条工具静默退回非严格。
 - `Answer` 只由 `state/` 的出口函数造。`view/` 只读，不拼字段。
 - 宽度与高度一律当参数传进 `view/`。它不读 `process.stdout`，也不 import 宿主。
 - 组件只有一个出口：`done(outcome)` 只调一次。Esc 与宿主 `signal` 都走这个出口（`cancel()` 幂等），进 `done` 之后的输入全部忽略。

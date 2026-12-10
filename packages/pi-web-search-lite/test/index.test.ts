@@ -195,6 +195,18 @@ describe("index：deferred 激活", () => {
 	});
 });
 
+it("两个工具的 schema 都拒绝未知字段", () => {
+	useConfig();
+	const { api, registered } = fakeApi();
+
+	piWebSearchLite(api);
+
+	expect(registered).toHaveLength(2);
+	for (const tool of registered) {
+		expect(tool.parameters).toMatchObject({ additionalProperties: false });
+	}
+});
+
 describe("index：guidance 覆盖", () => {
 	it("guidance.* 覆盖 description / promptSnippet / promptGuidelines，未配置的用默认值", () => {
 		useConfig({
@@ -215,10 +227,12 @@ describe("index：guidance 覆盖", () => {
 		expect(search?.description).toBe("自定义搜索描述");
 		expect(search?.promptSnippet).toBe("自定义一行");
 		expect(search?.promptGuidelines).toEqual(["优先用 web_search"]);
-		expect(fetch?.description).toBe("Extract content of URL.");
+		expect(fetch?.description).toBe(
+			"Extract readable content from a URL. Long output may be truncated.",
+		);
 		expect(fetch?.promptSnippet).toBeUndefined();
 		expect(fetch?.promptGuidelines).toEqual([
-			"web_fetch: use to get full text of a URL, e.g. docs or URLs found by web_search.",
+			"web_fetch: Open a source URL from web_search when snippets are not enough.",
 		]);
 	});
 
@@ -234,8 +248,8 @@ describe("index：guidance 覆盖", () => {
 		expect(search?.description).toBe("");
 		expect(search?.promptSnippet).toBe("");
 		expect(search?.promptGuidelines).toEqual([
-			"web_search: use for info beyond training data (recent events, fact-checking, live docs).",
-			'web_search: cite sources as "Sources:" with [Title](URL) links.',
+			"web_search: Verify facts or look up current information.",
+			'web_search: Cite sources as "Sources:" with [Title](URL) links.',
 		]);
 	});
 
@@ -250,11 +264,11 @@ describe("index：guidance 覆盖", () => {
 		const search = registered.find((tool) => tool.name === "ws");
 		const fetch = registered.find((tool) => tool.name === "wf");
 		expect(search?.promptGuidelines).toEqual([
-			"ws: use for info beyond training data (recent events, fact-checking, live docs).",
-			'ws: cite sources as "Sources:" with [Title](URL) links.',
+			"ws: Verify facts or look up current information.",
+			'ws: Cite sources as "Sources:" with [Title](URL) links.',
 		]);
 		expect(fetch?.promptGuidelines).toEqual([
-			"wf: use to get full text of a URL, e.g. docs or URLs found by ws.",
+			"wf: Open a source URL from ws when snippets are not enough.",
 		]);
 	});
 });

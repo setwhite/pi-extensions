@@ -20,20 +20,20 @@
 {
   "guidance": {
     "subagent": {
-      "description": "Run pi subagents in herdr panes; results arrive later as messages.",
+      "description": "Run pi subagents in herdr panes. Results arrive as messages.",
       "promptSnippet": "",
       "promptGuidelines": [
-        "tool-name: spawn returns at once; do not wait, sleep, or poll.",
-        "tool-name: split off long, noisy, or parallel work; keep quick reads and decisions here.",
-        "tool-name: on needs_input, answer with steer; ask the user first when it is their call."
+        "tool-name: After spawn, do not wait or poll.",
+        "tool-name: Delegate long, noisy, or parallel work. Keep quick checks local.",
+        "tool-name: On needs_input, reply with steer. Ask the user first if it is their decision."
       ],
       "spawnNote": "Do not duplicate; do other work or end the turn."
     },
     "request_input": {
-      "description": "Ask the agent that started you; the answer arrives as a message.",
+      "description": "Send questions to the parent agent. Answers arrive as messages.",
       "promptSnippet": "",
       "promptGuidelines": [
-        "tool-name: ask every independent question in one call, and never ask in prose."
+        "tool-name: Ask independent questions together. Do not ask in prose."
       ]
     }
   }
@@ -49,15 +49,16 @@
 
 ### 2. 父工具 `subagent`
 
-文案见上，schema 新增三条字段描述：
+文案见上。隔离、清理与模型设置的字段描述：
 
 ```text
 model:          Omit unless the user named a model; the child then uses the default from pi settings.
 thinking:       Omit unless the user asked for a level; the child then uses the default from pi settings.
-removeWorktree: Deletes the run's worktree after closing the pane; default false.
+worktree:       Create a separate Git worktree. Omit to run in cwd.
+removeWorktree: Default false. Removal may discard unmerged changes.
 ```
 
-`worktree`、`tools`、`skills`、`steer.message` 的描述不动。规则封顶三条。
+`tools`、`skills`、`steer.message` 也带描述。规则封顶三条。
 
 `thinking` 不列取值：pi 按模型能力 clamp，集合随模型变化；这里只要求缺省不传。
 
@@ -65,7 +66,7 @@ removeWorktree: Deletes the run's worktree after closing the pane; default false
 
 description 与 guideline 见上。另两处：
 
-- `questions[].options` 描述：`Answers the user may pick; recommended first.`
+- `questions[].options` 描述：`Put the recommended option first.`
 - 成功结果行：`recorded (seq <n>). End the turn.`
 
 ### 4. `rules/AGENTS.md`
@@ -79,7 +80,7 @@ description 与 guideline 见上。另两处：
 - One task per child. Open another only for parallel work, independent review, or a context that has grown too long.
 - Run `agy2pi spawn`, `steer` and `wait` through `run_command` with `WaitMsBeforeAsync: 500`. Do not set `NotificationTimeoutSeconds`.
 - After dispatch, end the turn or do unrelated work. The exit notification wakes you. Do not sleep, poll with `inspect`, or dispatch twice.
-- Need the result before the child settles: run `agy2pi wait <runKey>`.
+- After a `stalled` notification, run `agy2pi wait <runKey>` only if you still need the result.
 - A failed child still exits 0. Read the status line and the `error:` line.
 ```
 
@@ -107,7 +108,7 @@ agy2pi inspect [runKey|id] [--history] [--all]
 agy2pi stop <runKey|id> [--remove-worktree]
 ```
 
-`spawn` and `steer` block until the child settles. `--id` matches `^[a-z][a-z0-9_-]{0,31}$`.
+`spawn`, `steer` and `wait` wait for the child to settle or report `stalled`. `--id` matches `^[a-z][a-z0-9_-]{0,31}$`.
 
 ## Rules
 
@@ -138,10 +139,10 @@ The status line comes first, then `runKey:`, then whichever exist: `error: <kind
 
 `stop` prints `worktreeCleanup:` as `removed`, `kept`, `failed` or `not_applicable`.
 
-## Status
+## Notifications and next actions
 
-- `stalled`: still waiting, the pane stays open. Do not respawn.
-- `superseded`: another process took the run over. Drop it.
+- `running (stalled, ...)`: the pane stays open. Do not spawn the child again.
+- `superseded`: another process took over waiting. Do not wait here again.
 - `needs_input`: answer with `steer` when you can decide; ask the user first when you cannot.
 - `failed` with `error: rate_limited`: report to the user.
 

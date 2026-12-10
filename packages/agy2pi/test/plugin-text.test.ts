@@ -29,6 +29,10 @@ describe("plugin prompt text", () => {
 		}
 	});
 
+	it("explains that stalled is a running notification", () => {
+		expect(SKILL).toContain("`running (stalled, ...)`: the pane stays open.");
+	});
+
 	it("covers the codes a caller can act on", () => {
 		for (const code of ["ambiguous_id", "rate_limited", "invalid_id"]) {
 			expect(SKILL).toContain(code);

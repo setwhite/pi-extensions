@@ -17,7 +17,7 @@ agy2pi inspect [runKey|id] [--history] [--all]
 agy2pi stop <runKey|id> [--remove-worktree]
 ```
 
-`spawn` and `steer` block until the child settles. `--id` matches `^[a-z][a-z0-9_-]{0,31}$`.
+`spawn`, `steer` and `wait` wait for the child to settle or report `stalled`. `--id` matches `^[a-z][a-z0-9_-]{0,31}$`.
 
 ## Rules
 
@@ -48,10 +48,10 @@ The status line comes first, then `runKey:`, then whichever exist: `error: <kind
 
 `stop` prints `worktreeCleanup:` as `removed`, `kept`, `failed` or `not_applicable`.
 
-## Status
+## Notifications and next actions
 
-- `stalled`: still waiting, the pane stays open. Do not respawn.
-- `superseded`: another process took the run over. Drop it.
+- `running (stalled, ...)`: the pane stays open. Do not spawn the child again.
+- `superseded`: another process took over waiting. Do not wait here again.
 - `needs_input`: answer with `steer` when you can decide; ask the user first when you cannot.
 - `failed` with `error: rate_limited`: report to the user.
 

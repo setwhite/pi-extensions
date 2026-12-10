@@ -1,12 +1,12 @@
 import type { Config } from "../config/index.ts";
 
 const DEFAULT_DESCRIPTION =
-	"Run pi subagents in herdr panes; results arrive later as messages.";
+	"Run pi subagents in herdr panes. Results arrive as messages.";
 
 const DEFAULT_GUIDELINES = [
-	"tool-name: spawn returns at once; do not wait, sleep, or poll.",
-	"tool-name: split off long, noisy, or parallel work; keep quick reads and decisions here.",
-	"tool-name: on needs_input, answer with steer; ask the user first when it is their call.",
+	"tool-name: After spawn, do not wait or poll.",
+	"tool-name: Delegate long, noisy, or parallel work. Keep quick checks local.",
+	"tool-name: On needs_input, reply with steer. Ask the user first if it is their decision.",
 ];
 
 const DEFAULT_SPAWN_NOTE = "Do not duplicate; do other work or end the turn.";

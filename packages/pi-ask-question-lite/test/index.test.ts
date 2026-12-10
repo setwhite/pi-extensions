@@ -197,6 +197,19 @@ describe("注册", () => {
 		);
 	});
 
+	it("schema 不接受空问题或空选项", () => {
+		useConfig();
+		const tool = firstTool(setup().tools);
+		expect(tool.parameters).toMatchObject({
+			properties: {
+				questions: {
+					minItems: 1,
+					items: { properties: { options: { minItems: 1 } } },
+				},
+			},
+		});
+	});
+
 	it("默认不注册 promptSnippet", () => {
 		useConfig();
 		const { tools } = setup();

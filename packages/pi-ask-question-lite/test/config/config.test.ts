@@ -233,7 +233,7 @@ describe("loadConfig", () => {
 
 	it("默认 description 说明何时该问", () => {
 		expect(DEFAULTS.guidance.description).toBe(
-			"Ask structured questions when user intent or trade-offs are unclear.",
+			"Show a question form in the interactive terminal.",
 		);
 	});
 
@@ -243,9 +243,9 @@ describe("loadConfig", () => {
 
 	it("默认 guidelines 四条，tool-name 占位只在开头", () => {
 		expect(DEFAULTS.guidance.promptGuidelines).toEqual([
-			"tool-name: Check code, docs, or tools first; ask only when intent or trade-offs are unclear.",
-			"tool-name: Ask independent questions together; defer follow-ups.",
-			"tool-name: Recommended option first. `reason` says why, not what.",
+			"tool-name: Check code, docs, or tools first. Ask only when intent or trade-offs are unclear.",
+			"tool-name: Ask independent questions together. Defer follow-ups.",
+			"tool-name: Put the recommended option first.",
 			"tool-name: Use `preview` when options differ in behavior.",
 		]);
 		for (const guideline of DEFAULTS.guidance.promptGuidelines) {

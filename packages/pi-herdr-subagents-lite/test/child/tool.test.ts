@@ -21,13 +21,13 @@ describe("request_input text", () => {
 
 	it("keeps one guideline", () => {
 		expect(tool.promptGuidelines).toEqual([
-			"request_input: ask every independent question in one call, and never ask in prose.",
+			"request_input: Ask independent questions together. Do not ask in prose.",
 		]);
 	});
 
 	it("keeps the description", () => {
 		expect(tool.description).toBe(
-			"Ask the agent that started you; the answer arrives as a message.",
+			"Send questions to the parent agent. Answers arrive as messages.",
 		);
 	});
 
@@ -44,10 +44,10 @@ describe("request_input text", () => {
 		});
 
 		expect(tool.description).toBe(
-			"Ask the agent that started you; the answer arrives as a message.",
+			"Send questions to the parent agent. Answers arrive as messages.",
 		);
 		expect(tool.promptGuidelines).toEqual([
-			"request_input: ask every independent question in one call, and never ask in prose.",
+			"request_input: Ask independent questions together. Do not ask in prose.",
 		]);
 	});
 

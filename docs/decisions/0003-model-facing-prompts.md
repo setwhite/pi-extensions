@@ -11,7 +11,7 @@
 | 不写 | 写 |
 |---|---|
 | `The timeout parameter is the timeout in milliseconds.` | `Wait timeout in milliseconds; default 15000.` |
-| `Set this boolean to true if you want to allow the child to write.` | `Set true when child may write to this repo.` |
+| `Set this boolean to true if you want to use a worktree.` | `Create a separate Git worktree. Omit to run in cwd.` |
 | `Use this powerful tool to manage your todo list effectively.` | `Keep a todo list for multi-step work.` |
 
 不建提示词模板或集中注册表；文本跟工具走。改提示词按行为改动处理，跑对应包的测试。

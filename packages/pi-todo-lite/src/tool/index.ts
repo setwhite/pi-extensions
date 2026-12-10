@@ -4,7 +4,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
 import { formatTasks, type Task, validateTasks } from "../plan/index.ts";
-import { TOOL_PARAMETERS } from "./schema.ts";
+import { buildParameters } from "./schema.ts";
 
 const TOOL_NAME_PLACEHOLDER = "tool-name";
 
@@ -34,7 +34,7 @@ export function registerTodoTool(pi: ExtensionAPI, deps: ToolDeps): void {
 			.map((guideline) =>
 				guideline.replaceAll(TOOL_NAME_PLACEHOLDER, toolName),
 			),
-		parameters: TOOL_PARAMETERS,
+		parameters: buildParameters(config.plan),
 		executionMode: "sequential",
 		execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
 			// 校验失败照原样抛给 pi，不动任何状态

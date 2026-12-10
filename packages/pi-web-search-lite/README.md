@@ -125,7 +125,7 @@ Keys can also come from environment variables (`TAVILY_API_KEY` / `BRAVE_API_KEY
 			"description": "Extract content of URL.",
 			"promptSnippet": "Extract URL text",
 			"promptGuidelines": [
-				"web_fetch: use to get full text of a URL, e.g. docs or URLs found by web_search."
+				"web_fetch: Open a source URL from web_search when snippets are not enough."
 			]
 		}
 	},

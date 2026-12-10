@@ -282,10 +282,11 @@ describe("loadConfig", () => {
 		const path = join(makeTempDir(), "missing", "config.json");
 		const first = loadConfig({ configPath: path, env: {} });
 
+		const defaultGuidelines = [...DEFAULTS.guidance.promptGuidelines];
 		first.guidance.promptGuidelines.push("extra");
 		first.ui.widget.glyphs.pending = "?";
 
-		expect(DEFAULTS.guidance.promptGuidelines).toHaveLength(3);
+		expect(DEFAULTS.guidance.promptGuidelines).toEqual(defaultGuidelines);
 		expect(
 			loadConfig({ configPath: path, env: {} }).ui.widget.glyphs.pending,
 		).toBe("[ ]");

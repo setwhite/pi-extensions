@@ -44,7 +44,7 @@ const strings = {
 } as const;
 
 /** 只写模型猜不到或容易猜反的字段；id/objective/context/cwd 看名字就够。 */
-export const parameters = Type.Unsafe<SubagentParameters>({
+const actionSchema = {
 	type: "object",
 	oneOf: [
 		{
@@ -58,7 +58,7 @@ export const parameters = Type.Unsafe<SubagentParameters>({
 				cwd: { type: "string", minLength: 1 },
 				worktree: {
 					type: "boolean",
-					description: "Set true when child may write to this repo.",
+					description: "Create a separate Git worktree. Omit to run in cwd.",
 				},
 				tools: {
 					...strings,
@@ -114,11 +114,30 @@ export const parameters = Type.Unsafe<SubagentParameters>({
 				id: ID,
 				removeWorktree: {
 					type: "boolean",
-					description:
-						"Deletes the run's worktree after closing the pane; default false.",
+					description: "Default false. Removal may discard unmerged changes.",
 				},
 			},
 			required: ["action", "id"],
 		},
 	],
+} as const;
+
+// Some providers keep properties and required but drop the root oneOf.
+export const parameters = Type.Unsafe<SubagentParameters>({
+	...actionSchema,
+	additionalProperties: false,
+	properties: {
+		...Object.fromEntries(
+			actionSchema.oneOf.flatMap(({ properties }) =>
+				Object.entries(properties),
+			),
+		),
+		action: {
+			type: "string",
+			enum: actionSchema.oneOf.map(({ properties }) => properties.action.const),
+			description:
+				"For spawn, pass id and objective. For steer, pass id and message. For stop, pass id. Omit id on inspect to list all runs.",
+		},
+	},
+	required: ["action"],
 });

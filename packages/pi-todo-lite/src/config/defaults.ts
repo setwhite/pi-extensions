@@ -28,13 +28,12 @@ export const DEFAULTS: Config = {
 		import: { enabled: true },
 	},
 	guidance: {
-		description: "Keep a todo list for multi-step work.",
+		description: "Replace the session's todo list.",
 		promptSnippet: "",
-		// 拆成三条：index.ts 靠「含 CLEAR_HINT_MARK」过滤，合并成一条就分不了档
+		// 清空指令单列，注册时按 lifecycle.onFinish 过滤。
 		promptGuidelines: [
-			"tool-name: Keep content short, one line, imperative.",
 			"tool-name: Use for work with 3+ steps.",
-			"tool-name: When the whole plan is done, send `tasks: []` to clear.",
+			"tool-name: When all tasks are done, send `tasks: []`.",
 		],
 	},
 };

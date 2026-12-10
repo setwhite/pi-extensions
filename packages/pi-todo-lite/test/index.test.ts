@@ -302,24 +302,26 @@ async function callTool(
 
 const USAGE = "Usage: /todos [clear | export | import <file>]";
 
-/** 比 prompt 里的定稿多一层 additionalProperties: false。 */
 const SCHEMA = {
 	type: "object",
 	required: ["tasks"],
 	properties: {
 		tasks: {
 			type: "array",
+			maxItems: 20,
+			description:
+				"Send tasks in order, including unchanged tasks. An empty list clears it.",
 			items: {
 				type: "object",
 				required: ["content", "status"],
 				properties: {
-					content: { type: "string" },
+					content: {
+						type: "string",
+						description:
+							"Write one short imperative line. Limit 120 characters after trimming.",
+					},
 					status: {
-						anyOf: [
-							{ type: "string", const: "pending" },
-							{ type: "string", const: "in_progress" },
-							{ type: "string", const: "completed" },
-						],
+						enum: ["pending", "in_progress", "completed"],
 					},
 				},
 				additionalProperties: false,
@@ -341,6 +343,17 @@ describe("index：注册（AC1）", () => {
 		expect(harnessed.tools[0]?.label).toBe("Todo");
 	});
 
+	it("schema 使用配置的任务上限", () => {
+		useConfig({ plan: { maxTasks: 3 } });
+		const { api, tools } = harness();
+
+		piTodo(api);
+
+		expect(tools[0]?.parameters).toMatchObject({
+			properties: { tasks: { maxItems: 3 } },
+		});
+	});
+
 	it("description / guidelines / schema 与定稿逐字一致", () => {
 		useConfig();
 		const harnessed = harness();
@@ -348,9 +361,8 @@ describe("index：注册（AC1）", () => {
 		piTodo(harnessed.api);
 
 		const tool = harnessed.tools[0];
-		expect(tool?.description).toBe("Keep a todo list for multi-step work.");
+		expect(tool?.description).toBe("Replace the session's todo list.");
 		expect(tool?.promptGuidelines).toEqual([
-			"todo: Keep content short, one line, imperative.",
 			"todo: Use for work with 3+ steps.",
 		]);
 		expect(tool?.promptSnippet).toBeUndefined();
@@ -367,9 +379,8 @@ describe("index：注册（AC1）", () => {
 		piTodo(harnessed.api);
 
 		expect(harnessed.tools[0]?.promptGuidelines).toEqual([
-			"tasklist: Keep content short, one line, imperative.",
 			"tasklist: Use for work with 3+ steps.",
-			"tasklist: When the whole plan is done, send `tasks: []` to clear.",
+			"tasklist: When all tasks are done, send `tasks: []`.",
 		]);
 	});
 
@@ -381,7 +392,6 @@ describe("index：注册（AC1）", () => {
 			piTodo(harnessed.api);
 
 			expect(harnessed.tools[0]?.promptGuidelines).toEqual([
-				"todo: Keep content short, one line, imperative.",
 				"todo: Use for work with 3+ steps.",
 			]);
 		}
@@ -393,7 +403,9 @@ describe("index：注册（AC1）", () => {
 
 		piTodo(harnessed.api);
 
-		expect(harnessed.tools[0]?.promptGuidelines).toHaveLength(3);
+		expect(harnessed.tools[0]?.promptGuidelines).toContain(
+			"todo: When all tasks are done, send `tasks: []`.",
+		);
 	});
 
 	it("一条 guideline 里写了多次 tool-name 时每处都替换", () => {
@@ -407,16 +419,17 @@ describe("index：注册（AC1）", () => {
 		expect(harnessed.tools[0]?.promptGuidelines).toEqual(["todo: a todo note"]);
 	});
 
-	it("模型侧文案对得上 spec AC6 的定稿数：description 37 字符、guidelines 合计 80 字符", () => {
+	it("模型侧 description 与 guidelines 合计保持在 117 字符内（AC6）", () => {
 		useConfig();
 		const harnessed = harness();
 
 		piTodo(harnessed.api);
 
 		const tool = harnessed.tools[0];
-		expect(tool?.description?.length).toBe(37);
-		expect(tool?.promptGuidelines?.join("").length).toBe(80);
-		expect(tool?.promptGuidelines?.length).toBe(2);
+		expect(
+			(tool?.description.length ?? 0) +
+				(tool?.promptGuidelines?.join("").length ?? 0),
+		).toBeLessThanOrEqual(117);
 	});
 
 	it("description 与 guidelines 跟着配置走", () => {

@@ -108,14 +108,17 @@ export async function executeSearch(
 
 /** schema 独立成函数：返回类型要用 `Static<typeof ...>`，函数签名引用不到函数体内的变量。 */
 function buildParameters(config: ResolvedConfig) {
-	return Type.Object({
-		query: Type.String({ description: "Search query" }),
-		max_results: Type.Optional(
-			Type.Integer({
-				description: `Number of results, clamped to 1-${config.search.maxResultsLimit}; default ${config.search.defaultMaxResults}`,
-			}),
-		),
-	});
+	return Type.Object(
+		{
+			query: Type.String(),
+			max_results: Type.Optional(
+				Type.Integer({
+					description: `Clamped to 1-${config.search.maxResultsLimit}. Default ${config.search.defaultMaxResults}.`,
+				}),
+			),
+		},
+		{ additionalProperties: false },
+	);
 }
 
 type SearchParameters = ReturnType<typeof buildParameters>;
@@ -132,8 +135,8 @@ export function createSearchTool(
 		// 默认不发：这一行与 guidelines 重复，pi 把 undefined 与 "" 都归一化成不发
 		promptSnippet: guidance.promptSnippet,
 		promptGuidelines: guidance.promptGuidelines ?? [
-			`${toolName}: use for info beyond training data (recent events, fact-checking, live docs).`,
-			`${toolName}: cite sources as "Sources:" with [Title](URL) links.`,
+			`${toolName}: Verify facts or look up current information.`,
+			`${toolName}: Cite sources as "Sources:" with [Title](URL) links.`,
 		],
 	};
 
@@ -142,7 +145,7 @@ export function createSearchTool(
 		label: "Web Search",
 		description:
 			guidance.description ??
-			"Search the web; returns titles, URLs and snippets.",
+			"Search the web. Return titles, URLs and snippets.",
 		parameters,
 		...guidanceFields,
 		renderCall: renderSearchCall,

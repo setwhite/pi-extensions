@@ -94,12 +94,12 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
     "collapse": "ctrl+]"                             // 折叠成一行；"off" 关闭
   },
   "guidance": {                                      // 模型看到的文案；`tool-name` 换成工具名
-    "description": "Ask structured questions when user intent or trade-offs are unclear.",
+    "description": "Show a question form in the interactive terminal.",
     "promptSnippet": "",                             // 工具清单那一行；空串 = 不出现
     "promptGuidelines": [
-      "tool-name: Check code, docs, or tools first; ask only when intent or trade-offs are unclear.",
-      "tool-name: Ask independent questions together; defer follow-ups.",
-      "tool-name: Recommended option first. `reason` says why, not what.",
+      "tool-name: Check code, docs, or tools first. Ask only when intent or trade-offs are unclear.",
+      "tool-name: Ask independent questions together. Defer follow-ups.",
+      "tool-name: Put the recommended option first.",
       "tool-name: Use `preview` when options differ in behavior."
     ]
   }

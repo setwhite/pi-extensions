@@ -11,13 +11,12 @@ export const DEFAULTS: Config = {
 	},
 	keys: { annotate: "e", submitEarly: "ctrl+enter", collapse: "ctrl+]" },
 	guidance: {
-		description:
-			"Ask structured questions when user intent or trade-offs are unclear.",
+		description: "Show a question form in the interactive terminal.",
 		promptSnippet: "",
 		promptGuidelines: [
-			"tool-name: Check code, docs, or tools first; ask only when intent or trade-offs are unclear.",
-			"tool-name: Ask independent questions together; defer follow-ups.",
-			"tool-name: Recommended option first. `reason` says why, not what.",
+			"tool-name: Check code, docs, or tools first. Ask only when intent or trade-offs are unclear.",
+			"tool-name: Ask independent questions together. Defer follow-ups.",
+			"tool-name: Put the recommended option first.",
 			"tool-name: Use `preview` when options differ in behavior.",
 		],
 	},

@@ -45,7 +45,7 @@ describe("child extension", () => {
 		}
 
 		expect(tools[0]?.description).toBe(
-			"Ask the agent that started you; the answer arrives as a message.",
+			"Send questions to the parent agent. Answers arrive as messages.",
 		);
 	});
 
