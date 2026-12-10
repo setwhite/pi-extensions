@@ -23,6 +23,7 @@ export interface FakeClient {
 	/** 下一次 createTab 直接失败：模拟打断后重开 pane 失败。 */
 	failPaneCreate(): void;
 	pendingWaits(): number;
+	whenWaiting(): Promise<void>;
 	resolveWait(status: AgentStatus): void;
 	rejectWait(error: Error): void;
 }
@@ -35,6 +36,7 @@ export function fakeClient(): FakeClient {
 	const removedWorktrees: string[] = [];
 	const agents: StartAgentInput[] = [];
 	const waiters: Waiter[] = [];
+	const waitObservers: Array<() => void> = [];
 	let agentStatus: AgentStatus = "idle";
 	let panes = 0;
 	let paneCreateFails = false;
@@ -96,6 +98,7 @@ export function fakeClient(): FakeClient {
 					waiter.timer.unref?.();
 				}
 				waiters.push(waiter);
+				for (const notify of waitObservers.splice(0)) notify();
 			});
 		},
 		async closePane(paneId) {
@@ -133,6 +136,10 @@ export function fakeClient(): FakeClient {
 			paneCreateFails = true;
 		},
 		pendingWaits: () => waiters.length,
+		whenWaiting: () =>
+			waiters.length > 0
+				? Promise.resolve()
+				: new Promise<void>((resolve) => waitObservers.push(resolve)),
 		resolveWait: (status) => settleAll((waiter) => waiter.resolve(status)),
 		rejectWait: (error) => settleAll((waiter) => waiter.reject(error)),
 	};

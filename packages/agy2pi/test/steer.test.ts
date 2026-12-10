@@ -1,12 +1,30 @@
 import { join } from "node:path";
 import { readRunMeta } from "pi-herdr-subagents-lite/protocol";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanupCli, cliEnv, firstRunKey } from "./support/cli-env.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	type CliEnv,
+	cleanupCli,
+	cliEnv,
+	firstRunKey,
+} from "./support/cli-env.ts";
 import { testMeta } from "./support/cli-meta.ts";
 import { writeResult } from "./support/result.ts";
 
 const CWD = "/work/repo";
 const CONFIG = { interruptGraceMs: 5000 };
+
+async function waitForAgent(env: CliEnv, run: Promise<number>): Promise<void> {
+	await Promise.race([
+		env.fake.whenWaiting(),
+		run.then((code) => {
+			const output = [...env.out, ...env.err].join("\n");
+			throw new Error(
+				`CLI exited with code ${code} before waitAgent:\n${output}`,
+			);
+		}),
+	]);
+	expect(env.fake.pendingWaits()).toBe(1);
+}
 
 afterEach(async () => {
 	await cleanupCli();
@@ -22,7 +40,7 @@ describe("steer across processes", () => {
 			"--objective",
 			"第一回合",
 		]);
-		await vi.waitFor(() => expect(owner.fake.pendingWaits()).toBe(1));
+		await waitForAgent(owner, runA);
 		const before = await readRunMeta(
 			join(owner.runsDir, `${await firstRunKey(owner.runsDir)}`),
 		);
@@ -34,7 +52,7 @@ describe("steer across processes", () => {
 		});
 		steered.fake.setAgentStatus("working");
 		const runB = steered.run(["steer", "alpha", "--message", "改成 B 方案"]);
-		await vi.waitFor(() => expect(steered.fake.pendingWaits()).toBe(1));
+		await waitForAgent(steered, runB);
 
 		const taken = await readRunMeta(before?.runDir ?? "");
 		expect(taken?.generation).toBe((before?.generation ?? 0) + 1);
@@ -56,14 +74,12 @@ describe("steer across processes", () => {
 		expect(afterA?.status).toBe("interrupting");
 
 		steered.fake.resolveWait("idle");
-		await vi.waitFor(() =>
-			expect(steered.fake.prompts.join("\n")).toContain("改成 B 方案"),
-		);
+		await waitForAgent(steered, runB);
+		expect(steered.fake.prompts.join("\n")).toContain("改成 B 方案");
 		const resumed = await readRunMeta(before?.runDir ?? "");
 		expect(resumed?.status).toBe("running");
 		expect(resumed?.generation).toBe((taken?.generation ?? 0) + 1);
 
-		await vi.waitFor(() => expect(steered.fake.pendingWaits()).toBe(1));
 		await writeResult(before?.runDir ?? "", {
 			seq: 2,
 			state: "turn_end",
@@ -80,8 +96,14 @@ describe("steer across processes", () => {
 
 	it("delivers the new prompt before --no-wait returns", async () => {
 		const owner = cliEnv({ cwd: CWD, config: CONFIG });
-		owner.run(["spawn", "--id", "alpha", "--objective", "第一回合"]);
-		await vi.waitFor(() => expect(owner.fake.pendingWaits()).toBe(1));
+		const runA = owner.run([
+			"spawn",
+			"--id",
+			"alpha",
+			"--objective",
+			"第一回合",
+		]);
+		await waitForAgent(owner, runA);
 		const before = await readRunMeta(
 			join(owner.runsDir, `${await firstRunKey(owner.runsDir)}`),
 		);
@@ -99,7 +121,7 @@ describe("steer across processes", () => {
 			"新指令",
 			"--no-wait",
 		]);
-		await vi.waitFor(() => expect(steered.fake.pendingWaits()).toBe(1));
+		await waitForAgent(steered, runB);
 
 		await writeResult(before?.runDir ?? "", {
 			seq: 1,
@@ -115,6 +137,9 @@ describe("steer across processes", () => {
 		expect(after?.status).toBe("running");
 		expect(after?.generation).toBe((before?.generation ?? 0) + 2);
 		expect(steered.fake.closedPanes).toEqual([]);
+
+		owner.fake.resolveWait("idle");
+		expect(await runA).toBe(0);
 	});
 
 	it("prints the failed envelope instead of hanging when reopen fails", async () => {
