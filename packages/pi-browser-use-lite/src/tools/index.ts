@@ -52,7 +52,10 @@ export const TOOL_SPECS = {
 		label: "Chrome tab",
 		description: "Manage this session's tabs.",
 		parameters: Type.Object({
-			action: Type.Enum(TAB_ACTIONS),
+			action: Type.Enum(TAB_ACTIONS, {
+				description:
+					"Switch keeps the default target. Pass tab to use the selected tab.",
+			}),
 			tab: Type.Optional(
 				Type.String({
 					description:
