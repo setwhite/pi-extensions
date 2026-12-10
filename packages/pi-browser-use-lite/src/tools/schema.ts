@@ -23,7 +23,7 @@ const TARGET_FIELDS = {
 	ref: Type.String(),
 	selector: Type.String(),
 	x: Type.Number({
-		description: "Viewport CSS pixels. Pass x and y together.",
+		description: "Viewport CSS pixels.",
 	}),
 	y: Type.Number(),
 };
@@ -43,12 +43,16 @@ const ACTION_FIELDS = {
 	click: TARGET_FIELDS,
 	type: {
 		text: Type.String({
-			description: "Use the focused field. Pass text or press.",
+			description:
+				"Type only. Use the focused field. Pass text, press, or both.",
 		}),
 		replace: Type.Boolean({
-			description: "Clear before typing. Default false.",
+			description: "Type only. Clear before typing. Default false.",
 		}),
-		press: Type.String({ description: "Send after typing." }),
+		press: Type.String({
+			description:
+				"Type only. Send after typing. Use key for the press action.",
+		}),
 	},
 	fill: {
 		fields: Type.Array(
@@ -73,14 +77,19 @@ const ACTION_FIELDS = {
 		}),
 	},
 	eval: {
-		js: Type.String({ description: "Run in the page. Await promises." }),
+		js: Type.String({
+			description: "Eval only. Run in the page. Await promises.",
+		}),
 	},
 	wait: {
-		kind: Type.Enum(WAIT_KINDS),
-		value: Type.String(),
+		kind: Type.Enum(WAIT_KINDS, { description: "Wait only. Pair with value." }),
+		value: Type.String({
+			description:
+				"Wait only. Pass a CSS selector, a truthy JS expression, or a case-sensitive text substring.",
+		}),
 		timeout_ms: Type.Integer({
 			minimum: 1,
-			description: `Milliseconds. Default ${DEFAULT_WAIT_MS}.`,
+			description: `Wait only. Pass a positive integer in milliseconds. Default: ${DEFAULT_WAIT_MS}.`,
 		}),
 	},
 };
@@ -114,7 +123,10 @@ const actCommon = {
 
 export const ACT_PARAMETERS = Type.Object(
 	{
-		action: Type.Enum(ACT_ACTIONS),
+		action: Type.Enum(ACT_ACTIONS, {
+			description:
+				"For click or hover, pass one locator: ref, a CSS selector, or x and y.",
+		}),
 		...actCommon,
 		...actionFields,
 		steps: Type.Optional(
@@ -136,7 +148,7 @@ export const ACT_PARAMETERS = Type.Object(
 				{
 					minItems: 1,
 					maxItems: MAX_BATCH_STEPS,
-					description: "Run in order. Omit step tab to inherit.",
+					description: `Run 1 to ${MAX_BATCH_STEPS} actions in order. Use single-action fields. Omit step tab to use the batch tab.`,
 				},
 			),
 		),
@@ -167,11 +179,13 @@ export function extraActField(
 const snapshotFields = {
 	mode: Type.Optional(
 		Type.Enum(SEE_MODES, {
-			description: "Default refs. Omit when reading logs.",
+			description: "Default: refs.",
 		}),
 	),
 	query: Type.Optional(
-		Type.String({ description: "Describe what to find. Return refs." }),
+		Type.String({
+			description: "Match by name, text, tag, or role. Use refs or full mode.",
+		}),
 	),
 	ref: Type.Optional(
 		Type.String({ description: "Inspect one element in depth." }),
@@ -182,29 +196,34 @@ const snapshotFields = {
 export const SEE_PARAMETERS = Type.Object(
 	{
 		...snapshotFields,
-		logs: Type.Optional(Type.Enum(["console", "network"] as const)),
+		logs: Type.Optional(
+			Type.Enum(["console", "network"] as const, {
+				description: "Omit mode, query, ref, and selector.",
+			}),
+		),
 		request_id: Type.Optional(
 			Type.String({
-				description: "Read one network request with its captured bodies.",
+				description:
+					"Read captured bodies. Omit snapshot fields and clear. If you pass logs, use network.",
 			}),
 		),
 		clear: Type.Optional(
 			Type.Boolean({
-				description: "Clear the log list after reading. Default false.",
+				description: "Log lists only. Clear after reading. Default false.",
 			}),
 		),
 		tab: tabParam(),
 	},
 	{
 		additionalProperties: false,
-		oneOf: [
-			{ propertyNames: { enum: [...Object.keys(snapshotFields), "tab"] } },
-			{ required: ["logs"], propertyNames: { enum: ["logs", "clear", "tab"] } },
-			{
-				required: ["request_id"],
+		// A root oneOf hides the object fields in codemode's api().
+		dependentSchemas: {
+			logs: { propertyNames: { enum: ["logs", "clear", "request_id", "tab"] } },
+			request_id: {
 				propertyNames: { enum: ["request_id", "logs", "tab"] },
 				properties: { logs: { const: "network" } },
 			},
-		],
+			clear: { required: ["logs"] },
+		},
 	},
 );

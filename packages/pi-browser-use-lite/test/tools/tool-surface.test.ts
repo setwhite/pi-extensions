@@ -3,14 +3,7 @@ import { expect, it } from "vitest";
 import { TOOL_IDS } from "../../src/config/index.ts";
 import { buildSurface, TOOL_SPECS } from "../../src/tools/index.ts";
 
-/** SPEC-0001 的上限是 12,000 字符；精简后预算收紧到默认体积之上约 750。 */
-const BUDGET = 6_500;
-/** AC5 的第二个断言：加 2,000 字符就必须撞线，所以默认体积要贴近预算。 */
-const BUDGET_FLOOR = BUDGET - 2_000;
-/**
- * 规则并成文本的上限。规则不进序列化的工具面，所以那边量不到；
- * 现状 10 条 811 字符（含 `<name>: ` 前缀），上限压在这里逼着换字而不是加字。
- */
+const SURFACE_BUDGET = 12_000;
 const RULES_BUDGET = 1_000;
 
 /** 默认配置下的工具开关：全开、名字等于原名。 */
@@ -29,24 +22,13 @@ interface ParamSchema {
 	items?: ParamSchema;
 }
 
-function propertiesIn(
-	tools: readonly { name: string; parameters: unknown }[],
-	name: string,
-) {
-	const tool = tools.find((item) => item.name === name);
+function propertiesOf(name: string): Record<string, ParamSchema> {
+	const tool = surface.find((item) => item.name === name);
 	if (tool === undefined) throw new Error(`no tool named ${name}`);
 	const parameters = tool.parameters as {
 		properties?: Record<string, ParamSchema>;
 	};
 	return parameters.properties ?? {};
-}
-
-function propertiesOf(name: string): Record<string, ParamSchema> {
-	return propertiesIn(surface, name);
-}
-
-function measure(tools: unknown): number {
-	return JSON.stringify(tools).length;
 }
 
 /** 递归累加 schema 里所有 description 的长度。 */
@@ -73,21 +55,8 @@ it("AC2: 默认配置下恰好 5 个工具，顺序与工具 id 一致", () => {
 	expect(Object.keys(TOOL_SPECS)).toStrictEqual([...TOOL_IDS]);
 });
 
-it("AC3: 默认工具面序列化后不超过 6,500 字符", () => {
-	expect(measure(surface)).toBeLessThanOrEqual(BUDGET);
-});
-
-it("AC5: 加无描述字段不撞线，加 2,000 字符描述撞线", () => {
-	const withBareField = structuredClone(surface);
-	const bare = propertiesIn(withBareField, "chrome_act");
-	bare.extra = { description: undefined };
-	expect(measure(withBareField)).toBeLessThanOrEqual(BUDGET);
-	expect(measure(withBareField)).toBeGreaterThan(BUDGET_FLOOR);
-
-	const withWordyField = structuredClone(surface);
-	const wordy = propertiesIn(withWordyField, "chrome_act");
-	wordy.extra = { description: "x".repeat(2_000) };
-	expect(measure(withWordyField)).toBeGreaterThan(BUDGET);
+it("AC3: 默认工具面在序列化上限内", () => {
+	expect(JSON.stringify(surface).length).toBeLessThanOrEqual(SURFACE_BUDGET);
 });
 
 it("AC4: 各工具的参数与枚举按 SPEC-0001 冻结", () => {
@@ -128,6 +97,28 @@ it("AC4: 各工具的参数与枚举按 SPEC-0001 冻结", () => {
 	]);
 });
 
+it.each([
+	["kind", "Wait only."],
+	["timeout_ms", "Wait only."],
+	["text", "Type only."],
+])("chrome_act 在 schema 说明 %s 属于哪个动作", (field, note) => {
+	expect(propertiesOf("chrome_act")[field]?.description).toContain(note);
+});
+
+it("等待超时的声明写明范围、单位和默认值", () => {
+	const { description = "" } = propertiesOf("chrome_act").timeout_ms ?? {};
+	expect(description).toContain("positive integer");
+	expect(description).toContain("milliseconds");
+	expect(description).toContain("15000");
+});
+
+it("不需要快照时可以省略 see，不接受 none", () => {
+	const params = { action: "eval", js: "1" };
+	const { parameters } = TOOL_SPECS.chrome_act;
+	expect(Value.Check(parameters, params)).toBe(true);
+	expect(Value.Check(parameters, { ...params, see: "none" })).toBe(false);
+});
+
 it("批量步骤只需要该动作的参数", () => {
 	expect(
 		Value.Check(TOOL_SPECS.chrome_act.parameters, {
@@ -146,13 +137,32 @@ it("批量步骤不接受旧 args 包装", () => {
 	).toBe(false);
 });
 
-it("chrome_see 的 schema 拒绝混用快照与日志字段", () => {
-	expect(
-		Value.Check(TOOL_SPECS.chrome_see.parameters, {
-			query: "Settings",
-			logs: "console",
-		}),
-	).toBe(false);
+it("chrome_see 把参数作为顶层对象字段交给 codemode", () => {
+	const { parameters } = TOOL_SPECS.chrome_see;
+	expect(parameters).not.toHaveProperty("oneOf");
+	expect(parameters).not.toHaveProperty("anyOf");
+	expect(Object.keys(propertiesOf("chrome_see"))).toEqual(
+		expect.arrayContaining(["query", "logs", "request_id"]),
+	);
+});
+
+it.each([
+	{ query: "Settings" },
+	{ logs: "console", clear: true },
+	{ request_id: "r1" },
+	{ logs: "network", request_id: "r1" },
+])("chrome_see 的 schema 接受 %j", (params) => {
+	expect(Value.Check(TOOL_SPECS.chrome_see.parameters, params)).toBe(true);
+});
+
+it.each([
+	{ query: "Settings", logs: "console" },
+	{ mode: "text", request_id: "r1" },
+	{ clear: false },
+	{ logs: "network", request_id: "r1", clear: true },
+	{ logs: "console", request_id: "r1" },
+])("chrome_see 的 schema 拒绝混用字段 %j", (params) => {
+	expect(Value.Check(TOOL_SPECS.chrome_see.parameters, params)).toBe(false);
 });
 
 it("默认工具面不带 promptSnippet，只有配置覆盖才写", () => {

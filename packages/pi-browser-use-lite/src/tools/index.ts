@@ -36,7 +36,6 @@ export const TOOL_SPECS = {
 		promptGuidelines: [
 			"Confirm before destructive actions.",
 			"Use refs from the latest snapshot.",
-			"Request see only if you need the updated page.",
 			"Filter eval results. Output over output.evalChars is truncated.",
 		],
 	},
@@ -44,7 +43,10 @@ export const TOOL_SPECS = {
 		label: "Chrome see",
 		description: "Read a page snapshot or browser logs.",
 		parameters: SEE_PARAMETERS,
-		promptGuidelines: ["Use changes to compare with the last snapshot."],
+		promptGuidelines: [
+			"To click by label, find the control with query. Use the matching ref.",
+			"Use changes to compare with the last snapshot.",
+		],
 	},
 	chrome_tab: {
 		label: "Chrome tab",

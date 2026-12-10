@@ -330,6 +330,22 @@ it("缺必填参数时在宿主侧报 bad_args，一条命令都不发", async (
 	}
 });
 
+it.each([
+	[{ action: "click", ref: "e1", kind: "text" }, "click does not take kind"],
+	[{ action: "click", ref: "e1", text: "Save" }, "click does not take text"],
+	[
+		{ action: "eval", js: "1", timeout_ms: 20_000 },
+		"eval does not take timeout_ms",
+	],
+])("拒绝其他动作的参数 %j，且不发命令", async (params, message) => {
+	const { run, sent } = harness();
+
+	const result = await run("chrome_act", { ...params, tab: "8" });
+
+	expect(textOf(result).split("\n")[0]).toBe(`bad_args: ${message}`);
+	expect(sent).toStrictEqual([]);
+});
+
 it("参数不对时连标签解析都不发", async () => {
 	const { run, sent } = harness();
 
@@ -412,10 +428,12 @@ it("子步骤的 tab 与数字参数类型错误时，执行器不发命令", as
 	expect(badNumber.sent).toStrictEqual([]);
 });
 
-it("AC10: 只在需要更新页面时请求快照", () => {
-	expect(TOOL_SPECS.chrome_act.promptGuidelines).toContain(
-		"Request see only if you need the updated page.",
-	);
+it("省略 see 时不取快照", async () => {
+	const { run, sent } = harness();
+
+	await run("chrome_act", { action: "click", ref: "e1" });
+
+	expect(sent.map((item) => item.action)).toStrictEqual(["page.click"]);
 });
 
 it("AC4: batch 的步骤不能再是 batch", async () => {

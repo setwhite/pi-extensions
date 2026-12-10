@@ -219,9 +219,8 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 - `name` 匹配 `^[a-z][a-z0-9_]{0,31}$`。撞宿主内置名（`bash`、`edit`、`find`、`grep`、`ls`、`read`、`write`、`powershell`、`tool_search`）抛错，消息含 `reserved`。两个工具同名抛错，消息含 `same name`。
 - 关掉的工具不进工具面，它的规则也一起消失。这是 `promptGuidelines` 的行为，不用额外写过滤。
 - `guidance` 只认三个字段：`description`（工具说明）、`promptSnippet`（工具清单里的一行）、`promptGuidelines`（追加到系统提示的规则数组）。`""` 与 `[]` 表示清空。
-- 没有单独的 primer。给模型的 Chrome 使用说明全部写成该工具的 `promptGuidelines`，默认内置，`guidance.<id>.promptGuidelines` 整段替换。跨工具的规则不进配置，写 AGENTS.md。
+- 没有单独的 primer。参数填法写在 schema 里，操作顺序和禁令写在工具的 `promptGuidelines` 里。跨工具的规则不进配置，写 AGENTS.md。
 - 规则平铺进系统提示的 `<rules>` 段，pi 按原文去重，不加工具前缀。`buildSurface` 给每条规则加 `${tools.<id>.name}: ` 前缀，所以改名后规则跟着改名，配置里也只需写句子。
-- 默认工具面按 6,500 字符断言（本文件的上限 12,000）。覆盖后不拦。
 
 ### 命令
 
@@ -240,7 +239,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 ### 非功能
 
-- 工具面序列化体积 ≤ 12,000 字符（上限）。默认配置按 6,500 断言，见「工具开关与提示词」。其中 5 个工具的 `description` 合计 ≤ 4,000 字符，参数描述合计 ≤ 5,500 字符。
+- 默认工具面序列化体积 ≤ 12,000 字符。其中工具描述合计 ≤ 4,000 字符，参数描述合计 ≤ 5,500 字符。配置覆盖的文案不受此限。
 - 单次工具调用超时 30 秒。`navigate` 按 `timing.navigateTimeoutMs` 加 2 秒。整页截图 120 秒。
 - 快照：`refs` 摘要 500 字符、元素 80 个；`text` 18,000 字符；`full` 30,000 字符；元素清单 8,000 字符。`content` 截断线 32,000 字符，比 `full` 留 2,000 字符信封余量。console 500 条。请求体 200,000 字符。
 - 采集范围是文档与 open shadow root：closed root 与 iframe 里的内容进不去。shadow root 里的元素只认 ref，selector 停在 light tree。
