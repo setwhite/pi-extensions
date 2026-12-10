@@ -62,11 +62,12 @@ describe("loadConfig", () => {
 	});
 
 	it("keeps valid overrides and fills the missing fields", () => {
+		const pagesDir = resolve(tmpdir(), "pages");
 		const config = loadConfig({
 			configPath: configPath(
 				JSON.stringify({
 					watermark: { tokens: 64_000 },
-					pages: { dir: "C:/pages", retentionDays: 0 },
+					pages: { dir: pagesDir, retentionDays: 0 },
 					log: { level: "debug" },
 					prompt: { pointer: "Check {topic} at {path}" },
 				}),
@@ -81,7 +82,7 @@ describe("loadConfig", () => {
 		expect(config.pages).toEqual({
 			minTokens: 16_384,
 			maxBytes: 49_152,
-			dir: "C:/pages",
+			dir: pagesDir,
 			retentionDays: 0,
 		});
 		expect(config.log.level).toBe("debug");

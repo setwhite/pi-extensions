@@ -1,4 +1,4 @@
-import { basename, join } from "node:path";
+import { join, win32 } from "node:path";
 import type { PagePlan, PageWriteTarget } from "./types.ts";
 
 export const SEGMENT_CHARS = 8;
@@ -57,9 +57,9 @@ export function pageNumbersIn(text: string): number[] {
 		.filter(Number.isSafeInteger);
 }
 
-/** index 文件路径里的序号；文件名不是标准 index 名时返回 undefined。 */
+/** 按两种路径分隔符提取 index 文件名；只解析标准 index 名。 */
 export function indexNumberOf(path: string): number | undefined {
-	const matched = INDEX_FILE.exec(basename(path));
+	const matched = INDEX_FILE.exec(win32.basename(path));
 	return matched?.[1] === undefined ? undefined : Number(matched[1]);
 }
 
