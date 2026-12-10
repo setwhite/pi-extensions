@@ -95,7 +95,7 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
   - `watch(id: string): void`（或 `attach(id: string): void`）：对已通过 `initialRuns` 装入且处于活跃态的记录直接启动 `watch` 循环（供 `agy2pi wait` 复用）。
 - `src/run/index.ts` 导出 `type RunRecord` 与 `RunWorktree`，供 `cli` 在 `RunMeta` 与 `RunRecord` 之间转换。
 - `cli` 创建 `RunService` 时固定传 `aggregateWindowMs: 0`，结算信封零延迟直出。
-- `packages/agy2pi` 自带 `src/child.ts` 组装 pi 子进程参数（与 `extension/pi-child.ts` 同契约：`--session`、`--exclude-tools` 默认 `["ask"]`、可选 `--model` / `--thinking` / `--tools` / `--skills`、环境 `PI_SUBAGENT_DEPTH=1` / `PI_SUBAGENT_ID` / `PI_SUBAGENT_RUN_DIR`；不传 `model` / `thinking` 时不追加对应参数）。
+- `packages/agy2pi` 自带 `src/cli/child.ts` 组装 pi 子进程参数（与 `extension/pi-child.ts` 同契约：`--session`、`--exclude-tools` 默认 `["ask"]`、可选 `--model` / `--thinking` / `--tools` / `--skills`、环境 `PI_SUBAGENT_DEPTH=1` / `PI_SUBAGENT_ID` / `PI_SUBAGENT_RUN_DIR`，以及有覆盖时才设的 `PI_SUBAGENT_GUIDANCE`（配置里的 `guidance.request_input` 序列化而来）；不传 `model` / `thinking` 时不追加对应参数）。
 
 ### 4. 目标定位规则（`<target>`）
 
@@ -179,18 +179,18 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
     "version": "0.1.0"
   }
   ```
-- `rules/AGENTS.md`（保持简短，常驻上下文 < 20 行）：
+- `rules/AGENTS.md`（保持简短，常驻上下文 20 行以内）：
   - 分工口径：读改代码、跑测试、worktree 并行开发优先使用 `agy2pi` skill 委派给 pi 子代理；轻度只读探索可留给 AGY 内置 `research`。
   - 异步纪律：调用 `agy2pi spawn` / `steer` / `wait` 必须通过 `run_command` 挂后台运行（`WaitMsBeforeAsync: 500`），禁止手动轮询或重复执行已派发任务。
 - `skills/agy2pi/SKILL.md`：
   - 完整命令速查与参数说明（含长文本用 `--objective-file` / `--message-file` 或 stdin 规避转义问题）。
   - 默认不传 `--model` 和 `--thinking`（沿用 pi 本机默认配置），仅在用户明确要求时指定。
-  - 后台等待规范：`run_command` 设 `WaitMsBeforeAsync: 500`，需要长时间静默提醒时可配 `NotificationTimeoutSeconds`；派发后结束本轮或继续无关工作，等系统退出通知自动唤醒。
+  - 后台等待规范：`run_command` 设 `WaitMsBeforeAsync: 500`，不设 `NotificationTimeoutSeconds`；派发后结束本轮或继续无关工作，等系统退出通知自动唤醒。取结果用 `agy2pi wait <runKey>`，不教 `--no-wait`。
   - 「值看摘要，传靠指针」纪律：不把子代理大段输出粘进对话；需要下游子代理接力时，只把上游信封里的 `full text` 路径和 `worktree` 路径传进 `--context`。
   - 子代理任务单模板：目标、允许修改的文件范围、必须跑通的验收命令、期望交付内容。
   - 结果处理口径：
     - `needs_input`：主代理能拍板直接 `agy2pi steer <runKey>`，需人决断则问用户后再 `steer`。
-    - `failed` 且 `errorKind: rate_limited`：严禁立即盲目重试，先等待退避或汇报用户拍板。
+    - `failed` 且输出行 `error: rate_limited`：结算块的 error 行已带 `do not retry blindly`，SKILL 只写「report to the user」，照旧不重复禁令。
     - `worktree` 清理：验收合并前不删；确认废弃或合并完毕后再显式执行 `agy2pi stop <runKey> --remove-worktree`。
 
 ## 验收

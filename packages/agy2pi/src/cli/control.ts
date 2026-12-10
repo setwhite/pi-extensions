@@ -92,7 +92,7 @@ export function createControl(
 
 	const service = createRunService({
 		client: watched,
-		child: createCliChild(),
+		child: createCliChild({ guidance: runtime.config.guidance.request_input }),
 		runsDir: runtime.runsDir,
 		sessionsDir: runtime.sessionsDir,
 		maxConcurrent: runtime.config.maxConcurrent,

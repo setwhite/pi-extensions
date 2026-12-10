@@ -1,42 +1,72 @@
 ---
 name: agy2pi
-description: 派发、追问、查看、停止 pi 子代理。
+description: Dispatch, steer, inspect and stop pi subagents.
 ---
 
 # agy2pi
 
-## 命令
+## Commands
 
 ```bash
 agy2pi spawn --id <id> (--objective <text> | --objective-file <path> | --objective-stdin) \
   [--context <text> | --context-file <path>] [--cwd <dir>] [--worktree] \
-  [--tools a,b] [--skills a,b] [--model <m>] [--thinking <t>] [--no-wait]
-agy2pi steer <runKey|id> (--message <text> | --message-file <path> | --message-stdin) [--no-wait]
+  [--tools a,b] [--skills a,b] [--model <m>] [--thinking <t>]
+agy2pi steer <runKey|id> (--message <text> | --message-file <path> | --message-stdin)
 agy2pi wait <runKey|id>
 agy2pi inspect [runKey|id] [--history] [--all]
 agy2pi stop <runKey|id> [--remove-worktree]
 ```
 
-## 规则
+`spawn` and `steer` block until the child settles. `--id` matches `^[a-z][a-z0-9_-]{0,31}$`.
 
-- 多行正文用 --*-file 或 stdin，不塞进命令行参数
-- 默认不传 --model、--thinking，仅用户指定时才传
-- 接力只传路径：把上游 full text 和 worktree 路径放进 --context，不粘贴大段输出
-- 验收合并前不删 worktree；确认合并或废弃后再带 --remove-worktree 停止
+## Rules
 
-任务单写文件传入：
+- Pass multi-line text with `--*-file` or stdin, never in argv.
+- Pass `--model` or `--thinking` only when the user named one.
+- Hand down paths. Put the upstream `full text` and `worktree` into `--context`, never the text.
+- Keep the worktree until the branch is merged or dropped. `stop` keeps it unless you pass `--remove-worktree`.
+
+Task sheet:
 
 ```text
-目标：
-允许修改的文件范围：
-必须跑通的验收命令：
-期望交付内容：
+Goal:
+Files you may change:
+Commands that must pass:
+Expected deliverable:
 ```
 
-## 状态处理
+## Output
 
-- not_in_herdr：不在 herdr pane 内，停止派发并告知用户
-- stalled：仍在等待，不要重派
-- superseded：新进程已接管，忽略即可
-- needs_input：能拍板直接 steer；需人决断先问用户再 steer
-- failed：rate_limited 禁止立即重试，先退避或汇报用户；其他原因看 full text 后改单重派或汇报用户
+```text
+[subagent alpha] done
+runKey: 1796463455247-r1msspcy-alpha
+? Drop the legacy flag? (src/cli/flags.ts) [yes | no]
+full text: <agent-dir>/pi-herdr-subagents-lite/runs/1796463455247-r1msspcy-alpha/output-2.md
+```
+
+The status line comes first, then `runKey:`, then whichever exist: `error: <kind> (<hint>)`, the summary, `? <question> (<context>) [<option> | ...]`, `worktree:`, `full text:`, a truncation note. Status is one of `starting`, `running`, `interrupting`, `needs_input`, `done`, `failed`, `cancelled`.
+
+`stop` prints `worktreeCleanup:` as `removed`, `kept`, `failed` or `not_applicable`.
+
+## Status
+
+- `stalled`: still waiting, the pane stays open. Do not respawn.
+- `superseded`: another process took the run over. Drop it.
+- `needs_input`: answer with `steer` when you can decide; ask the user first when you cannot.
+- `failed` with `error: rate_limited`: report to the user.
+
+## Errors
+
+Exit 1 prints `<code>: <message>`; a failure without a code prints `error: <message>`.
+
+- `invalid_args`: a required flag is missing. Read the usage line.
+- `invalid_id`: the id breaks the pattern above. Rename it.
+- `duplicate_id`: the id is taken in this directory. Pick another.
+- `unknown_id`: no run matches. Run `agy2pi inspect` first.
+- `ambiguous_id`: the short id matches several runs. Pass the runKey.
+- `max_concurrent`: wait for one run to settle or stop one.
+- `not_ready`: the child is still starting. Retry the same command.
+- `cancelled`: the run is already stopped. Do not steer it.
+- `read_failed`: a `--*-file` path could not be read. Check the path.
+- `agy_missing`: antigravity is not installed. Stop and tell the user.
+- `not_in_herdr`: this shell is not inside a herdr pane. Stop and tell the user.
