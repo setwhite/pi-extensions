@@ -2,6 +2,14 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 0.15.0 — 2026-12-10
+
+- 新增配置 `guidance`：按固定工具 id 分组覆盖模型面提示词（[DEC-0085](docs/decisions/0085-guidance-config.md)）。`subagent` 支持 `description`、`promptSnippet`、`promptGuidelines`、`spawnNote`，`request_input` 支持前三项。逐字段回退内置文案，`""` 清空文本，`[]` 清空规则，未知键加载报错，默认规则里的 `tool-name` 换成实际工具名。
+- 提示词改写（[spec 0004](docs/specs/0004-model-facing-prompts.md)）：description 写明「子代理跑在 herdr pane，结果稍后以消息送达」；规则改为「spawn 立刻返回，不要 wait、sleep 或轮询」「长活、噪音大的活、可并行的活才拆分」「needs_input 用 steer 答，拿不准先问用户」；spawn 结果尾行改为 `Do not duplicate; do other work or end the turn.`
+- `spawn` 的 `model` 与 `thinking` 补说明：用户没点名就不传，子代理用 pi 设置的默认档，不继承父代理当前档位。`stop` 的 `removeWorktree` 补说明：默认 `false`，传 `true` 才在关 pane 后删 worktree。
+- 子侧 `request_input` 描述改为「问发起你的代理，答案会以消息到达」；`questions[].options` 补「recommended first」；成功结果行改为 `recorded (seq <n>). End the turn.`
+- 父侧把 `guidance.request_input` 序列化进 `PI_SUBAGENT_GUIDANCE`，子代理不读配置文件，运行期边界不变；只新增 `child` 对 `config` 的类型依赖。
+
 ## 0.14.2 — 2026-12-10
 
 - 无运行时变更：README 与文档按统一格式改写，术语和模块页对齐。
