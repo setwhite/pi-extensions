@@ -8,7 +8,7 @@ import type {
 
 const ANCHOR_SHOWN = 3;
 
-/** 每页一行：页号、轮次范围、anchor 与工具名。 */
+/** 每页一行：页号、轮次范围、anchor 与工具名。入参须按页号升序，cont 行取前一条。 */
 export function renderPageList(
 	pages: readonly PageListEntry[],
 	maxAnchorChars: number,
@@ -32,7 +32,7 @@ function continuation(
 	page: PageListEntry,
 	previous: PageListEntry | undefined,
 ): string {
-	const previousNumber = page.previous ?? previous?.number ?? page.number - 1;
+	const previousNumber = previous?.number ?? page.number - 1;
 	const task = firstLine(page.task);
 	const bracket = task === "" ? "" : `[${task}]`;
 	return previousNumber > 0

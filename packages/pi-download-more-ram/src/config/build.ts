@@ -1,6 +1,17 @@
 import { DEFAULTS, LOG_LEVELS } from "./defaults.ts";
+import { isHomePath } from "./paths.ts";
 import { describe, isRecord, Reader } from "./reader.ts";
 import type { Config, Fault } from "./types.ts";
+
+function checkedDir(dir: string, faults: Fault[]): string {
+	if (dir.startsWith("~") && !isHomePath(dir)) {
+		faults.push({
+			path: "pages.dir",
+			message: 'only "~", "~/..." and "~\\..." expand the home directory',
+		});
+	}
+	return dir;
+}
 
 export function buildConfig(input: unknown, faults: Fault[]): Config {
 	if (!isRecord(input)) {
@@ -65,7 +76,7 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 		pages: {
 			minTokens: pages.integer("minTokens", DEFAULTS.pages.minTokens, 1),
 			maxBytes: pages.integer("maxBytes", DEFAULTS.pages.maxBytes, 1),
-			dir: pages.text("dir", DEFAULTS.pages.dir),
+			dir: checkedDir(pages.text("dir", DEFAULTS.pages.dir), faults),
 			retentionDays: pages.integer(
 				"retentionDays",
 				DEFAULTS.pages.retentionDays,

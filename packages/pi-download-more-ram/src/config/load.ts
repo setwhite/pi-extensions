@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { buildConfig } from "./build.ts";
 import { DEFAULTS } from "./defaults.ts";
-import { resolveConfigPath } from "./paths.ts";
+import { absoluteDir, resolveConfigPath } from "./paths.ts";
 import type { Config, Fault, LoadOptions } from "./types.ts";
 
 /** 读 <agentDir>/pi-download-more-ram/config.json。只读，绝不写回。 */
@@ -25,7 +25,10 @@ export function loadConfig(options: LoadOptions = {}): Config {
 	const faults: Fault[] = [];
 	const config = buildConfig(parsed, faults);
 	if (faults.length > 0) throw invalidConfig(path, faults);
-	return config;
+	return {
+		...config,
+		pages: { ...config.pages, dir: absoluteDir(config.pages.dir) },
+	};
 }
 
 function readConfigSource(path: string): string | undefined {

@@ -14,10 +14,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	cleanExpiredPages,
+	indexNumberOf,
+	nextIndexNumber,
 	nextPageNumber,
 	type PageEntry,
 	type PagePlan,
 	type PageTurn,
+	pageNumbersIn,
 	planPages,
 	readPageListEntry,
 	readPageMeta,
@@ -353,6 +356,52 @@ describe("nextPageNumber", () => {
 		await writeFile(join(directory, "s", "b", "index-001.md"), "index");
 
 		expect(await nextPageNumber({ dir: directory, sessionId: "s" })).toBe(2);
+	});
+});
+
+describe("index reference parsing", () => {
+	it("reads page numbers out of an index file body", () => {
+		const text = [
+			"## Pages",
+			"- 更早的历史：旧 …",
+			"  When checking 早期 2 组（p001-p252）, read `/x/index-001.md`",
+			"- 旧",
+			"  When checking 旧, read `/pages/p001-t1-2-abcdef12.md`",
+			"  When checking 新, read `/pages/p002-t3-4-abcdef12.md`",
+		].join("\n");
+
+		expect(pageNumbersIn(text)).toEqual([1, 2]);
+	});
+
+	it("reads an index number from a path in either separator style", () => {
+		expect(indexNumberOf("/pages/session0/leaf0001/index-012.md")).toBe(12);
+		expect(indexNumberOf("C:\\pages\\session0\\leaf0001\\index-1000.md")).toBe(
+			1000,
+		);
+		expect(indexNumberOf("/pages/session0/leaf0001/index-0001.md")).toBe(1);
+		expect(indexNumberOf("/pages/session0/leaf0001/other.md")).toBeUndefined();
+		expect(
+			indexNumberOf("/pages/session0/leaf0001/myindex-001.md"),
+		).toBeUndefined();
+		expect(
+			indexNumberOf("/pages/session0/leaf0001/index-99.md"),
+		).toBeUndefined();
+	});
+});
+
+describe("nextIndexNumber", () => {
+	it("keeps counting past the three-digit range", async () => {
+		const directory = await temporaryDir();
+		await mkdir(join(directory, "s", "b"), { recursive: true });
+		await writeFile(join(directory, "s", "b", "index-1000.md"), "index");
+
+		expect(
+			await nextIndexNumber({
+				dir: directory,
+				sessionId: "s",
+				branchLeafId: "b",
+			}),
+		).toBe(1001);
 	});
 });
 

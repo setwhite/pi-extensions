@@ -1,4 +1,3 @@
-import type { PageRef } from "../directory/index.ts";
 import {
 	buildTailInstruction,
 	parseDirectory,
@@ -43,9 +42,12 @@ export class PrewarmController {
 		this.sleep = options.sleep ?? abortableSleep;
 	}
 
-	/** 同一分支只在没有在途请求时启动；新任务成功前保留旧就绪产物。 */
-	start(job: PrewarmJob): void {
-		if (this.inflight?.key === job.key) return;
+	/**
+	 * 同一分支只在没有在途请求时启动；新任务成功前保留旧就绪产物。
+	 * 返回在途结果，调用方据此在成功或失败后收尾。
+	 */
+	start(job: PrewarmJob): Promise<PreparedCompaction> {
+		if (this.inflight?.key === job.key) return this.inflight.promise;
 		if (this.inflight !== undefined) {
 			this.inflight.controller.abort();
 			this.inflight = undefined;
@@ -64,6 +66,7 @@ export class PrewarmController {
 			});
 		promise.catch(() => undefined);
 		this.inflight = { key: job.key, controller, promise };
+		return promise;
 	}
 
 	hasInflight(key: string): boolean {
@@ -153,13 +156,12 @@ export class PrewarmController {
 		const assembled = await assemble(job, parsed.groups);
 		if (signal.aborted) throw abortError();
 
-		const pages: PageRef[] = [...job.carried, ...job.fresh];
 		const coveredTo = job.pageRefs.reduce(
 			(max, page) => Math.max(max, page.to),
 			0,
 		);
 		return {
-			pages,
+			pages: job.pageRefs,
 			groups: parsed.groups,
 			...(coveredTo === 0 ? {} : { coveredTo }),
 			summary: assembled.summary,

@@ -22,6 +22,9 @@ export function createWiring(
 		};
 
 		pi.on("session_start", (_event, ctx) => {
+			state.config = undefined;
+			state.configError = undefined;
+			state.reportedConfig = false;
 			ensureConfig(state, options, ctx);
 			state.controller?.abortAll();
 			state.controller = undefined;

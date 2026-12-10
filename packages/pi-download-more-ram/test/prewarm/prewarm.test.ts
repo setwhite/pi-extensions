@@ -157,8 +157,6 @@ async function jobOf(
 			target,
 			entry: pages[index] ?? pageList(page.number),
 		})),
-		carried: [],
-		fresh: pageRefs,
 		previous: options.previous ?? { ours: false, groups: [] },
 		target,
 		config: options.config ?? config(),

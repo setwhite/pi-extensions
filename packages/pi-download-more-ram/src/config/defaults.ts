@@ -22,9 +22,4 @@ export const DEFAULTS: Config = {
 	log: { level: "warn" },
 };
 
-export type LoadOptions = {
-	configPath?: string;
-	env?: NodeJS.ProcessEnv;
-};
-
 export const LOG_LEVELS = ["silent", "warn", "debug"] as const;

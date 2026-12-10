@@ -90,7 +90,7 @@ Pages = single page or range.
 - 指针行模板由 `prompt.pointer` 决定，默认 ``When checking {topic}, read `{path}` ``。路径一律绝对路径，正斜杠，反引号包裹。
 - 指针条数由模型决定，程序不设上限、不截断。
 - 旧行继承：新摘要 = 上一条本扩展 compaction 的 `summary` 原文 + 新组。上一条不是本扩展写的（`details.kind` 不匹配）时，把它当普通段落原样放在最前面，不往下拼目录。
-- 目录超 `index.budgetTokens` 时，在下一次预热期间把最旧的若干组写成 `index-<3 位序号>.md`，目录里换成一行：
+- 目录超 `index.budgetTokens` 时，在下一次预热期间把最旧的若干组写成 `index-<序号>.md`（至少补到 3 位），目录里换成一行：
 
 ```text
 - 更早的历史：<最早若干组的主题，逗号分隔> …
@@ -135,7 +135,7 @@ Pages = single page or range.
 | `hotZone.maxToolResultTokens` | `8192` | 超过即卸载为指针 |
 | `pages.minTokens` | `16384` | 封页下限 |
 | `pages.maxBytes` | `49152` | 封页字节上限，先到者生效 |
-| `pages.dir` | `""` | 空则用 agent 目录 |
+| `pages.dir` | `""` | 空则用 agent 目录；相对路径按进程 cwd 转绝对 |
 | `pages.retentionDays` | `7` | 过期清理 |
 | `index.budgetTokens` | `8192` | 目录预算，超了搬迁 |
 | `index.maxAnchorChars` | `40` | 页清单里 user 首句截断 |

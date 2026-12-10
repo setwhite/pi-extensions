@@ -11,7 +11,7 @@ export function project(
 	branch: readonly SessionEntry[],
 	projection: SessionProjection,
 ): BranchView {
-	const rawIndex = new Map(branch.map((entry, index) => [entry.id, index]));
+	const indices = new Map(branch.map((entry, index) => [entry.id, index]));
 	const commands = toolCommands(branch);
 	const edited = new Set<string>();
 	for (const entry of branch) {
@@ -25,6 +25,9 @@ export function project(
 	let task = "";
 	for (const projected of projection.entries) {
 		const source = projected.sourceEntry;
+		// 没有分支下标就没有页号，落不了页；跳过而不是伪造第 0 条。
+		const rawIndex = indices.get(source.id);
+		if (rawIndex === undefined) continue;
 		const text = projected.messages
 			.map(messageText)
 			.filter((part) => part !== "")
@@ -48,7 +51,7 @@ export function project(
 				...(toolCallId === undefined ? {} : { toolCallId }),
 				...(edited.has(source.id) ? { offloaded: true } : {}),
 			},
-			rawIndex: rawIndex.get(source.id) ?? 0,
+			rawIndex,
 			text,
 			...(result?.toolName === undefined ? {} : { toolName: result.toolName }),
 			...(toolCallId === undefined || !commands.has(toolCallId)

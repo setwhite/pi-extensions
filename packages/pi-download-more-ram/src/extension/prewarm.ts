@@ -35,7 +35,8 @@ import {
 	pagesOf,
 	uniquePages,
 } from "./details.ts";
-import { pagesDir } from "./paths.ts";
+import { pageEntryOf } from "./page.ts";
+import { pageTarget } from "./paths.ts";
 import { project } from "./project.ts";
 import { clearStatus, setStatus } from "./status.ts";
 import { firstLine, messageOf } from "./text.ts";
@@ -169,8 +170,12 @@ export async function triggerPrewarm(
 		return;
 	}
 	if (job === undefined) return;
-	controller.start(job);
+	const running = controller.start(job);
 	setStatus(ctx, "prewarming directory…");
+	const done = (): void => {
+		if (state.controller === controller) clearStatus(ctx);
+	};
+	void running.then(done, done);
 }
 
 async function buildPrewarmJob(
@@ -206,12 +211,7 @@ async function buildPrewarmJob(
 	if (cold.length === 0) return undefined;
 
 	const sessionId = ctx.sessionManager.getSessionId();
-	const target = {
-		dir: pagesDir(config, options),
-		sessionId,
-		branchLeafId: ctx.sessionManager.getLeafId() ?? "default",
-		prompt: config.prompt,
-	};
+	const target = pageTarget(config, ctx, options);
 	const firstPage = await nextPageNumber(
 		target,
 		previousPages.map((page) => page.number),
@@ -223,17 +223,10 @@ async function buildPrewarmJob(
 	});
 	if (plans.length === 0) return undefined;
 
-	let previousNumber = previousPages.reduce(
-		(max, page) => Math.max(max, page.number),
-		0,
-	);
 	const planned: PrewarmPage[] = [];
 	const fresh: PageRef[] = [];
 	for (const plan of plans) {
-		const entry = pageListOfPlan(
-			plan,
-			previousNumber === 0 ? undefined : previousNumber,
-		);
+		const entry = pageListOfPlan(plan);
 		const path = await pagePathFor(plan, target);
 		planned.push({ page: plan, target, entry });
 		fresh.push({
@@ -245,7 +238,6 @@ async function buildPrewarmJob(
 			tools: entry.tools,
 			path,
 		});
-		previousNumber = entry.number;
 	}
 
 	const messages = event.context?.llmMessages ?? [];
@@ -255,10 +247,9 @@ async function buildPrewarmJob(
 		previousPages,
 		config.prompt.taskLine,
 	);
-	const pageList = withPrevious([
-		...previousList,
-		...planned.map((item) => item.entry),
-	]);
+	const pageList = [...previousList, ...planned.map((item) => item.entry)].sort(
+		(left, right) => left.number - right.number,
+	);
 	const previousSummary = base?.summary ?? previousEntry?.summary;
 	const previousIndexRef = base?.indexRef ?? indexRefOf(previousEntry);
 	const previous: PreviousDirectory = {
@@ -275,8 +266,6 @@ async function buildPrewarmJob(
 		pageRefs: uniquePages([...previousPages, ...fresh]),
 		pageList,
 		pages: planned,
-		carried: uniquePages(basePages),
-		fresh,
 		previous,
 		target,
 		config,
@@ -314,22 +303,7 @@ function pageTurns(entries: readonly ViewEntry[]): PageTurn[] {
 	return turns;
 }
 
-function pageEntryOf(entry: ViewEntry): PageEntry {
-	return {
-		index: entry.rawIndex + 1,
-		role:
-			entry.plan.kind === "toolResult"
-				? (entry.toolName ?? "tool")
-				: entry.plan.kind,
-		content: entry.text,
-		...(entry.command === undefined ? {} : { tool: entry.command }),
-	};
-}
-
-function pageListOfPlan(
-	plan: PagePlan,
-	previous: number | undefined,
-): PageListEntry {
+function pageListOfPlan(plan: PagePlan): PageListEntry {
 	const entries = plan.turns.flatMap((turn) => turn.entries);
 	return {
 		number: plan.number,
@@ -342,7 +316,6 @@ function pageListOfPlan(
 		tools: entries
 			.filter((entry) => entry.role !== "user" && entry.role !== "assistant")
 			.map((entry) => entry.role),
-		...(previous === undefined ? {} : { previous }),
 	};
 }
 
@@ -369,12 +342,4 @@ async function pageListOfPrevious(
 		});
 	}
 	return entries;
-}
-
-function withPrevious(entries: readonly PageListEntry[]): PageListEntry[] {
-	const sorted = [...entries].sort((left, right) => left.number - right.number);
-	return sorted.map((entry, index) => ({
-		...entry,
-		...(index === 0 ? {} : { previous: sorted[index - 1]?.number }),
-	}));
 }

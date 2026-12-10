@@ -5,20 +5,13 @@ import type {
 	SessionBeforeCompactResult,
 } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import { inheritSummary } from "../directory/index.ts";
-import { estimateTokens } from "../pages/index.ts";
-import { planCompaction } from "../plan/index.ts";
 import { commitPrewarm } from "../prewarm/index.ts";
 import { recordUsage, usable } from "./artifact.ts";
-import {
-	detailsOf,
-	isOurs,
-	latestCompaction,
-	pointerTokens,
-} from "./details.ts";
+import { detailsOf } from "./details.ts";
+import { preflight } from "./preflight.ts";
 import { readyPrewarm } from "./prewarm.ts";
 import { project } from "./project.ts";
-import { messageOf } from "./text.ts";
+import { notifyWriteFailure } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function compact(
@@ -44,51 +37,26 @@ export async function compact(
 	const view = project(branch, ctx.sessionManager.buildSessionProjection());
 	const artifact = options.prepared?.(ctx) ?? readyPrewarm(state, ctx, branch);
 	if (!usable(artifact)) return skipCompaction(state, config);
-	const previous = latestCompaction(branch);
-	const ours = isOurs(previous);
-	const summary =
-		artifact.summary ??
-		inheritSummary(
-			previous === undefined ? undefined : { summary: previous.summary, ours },
-			artifact.groups,
-			config.prompt,
-		);
-	const plan = planCompaction({
+	const checked = preflight({
 		config,
-		entries: view.entries,
+		branch,
+		view,
+		artifact,
 		contextWindow,
 		usageTokens: usage?.tokens ?? null,
-		summaryTokens: estimateTokens(summary),
-		pointerTokens: pointerTokens(config),
 		manual: event.reason === "manual",
 		allowOffload: false,
 	});
-	if (plan.kind !== "plan") {
-		return plan.kind === "skip"
-			? skipCompaction(state, config)
-			: { cancel: true };
-	}
-	if (!branch.some((entry) => entry.id === plan.plan.firstKeptEntryId)) {
-		return skipCompaction(state, config);
-	}
-	const firstKept = view.byId.get(plan.plan.firstKeptEntryId);
-	if (
-		artifact.coveredTo !== undefined &&
-		firstKept !== undefined &&
-		firstKept.rawIndex > artifact.coveredTo
-	) {
-		return skipCompaction(state, config);
-	}
+	if (checked.kind === "cancel") return { cancel: true };
+	if (checked.kind === "skip") return skipCompaction(state, config);
+	const { plan, previous, ours, summary } = checked;
 
 	if (event.signal.aborted) return { cancel: true };
 	try {
 		await commitPrewarm(artifact, config);
 	} catch (error) {
 		state.controller?.abortAll();
-		ctx.ui.notify(
-			`pi-download-more-ram: failed to write a page: ${messageOf(error)}`,
-			"error",
-		);
+		notifyWriteFailure(ctx, error);
 		return { cancel: true };
 	}
 	recordUsage(pi, state, artifact);
@@ -97,7 +65,7 @@ export async function compact(
 		cancel: true,
 		compaction: {
 			summary,
-			firstKeptEntryId: plan.plan.firstKeptEntryId,
+			firstKeptEntryId: plan.firstKeptEntryId,
 			tokensBefore: event.preparation.tokensBefore,
 			details: detailsOf(previous, ours, artifact, []),
 			usage: artifact.usage?.usage,

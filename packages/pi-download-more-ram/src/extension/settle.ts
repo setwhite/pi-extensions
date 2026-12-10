@@ -5,26 +5,15 @@ import type {
 	ExtensionContext,
 	SessionBoundaryDraft,
 } from "@earendil-works/pi-coding-agent";
-import { inheritSummary } from "../directory/index.ts";
-import { estimateTokens } from "../pages/index.ts";
-import {
-	historyTokens,
-	planCompaction,
-	reachedWatermark,
-} from "../plan/index.ts";
+import { historyTokens, reachedWatermark } from "../plan/index.ts";
 import { commitPrewarm } from "../prewarm/index.ts";
 import { recordUsage, usable } from "./artifact.ts";
-import {
-	detailsOf,
-	isOurs,
-	latestCompaction,
-	pointerTokens,
-} from "./details.ts";
+import { detailsOf } from "./details.ts";
 import { writeOffloadPages } from "./offload.ts";
+import { preflight } from "./preflight.ts";
 import { waitForPrewarm } from "./prewarm.ts";
 import { project } from "./project.ts";
-import { clearStatus } from "./status.ts";
-import { messageOf } from "./text.ts";
+import { clearStatus, notifyWriteFailure } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function settle(
@@ -55,40 +44,19 @@ export async function settle(
 		return undefined;
 	}
 
-	const previous = latestCompaction(branch);
-	const ours = isOurs(previous);
-	const summary =
-		artifact.summary ??
-		inheritSummary(
-			previous === undefined ? undefined : { summary: previous.summary, ours },
-			artifact.groups,
-			config.prompt,
-		);
-	const plan = planCompaction({
+	const checked = preflight({
 		config,
-		entries: view.entries,
+		branch,
+		view,
+		artifact,
 		contextWindow,
 		usageTokens: usage?.tokens ?? null,
-		summaryTokens: estimateTokens(summary),
-		pointerTokens: pointerTokens(config),
 	});
-	if (plan.kind !== "plan") {
-		if (plan.kind === "skip") state.skips += 1;
+	if (checked.kind !== "ready") {
+		if (checked.kind === "skip") state.skips += 1;
 		return undefined;
 	}
-	if (!branch.some((entry) => entry.id === plan.plan.firstKeptEntryId)) {
-		state.skips += 1;
-		return undefined;
-	}
-	const firstKept = view.byId.get(plan.plan.firstKeptEntryId);
-	if (
-		artifact.coveredTo !== undefined &&
-		firstKept !== undefined &&
-		firstKept.rawIndex > artifact.coveredTo
-	) {
-		state.skips += 1;
-		return undefined;
-	}
+	const { plan, previous, ours, summary } = checked;
 
 	if (ctx.signal?.aborted === true) {
 		state.skips += 1;
@@ -98,10 +66,7 @@ export async function settle(
 		await commitPrewarm(artifact, config);
 	} catch (error) {
 		state.controller?.abortAll();
-		ctx.ui.notify(
-			`pi-download-more-ram: failed to write a page: ${messageOf(error)}`,
-			"error",
-		);
+		notifyWriteFailure(ctx, error);
 		return undefined;
 	}
 	let written: Awaited<ReturnType<typeof writeOffloadPages>>;
@@ -112,16 +77,13 @@ export async function settle(
 			options,
 			view,
 			artifact,
-			plan.plan,
+			plan,
 		);
 	} catch (error) {
-		ctx.ui.notify(
-			`pi-download-more-ram: failed to write a page: ${messageOf(error)}`,
-			"error",
-		);
+		notifyWriteFailure(ctx, error);
 		return undefined;
 	}
-	const entries: SessionBoundaryDraft[] = plan.plan.edits.map((edit) => {
+	const entries: SessionBoundaryDraft[] = plan.edits.map((edit) => {
 		const replacement = written.replacements.get(edit.entryId) ?? "";
 		return {
 			type: "context_edit",
@@ -132,7 +94,7 @@ export async function settle(
 	entries.push({
 		type: "compaction",
 		summary,
-		firstKeptEntryId: plan.plan.firstKeptEntryId,
+		firstKeptEntryId: plan.firstKeptEntryId,
 		details: detailsOf(previous, ours, artifact, written.pages),
 		usage: artifact.usage?.usage,
 	});

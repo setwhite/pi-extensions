@@ -9,7 +9,7 @@ import {
 	type ExtensionContext,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWiring, type PreparedCompaction } from "../src/index.ts";
 import type { PrewarmStream } from "../src/prewarm/index.ts";
 
@@ -1006,6 +1006,41 @@ describe("prewarm wiring", () => {
 		]);
 	});
 
+	it("clears the prewarm status when the background run finishes", async () => {
+		const { manager, configPath } = await setup();
+		prewarmEntries(manager);
+		let release = (): void => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const stream = (() => ({
+			result: async () => {
+				await gate;
+				return await answer(
+					"p001-001 实现落地\n> 页文件怎么写 -> p001",
+				).result();
+			},
+		})) as unknown as PrewarmStream;
+		const host = hostOf(
+			manager,
+			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+			{ stream },
+		);
+		createWiring({ configPath })(host.api);
+
+		await host.fire("turn_end", {
+			context: { llmMessages: llmMessages() },
+			message: { role: "assistant" },
+			outcome: "completed",
+		});
+		expect(host.statuses.get("pi-download-more-ram")).toContain("prewarming");
+
+		release();
+		await vi.waitFor(() =>
+			expect(host.statuses.get("pi-download-more-ram")).toBeUndefined(),
+		);
+	});
+
 	it("drops the in-flight prewarm on branch switch", async () => {
 		const { manager, configPath } = await setup();
 		prewarmEntries(manager);
@@ -1029,5 +1064,26 @@ describe("prewarm wiring", () => {
 		expect(result).toEqual([undefined]);
 		expect(host.notifications[0]?.message).toContain("no prewarmed");
 		await host.fire("session_shutdown", { reason: "quit" });
+	});
+});
+
+describe("session lifecycle", () => {
+	it("reloads the config on every session start", async () => {
+		const { host, configPath } = await setup();
+		const good = await readFile(configPath, "utf8");
+		createWiring({ configPath })(host.api);
+
+		await writeFile(configPath, "{ broken", "utf8");
+		await host.fire("session_start");
+		expect(host.notifications).toHaveLength(1);
+		expect(host.notifications[0]?.message).toContain("config");
+
+		await writeFile(configPath, good, "utf8");
+		await host.fire("session_start");
+		expect(host.notifications).toHaveLength(1);
+
+		await writeFile(configPath, "{ broken", "utf8");
+		await host.fire("session_start");
+		expect(host.notifications).toHaveLength(2);
 	});
 });

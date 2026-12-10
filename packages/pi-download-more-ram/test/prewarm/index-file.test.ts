@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -124,8 +124,6 @@ function jobOf(
 		pageRefs: [page],
 		pageList: [entry],
 		pages: [{ page: plan, target, entry }],
-		carried: [],
-		fresh: [page],
 		previous,
 		target,
 		config: budget(25),
@@ -179,6 +177,28 @@ describe("index files", () => {
 		const before = await readFile(first.indexRef ?? "", "utf8");
 		const after = await readFile(second.indexRef ?? "", "utf8");
 		expect(after.startsWith(before.trimEnd())).toBe(true);
+	});
+
+	it("keeps counting when the leaf already holds a four-digit index file", async () => {
+		const directory = await temporaryDir();
+		const leaf = join(directory, "pages", "session0", "leaf0001");
+		await mkdir(leaf, { recursive: true });
+		const planted = "## Pages\n- 更早的历史：旧 …";
+		const previousIndex = join(leaf, "index-1000.md");
+		await writeFile(previousIndex, planted, "utf8");
+
+		const artifact = await run(
+			jobOf(directory, {
+				summary: "## Pages\n- 旧\n  When checking 旧, read `/pages/p001.md`",
+				ours: true,
+				groups: [group("旧"), group("旧二")],
+				indexRef: previousIndex,
+			}),
+		);
+
+		expect(artifact.indexRef).toBe(join(leaf, "index-1001.md"));
+		const after = await readFile(artifact.indexRef ?? "", "utf8");
+		expect(after.startsWith(planted.trimEnd())).toBe(true);
 	});
 
 	it("does not start a move when the previous index file is missing", async () => {

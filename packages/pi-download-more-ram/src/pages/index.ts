@@ -12,7 +12,7 @@ export {
 	nextPageNumber,
 	writeIndexFile,
 } from "./number.ts";
-export { indexPathFor } from "./path.ts";
+export { indexNumberOf, indexPathFor, pad, pageNumbersIn } from "./path.ts";
 export { estimateTokens, planPages } from "./plan.ts";
 export type {
 	PageEntry,

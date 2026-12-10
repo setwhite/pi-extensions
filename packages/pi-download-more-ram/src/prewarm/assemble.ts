@@ -7,8 +7,11 @@ import {
 } from "../directory/index.ts";
 import {
 	estimateTokens,
+	indexNumberOf,
 	indexPathFor,
 	nextIndexNumber,
+	pad,
+	pageNumbersIn,
 	readTextFile,
 } from "../pages/index.ts";
 import type { IndexFile, PrewarmJob } from "./types.ts";
@@ -64,9 +67,10 @@ export async function assemble(
 		};
 	}
 	const foreign = previous.ours ? "" : (previous.summary ?? "");
+	const previousNumber = indexNumberOf(previous.indexRef ?? "");
 	const number = await nextIndexNumber(
 		job.target,
-		indexNumber(previous.indexRef),
+		previousNumber === undefined ? [] : [previousNumber],
 	);
 	const path = indexPathFor(job.target, number);
 	const kept = [...all];
@@ -139,9 +143,7 @@ function indexFacts(
 		.filter((line) => line.startsWith("- "))
 		.map((line) => line.slice(2).trim())
 		.filter((topic) => topic !== "");
-	const numbers = [...previous.matchAll(/p(\d+)-t\d+-\d+-[0-9a-f]{8}\.md/g)]
-		.map((matched) => Number(matched[1]))
-		.filter((number) => Number.isSafeInteger(number));
+	const numbers = pageNumbersIn(previous);
 	for (const group of moved) {
 		topics.push(group.topic);
 		numbers.push(group.from, group.to);
@@ -151,19 +153,9 @@ function indexFacts(
 	return { topics, count: topics.length, from, to };
 }
 
-function indexNumber(previousIndexRef: string | undefined): number[] {
-	if (previousIndexRef === undefined) return [];
-	const matched = /index-(\d{3})\.md$/.exec(previousIndexRef);
-	return matched?.[1] === undefined ? [] : [Number(matched[1])];
-}
-
 function joinLines(parts: readonly string[]): string {
 	return parts
 		.map((part) => part.trimEnd())
 		.filter((part) => part !== "")
 		.join("\n");
-}
-
-function pad(number: number): string {
-	return String(number).padStart(3, "0");
 }

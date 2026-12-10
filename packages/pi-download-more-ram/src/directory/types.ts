@@ -6,8 +6,6 @@ export type PageListEntry = {
 	/** 页内每条 user 消息的首行；渲染时按 maxAnchorChars 截断。 */
 	readonly anchors: readonly string[];
 	readonly tools: readonly string[];
-	/** 上一页的页号；缺省取 number - 1。 */
-	readonly previous?: number;
 };
 
 export type PageRef = {

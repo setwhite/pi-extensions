@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig, resolveConfigPath } from "../../src/config/index.ts";
 
@@ -87,6 +87,40 @@ describe("loadConfig", () => {
 		expect(config.log.level).toBe("debug");
 		expect(config.prompt.pointer).toBe("Check {topic} at {path}");
 		expect(config.prompt.pageHeading).toBe("# {id}");
+	});
+
+	it("turns a relative pages.dir into an absolute path", () => {
+		const config = loadConfig({
+			configPath: configPath(JSON.stringify({ pages: { dir: "pages" } })),
+		});
+
+		expect(config.pages.dir).toBe(resolve("pages"));
+	});
+
+	it("expands a home-relative pages.dir", () => {
+		const home = (dir: string): string =>
+			loadConfig({ configPath: configPath(JSON.stringify({ pages: { dir } })) })
+				.pages.dir;
+
+		expect(home("~/pages")).toBe(join(homedir(), "pages"));
+		expect(home("~")).toBe(homedir());
+		expect(home("~\\pages")).toBe(join(homedir(), "pages"));
+	});
+
+	it("rejects another user's home prefix", () => {
+		const message = invalidMessage('{ "pages": { "dir": "~bob/pages" } }');
+
+		expect(message).toContain("pages.dir");
+		expect(message).toContain('only "~", "~/..." and "~\\..."');
+	});
+
+	it("reports a bad home prefix together with other faults", () => {
+		const message = invalidMessage(
+			'{ "pages": { "dir": "~bob/pages" }, "hotZone": { "token": 1 } }',
+		);
+
+		expect(message).toContain("pages.dir");
+		expect(message).toContain("hotZone.token");
 	});
 
 	it("rejects an unknown field with its path", () => {

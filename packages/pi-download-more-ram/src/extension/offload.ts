@@ -1,15 +1,11 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
 import type { PageRef } from "../directory/index.ts";
-import {
-	nextPageNumber,
-	type PageEntry,
-	planPages,
-	writePage,
-} from "../pages/index.ts";
+import { nextPageNumber, planPages, writePage } from "../pages/index.ts";
 import type { CompactionPlan } from "../plan/index.ts";
 import type { PreparedCompaction } from "../prewarm/index.ts";
-import { pagesDir } from "./paths.ts";
+import { pageEntryOf } from "./page.ts";
+import { pageTarget } from "./paths.ts";
 import { firstLine, slash } from "./text.ts";
 import type { BranchView, ViewEntry, WiringOptions } from "./types.ts";
 
@@ -21,12 +17,7 @@ export async function writeOffloadPages(
 	artifact: PreparedCompaction,
 	plan: CompactionPlan,
 ): Promise<{ pages: PageRef[]; replacements: Map<string, string> }> {
-	const target = {
-		dir: pagesDir(config, options),
-		sessionId: ctx.sessionManager.getSessionId(),
-		branchLeafId: ctx.sessionManager.getLeafId() ?? "default",
-		prompt: config.prompt,
-	};
+	const target = pageTarget(config, ctx, options);
 	let next = await nextPageNumber(
 		target,
 		artifact.pages.map((page) => page.number),
@@ -36,13 +27,7 @@ export async function writeOffloadPages(
 	for (const edit of plan.edits) {
 		const item = view.byId.get(edit.entryId);
 		if (item === undefined) continue;
-		const pageEntry: PageEntry = {
-			index: item.rawIndex + 1,
-			role: item.toolName ?? "tool",
-			content: item.text,
-			...(item.command === undefined ? {} : { tool: item.command }),
-		};
-		const [page] = planPages([{ entries: [pageEntry] }], {
+		const [page] = planPages([{ entries: [pageEntryOf(item)] }], {
 			minTokens: 1,
 			maxBytes: Number.MAX_SAFE_INTEGER,
 			firstPage: next,

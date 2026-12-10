@@ -25,7 +25,7 @@ export type PrewarmCommit = {
 };
 
 export type PreparedCompaction = {
-	/** 本次预热产出的页；旧页由接线层从 details 里续上。 */
+	/** 页清单覆盖到的全部页（含旧页）；详情合并时按路径去重。 */
 	readonly pages: readonly PageRef[];
 	/** 新组；旧组由接线层从 details 里续上。 */
 	readonly groups: readonly DirectoryGroup[];
@@ -70,10 +70,6 @@ export type PrewarmJob = {
 	readonly pageList: readonly PageListEntry[];
 	/** 本次要落盘的页。模型成功后才写。 */
 	readonly pages: readonly PrewarmPage[];
-	/** 上一份就绪产物已写的页；接续时并入产物，避免详情丢失。 */
-	readonly carried: readonly PageRef[];
-	/** 本次新规划的页路径；落盘前就能拼进目录。 */
-	readonly fresh: readonly PageRef[];
 	readonly previous: PreviousDirectory;
 	/** 当前分支目录；index 文件也写在这里。 */
 	readonly target: PageWriteTarget;
