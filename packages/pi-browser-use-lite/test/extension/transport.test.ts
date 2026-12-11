@@ -120,13 +120,16 @@ function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// 条件是真实回环请求，判据是「有没有发生」，不是时延预算：
+// 全量并行跑满 36 个测试文件时本机实测单次 await 可被饿到 2 秒以上。
 async function waitFor(
 	condition: () => boolean | Promise<boolean>,
-	timeoutMs = 2_000,
+	timeoutMs = 10_000,
 ): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	while (!(await condition())) {
-		if (Date.now() > deadline) throw new Error("condition not met in time");
+		if (Date.now() > deadline)
+			throw new Error(`condition not met in ${timeoutMs}ms`);
 		await sleep(5);
 	}
 }
