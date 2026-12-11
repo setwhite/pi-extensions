@@ -1,6 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
 	type Component,
+	CURSOR_MARKER,
 	Editor,
 	Input,
 	type TUI,
@@ -36,6 +37,8 @@ export class AskComponent implements Component {
 	private finished = false;
 	private input: Input | undefined;
 	private editor: Editor | undefined;
+	private questionOffset: number | undefined;
+	private maxQuestionOffset = 0;
 	private readonly config: Config;
 	private readonly tui: TUI;
 	private readonly theme: Theme;
@@ -85,11 +88,12 @@ export class AskComponent implements Component {
 			6,
 			Math.floor(rows * this.config.ui.maxHeightRatio),
 		);
-		return renderPanel(
+		const panel = renderPanel(
 			this.session,
 			{
 				width,
 				height,
+				questionOffset: this.questionOffset,
 				keys: {
 					annotate: this.config.keys.annotate,
 					submitEarly: this.config.keys.submitEarly,
@@ -99,10 +103,18 @@ export class AskComponent implements Component {
 				},
 				showHints: this.config.ui.showHints,
 				minSideBySideWidth: this.config.ui.preview.minSideBySideWidth,
-				editorLines: (editorWidth) => this.editorLines(editorWidth),
+				editorLines: (editorWidth, maxLines) =>
+					this.editorLines(editorWidth, maxLines),
 			},
 			this.panelStyle(),
 		);
+		this.maxQuestionOffset = panel.maxQuestionOffset;
+		if (this.questionOffset !== undefined)
+			this.questionOffset = Math.min(
+				this.questionOffset,
+				this.maxQuestionOffset,
+			);
+		return panel.lines;
 	}
 
 	handleInput(data: string): void {
@@ -128,6 +140,32 @@ export class AskComponent implements Component {
 	}
 
 	private handleListInput(data: string): void {
+		if (this.questionOffset !== undefined) {
+			if (matches(data, "up"))
+				this.questionOffset = Math.max(0, this.questionOffset - 1);
+			else if (matches(data, "down"))
+				this.questionOffset = Math.min(
+					this.maxQuestionOffset,
+					this.questionOffset + 1,
+				);
+			else if (matches(data, "enter")) this.questionOffset = undefined;
+			else if (matches(data, "escape")) this.dispatch({ kind: "escape" });
+			return;
+		}
+
+		const { focus, collapsed, phase } = this.session;
+		if (
+			phase.kind === "list" &&
+			!collapsed &&
+			focus.kind === "option" &&
+			focus.index === 0 &&
+			this.maxQuestionOffset > 0 &&
+			matches(data, "up")
+		) {
+			this.questionOffset = 0;
+			return;
+		}
+
 		const { collapse } = this.config.keys;
 		if (collapse !== "off" && matches(data, collapse)) {
 			this.dispatch({ kind: "toggleCollapse" });
@@ -153,13 +191,13 @@ export class AskComponent implements Component {
 			this.dispatch({ kind: "digit", value: Number(digit[0]) });
 			return;
 		}
+		if (matches(data, this.config.keys.submitEarly)) {
+			this.dispatch({ kind: "submitEarly" });
+			return;
+		}
 		if (this.session.focus.kind === "custom" && isPrintable(data)) {
 			this.dispatch({ kind: "confirm" });
 			this.editor?.insertTextAtCursor(data);
-			return;
-		}
-		if (matches(data, this.config.keys.submitEarly)) {
-			this.dispatch({ kind: "submitEarly" });
 			return;
 		}
 		if (matches(data, this.config.keys.annotate)) {
@@ -168,7 +206,9 @@ export class AskComponent implements Component {
 	}
 
 	private dispatch(action: Action): void {
+		const active = this.session.active;
 		this.session = reduce(this.session, action);
+		if (this.session.active !== active) this.maxQuestionOffset = 0;
 		this.syncEditors();
 		if (this.session.phase.kind === "done")
 			this.finish(this.session.phase.outcome);
@@ -213,17 +253,21 @@ export class AskComponent implements Component {
 		this.editor = undefined;
 	}
 
-	private editorLines(width: number): string[] {
+	private editorLines(width: number, maxLines: number): string[] {
 		if (this.input !== undefined) {
 			this.input.focused = true;
 			return this.input.render(width);
 		}
-		if (this.editor !== undefined) {
-			this.editor.focused = true;
-			// 去掉 Editor 自带的上下通栏横线，view 只保留内容行。
-			return this.editor.render(width).slice(1, -1);
-		}
-		return [];
+		if (this.editor === undefined) return [];
+
+		this.editor.focused = true;
+		// Editor 按终端高度滚动。去掉边框后，再按面板预算裁，保留光标行。
+		const lines = this.editor.render(width).slice(1, -1);
+		if (lines.length <= maxLines) return lines;
+		const cursor = lines.findIndex((line) => line.includes(CURSOR_MARKER));
+		const lastStart = lines.length - maxLines;
+		const start = cursor === -1 ? lastStart : Math.min(cursor, lastStart);
+		return lines.slice(start, start + maxLines);
 	}
 
 	private panelStyle(): PanelStyle {

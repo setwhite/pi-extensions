@@ -5,9 +5,7 @@ import type { Session } from "./types.ts";
 
 export function confirm(session: Session): Session {
 	if (session.focus.kind === "custom") {
-		const initial =
-			slot(session.customs, session.active) ||
-			slot(session.customDrafts, session.active);
+		const initial = slot(session.customDrafts, session.active);
 		return { ...session, phase: { kind: "custom", initial } };
 	}
 	if (session.focus.kind === "confirm") return advance(session);

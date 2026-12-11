@@ -15,11 +15,13 @@ export type PanelStyle = {
 export type PanelLayout = {
 	width: number;
 	height: number;
+	/** 有值时只画题干阅读区。 */
+	questionOffset?: number;
 	keys: { annotate: string; submitEarly: string; collapse?: string };
 	showHints: boolean;
 	minSideBySideWidth: number;
-	/** 编辑区内容行（无边框、无缩进）：view 给宽度并负责前缀。 */
-	editorLines?(width: number): string[];
+	/** 编辑区内容行（无边框、无缩进）：调用方按预算保留光标行。 */
+	editorLines?(width: number, maxLines: number): string[];
 };
 
 type RowKind = "option" | "reason" | "note" | "custom" | "confirm" | "editor";
@@ -62,12 +64,17 @@ export function renderPanel(
 	session: Session,
 	layout: PanelLayout,
 	style: PanelStyle,
-): string[] {
-	const { width, height } = layout;
-	if (session.collapsed) return [collapsedLine(session, layout, style)];
+): { lines: string[]; maxQuestionOffset: number } {
+	const { width, height, questionOffset } = layout;
+	if (session.collapsed)
+		return {
+			lines: [collapsedLine(session, layout, style)],
+			maxQuestionOffset: 0,
+		};
 
 	const question = slot(session.questions, session.active);
-	const preview = previewMarkdown(session);
+	const reading = questionOffset !== undefined;
+	const preview = reading ? undefined : previewMarkdown(session);
 	const sideBySide = preview !== undefined && isSideBySide(layout);
 
 	const tabs =
@@ -81,23 +88,37 @@ export function renderPanel(
 			)
 		: { left: width, right: 0 };
 	const leftWidth = columns.left;
-	const tail = layout.showHints
-		? [style.muted(style.truncate(hintFor(session, layout), width))]
-		: [];
-	// 题干永远完整折行，但至少给下面的 body 留一行。
-	const questionRoom = Math.max(1, height - 1 - tabs.length - tail.length - 1);
-	const questionLines = wrapBlock(
-		question.question,
-		leftWidth,
-		questionRoom,
-		style,
+	const divider = style.muted(DIVIDER.repeat(Math.max(0, width)));
+	const hintRows = layout.showHints ? 1 : 0;
+	// 编辑态要同时留住焦点标题和输入行。
+	const editing =
+		session.phase.kind === "custom" || session.phase.kind === "note";
+	const minBody = reading ? 0 : editing ? 2 : 1;
+	const questionRoom = Math.max(
+		1,
+		height - 1 - tabs.length - hintRows - minBody,
 	);
-	const head = [
-		...tabs,
-		...questionLines.map((line) => style.bold(style.truncate(line, leftWidth))),
-	];
+	const wrapped = wrapBlock(question.question, leftWidth, style);
+	const maxQuestionOffset = Math.max(0, wrapped.length - questionRoom);
+	const start = Math.min(questionOffset ?? 0, maxQuestionOffset);
+	const questionLines = reading
+		? wrapped.slice(start, start + questionRoom)
+		: clipBlock(wrapped, leftWidth, questionRoom, style);
+	const hint = hintFor(session, layout, maxQuestionOffset > 0);
+	const tail = layout.showHints
+		? [style.muted(style.truncate(hint, width))]
+		: [];
+	const head = [...tabs, ...questionLines.map((line) => style.bold(line))];
+	if (reading) return { lines: [divider, ...head, ...tail], maxQuestionOffset };
+
 	const budget = Math.max(1, height - 1 - head.length - tail.length);
-	const body = bodyRows(session, layout, style, leftWidth);
+	const editorRoom = Math.max(1, budget - 1);
+	const body = bodyRows(
+		session,
+		style,
+		leftWidth,
+		(editorWidth) => layout.editorLines?.(editorWidth, editorRoom) ?? [],
+	);
 	const composed = composeContent(
 		head,
 		body,
@@ -119,12 +140,10 @@ export function renderPanel(
 		questionLines.length > 1 && spare > 0
 			? withQuestionGap(composed, head.length, style)
 			: composed.lines;
-	return [
-		style.muted(DIVIDER.repeat(Math.max(0, width))),
-		...content,
-		...hintGap,
-		...tail,
-	];
+	return {
+		lines: [divider, ...content, ...hintGap, ...tail],
+		maxQuestionOffset,
+	};
 }
 
 function renderTabs(
@@ -168,7 +187,13 @@ function collapsedLine(
 }
 
 /** 提示收短并只留当前形态能用的键；调用方负责 dim 与截断。 */
-function hintFor(session: Session, layout: PanelLayout): string {
+function hintFor(
+	session: Session,
+	layout: PanelLayout,
+	questionOverflow: boolean,
+): string {
+	if (layout.questionOffset !== undefined)
+		return "↑↓ scroll · enter back · esc abort";
 	const keys = layout.keys;
 	if (session.phase.kind === "note") return "enter save · esc back";
 	if (session.phase.kind === "custom")
@@ -176,6 +201,7 @@ function hintFor(session: Session, layout: PanelLayout): string {
 
 	const multiSelect = slot(session.questions, session.active).multiSelect;
 	const parts = [
+		...(questionOverflow ? ["↑ read question"] : []),
 		multiSelect ? "enter toggle" : "enter pick",
 		`${keys.annotate} note`,
 	];
@@ -191,9 +217,9 @@ function hintFor(session: Session, layout: PanelLayout): string {
 
 function bodyRows(
 	session: Session,
-	layout: PanelLayout,
 	style: PanelStyle,
 	width: number,
+	editorLines?: (width: number) => string[],
 ): Row[] {
 	const question = slot(session.questions, session.active);
 	const selected = slot(session.selected, session.active);
@@ -221,9 +247,10 @@ function bodyRows(
 		});
 
 		if (option.reason !== undefined) {
-			for (const line of wrapBlock(
-				option.reason,
-				width - indent.length,
+			const reasonWidth = width - indent.length;
+			for (const line of clipBlock(
+				wrapBlock(option.reason, reasonWidth, style),
+				reasonWidth,
 				MAX_REASON_LINES,
 				style,
 			))
@@ -248,7 +275,7 @@ function bodyRows(
 		// 补充说明就地编辑：紧贴该选项（含 reason）下方，不另占一行提示。
 		if (editing === index) {
 			const editorWidth = Math.max(1, width - indent.length - NOTE_MARK.length);
-			for (const line of layout.editorLines?.(editorWidth) ?? [])
+			for (const line of editorLines?.(editorWidth) ?? [])
 				body.push({
 					text: style
 						.truncate(`${indent}${style.muted(NOTE_MARK)}${line}`, width)
@@ -268,7 +295,7 @@ function bodyRows(
 			group: customGroup,
 		});
 		const editorWidth = Math.max(1, width - EDITOR_BAR.length);
-		for (const line of layout.editorLines?.(editorWidth) ?? [])
+		for (const line of editorLines?.(editorWidth) ?? [])
 			body.push({
 				text: style
 					.truncate(`${style.muted(EDITOR_BAR)}${line}`, width)
@@ -279,9 +306,7 @@ function bodyRows(
 	} else {
 		const focused =
 			session.phase.kind === "list" && session.focus.kind === "custom";
-		const draft =
-			slot(session.customs, session.active) ||
-			slot(session.customDrafts, session.active);
+		const draft = slot(session.customDrafts, session.active);
 		const label =
 			draft === ""
 				? `${CUSTOM_MARK}Custom…`
@@ -335,19 +360,22 @@ function isActive(session: Session, index: number): boolean {
 	);
 }
 
-function wrapBlock(
-	text: string,
-	width: number,
-	maxLines: number,
-	style: PanelStyle,
-): string[] {
-	if (width <= 0 || maxLines <= 0) return [];
+function wrapBlock(text: string, width: number, style: PanelStyle): string[] {
+	if (width <= 0) return [];
 	const lines = style
 		.wrap(text, width)
 		.map((line) => style.truncate(line.trimEnd(), width));
 	while (lines.length > 0 && lines[0] === "") lines.shift();
 	while (lines.length > 0 && lines.at(-1) === "") lines.pop();
-	if (lines.length === 0) return [""];
+	return lines.length === 0 ? [""] : lines;
+}
+
+function clipBlock(
+	lines: string[],
+	width: number,
+	maxLines: number,
+	style: PanelStyle,
+): string[] {
 	if (lines.length <= maxLines) return lines;
 
 	const kept = lines.slice(0, maxLines);
@@ -418,9 +446,7 @@ function leftColumnNeed(
 	tabs: readonly string[],
 ): number {
 	const question = slot(session.questions, session.active);
-	const body = bodyRows(session, layout, style, layout.width).filter(
-		(row) => row.kind !== "editor",
-	);
+	const body = bodyRows(session, style, layout.width);
 	return widest(
 		[
 			...tabs,
@@ -607,7 +633,7 @@ function trimRows(
 			chosen.add(focus);
 			used += count;
 		} else if (chosen.size === 0 && count > 0) {
-			// 焦点块自己就超预算：留它的尾部（输入行与光标在最后）。
+			// 只有一行预算时，输入行优先于焦点标题。
 			chosen.add(focus);
 			used = budget;
 		}

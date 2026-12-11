@@ -396,6 +396,32 @@ describe("自由输入", () => {
 		expect(isAnswered(session, 0)).toBe(false);
 	});
 
+	it.each(["  草稿\n第二行", ""])(
+		"重开 Custom 恢复 Esc 留下的草稿 %j，不改已提交答案",
+		(draft) => {
+			const session = apply(
+				pair(),
+				{ kind: "down" },
+				{ kind: "down" },
+				{ kind: "confirm" },
+				{ kind: "commitCustom", text: "原答案" },
+				{ kind: "prevQuestion" },
+				{ kind: "down" },
+				{ kind: "down" },
+				{ kind: "confirm" },
+				{ kind: "cancelCustom", text: draft },
+			);
+			expect(apply(session, { kind: "confirm" }).phase).toEqual({
+				kind: "custom",
+				initial: draft,
+			});
+			const result = submitted(apply(session, { kind: "submitEarly" }));
+			expect(result.answers).toEqual([
+				{ index: 0, question: "First", selected: [], custom: "原答案" },
+			]);
+		},
+	);
+
 	it("草稿槽位错位时当场报错，不把 undefined 当初始文本带进编辑态", () => {
 		const session: Session = {
 			...single(),

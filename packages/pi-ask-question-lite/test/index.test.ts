@@ -10,6 +10,7 @@ import type {
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import {
 	type Component,
+	CURSOR_MARKER,
 	Markdown,
 	stripTerminalSequences,
 	type TUI,
@@ -98,11 +99,6 @@ function setup(): {
 	return { tools, events, execute: tool.execute as unknown as Execute };
 }
 
-const FAKE_TUI = {
-	terminal: { rows: 40, columns: 120 },
-	requestRender: () => undefined,
-} as unknown as TUI;
-
 const FAKE_THEME = {
 	fg: (_token: string, text: string) => text,
 	style: (text: string, _options: unknown) => text,
@@ -117,7 +113,15 @@ type Controls = {
 	abort: ReturnType<typeof vi.fn>;
 };
 
-function makeCtx(mode: string, controls: Controls): ExtensionContext {
+function makeCtx(
+	mode: string,
+	controls: Controls,
+	rows = 40,
+): ExtensionContext {
+	const tui = {
+		terminal: { rows, columns: 120 },
+		requestRender: () => undefined,
+	} as unknown as TUI;
 	return {
 		mode,
 		hasUI: true,
@@ -133,7 +137,7 @@ function makeCtx(mode: string, controls: Controls): ExtensionContext {
 			) =>
 				new Promise((resolve, reject) => {
 					try {
-						controls.component = factory(FAKE_TUI, FAKE_THEME, {}, (result) => {
+						controls.component = factory(tui, FAKE_THEME, {}, (result) => {
 							controls.settled = true;
 							controls.doneCalls += 1;
 							resolve(result);
@@ -311,8 +315,32 @@ describe("提交", () => {
 		expect(result.details.answers[0]).toMatchObject({ note: "why" });
 	});
 
-	it("自由输入走 Editor：移到 Custom 行直接敲字", async () => {
-		useConfig();
+	it("Custom 行优先响应可打印的提前提交键", async () => {
+		useConfig({ keys: { submitEarly: "s" }, ui: { bell: false } });
+		const { execute } = setup();
+		const state = controls();
+		const pending = execute(
+			"call",
+			pairParams,
+			undefined,
+			undefined,
+			makeCtx("tui", state),
+		);
+		state.component?.handleInput?.("1");
+		state.component?.handleInput?.("\x1b[B");
+		state.component?.handleInput?.("\x1b[B");
+		state.component?.handleInput?.("s");
+
+		expect(state.settled).toBe(true);
+		expect((await pending).details).toEqual({
+			answers: [{ index: 0, question: "Which one?", selected: [0] }],
+			skipped: [1],
+			aborted: false,
+		});
+	});
+
+	it("Custom 行直接敲字进编辑，编辑中提交键仍是文字", async () => {
+		useConfig({ keys: { submitEarly: "s" }, ui: { bell: false } });
 		const { execute } = setup();
 		const state = controls();
 		const pending = execute(
@@ -325,11 +353,87 @@ describe("提交", () => {
 		state.component?.handleInput?.("\x1b[B");
 		state.component?.handleInput?.("\x1b[B");
 		state.component?.handleInput?.("h");
-		state.component?.handleInput?.("i");
+		state.component?.handleInput?.("s");
 		state.component?.handleInput?.("\r");
+		expect(state.settled).toBe(true);
 		const result = await pending;
-		expect(result.details.answers[0]).toMatchObject({ custom: "hi" });
+		expect(result.details.answers[0]).toMatchObject({ custom: "hs" });
 	});
+});
+
+it("小终端向上编辑 Custom 时，光标所在行仍可见", async () => {
+	useConfig({ ui: { bell: false } });
+	const { execute } = setup();
+	const state = controls();
+	const pending = execute(
+		"call",
+		{
+			questions: [
+				{ ...params.questions[0], question: "Pick\nMore context\nLast detail" },
+			],
+		},
+		undefined,
+		undefined,
+		makeCtx("tui", state, 24),
+	);
+	const component = state.component;
+	if (component?.handleInput === undefined) throw new Error("没有问答组件");
+	const text = Array.from(
+		{ length: 10 },
+		(_, index) => `Text line ${index + 1}`,
+	);
+	component.handleInput("\x1b[B");
+	component.handleInput("\x1b[B");
+	component.handleInput("\r");
+	component.handleInput(`\x1b[200~${text.join("\n")}\x1b[201~`);
+	component.render(80);
+	for (let line = 1; line < text.length; line++)
+		component.handleInput("\x1b[A");
+
+	const frame = component.render(80);
+	component.handleInput("\r");
+	await pending;
+
+	const cursor = frame.find((line) => line.includes(CURSOR_MARKER)) ?? "";
+	expect(stripTerminalSequences(cursor).trimEnd()).toBe("▎ Text line 1");
+	expect(frame.length).toBeLessThanOrEqual(10);
+});
+
+it("小终端能读到长题干末尾，再回到原选项", async () => {
+	useConfig({ ui: { bell: false } });
+	const { execute } = setup();
+	const state = controls();
+	const question = [
+		...Array.from({ length: 11 }, (_, index) => `Question detail ${index + 1}`),
+		"Final question line",
+	].join("\n");
+	const pending = execute(
+		"call",
+		{ questions: [{ ...params.questions[0], question }] },
+		undefined,
+		undefined,
+		makeCtx("tui", state, 20),
+	);
+	const component = state.component;
+	if (component?.handleInput === undefined) throw new Error("没有问答组件");
+	const list = component.render(80);
+	component.handleInput("\x1b[A");
+	const read: string[] = [];
+	for (let step = 0; step < 12; step++) {
+		const frame = component.render(80);
+		expect(frame.length).toBeLessThanOrEqual(9);
+		read.push(...frame);
+		component.handleInput("\x1b[B");
+	}
+
+	expect(read).toEqual(expect.arrayContaining(question.split("\n")));
+	expect(list.at(-1)).toContain("↑ read question");
+	component.handleInput("\r");
+	expect(state.settled).toBe(false);
+	expect(component.render(80)).toEqual(list);
+	component.handleInput("\r");
+	expect(state.settled).toBe(true);
+	expect((await pending).details.answers[0]?.selected).toEqual([0]);
 });
 
 describe("输入法文本", () => {

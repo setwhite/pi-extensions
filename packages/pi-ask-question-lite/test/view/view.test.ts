@@ -12,7 +12,7 @@ import type { PanelStyle } from "../../src/view/index.ts";
 import {
 	callLabels,
 	expandedLines,
-	renderPanel,
+	renderPanel as render,
 	resultLines,
 	summarize,
 } from "../../src/view/index.ts";
@@ -36,6 +36,8 @@ const colored: PanelStyle = {
 	bold: (text) => `\x1b[1m${text}\x1b[22m`,
 };
 
+const renderPanel = (...args: Parameters<typeof render>): string[] =>
+	render(...args).lines;
 const plain = (lines: string[]): string[] =>
 	lines.map((line) => stripTerminalSequences(line));
 
@@ -101,7 +103,7 @@ describe("renderPanel", () => {
 		}
 	});
 
-	it("题干永远完整折行显示，tabLabel 只做 Tab 标签", () => {
+	it("题干按宽折行，tabLabel 只做 Tab 标签", () => {
 		const session = createSession([
 			{
 				question: "Which one?\r\nExtra context line",
@@ -212,6 +214,17 @@ describe("renderPanel", () => {
 		expect(
 			renderPanel(focused, { ...layout, width: 60 }, colored).join("\n"),
 		).toContain("\x1b[35m›    + Custom…");
+	});
+
+	it("Custom 行预览草稿，而不是已提交的文本", () => {
+		const session: Session = {
+			...createSession([question("Q", ["A", "B"])]),
+			customs: ["原答案"],
+			customDrafts: ["新草稿"],
+		};
+		expect(renderPanel(session, layout, style)).toContain(
+			"     + Custom: 新草稿",
+		);
 	});
 
 	it("Custom 与 Confirm 的正文对齐选项 label 列，光标留在第 0 列", () => {
@@ -990,7 +1003,7 @@ describe("renderPanel", () => {
 		}
 	});
 
-	it("custom 编辑多行时留尾部：光标行与竖条都在，头部先裁", () => {
+	it("custom 编辑先给标题留一行，其余预算交给输入区", () => {
 		const session = apply(
 			createSession([question("Q", ["A", "B"])]),
 			...downs(2),
@@ -1002,11 +1015,17 @@ describe("renderPanel", () => {
 		);
 		const lines = renderPanel(
 			session,
-			{ ...layout, width: 80, height: 8, editorLines: () => editorLines },
+			{
+				...layout,
+				width: 80,
+				height: 8,
+				editorLines: (_width, maxLines) => editorLines.slice(-maxLines),
+			},
 			style,
 		);
 		expect(lines.length).toBeLessThanOrEqual(8);
 		expect(lines.at(-1)).toContain("esc back");
+		expect(lines).toContain("›    + Custom");
 		expect(lines).toContain("▎ line 8");
 		expect(lines).not.toContain("▎ line 1");
 	});

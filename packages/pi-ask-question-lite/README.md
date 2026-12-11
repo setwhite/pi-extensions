@@ -15,7 +15,7 @@ The model asks 1–4 questions, each with 1–6 options. You answer with one key
 - `e` opens a note on the focused option. Single select keeps one note on the selected option. Multi select keeps one note per option and drops it when you uncheck it.
 - `Ctrl+Enter` submits the answered questions and marks the rest as skipped.
 - `Esc` aborts. The turn ends at once and the model gets no answers.
-- The tab bar labels each question with its `tabLabel` (or `Q1`, `Q2`…) and highlights the active one. The full `question` always renders below, wrapped to width.
+- The tab bar labels each question with its `tabLabel` (or `Q1`, `Q2`…) and highlights the active one. The question wraps below. If it does not fit, press `↑` from the first option to read it. Scroll with `↑` / `↓` and press `Enter` to go back.
 - `Ctrl+]` collapses the panel to one line with progress; press it again to expand. Focus, answers and drafts stay. Change it with `keys.collapse`, or set `off` to disable.
 - An option can carry a `preview` in Markdown. Wide terminals show it beside the options, narrow ones stack it below.
 - In the chat, the call line is `Ask <tabLabel1 · tabLabel2>`. Each question gets one `✓ <tabLabel>: <answer>` line. A note is written as `<label> (note: …)`; skipped questions show a dim `skipped`. `Ctrl+O` expands a result into full questions with per-option lines.
