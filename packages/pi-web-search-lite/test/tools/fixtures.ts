@@ -44,6 +44,7 @@ export interface ConfigOverrides {
 /** 全默认配置 + 逐块合并覆盖；configPath 指向不存在的文件，env 为空。 */
 export function makeConfig(overrides: ConfigOverrides = {}): ResolvedConfig {
 	const base = loadConfig({
+		agentDir: tmpdir(),
 		configPath: join(process.cwd(), "test", ".no-such-config.json"),
 		env: {},
 	});

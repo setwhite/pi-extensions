@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type {
 	ExtensionAPI,
 	ToolDefinition,
@@ -11,7 +11,7 @@ import piWebSearchLite from "../src/index.ts";
 const dirs: string[] = [];
 
 /** 每个用例独立的 agent 目录；config 为 undefined 时不写文件（全默认值）。 */
-function useConfig(config?: unknown): void {
+function useConfig(config?: unknown): string {
 	const dir = mkdtempSync(join(tmpdir(), "pi-web-search-lite-index-"));
 	dirs.push(dir);
 	if (config !== undefined) {
@@ -28,6 +28,7 @@ function useConfig(config?: unknown): void {
 	vi.stubEnv("BRAVE_API_KEY", "");
 	vi.stubEnv("EXA_API_KEY", "");
 	vi.stubEnv("WEB_SEARCH_PROVIDER", "");
+	return dir;
 }
 
 afterEach(() => {
@@ -81,6 +82,22 @@ function fakeApi(tools: string[] = [], active: string[] = []): FakeApiResult {
 }
 
 describe("index：注册与开关", () => {
+	it("PI_CODING_AGENT_DIR 含波浪号时加载该目录的配置", () => {
+		const dir = useConfig({ tools: { web_search: { name: "find_web" } } });
+		const home = dirname(dir);
+		vi.stubEnv("HOME", home);
+		vi.stubEnv("USERPROFILE", home);
+		vi.stubEnv("PI_CODING_AGENT_DIR", `~/${basename(dir)}`);
+		const { api, registered } = fakeApi();
+
+		piWebSearchLite(api);
+
+		expect(registered.map((tool) => tool.name)).toEqual([
+			"find_web",
+			"web_fetch",
+		]);
+	});
+
 	it("默认配置注册两个 direct 工具", () => {
 		useConfig();
 		const { api, registered, setActiveCalls } = fakeApi(["tool_search"]);

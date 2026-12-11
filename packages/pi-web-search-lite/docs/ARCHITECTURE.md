@@ -42,7 +42,7 @@ tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/r
 
 主图未画的补充边：
 
-- 值边：`src/tools/{search,fetch}.ts → src/tools/render.ts`。这条边把 `renderCall` / `renderResult` 挂到工具定义上。
+- 值边：扩展入口从 Pi 取 agent 目录。`src/tools/{search,fetch}.ts → src/tools/render.ts`。这条边把 `renderCall` / `renderResult` 挂到工具定义上。
 - 运行时依赖：`src/http/index.ts` 调宿主的 `globalThis.fetch`，不是 import 边。代理与 dispatcher 由 pi 装好的那份 fetch 负责（[DEC-0015](decisions/0015-proxy-follows-pi.md)）。
 - type-only 边：`src/index.ts ⇢ 宿主 ExtensionAPI`；`src/extension/index.ts ⇢ 宿主 ExtensionAPI`；`src/tools/render.ts ⇢ src/tools/{search,fetch}.ts`，复用 `SearchDetails` / `SearchParams`、`FetchDetails` / `FetchParams`。
 
@@ -50,7 +50,7 @@ tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/r
 
 - 只能沿图中箭头依赖，禁止反向 import。`src/index.ts` 只依赖 `extension/`。`config/` 不 import 业务模块。`ssrf/` 不依赖仓库内其它模块。`http/` 只依赖 `ssrf/`。
 - `providers/` / `extractors/` / `handlers/` 三者互不依赖。需要组合时由 `tools/` 编排。
-- 宿主包 `@earendil-works/pi-coding-agent` 在生产代码里只出现三处：`src/index.ts` 与 `src/extension/index.ts` 的 `import type`，以及 `src/tools/result.ts`。`@earendil-works/pi-tui` 只在 `src/tools/render.ts`。
+- 宿主包 `@earendil-works/pi-coding-agent` 在生产代码里只出现三处：`src/index.ts` 只取类型，`src/extension/index.ts` 取 agent 目录，`src/tools/result.ts` 取结果截断函数。`@earendil-works/pi-tui` 只在 `src/tools/render.ts`。
 - 上述边与模块出口由仓库根 `scripts/check-imports.mjs` 执行（`pnpm check:imports`）。改图时同步改本包 `scripts/import-graph.mjs` 的 `edges` / `singleImport`。
 
 ## 4. 不变量

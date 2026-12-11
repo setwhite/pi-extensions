@@ -2,7 +2,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultConfigPath, loadConfig } from "../src/config/index.ts";
+import {
+	type LoadConfigOptions,
+	loadConfig as loadFromAgentDir,
+} from "../src/config/index.ts";
+
+const loadConfig = (options: Omit<LoadConfigOptions, "agentDir">) =>
+	loadFromAgentDir({ agentDir: tmpdir(), ...options });
 
 const pkg = JSON.parse(
 	readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
@@ -441,16 +447,11 @@ describe("loadConfig", () => {
 	});
 });
 
-describe("defaultConfigPath", () => {
-	it("优先取 PI_CODING_AGENT_DIR，其次取 ~/.pi/agent", () => {
-		const fromEnv = defaultConfigPath({
-			PI_CODING_AGENT_DIR: "C:\\custom\\agent",
-		});
-		expect(fromEnv).toContain("custom");
-		expect(fromEnv).toContain("pi-web-search-lite");
+it("configPath 覆盖配置文件，但全文仍落在给定的 agent 目录下", () => {
+	const agentDir = makeTempDir();
+	const configPath = writeConfig(JSON.stringify({ timeoutMs: 8_000 }));
+	const config = loadFromAgentDir({ agentDir, configPath, env: {} });
 
-		const fallback = defaultConfigPath({});
-		expect(fallback).toContain(".pi");
-		expect(fallback).toContain("pi-web-search-lite");
-	});
+	expect(config.timeoutMs).toBe(8_000);
+	expect(config.spillRoot).toBe(join(agentDir, "pi-web-search-lite", "spill"));
 });

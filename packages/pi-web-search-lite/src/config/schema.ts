@@ -4,8 +4,6 @@
  */
 
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 export const PROVIDER_IDS = [
 	"tavily",
@@ -38,7 +36,6 @@ export const PACKAGE_NAME = "pi-web-search-lite";
 /** 包版本：运行时读自 package.json，与发布版本唯一同源。 */
 export const VERSION: string = readPackageVersion();
 
-export const ENV_AGENT_DIR = "PI_CODING_AGENT_DIR";
 export const CONFIG_SUBPATH = "pi-web-search-lite";
 export const CONFIG_FILE_NAME = "config.json";
 export const SPILL_SUBPATH = "spill";
@@ -150,16 +147,6 @@ export interface RedditHandlerSettings {
 export type Raw = Record<string, unknown>;
 /** 校验错误文本列表，格式 `<field path>: <reason>`。 */
 export type Errors = string[];
-
-/** 扩展的数据根：`PI_CODING_AGENT_DIR` > `~/.pi/agent`。 */
-export function agentDirOf(env: NodeJS.ProcessEnv): string {
-	return env[ENV_AGENT_DIR] || join(homedir(), ".pi", "agent");
-}
-
-/** spill 落点：agent 目录下本扩展自己的子目录，配置文件也在这里。 */
-export function spillRootOf(env: NodeJS.ProcessEnv): string {
-	return join(agentDirOf(env), CONFIG_SUBPATH, SPILL_SUBPATH);
-}
 
 /** 已完成校验、clamp 与 env key 合并的最终配置。 */
 export interface ResolvedConfig {

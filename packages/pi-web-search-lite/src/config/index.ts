@@ -7,27 +7,29 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-	agentDirOf,
 	CONFIG_FILE_NAME,
 	CONFIG_SUBPATH,
 	type Raw,
 	type ResolvedConfig,
+	SPILL_SUBPATH,
 } from "./schema.ts";
 import { buildConfig } from "./validate.ts";
 
 export * from "./schema.ts";
 
 export interface LoadConfigOptions {
-	/** 配置文件绝对路径；缺省由 env 推导。 */
+	agentDir: string;
+	/** 配置文件绝对路径；缺省在 agent 目录下查找。 */
 	configPath?: string;
 	/** 环境变量来源；测试可注入。 */
 	env?: NodeJS.ProcessEnv;
 }
 
 /** 读取并校验配置；文件不存在时返回全默认值。校验失败抛 Error。 */
-export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
+export function loadConfig(options: LoadConfigOptions): ResolvedConfig {
 	const env = options.env ?? process.env;
-	const configPath = options.configPath ?? defaultConfigPath(env);
+	const dataDir = join(options.agentDir, CONFIG_SUBPATH);
+	const configPath = options.configPath ?? join(dataDir, CONFIG_FILE_NAME);
 	const errors: string[] = [];
 	const config = buildConfig(readRawConfig(configPath), env, errors);
 	if (errors.length > 0) {
@@ -36,14 +38,7 @@ export function loadConfig(options: LoadConfigOptions = {}): ResolvedConfig {
 			`${configPath}: ${errors.length} invalid field(s):\n${lines}`,
 		);
 	}
-	return config;
-}
-
-/** 默认路径：PI_CODING_AGENT_DIR > ~/.pi/agent，子路径 pi-web-search-lite/config.json。 */
-export function defaultConfigPath(
-	env: NodeJS.ProcessEnv = process.env,
-): string {
-	return join(agentDirOf(env), CONFIG_SUBPATH, CONFIG_FILE_NAME);
+	return { ...config, spillRoot: join(dataDir, SPILL_SUBPATH) };
 }
 
 function readRawConfig(configPath: string): Raw {

@@ -6,6 +6,7 @@
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import {
 	API_KEY_ENV_KEYS,
@@ -15,7 +16,7 @@ import {
 import { createHttpClient } from "../../src/http/index.ts";
 import { createSearchProvider } from "../../src/providers/index.ts";
 
-const config = loadConfig();
+const config = loadConfig({ agentDir: getAgentDir() });
 const http = createHttpClient({
 	timeoutMs: config.timeoutMs,
 	userAgent: config.userAgent,
@@ -60,6 +61,7 @@ describe("http 真链路", () => {
 
 	it("缺省配置不读本机配置文件时给出全默认值", () => {
 		const defaults = loadConfig({
+			agentDir: tmpdir(),
 			env: {},
 			configPath: join(tmpdir(), "pi-web-search-lite-empty.json"),
 		});

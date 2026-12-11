@@ -1,11 +1,14 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+	type ExtensionAPI,
+	getAgentDir,
+} from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "../config/index.ts";
 import { createFetchTool, createSearchTool } from "../tools/index.ts";
 import { activateDeferred } from "./activate.ts";
 import { cleanupSpill } from "./spill.ts";
 
 export function createExtension(pi: ExtensionAPI): void {
-	const config = loadConfig();
+	const config = loadConfig({ agentDir: getAgentDir() });
 	const deferred = config.activation === "deferred";
 
 	if (config.context.spillToFile) cleanupSpill(config.spillRoot);

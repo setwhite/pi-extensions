@@ -57,7 +57,9 @@ describe("回归：错误文案", () => {
 		const path = tempConfig(JSON.stringify({ proxy: "http://127.0.0.1:7890" }));
 
 		const error = await rejectionOf(
-			Promise.resolve().then(() => loadConfig({ configPath: path, env: {} })),
+			Promise.resolve().then(() =>
+				loadConfig({ agentDir: tmpdir(), configPath: path, env: {} }),
+			),
 		);
 
 		expect(error.message.replace(path, "<config>")).toBe(
@@ -69,7 +71,9 @@ describe("回归：错误文案", () => {
 		const path = tempConfig("{ 不是 JSON");
 
 		const error = await rejectionOf(
-			Promise.resolve().then(() => loadConfig({ configPath: path, env: {} })),
+			Promise.resolve().then(() =>
+				loadConfig({ agentDir: tmpdir(), configPath: path, env: {} }),
+			),
 		);
 
 		expect(error.message.replace(path, "<config>")).toContain(

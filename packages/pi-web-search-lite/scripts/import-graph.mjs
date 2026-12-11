@@ -32,7 +32,7 @@ export const singleImport = [
 	{
 		specifier: /^@earendil-works\/pi-coding-agent$/,
 		only: ["src/index.ts", "src/extension/", "src/tools/result.ts"],
-		typeOnlyIn: ["src/index.ts", "src/extension/"],
+		typeOnlyIn: ["src/index.ts"],
 	},
 	{ specifier: /^@earendil-works\/pi-tui$/, only: ["src/tools/render.ts"] },
 ];
