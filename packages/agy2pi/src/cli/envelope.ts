@@ -6,7 +6,8 @@ import type {
 import { buildEnvelope } from "pi-herdr-subagents-lite/run";
 import type { CliIo } from "./types.ts";
 
-const ERROR_HINT: Record<string, string> = {
+/** 模型要据此决定下一步；SKILL 的失败段落必须覆盖每一个键。 */
+export const ERROR_HINTS: Record<string, string> = {
 	rate_limited: "rate limited; do not retry blindly",
 	aborted: "aborted; the pane is kept for takeover",
 };
@@ -34,7 +35,7 @@ export function renderEnvelope(envelope: Envelope): string {
 		lines.push(`runKey: ${envelope.runKey}`);
 	}
 	if (envelope.errorKind !== undefined) {
-		const hint = ERROR_HINT[envelope.errorKind];
+		const hint = ERROR_HINTS[envelope.errorKind];
 		lines.push(
 			hint === undefined
 				? `error: ${envelope.errorKind}`

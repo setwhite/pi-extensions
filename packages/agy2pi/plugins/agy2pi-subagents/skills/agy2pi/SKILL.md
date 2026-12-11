@@ -54,6 +54,7 @@ The status line comes first, then `runKey:`, then whichever exist: `error: <kind
 - `superseded`: another process took over waiting. Do not wait here again.
 - `needs_input`: answer with `steer` when you can decide; ask the user first when you cannot.
 - `failed` with `error: rate_limited`: report to the user.
+- `failed` with `error: aborted`: the pane is kept for takeover. Run `agy2pi wait <runKey>` only if you still need the result.
 
 ## Errors
 

@@ -1,20 +1,23 @@
 import { withoutHandles } from "pi-herdr-subagents-lite/protocol";
 import type { CliIo } from "./types.ts";
 
-export type CliCode =
-	| "invalid_args"
-	| "invalid_id"
-	| "duplicate_id"
-	| "unknown_id"
-	| "ambiguous_id"
-	| "max_concurrent"
-	| "not_ready"
-	| "cancelled"
-	| "not_in_herdr"
-	| "read_failed"
-	| "write_failed"
-	| "agy_missing"
-	| "install_failed";
+export const CLI_CODES = [
+	"invalid_args",
+	"invalid_id",
+	"duplicate_id",
+	"unknown_id",
+	"ambiguous_id",
+	"max_concurrent",
+	"not_ready",
+	"cancelled",
+	"not_in_herdr",
+	"read_failed",
+	"write_failed",
+	"agy_missing",
+	"install_failed",
+] as const;
+
+export type CliCode = (typeof CLI_CODES)[number];
 
 /** CLI 调用层错误：退出码恒为 1；子代理业务失败不走这里。 */
 export class CliError extends Error {
