@@ -6,6 +6,8 @@ import {
 	readFile,
 	rm,
 	rmdir,
+	stat,
+	utimes,
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -199,7 +201,7 @@ async function setup(
 			hotZone: { tokens: options.hotZone ?? 800, maxToolResultTokens: 200 },
 			pages: {
 				dir: pagesDir,
-				retentionDays: options.retentionDays ?? 0,
+				retentionDays: options.retentionDays,
 				...(options.minPageTokens === undefined
 					? {}
 					: { minTokens: options.minPageTokens }),
@@ -870,6 +872,19 @@ async function settleCompaction(host: Host) {
 	return compaction;
 }
 
+async function appendSettledCompaction(host: Host, manager: SessionManager) {
+	const compaction = await settleCompaction(host);
+	manager.appendCompaction(
+		compaction.summary,
+		compaction.firstKeptEntryId,
+		1_500,
+		compaction.details,
+		true,
+		compaction.usage,
+	);
+	return compaction;
+}
+
 describe("prewarm wiring", () => {
 	it("keeps parallel tool results in the same cold page as their calls", async () => {
 		const { manager, host, configPath } = await setup({
@@ -1090,6 +1105,53 @@ describe("prewarm wiring", () => {
 		).toEqual(["index-002.md"]);
 	});
 
+	it.each(["pending", "committed"] as const)(
+		"preserves the native summary when moving a %s index again",
+		async (state) => {
+			const { manager, host, configPath } = await setup({
+				hotZone: 300,
+				index: { budgetTokens: 20 },
+			});
+			const nativeSummary = "Native compaction summary\n\n- Keep this finding.";
+			const firstKept = prewarmEntries(manager)[2];
+			if (firstKept === undefined) throw new Error("missing first kept entry");
+			manager.appendCompaction(nativeSummary, firstKept, 1_500);
+			const turns = [
+				{ kind: "user", tokens: 100 },
+				{ kind: "assistant", tokens: 100 },
+				{ kind: "user", tokens: 100 },
+				{ kind: "assistant", tokens: 100 },
+			] as const;
+			append(manager, turns);
+			createWiring({
+				configPath,
+				prewarm: { stream: twoDirectoryAnswers() },
+			})(host.api);
+
+			await finishPrewarm(host);
+			if (state === "committed") {
+				const first = await appendSettledCompaction(host, manager);
+				expect(first.summary).toContain("index-001.md");
+				expect(first.summary.slice(0, nativeSummary.length)).toBe(
+					nativeSummary,
+				);
+			}
+			append(manager, turns);
+			await finishPrewarm(host);
+			const second = await settleCompaction(host);
+
+			const { indexRef } = second.details as { indexRef: string };
+			expect(basename(indexRef)).toBe("index-002.md");
+			expect(second.summary).toContain(indexRef.replaceAll("\\", "/"));
+			const index = await readFile(indexRef, "utf8");
+			expect(index.split("\n").filter((line) => line.startsWith("- "))).toEqual(
+				["- First topic", "- Second topic"],
+			);
+			expect(second.summary.slice(0, nativeSummary.length)).toBe(nativeSummary);
+			expect(second.summary.split(nativeSummary)).toHaveLength(2);
+		},
+	);
+
 	it("does not submit an already committed page again on the next prewarm", async () => {
 		const { manager, host, configPath } = await setup({ hotZone: 300 });
 		prewarmEntries(manager);
@@ -1099,15 +1161,7 @@ describe("prewarm wiring", () => {
 		})(host.api);
 
 		await finishPrewarm(host);
-		const first = await settleCompaction(host);
-		manager.appendCompaction(
-			first.summary,
-			first.firstKeptEntryId,
-			1_500,
-			first.details,
-			true,
-			first.usage,
-		);
+		const first = await appendSettledCompaction(host, manager);
 		const { pages } = first.details as { pages: { path: string }[] };
 		const firstPage = pages[0]?.path;
 		if (firstPage === undefined) throw new Error("missing first page");
@@ -1125,6 +1179,50 @@ describe("prewarm wiring", () => {
 		expect(second.summary).toContain("Second topic");
 		expect(existsSync(firstPage)).toBe(false);
 	});
+
+	it.each([undefined, 7])(
+		"cleans an old referenced page only with explicit retention (retentionDays=%s)",
+		async (retentionDays) => {
+			const { manager, host, configPath } = await setup({
+				hotZone: 300,
+				retentionDays,
+			});
+			prewarmEntries(manager);
+			createWiring({
+				configPath,
+				prewarm: { stream: twoDirectoryAnswers() },
+			})(host.api);
+			await finishPrewarm(host);
+			const first = await appendSettledCompaction(host, manager);
+
+			const { pages } = first.details as { pages: { path: string }[] };
+			const oldPage = pages[0]?.path;
+			if (oldPage === undefined) throw new Error("missing first page");
+			const original = await readFile(oldPage, "utf8");
+			const expiredAt = new Date(Date.now() - 8 * 86_400_000);
+			await utimes(oldPage, expiredAt, expiredAt);
+			const { mtimeMs } = await stat(oldPage);
+
+			append(manager, [
+				{ kind: "user", tokens: 100 },
+				{ kind: "assistant", tokens: 100 },
+				{ kind: "user", tokens: 100 },
+				{ kind: "assistant", tokens: 100 },
+			]);
+			await finishPrewarm(host);
+			const second = await settleCompaction(host);
+			expect(second.summary).toContain("Second topic");
+			expect(second.summary).toContain(oldPage.replaceAll("\\", "/"));
+			if (retentionDays === undefined) {
+				expect(await readFile(oldPage, "utf8")).toBe(original);
+				expect((await stat(oldPage)).mtimeMs).toBe(mtimeMs);
+			} else {
+				await expect(readFile(oldPage, "utf8")).rejects.toMatchObject({
+					code: "ENOENT",
+				});
+			}
+		},
+	);
 
 	it("moves the directory into index-001.md at the boundary", async () => {
 		const { manager, configPath } = await setup({

@@ -7,7 +7,7 @@ export const DEFAULTS: Config = {
 		minTokens: 16_384,
 		maxBytes: 49_152,
 		dir: "",
-		retentionDays: 7,
+		retentionDays: 0,
 	},
 	index: { budgetTokens: 8_192, maxAnchorChars: 40, maxPointerChars: 60 },
 	prewarm: { retries: 3, backoffMs: 2_000, waitMs: 180_000 },

@@ -240,9 +240,14 @@ async function buildPrewarmJob(
 	const previousSummary = base?.summary ?? previousEntry?.summary;
 	const previousIndexRef = base?.indexRef ?? indexRefOf(previousEntry);
 	const pendingIndex = base?.commit?.index;
+	const previousIsOurs = base !== undefined || ours;
+	const foreignSummary = previousIsOurs
+		? retainedForeignSummary(branch, previousSummary)
+		: undefined;
 	const previous: PreviousDirectory = {
 		...(previousSummary === undefined ? {} : { summary: previousSummary }),
-		ours: base === undefined ? ours : true,
+		ours: previousIsOurs,
+		...(foreignSummary === undefined ? {} : { foreignSummary }),
 		groups: previousGroups,
 		...(previousIndexRef === undefined ? {} : { indexRef: previousIndexRef }),
 		...(pendingIndex === undefined ? {} : { pendingIndex }),
@@ -259,6 +264,26 @@ async function buildPrewarmJob(
 		target,
 		config,
 	};
+}
+
+function retainedForeignSummary(
+	branch: readonly SessionEntry[],
+	summary: string | undefined,
+): string | undefined {
+	if (summary === undefined) return undefined;
+	const entry = branch.findLast(
+		(item) => item.type === "compaction" && !isOurs(item),
+	);
+	if (entry?.type !== "compaction" || entry.summary === "") return undefined;
+	const original = entry.summary;
+	const separator = original.endsWith("\n") ? "" : "\n";
+	if (summary.startsWith(`${original}${separator}`)) return original;
+
+	// 旧版搬运会裁掉末尾空白。只继承仍留在当前摘要里的原生段落。
+	const trimmed = original.trimEnd();
+	return trimmed !== "" && summary.startsWith(`${trimmed}\n`)
+		? original
+		: undefined;
 }
 
 function pageTurns(entries: readonly ViewEntry[]): PageTurn[] {

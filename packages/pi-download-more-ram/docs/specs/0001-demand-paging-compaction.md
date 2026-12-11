@@ -48,6 +48,7 @@ task: 实现落地
 
 - 写入时机：预热只生成待写页。预热页和热区卸载页都在压缩提交时写入。
 - 原件不可变：同一路径再次写入直接跳过。
+- 过期清理仅在显式配置正数 `pages.retentionDays` 时开启。清理只按文件时间判断，可能删掉仍被引用的页。
 
 ### 复用前缀整理
 
@@ -89,7 +90,8 @@ Pages = single page or range.
 - 组行只有主题，不带页号、不带 token 数、不带轮次。
 - 指针行模板由 `prompt.pointer` 决定，默认 ``When checking {topic}, read `{path}` ``。路径一律绝对路径，正斜杠，反引号包裹。
 - 指针条数由模型决定，程序不设上限、不截断。
-- 旧行继承：新摘要 = 上一条本扩展 compaction 的 `summary` 原文 + 新组。上一条不是本扩展写的（`details.kind` 不匹配）时，把它当普通段落原样放在最前面，不往下拼目录。
+- 未搬运时，新摘要继承上一条本扩展 compaction 的 `summary` 原文，再追加新组。
+- 上一条不是本扩展写的（`details.kind` 不匹配）时，把旧摘要当普通段落原样放在新摘要开头。本扩展后续压缩和目录搬运都保留这段前缀，不把它当目录组。
 - 目录超 `index.budgetTokens` 时，预热把最旧的若干组收进待写文件 `index-<序号>.md`（至少补到 3 位），目录里换成一行：
 
 ```text
@@ -140,7 +142,7 @@ Pages = single page or range.
 | `pages.minTokens` | `16384` | 封页下限 |
 | `pages.maxBytes` | `49152` | 封页字节上限，先到者生效 |
 | `pages.dir` | `""` | 空则用 agent 目录；相对路径按进程 cwd 转绝对 |
-| `pages.retentionDays` | `7` | 过期清理 |
+| `pages.retentionDays` | `0` | 过期清理，`0` 关闭 |
 | `index.budgetTokens` | `8192` | 目录预算，超了搬迁 |
 | `index.maxAnchorChars` | `40` | 页清单里 user 首句截断 |
 | `index.maxPointerChars` | `60` | 单条主题上限 |
@@ -180,6 +182,8 @@ Pages = single page or range.
 | AC17 | 请求形状 | fetch 级断言：无顶层 `systemPrompt`、无 `tools`、`sessionId` 与主请求相同、未传 `cacheRetention: "none"` |
 | AC18 | 手动压缩接管 | 水位线以下，预热已就绪且通过手动准入。真实 Pi 的 `session.compact()` 成功，恰好新增一条本扩展的 `compaction`，压缩期间未增加模型请求。 |
 | AC19 | 预热用量只记一次 | 真实 Pi 分别跑手动压缩与回合结束压缩。每次预热返回 10 输入、5 输出 token，主回合用量为 0。`getSessionStats()` 的输入、输出增量分别为 10、5，且不新增同一次预热的独立 `usage` 条目。 |
+| AC20 | 再次搬运不丢原生摘要 | 从含多行原生摘要的压缩条目起步，触发两次目录搬运。分别覆盖第一次索引已提交和待提交。第二次搬运后的摘要以完整原生摘要开头且只保留一份；读新索引可找到两轮的目录组。 |
+| AC21 | 默认保留仍被引用的旧页 | 省略 `pages.retentionDays`。第一次压缩写出页后，把该页的修改时间回拨 8 天。第二次压缩后，按新目录的指针能读到同一路径的原文，修改时间不变。相同条件下显式设为 `7` 仍会清理该页。 |
 
 ## 不做的
 
@@ -198,4 +202,4 @@ Pages = single page or range.
 - 缓存命中依赖 provider 断点位置，不是必然。需要一次实测 `cache_read` 数字。
 - 粗化时 index 文件的那一行主题，程序拼还是让模型写，未定。
 - `index-001.md` 自身超过一次 `read` 容量时的再折叠阈值未定。
-- 页保留期到期的断链如何处理，未定。
+- 显式开启过期清理时，如何保护仍被引用的页，未定。

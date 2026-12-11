@@ -37,7 +37,7 @@ describe("loadConfig", () => {
 				minTokens: 16_384,
 				maxBytes: 49_152,
 				dir: "",
-				retentionDays: 7,
+				retentionDays: 0,
 			},
 			index: {
 				budgetTokens: 8_192,
@@ -67,7 +67,7 @@ describe("loadConfig", () => {
 			configPath: configPath(
 				JSON.stringify({
 					watermark: { tokens: 64_000 },
-					pages: { dir: pagesDir, retentionDays: 0 },
+					pages: { dir: pagesDir, retentionDays: 7 },
 					log: { level: "debug" },
 					prompt: { pointer: "Check {topic} at {path}" },
 				}),
@@ -83,7 +83,7 @@ describe("loadConfig", () => {
 			minTokens: 16_384,
 			maxBytes: 49_152,
 			dir: pagesDir,
-			retentionDays: 0,
+			retentionDays: 7,
 		});
 		expect(config.log.level).toBe("debug");
 		expect(config.prompt.pointer).toBe("Check {topic} at {path}");

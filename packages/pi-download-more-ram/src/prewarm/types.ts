@@ -55,6 +55,8 @@ export type PrewarmPage = {
 export type PreviousDirectory = {
 	readonly summary?: string;
 	readonly ours: boolean;
+	/** 本扩展摘要继承的原生摘要；重建目录时仍保留。 */
+	readonly foreignSummary?: string;
 	readonly groups: readonly DirectoryGroup[];
 	readonly indexRef?: string;
 	readonly pendingIndex?: IndexFile;

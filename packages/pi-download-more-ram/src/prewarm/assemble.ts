@@ -2,7 +2,6 @@ import type { DirectoryGroup } from "../directory/index.ts";
 import {
 	directoryBudget,
 	inheritSummary,
-	renderDirectory,
 	renderGroupLines,
 } from "../directory/index.ts";
 import {
@@ -63,7 +62,8 @@ export async function assemble(
 		// 读不到旧搬运行就不搬：宁可超预算，也不能把旧行丢在上下文外。
 		return inheritedDirectory;
 	}
-	const foreign = previous.ours ? "" : (previous.summary ?? "");
+	const foreign =
+		(previous.ours ? previous.foreignSummary : previous.summary) ?? "";
 	const previousNumber = indexNumberOf(previous.indexRef ?? "");
 	const number = await nextIndexNumber(
 		job.target,
@@ -114,8 +114,13 @@ function buildMoved(
 			},
 		],
 	};
-	const directory = renderDirectory([pointer, ...kept], prompts);
-	return { summary: joinLines([foreign, directory]) };
+	return {
+		summary: inheritSummary(
+			{ summary: foreign, ours: false },
+			[pointer, ...kept],
+			prompts,
+		),
+	};
 }
 
 function indexFacts(
