@@ -4,12 +4,10 @@
  */
 
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	CONFIG_FILE_NAME,
 	CONFIG_SUBPATH,
-	ENV_AGENT_DIR,
 	type Raw,
 	type ResolvedConfig,
 } from "./schema.ts";
@@ -23,11 +21,6 @@ export const HOST_VERSION = (
 		readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
 	) as { version: string }
 ).version;
-
-/** agent 目录：`PI_CODING_AGENT_DIR` 优先，否则 `~/.pi/agent`。 */
-export function agentDir(env: NodeJS.ProcessEnv = process.env): string {
-	return env[ENV_AGENT_DIR] || join(homedir(), ".pi", "agent");
-}
 
 /** 读取并校验配置。文件不存在时返回全默认值。校验失败抛 Error。 */
 export function loadConfig(agentDir: string): ResolvedConfig {

@@ -1,5 +1,6 @@
+import { basename, dirname } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import piBrowserUseLite from "../../src/index.ts";
 import { cleanupConfig, fakeApi, useConfig } from "../helpers/extension-api.ts";
 
@@ -41,6 +42,19 @@ it("AC6: 关掉 chrome_cdp 时注册 4 个工具，规则里没有 chrome_cdp", 
 	]);
 	const rules = registered.flatMap((tool) => tool.promptGuidelines ?? []);
 	expect(rules.some((rule) => rule.startsWith("chrome_cdp: "))).toBe(false);
+});
+
+it("PI_CODING_AGENT_DIR 含波浪号时加载该目录的配置", () => {
+	const dir = useConfig({ tools: { chrome_act: { name: "chrome_click" } } });
+	const home = dirname(dir);
+	vi.stubEnv("HOME", home);
+	vi.stubEnv("USERPROFILE", home);
+	vi.stubEnv("PI_CODING_AGENT_DIR", `~/${basename(dir)}`);
+	const { api, registered } = fakeApi();
+
+	piBrowserUseLite(api);
+
+	expect(toolNames(registered)[0]).toBe("chrome_click");
 });
 
 it("AC7: 改名后第一个注册的工具用新名字", () => {

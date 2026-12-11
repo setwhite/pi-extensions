@@ -24,7 +24,7 @@ export const singleImport = [
 	{
 		specifier: /^@earendil-works\/pi-coding-agent$/,
 		only: ["src/index.ts", "src/extension/", "src/tools/result.ts"],
-		typeOnlyIn: ["src/index.ts", "src/extension/"],
+		typeOnlyIn: ["src/index.ts"],
 	},
 	{ specifier: /^node:(http|net)$/, only: ["src/bridge/"] },
 	{ specifier: /^node:fs(\/|$)/, only: ["src/config/", "src/fs/"] },

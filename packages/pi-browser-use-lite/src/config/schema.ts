@@ -3,7 +3,6 @@
  * 校验逻辑在 validate.ts；文件定位与读取在 index.ts。
  */
 
-export const ENV_AGENT_DIR = "PI_CODING_AGENT_DIR";
 export const CONFIG_SUBPATH = "pi-browser-use-lite";
 export const CONFIG_FILE_NAME = "config.json";
 

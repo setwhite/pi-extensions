@@ -13,7 +13,7 @@ import { BridgeError } from "../../src/protocol/index.ts";
 const dirs: string[] = [];
 
 /** 每个用例独立的 agent 目录；config 为 undefined 时不写文件（全默认值）。 */
-export function useConfig(config?: unknown): void {
+export function useConfig(config?: unknown): string {
 	const dir = mkdtempSync(join(tmpdir(), "pi-browser-lite-"));
 	dirs.push(dir);
 	if (config !== undefined) {
@@ -25,6 +25,7 @@ export function useConfig(config?: unknown): void {
 		);
 	}
 	vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+	return dir;
 }
 
 /** 清掉 `useConfig` 建的目录并还原环境变量。放进各测试文件的 `afterEach`。 */

@@ -1,10 +1,13 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+	type ExtensionAPI,
+	getAgentDir,
+} from "@earendil-works/pi-coding-agent";
 import { Bridge } from "../bridge/index.ts";
 import {
 	completeChromeArgument,
 	createChromeCommand,
 } from "../commands/index.ts";
-import { agentDir, HOST_VERSION, loadConfig } from "../config/index.ts";
+import { HOST_VERSION, loadConfig } from "../config/index.ts";
 import { createSessionPolicy } from "../policy/index.ts";
 import { createExecutors } from "../tools/exec/index.ts";
 import { buildSurface } from "../tools/index.ts";
@@ -13,7 +16,7 @@ import { registerable, syncToolVisibility } from "./register.ts";
 import { createTargetHolder } from "./target.ts";
 
 export function createExtension(pi: ExtensionAPI): void {
-	const config = loadConfig(agentDir());
+	const config = loadConfig(getAgentDir());
 	const policy = createSessionPolicy(config.policy);
 	const bridge = new Bridge({
 		port: config.bridge.port,

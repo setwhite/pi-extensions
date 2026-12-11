@@ -8,10 +8,11 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { Bridge } from "../../src/bridge/index.ts";
 import { INSTALL_STEPS } from "../../src/commands/index.ts";
-import { agentDir, HOST_VERSION, loadConfig } from "../../src/config/index.ts";
+import { HOST_VERSION, loadConfig } from "../../src/config/index.ts";
 import {
 	createExecutors,
 	type Executors,
@@ -62,7 +63,7 @@ beforeAll(async () => {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-	const config = loadConfig(agentDir());
+	const config = loadConfig(getAgentDir());
 	bridge = new Bridge({ port: config.bridge.port, hostVersion: HOST_VERSION });
 	await bridge.start();
 	let target: number | undefined;
