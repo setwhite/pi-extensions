@@ -151,7 +151,7 @@ export interface RequestInputParameters {
   - 控制面经 `aggregateWindowMs` 合并多个子代理的待答问题推给主代理。
   - 主代理能凭全局语境拍板则直接 `steer` 回复；必须人类确认则合并成一次 `ask` 调用（题干前标 `[id]` 来源），由现有 `pi-ask-question-lite` 渲染表单并触发 `herdr:blocked`，人类一次答完后主代理分别 `steer` 分发续跑。
 - Non-Intrusive Delivery
-  - 结算结果经 `aggregateWindowMs` 合并后先落盘 `<dataDir>/outbox.json`（原子替换；条目带 `sessionId` + `runKey` + `seq` + `status` 身份、`createdAt`、保留期与条数上限），再按忙闲投递：忙时由 `turn_end` 把本会话待投递信封合并成一条 `custom_message` 注入当前循环，空闲时合并成一条 `subagent_result` 交给 `sendMessage`。
+  - 每条结算先独立落盘（条目带 `sessionId` + `runKey` + `seq` + `status` 身份、`createdAt`、保留期与条数上限），再按 `aggregateWindowMs` 合并通知并按忙闲投递：忙时由 `turn_end` 把本会话待投递信封合并成一条 `custom_message` 注入当前循环，空闲时合并成一条 `subagent_result` 交给 `sendMessage`。
   - outbox 是所有 pi 会话共用的一份文件：`sessionId` 取自 `session_start` 的 `ctx.sessionManager.getSessionId()`，flush 只投、只清本会话的条目，别的会话的条目原样留在盘上。
   - 空闲由 `busy` 标志判定：`agent_start` 置真，`agent_settled` 与 `session_start` 置假并 flush。忙时 `turn_end` 调 `drain` 取走本会话条目，返回一条 `custom_message` 与 `continue: true`；`outcome: "aborted"` 的回合不注入。空闲时 `sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })` 才调用。`drain` 与 `flush` 共用串行链和消息构造，成功返回后立即清本会话条目；读写失败保留条目等下一次入口重试。一条结算只交给宿主一次，没有「入队 + 之后重投」的双路径（[DEC-0077](../decisions/0077-outbox-before-delivery.md)、[DEC-0084](../decisions/0084-turn-end-injection.md)）。
 

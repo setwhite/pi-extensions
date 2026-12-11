@@ -105,7 +105,7 @@ mock 只有两处：注入的 `HerdrClient`、fake pi 扩展 API。不 mock 模�
 
 ## 7. 约束
 
-- 扩展本体零 UI 渲染、零内存队列；状态展示交给 herdr 侧边栏。待投递的结算落在 `<dataDir>/outbox.json`。忙时由 `turn_end` 注入当前工具循环，空闲时由 `sendMessage` 唤醒，`agent_settled` / `session_start` 兜底（[DEC-0077](decisions/0077-outbox-before-delivery.md)、[DEC-0084](decisions/0084-turn-end-injection.md)）。
+- 扩展本体零 UI 渲染，状态展示交给 herdr 侧边栏。待投递的结算先独立落盘，通知再合并。忙时由 `turn_end` 注入当前工具循环，空闲时由 `sendMessage` 唤醒，`agent_settled` / `session_start` 兜底（[DEC-0084](decisions/0084-turn-end-injection.md)、[DEC-0086](decisions/0086-outbox-per-settlement.md)）。
 - 轮询只有两处，都是 100ms 一拍：起 agent 前的就绪判定 `agent.get`（30 秒预算，[DEC-0073](decisions/0073-agent-get-readiness-poll.md)），以及 `agent.start` 撞 `agent_pane_busy` 时的退避重试（5 秒预算，[`research/0010`](research/0010-worktree-remove-and-pane-busy.md)）。两者等待期间都可被 `stop` / `shutdown` 立即取消（[DEC-0083](decisions/0083-cancellable-readiness-wait.md)）。
 - 卡死只发软提醒：`stallWarnMs` 作 `agent.wait` 的原生 `timeout_ms`，到点投一次 `notice: "stalled"`，不杀 pane、不改状态、不新增轮询（[DEC-0079](decisions/0079-stall-warning.md)）。
 - 每个非空回合落 `output-<seq>.md`，摘要按 `summaryMaxChars` 截断（[DEC-0082](decisions/0082-per-turn-output-file.md)）。`done` / `failed` / 默认 `stop` 都不删 worktree，只有显式 `removeWorktree: true` 才删；删的时候先 `worktree.remove` 再关 pane（[DEC-0081](decisions/0081-stop-worktree-cleanup.md)、[`research/0010`](research/0010-worktree-remove-and-pane-busy.md)）。

@@ -116,10 +116,17 @@ export async function closePaneOf(
 	if (paneId === undefined) {
 		return;
 	}
+	const generation = record.generation;
 	record.paneId = undefined;
 	try {
 		await state.client.closePane(paneId);
 	} catch (error) {
+		// 在途关闭先交出句柄以免重复关闭；失败只在没有新 pane 时还回句柄。
+		if (
+			record.paneId === undefined &&
+			(record.generation === generation || record.status === "cancelled")
+		)
+			record.paneId = paneId;
 		state.onProblem(`${record.id}: pane close failed: ${errorText(error)}`);
 	}
 }

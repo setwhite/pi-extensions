@@ -25,7 +25,7 @@ export interface ExtensionDeps {
 	createClient(): ReturnType<typeof createHerdrClient>;
 	runsDir(): string;
 	sessionsDir(): string;
-	/** 结算落盘位置：<dataDir>/outbox.json。 */
+	/** 旧发件箱文件路径；新结算由 protocol 管理。 */
 	outboxFile(): string;
 	/** 子进程命令 adapter：Core 不拼 pi 的 argv / env / kind。 */
 	child: ChildLaunch;

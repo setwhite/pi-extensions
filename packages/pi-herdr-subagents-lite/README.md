@@ -9,7 +9,7 @@ Run each subagent as a separate pi process in its own herdr tab. One tool with f
 ## Features
 
 - A human can take over the pane at any time.
-- `spawn` returns at once. When the child settles, its answer arrives as one message. The settlement is first written to `<agent-dir>/pi-herdr-subagents-lite/outbox.json`, so a restart does not lose it. While the main session is busy, the next `turn_end` injects it into the running tool loop; while idle, it goes to pi at once. Settlements inside `aggregateWindowMs` merge into one message.
+- `spawn` returns at once. Settlements are saved immediately so they can be replayed after a restart. Settlements inside `aggregateWindowMs` merge into one message. After the window closes, the next `turn_end` injects it if the main session is busy; otherwise it goes directly to pi.
 - Every turn with a non-empty answer is written to `output-<seq>.md`, one file per turn. The settlement carries that path plus an inline summary cut at `summaryMaxChars`.
 - A silent child is not a hang. `stallWarnMs` is the native timeout of the `agent.wait` long request: when it fires you get one `stalled` notice with the current status and how long the child has been silent. The pane keeps running, the run state does not change, and the wait re-arms. Each silent window warns once; `steer` resets the clock.
 - A child that hits HTTP 429, a rate limit or a quota, or that aborts its turn, settles as `failed` with `errorKind` (`rate_limited`, `aborted` or `error`) and a trimmed reason. The pane stays for takeover, and nothing switches models or retries on its own.
@@ -79,7 +79,7 @@ Error codes: `invalid_id`, `duplicate_id`, `unknown_id`, `max_concurrent`, `not_
 ### Files
 
 - `<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` holds `result.json`, `questions.json` and one `output-<seq>.md` per turn with a non-empty answer. `seq` is that turn's `result.json` sequence, so a later `steer` never overwrites an earlier answer. An empty turn writes no file.
-- Undelivered settlements sit in `<agent-dir>/pi-herdr-subagents-lite/outbox.json`.
+- Undelivered settlements sit in `<agent-dir>/pi-herdr-subagents-lite/outbox.json.d/`. The old `outbox.json` is still readable.
 - The child session lives at `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`, apart from the run files. A path handed to the parent agent never leads to the transcript.
 - `runKey` is generated per spawn (`<ms timestamp>-<8 base36 chars>-<id>`). The same id in another parent session or a parallel spawn gets its own directories, so an old `result.json` never reaches a new run.
 - Both trees are pruned at session start once older than `runRetentionMs`.

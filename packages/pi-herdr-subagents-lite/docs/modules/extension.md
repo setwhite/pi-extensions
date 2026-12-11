@@ -3,11 +3,11 @@
 - 根入口按 `PI_SUBAGENT_DEPTH` 动态加载 `child` 或本模块，子进程不加载主侧（[DEC-0078](../decisions/0078-three-layer-boundaries.md)）。
 - `session_start` 清理过期 run 目录；`inHerdr` 为真才建 Socket 客户端与 run 服务。为假时工具照样注册，调用回 `not_in_herdr`。`enabled: false` 时什么都不注册。
 - `pi-child.ts` 是唯一的 pi CLI 适配口：`kind: "pi"`、argv 与 `PI_*` 环境变量交给 `run/child.ts` 声明的边界。env 注入落在建 pane 的 `tab.create` / `pane.split` 上，不在 `agent.start`。
-- 结算先落盘：`stage` 写 outbox，之后才决定投递。忙时 `turn_end` 调 `drain` 取走本会话条目，返回一条 `custom_message` 加 `continue: true`；`outcome: "aborted"` 的回合不注入。
+- run 服务一结算就交给 `stage` 落盘。合并窗口只推迟通知，不延迟写盘。窗口结束后，忙时 `turn_end` 调 `drain` 取本会话条目并返回 `custom_message` 加 `continue: true`；`outcome: "aborted"` 的回合不注入。
 - 空闲时 `flush` 调 `sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })`。`busy` 由 `agent_start` 置真，`agent_settled` 与 `session_start` 置假。
-- outbox 每条带 `sessionId`。`flush` 只投、只清本会话，别的会话条目留盘。去重身份是 `sessionId + runKey + seq + status`；卡死提醒不推进 `seq`，身份再追加窗口时间。
+- outbox 每条带 `sessionId`。`flush` 只投本会话，确认本次读到的条目。读盘后新来的结算继续留盘。去重身份是 `sessionId + runKey + seq + status`；卡死提醒不推进 `seq`，身份再追加窗口时间。
 - `drain` 与 `flush` 共用同一条串行链与 `buildResultMessage`；同一批不会被消费两次，消息字段只拼一次。
 - 投递成功才清本会话条目；读写失败保留，下一次 `turn_end` / `agent_settled` / `session_start` 重试。
-- 追加与投递在同一条串行链上排队，两个子代理同一刻结算不会互相覆盖。
+- 退出时停止投递，等待已经排队的写入完成。重启后补投不再等待上一次的合并窗口。
 - 本层不加工信封字段；白名单裁剪在 `run/face.ts`。`worktreeCleanup` 是 `stop` 的同步结果，不走 outbox。
 - 零 UI、零每轮上下文注入；收尾直接调 `closeChildren`。

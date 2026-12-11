@@ -26,7 +26,7 @@
 | **questions.json** | 待答问题的标记文件，`request_input` 写、父侧回答前删；只要它在，`turn_end` 也写 `needs_input` | 不是第二个结果文件，父侧不读它 |
 | **结算** | 父侧读完 `result.json` 后改状态、按需关 pane、合并投递 | 不是子进程退出 |
 | **合并窗口** | `aggregateWindowMs` 内多个结算合成一条消息 | 不是自定义消息队列 |
-| **outbox** | `<dataDir>/outbox.json`：待投递结算的落盘暂存，所有会话共用一份，条目带 `sessionId`，投递成功后只清本会话的 | 不是 run 状态表，也不在 run 目录里 |
+| **outbox** | 等待投递的子代理结算的持久化暂存 | 不是 run 状态表，也不在 run 目录里 |
 | **投递** | 忙时由 `turn_end` 把 outbox 结算作为 `custom_message` 插进当前回合，空闲时用 `sendMessage` 唤醒主代理 | 不是工具的同步返回值，也不是宿主 `followUp` 队列代管 |
 | **槽位** | `maxConcurrent` 的一个名额，只有 `starting` / `running` / `interrupting` 占槽 | 不是 herdr 的 pane 数 |
 | **run 状态** | `starting` / `running` / `interrupting` / `needs_input` / `done` / `failed` / `cancelled` | 不是 herdr 的 `agent_status` |

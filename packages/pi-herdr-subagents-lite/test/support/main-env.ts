@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerMain } from "../../src/extension/main.ts";
@@ -28,13 +28,15 @@ export interface MainEnv {
 	outboxFile: string;
 }
 
-/** 直接读 outbox 文件：断言落盘内容，不经过被测代码。 */
+/** 直接读新格式的 outbox 文件：断言落盘内容，不经过被测代码。 */
 export function outboxEntries(
 	file: string,
 ): Array<{ key: string; envelope: { id: string; status: string } }> {
 	try {
-		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-		return Array.isArray(parsed) ? parsed : [];
+		const dir = `${file}.d`;
+		return readdirSync(dir)
+			.filter((name) => name.endsWith(".json"))
+			.map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")));
 	} catch {
 		return [];
 	}

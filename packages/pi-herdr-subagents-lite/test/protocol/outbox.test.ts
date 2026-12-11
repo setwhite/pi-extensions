@@ -1,5 +1,6 @@
+import { EventEmitter, once } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,6 +8,7 @@ import {
 	type AtomicIo,
 	createOutbox,
 	type Envelope,
+	entryOf,
 	keyOf,
 	type OutboxPolicy,
 	parseOutbox,
@@ -37,6 +39,34 @@ function tempOutbox(io?: AtomicIo) {
 }
 
 describe("outbox", () => {
+	it("两次独立写入交错提交时，两条结算都保留", async () => {
+		const { path, outbox } = tempOutbox();
+		const renameGate = new EventEmitter();
+		const publishing = once(renameGate, "publishing");
+		const release = once(renameGate, "release");
+		const other = createOutbox(path, {
+			async rename(from, to) {
+				renameGate.emit("publishing");
+				await release;
+				await rename(from, to);
+			},
+			delay: async () => undefined,
+		});
+
+		const write = other.add(OTHER, [envelope()], policy());
+		await publishing;
+		try {
+			await outbox.add(SESSION, [envelope()], policy());
+		} finally {
+			renameGate.emit("release");
+			await write;
+		}
+
+		expect(
+			(await outbox.read(policy())).map((entry) => entry.sessionId).sort(),
+		).toEqual([SESSION, OTHER]);
+	});
+
 	it("queues a settlement once even when it is added twice", async () => {
 		const { outbox } = tempOutbox();
 		const alpha = envelope();
@@ -120,7 +150,7 @@ describe("outbox", () => {
 		expect(
 			(await outbox.read(capped)).map((entry) => entry.envelope.seq),
 		).toEqual([2, 3]);
-		expect(JSON.parse(await readFile(path, "utf8"))).toHaveLength(2);
+		expect(await readdir(`${path}.d`)).toHaveLength(2);
 	});
 
 	it("drops the oldest entry of the fullest session, never another session's only entry", async () => {
@@ -134,9 +164,11 @@ describe("outbox", () => {
 
 		await outbox.add(SESSION, [envelope({ seq: 9 })], capped);
 
-		expect((await outbox.read(capped)).map((entry) => entry.key)).toEqual([
-			keyOf(OTHER, envelope({ seq: 2 })),
+		expect(
+			(await outbox.read(capped)).map((entry) => entry.key).sort(),
+		).toEqual([
 			keyOf(SESSION, envelope({ seq: 9 })),
+			keyOf(OTHER, envelope({ seq: 2 })),
 		]);
 	});
 
@@ -148,38 +180,58 @@ describe("outbox", () => {
 		expect(parseOutbox("{}")).toEqual([]);
 	});
 
-	it("replaces the file atomically and leaves no temporary file", async () => {
-		const { dir, outbox } = tempOutbox();
+	it("writes a settlement atomically and leaves no temporary file", async () => {
+		const { path, outbox } = tempOutbox();
 
 		await outbox.add(SESSION, [envelope()], policy());
 
-		expect(await readdir(dir)).toEqual(["outbox.json"]);
+		expect(await readdir(`${path}.d`)).toEqual([
+			expect.stringMatching(/\.json$/),
+		]);
 	});
 
-	it("clears the file after delivery", async () => {
-		const { dir, outbox } = tempOutbox();
+	it("removes the settled entry and leaves no receipt for the new format", async () => {
+		const { path, outbox } = tempOutbox();
 		await outbox.add(SESSION, [envelope()], policy());
 
-		await outbox.clear(SESSION);
+		await outbox.acknowledge([keyOf(SESSION, envelope())]);
 
 		expect(await outbox.read(policy())).toEqual([]);
-		expect(await readdir(dir)).toEqual(["outbox.json"]);
+		expect(await readdir(`${path}.d`)).toEqual([]);
 	});
 
-	it("clears only the given session, leaving other sessions on disk", async () => {
+	it("acknowledging a delivered batch keeps later arrivals and other sessions", async () => {
 		const { outbox } = tempOutbox();
 		await outbox.add(SESSION, [envelope()], policy());
+		const delivered = await outbox.read(policy());
+		await outbox.add(SESSION, [envelope({ seq: 2 })], policy());
 		await outbox.add(OTHER, [envelope()], policy());
 
-		await outbox.clear(SESSION);
+		await outbox.acknowledge(delivered.map((entry) => entry.key));
 
 		expect((await outbox.read(policy())).map((entry) => entry.key)).toEqual([
+			keyOf(SESSION, envelope({ seq: 2 })),
 			keyOf(OTHER, envelope()),
 		]);
 	});
 
+	it("replays legacy entries without changing their file and remembers delivery across restarts", async () => {
+		const { path, outbox } = tempOutbox();
+		const original = JSON.stringify([
+			entryOf(SESSION, envelope(), policy().now),
+		]);
+		writeFileSync(path, original);
+		const pending = await outbox.read(policy());
+		expect(pending).toHaveLength(1);
+
+		await outbox.acknowledge(pending.map((entry) => entry.key));
+
+		expect(await createOutbox(path).read(policy())).toEqual([]);
+		expect(await readFile(path, "utf8")).toBe(original);
+	});
+
 	it("keeps the previous file when the replace fails", async () => {
-		const { dir, path } = tempOutbox();
+		const { path } = tempOutbox();
 		await createOutbox(path).add(SESSION, [envelope()], policy());
 		const failing: AtomicIo = {
 			rename: async () => {
@@ -204,6 +256,8 @@ describe("outbox", () => {
 				(entry) => entry.envelope.seq,
 			),
 		).toEqual([1]);
-		expect(await readdir(dir)).toEqual(["outbox.json"]);
+		expect(await readdir(`${path}.d`)).toEqual([
+			expect.stringMatching(/\.json$/),
+		]);
 	});
 });

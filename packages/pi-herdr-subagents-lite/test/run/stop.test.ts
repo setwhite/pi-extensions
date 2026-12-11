@@ -26,6 +26,29 @@ describe("stop", () => {
 		service.shutdown();
 	});
 
+	it("retries closing a cancelled run when the first close fails", async () => {
+		let attempts = 0;
+		const { service, fake } = setupRun({
+			wrapClient: (client) => ({
+				...client,
+				async closePane(paneId) {
+					attempts += 1;
+					if (attempts === 1) throw new Error("socket closed");
+					await client.closePane(paneId);
+				},
+			}),
+		});
+		await service.spawn({ id: "alpha", objective: "x" });
+
+		await service.stop("alpha");
+		expect(fake.closedPanes).toEqual([]);
+		await service.stop("alpha");
+		await service.stop("alpha");
+
+		expect(fake.closedPanes).toEqual(["w1:p1"]);
+		service.shutdown();
+	});
+
 	it("keeps the worktree unless removal is explicit", async () => {
 		const { service, fake } = setupRun();
 		await service.spawn({ id: "alpha", objective: "x", worktree: true });

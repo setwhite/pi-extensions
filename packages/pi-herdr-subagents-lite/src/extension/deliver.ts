@@ -17,7 +17,7 @@ export interface DeliveryDeps {
 	policy(): OutboxPolicy;
 	/** 宿主会话身份：只投自己会话的条目，别的会话的留在盘上等它自己的 flush。 */
 	sessionId(): string;
-	/** agent_start 到 agent_settled 之间为真：这期间结算只落盘，不交给宿主。 */
+	/** 主代理忙或合并窗口未关闭时，只落盘，不交给宿主。 */
 	isBusy(): boolean;
 }
 
@@ -25,6 +25,7 @@ export interface Delivery {
 	/** 结算入口：先落盘，再在空闲时投递。 */
 	stage(envelopes: Envelope[]): Promise<void>;
 	flush(): Promise<void>;
+	waitForWrites(): Promise<void>;
 	/** turn_end 忙时取走本会话的待投递结算；空则 undefined。与 flush 共用串行链。 */
 	drain(): Promise<AgentMessage | undefined>;
 }
@@ -37,7 +38,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 	const delivered = new Set<string>();
 	let chain: Promise<unknown> = Promise.resolve();
 
-	/** 读改写的每一步都要排队：别的结算不能插在「读盘」与「清盘」之间。 */
+	/** 同一个宿主的写入、投递与确认串行，避免 flush 与 drain 重复交付。 */
 	function serialize<T>(task: () => Promise<T>): Promise<T> {
 		const next = chain.then(task, task);
 		chain = next.catch(() => undefined);
@@ -49,6 +50,10 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 		const entries = await deps.outbox.read(deps.policy());
 		// 别的会话的条目原样留在盘上：投进本会话就是别人的通知，清掉就是让它们永远收不到。
 		return entries.filter((entry) => entry.sessionId === sessionId);
+	}
+
+	function acknowledge(entries: OutboxEntry[]): Promise<void> {
+		return deps.outbox.acknowledge(entries.map((entry) => entry.key));
 	}
 
 	async function deliverOnce(): Promise<void> {
@@ -70,7 +75,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 				delivered.add(entry.key);
 			}
 		}
-		await deps.outbox.clear(deps.sessionId());
+		await acknowledge(mine);
 	}
 
 	async function drainOnce(): Promise<AgentMessage | undefined> {
@@ -78,12 +83,12 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 		const fresh = mine.filter((entry) => !delivered.has(entry.key));
 		if (fresh.length === 0) {
 			if (mine.length > 0) {
-				await deps.outbox.clear(deps.sessionId());
+				await acknowledge(mine);
 			}
 			return undefined;
 		}
 		const message = buildResultMessage(fresh);
-		await deps.outbox.clear(deps.sessionId());
+		await acknowledge(mine);
 		for (const entry of fresh) {
 			delivered.add(entry.key);
 		}
@@ -95,13 +100,18 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 			if (envelopes.length === 0) {
 				return Promise.resolve();
 			}
+			const sessionId = deps.sessionId();
+			const deferred = deps.isBusy();
 			return serialize(async () => {
-				await deps.outbox.add(deps.sessionId(), envelopes, deps.policy());
-				await deliverOnce();
+				await deps.outbox.add(sessionId, envelopes, deps.policy());
+				if (!deferred) await deliverOnce();
 			});
 		},
 		flush() {
 			return serialize(deliverOnce);
+		},
+		async waitForWrites() {
+			await chain;
 		},
 		drain() {
 			return serialize(drainOnce);

@@ -61,13 +61,11 @@ export async function stop(
 		record.generation += 1;
 		clearInterrupt(record);
 		wakeWatch(record);
-		// 要删 worktree 时 pane 留到删完之后关：关掉 workspace 最后一个 pane 会连 workspace 一起销毁。
-		if (!remove) {
-			await closePaneOf(state, record);
-		}
 		await persist(state, record);
 	}
-	// 删失败只如实回报：pane 由 reclaimWorktree 在 finally 里关，漏不掉。
+	// 关闭失败时保留 pane 句柄，重复 stop 继续重试。删 worktree 时先保留 pane。
+	if (!remove) await closePaneOf(state, record);
+	// 删除 worktree 的路径在 reclaimWorktree 的 finally 里关闭 pane。
 	const worktreeCleanup = remove
 		? await reclaimWorktree(state, record)
 		: keptVerdict(record);

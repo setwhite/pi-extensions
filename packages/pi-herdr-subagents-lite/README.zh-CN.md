@@ -9,7 +9,7 @@
 ## 功能
 
 - 人随时可以接管那个 pane。
-- `spawn` 立即返回。子代理结算后，答案作为一条消息回来。结算先写到 `<agent-dir>/pi-herdr-subagents-lite/outbox.json`，重启后从这里重新投递。主会话忙时，下一次 `turn_end` 把它注入正在跑的工具循环；空闲时立即交给 pi。`aggregateWindowMs` 内的多条结算合并成一条消息。
+- `spawn` 立即返回。结算立即落盘，重启后可补投。`aggregateWindowMs` 内的多条结算合并成一条消息。窗口结束后，主会话忙时在下次 `turn_end` 注入，空闲时直接交给 pi。
 - 每回合的非空回复都写进 `output-<seq>.md`，一回合一个文件。结算消息带这个路径，内联摘要按 `summaryMaxChars` 截断。
 - 子代理静默不等于卡死。`stallWarnMs` 是 `agent.wait` 长请求的原生超时：到点收到一条 `stalled` 提醒，带当前状态与已静默时长。pane 继续运行，run 状态不变，wait 接着重新挂上。每个静默窗口只提醒一次，`steer` 重置计时。
 - 子代理遇到 HTTP 429、rate limit 或 quota，或者自己中止回合，结算为 `failed`，带 `errorKind`（`rate_limited`、`aborted`、`error`）与精简原因。pane 保留供接管，不自动换模型，也不自动重试。
@@ -79,7 +79,7 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 ### 文件位置
 
 - `<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` 下放 `result.json`、`questions.json`，以及每回合一个 `output-<seq>.md`，前提是该回合回复非空。`seq` 是该回合 `result.json` 的序号，所以后来的 `steer` 不会覆盖之前的答案。空回复不写文件。
-- 尚未投递的结算放在 `<agent-dir>/pi-herdr-subagents-lite/outbox.json`。
+- 尚未投递的结算放在 `<agent-dir>/pi-herdr-subagents-lite/outbox.json.d/`。旧的 `outbox.json` 仍可读取。
 - 子会话放在 `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，与 run 文件分开。交给父代理的路径指不到会话正文。
 - `runKey` 每次 spawn 重新生成（`<毫秒时间戳>-<8 位 base36>-<id>`）。同名 id 在另一个父会话或并行 spawn 里各用一套目录，旧 `result.json` 到不了新 run。
 - `runs/` 与 `sessions/` 两个目录都在会话启动时按 `runRetentionMs` 清理。

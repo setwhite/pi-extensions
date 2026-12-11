@@ -1,0 +1,34 @@
+import { type EnvelopeHandler, errorText } from "../run/index.ts";
+import type { Delivery } from "./deliver.ts";
+
+/** 合并窗口只推迟通知。窗口内到达的结算仍立即排队落盘。 */
+export function createNotificationWindow(delayMs: number) {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	return {
+		get active(): boolean {
+			return timer !== undefined;
+		},
+		handler(
+			delivery: Delivery,
+			report: (message: string) => void,
+		): EnvelopeHandler {
+			const onError = (error: unknown) =>
+				report(`subagent result not delivered: ${errorText(error)}`);
+			return (batch) => {
+				if (timer === undefined && delayMs > 0) {
+					timer = setTimeout(() => {
+						timer = undefined;
+						void delivery.flush().catch(onError);
+					}, delayMs);
+					timer.unref?.();
+				}
+				void delivery.stage(batch).catch(onError);
+			};
+		},
+		cancel(): void {
+			clearTimeout(timer);
+			timer = undefined;
+		},
+	};
+}

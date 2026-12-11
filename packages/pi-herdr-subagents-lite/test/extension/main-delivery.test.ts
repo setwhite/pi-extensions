@@ -62,6 +62,42 @@ describe("main delivery", () => {
 		expect(outboxEntries(env.outboxFile)).toEqual([]);
 	});
 
+	it("replays a settlement after quitting during the notification window", async () => {
+		const env = mainEnv({ aggregateWindowMs: 10_000 });
+		await env.fire("session_start", { type: "session_start", reason: "new" });
+		await (env.tools[0] as unknown as Executable).execute("call", {
+			action: "spawn",
+			id: "alpha",
+			objective: "review the diff",
+		});
+		await waitFor(() => env.fake.pendingWaits() === 1);
+		const runKey = readdirSync(env.runsDir)[0] ?? "";
+		await writeFile(
+			join(env.runsDir, runKey, "result.json"),
+			JSON.stringify({
+				seq: 1,
+				state: "turn_end",
+				text: "finished the review",
+			}),
+		);
+		env.fake.resolveWait("idle");
+		await waitFor(() => env.fake.closedPanes.length === 1);
+
+		await env.fire("session_shutdown", {
+			type: "session_shutdown",
+			reason: "quit",
+		});
+		expect(env.messages).toEqual([]);
+		expect(outboxEntries(env.outboxFile)).toHaveLength(1);
+
+		await env.fire("session_start", {
+			type: "session_start",
+			reason: "resume",
+		});
+		expect(env.messages).toHaveLength(1);
+		expect(env.messages[0]?.message.content).toContain("finished the review");
+	});
+
 	it("replays an undelivered settlement on the next session start, only once", async () => {
 		const env = mainEnv();
 		await createOutbox(env.outboxFile).add(MAIN_SESSION_ID, [alpha], POLICY);

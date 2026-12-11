@@ -1,4 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { type AtomicIo, writeAtomic } from "./atomic.ts";
 import type { Envelope } from "./result.ts";
 
@@ -25,11 +27,11 @@ export interface OutboxStore {
 		envelopes: Envelope[],
 		policy: OutboxPolicy,
 	): Promise<OutboxEntry[]>;
-	/** 只清这个会话的条目：别的会话的结算还在等它自己的 flush。 */
-	clear(sessionId: string): Promise<void>;
+	/** 只确认本次投递读到的条目，新到的条目继续留盘。 */
+	acknowledge(keys: readonly string[]): Promise<void>;
 }
 
-/** 条数上限只防单文件无限增长；正常积累时它远大于一个合并窗口里的结算数。 */
+/** 限制待投递结算数量，远大于一个合并窗口里的正常积累。 */
 export const OUTBOX_MAX_ENTRIES = 64;
 
 export function keyOf(sessionId: string, envelope: Envelope, at = 0): string {
@@ -96,23 +98,6 @@ export function trim(
 	return groups.flat();
 }
 
-export function merge(
-	current: OutboxEntry[],
-	incoming: OutboxEntry[],
-	policy: OutboxPolicy,
-): OutboxEntry[] {
-	const merged = [...current];
-	const seen = new Set(current.map((entry) => entry.key));
-	for (const entry of incoming) {
-		if (seen.has(entry.key)) {
-			continue;
-		}
-		seen.add(entry.key);
-		merged.push(entry);
-	}
-	return trim(merged, policy);
-}
-
 function isEntry(value: unknown): value is OutboxEntry {
 	const entry = value as Partial<OutboxEntry> | undefined;
 	return (
@@ -124,49 +109,102 @@ function isEntry(value: unknown): value is OutboxEntry {
 	);
 }
 
-/** 坏文件当作空 outbox：宁可重投一次，也不要让主代理卡在没有通知的状态。 */
-export function parseOutbox(text: string): OutboxEntry[] {
-	let parsed: unknown;
+function parse(text: string): unknown {
 	try {
-		parsed = JSON.parse(text);
+		return JSON.parse(text);
 	} catch {
-		return [];
+		return undefined;
 	}
-	return Array.isArray(parsed) ? parsed.filter(isEntry) : [];
 }
 
-async function load(path: string): Promise<OutboxEntry[]> {
-	let text: string;
+/** 旧格式是一个数组，新发件箱只读它，不再改写它。 */
+export function parseOutbox(text: string): OutboxEntry[] {
+	const value = parse(text);
+	return Array.isArray(value) ? value.filter(isEntry) : [];
+}
+
+async function readText(path: string): Promise<string | undefined> {
 	try {
-		text = await readFile(path, "utf8");
+		return await readFile(path, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-			return [];
-		}
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw error;
 	}
-	return parseOutbox(text);
 }
 
-/** 结算先落盘：投递时机由调用方决定，进程重启后还能从这里补投（DEC-0077）。 */
+async function list(dir: string): Promise<string[]> {
+	try {
+		return await readdir(dir);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+}
+
+function fileStem(key: string): string {
+	return createHash("sha256").update(key).digest("hex");
+}
+
+/** 每条结算单独写入，两个父会话不会用旧快照覆盖对方的结算。 */
 export function createOutbox(path: string, io?: AtomicIo): OutboxStore {
+	const dir = `${path}.d`;
+
+	const legacy = async (): Promise<OutboxEntry[]> =>
+		parseOutbox((await readText(path)) ?? "");
+
+	async function entries(): Promise<OutboxEntry[]> {
+		const names = new Set(await list(dir));
+		const stored = await Promise.all(
+			[...names]
+				.filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
+				.map(async (name) => parse((await readText(join(dir, name))) ?? "")),
+		);
+		const unique = new Map<string, OutboxEntry>();
+		for (const entry of [...stored.filter(isEntry), ...(await legacy())]) {
+			if (!names.has(`${fileStem(entry.key)}.ack`))
+				unique.set(entry.key, entry);
+		}
+		return [...unique.values()].sort(
+			(a, b) => a.createdAt - b.createdAt || a.key.localeCompare(b.key),
+		);
+	}
+
+	async function acknowledge(keys: readonly string[]): Promise<void> {
+		if (keys.length === 0) return;
+		await mkdir(dir, { recursive: true });
+		const oldKeys = new Set((await legacy()).map((entry) => entry.key));
+		for (const key of keys) {
+			const stem = fileStem(key);
+			const marker = join(dir, `${stem}.ack`);
+			// 先落凭证，再删新条目。旧数组保持只读，凭证留下以免重启后补投旧条目。
+			await writeAtomic(marker, "", io);
+			await rm(join(dir, `${stem}.json`), { force: true });
+			if (!oldKeys.has(key)) await rm(marker, { force: true });
+		}
+	}
+
 	return {
 		async read(policy) {
-			return trim(await load(path), policy);
+			return trim(await entries(), policy);
 		},
 		async add(sessionId, envelopes, policy) {
-			const incoming = envelopes.map((envelope) =>
-				entryOf(sessionId, envelope, policy.now),
+			await mkdir(dir, { recursive: true });
+			for (const envelope of envelopes) {
+				const entry = entryOf(sessionId, envelope, policy.now);
+				const target = join(dir, `${fileStem(entry.key)}.json`);
+				if ((await readText(target)) === undefined)
+					await writeAtomic(target, JSON.stringify(entry), io);
+			}
+			const current = await entries();
+			const kept = trim(current, policy);
+			const retained = new Set(kept.map((entry) => entry.key));
+			await acknowledge(
+				current
+					.filter((entry) => !retained.has(entry.key))
+					.map((entry) => entry.key),
 			);
-			const merged = merge(await load(path), incoming, policy);
-			await writeAtomic(path, JSON.stringify(merged), io);
-			return merged;
+			return kept;
 		},
-		async clear(sessionId) {
-			const rest = (await load(path)).filter(
-				(entry) => entry.sessionId !== sessionId,
-			);
-			await writeAtomic(path, JSON.stringify(rest), io);
-		},
+		acknowledge,
 	};
 }

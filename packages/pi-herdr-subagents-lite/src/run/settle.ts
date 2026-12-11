@@ -34,7 +34,7 @@ export async function settleRun(
 	if (status === "done") {
 		await closePaneOf(state, record);
 	}
-	// 盘上先落终态，再投信封：别的进程读 run.json 时不该还看到 running。
+	// CLI 配置了 run.json 写入回调，先保存终态再发信封；Pi 侧结算由 outbox 保存。
 	if (!(await persist(state, record))) {
 		return;
 	}
