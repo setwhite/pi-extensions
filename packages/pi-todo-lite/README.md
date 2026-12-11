@@ -1,10 +1,64 @@
 # pi-todo-lite
 
+The model keeps one ordered task table in a corner overlay, outside the chat lines.
+
 English | [简体中文](README.zh-CN.md)
 
 ![pi-todo-lite: the Todo table in a corner overlay, next to a running tool call](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-todo-lite/assets/cover.png)
 
-By default the model keeps one ordered task table in a corner overlay. The table takes no lines from the chat and replays after compaction, a branch switch or `--continue`. The package has no runtime dependencies.
+## Contents
+
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Why](#why)
+- [Features](#features)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Docs](#docs)
+- [License](#license)
+
+## Install
+
+```bash
+pi install npm:pi-todo-lite                  # npm
+pi install ./packages/pi-todo-lite           # local checkout
+pi -e ./packages/pi-todo-lite/src/index.ts   # this process only
+```
+
+Requires Node `>= 22.19`. The package has no runtime dependencies. Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
+
+Check the install with `pi list`:
+
+```text
+User packages:
+  npm:pi-todo-lite
+    <agent-dir>/npm/node_modules/pi-todo-lite
+```
+
+## Quick start
+
+Ask for a plan in any session:
+
+```text
+Record three tasks with todo: write the README, run the tests, tag the release. Mark the second in progress.
+```
+
+The table appears in the top-right corner after the call, and the chat keeps its lines:
+
+```text
+Todo 0/3 · 1 doing
+[ ] Write the README
+[-] Run the tests
+[ ] Tag the release
+```
+
+Press `alt+t` to fold it to one line, `alt+t` again to expand. The table replays after compaction, a branch switch or `--continue`.
+
+## Why
+
+- A plan written into the chat scrolls away, so the model loses it after a few tool calls.
+- A plan kept in a file costs a write and a read per change.
+- The table has to survive compaction, a branch switch and `--continue` without the model re-sending it.
 
 ## Features
 
@@ -12,20 +66,8 @@ By default the model keeps one ordered task table in a corner overlay. The table
 - Pending tasks take the first lines. Lines past `ui.widget.maxLines` collapse into `+N more`.
 - `ui.mode` picks the display. `overlay` (default) puts the table in a corner overlay that never takes keyboard focus. `status` writes one line to the footer and shows the full table only on `alt+t`.
 - The overlay hides on narrow terminals and leaves one footer line instead. `ui.overlay` sets the anchor, the width, the margins and the width cutoff.
-- `alt+t` folds the overlay to one line (header plus the first in-progress task) and keeps the data. In `status` mode it opens and closes the table. `ui.widget` changes the glyphs, the header and the completed style.
-- The extension adds four commands: `/todos`, `/todos clear`, `/todos export`, `/todos import <file>`.
-
-## Install
-
-```bash
-pi install npm:pi-todo-lite              # npm
-pi install /path/to/pi-todo-lite         # local checkout
-pi -e /path/to/pi-todo-lite/src/index.ts # this process only
-```
-
-Requires Node `>= 22.19`.
-
-Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
+- `alt+t` folds the overlay to one line (header plus the first in-progress task) and keeps the data.
+- Four commands: `/todos`, `/todos clear`, `/todos export`, `/todos import <file>`.
 
 ## Usage
 
@@ -112,9 +154,12 @@ Run `/reload` or restart pi after editing the config.
     "import": { "enabled": true }                    // /todos import <file>
   },
   "guidance": {                                      // what the model sees. Per-key override, empty values included
-    "description": "…",                              // tool description. Empty = empty description
+    "description": "Replace the session's todo list.", // tool description. Empty = empty description
     "promptSnippet": "",                             // the tool-list line. Empty = omitted (same as missing)
-    "promptGuidelines": ["…"]                        // guidelines. Empty array = omitted
+    "promptGuidelines": [                            // guidelines. Empty array = omitted
+      "tool-name: Use for work with 3+ steps.",
+      "tool-name: When all tasks are done, send `tasks: []`."
+    ]
   }
 }
 ```

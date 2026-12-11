@@ -1,37 +1,87 @@
 # pi-ask-question-lite
 
+模型一次问 1–4 个问题，你用按键作答；按 Esc 中止本轮，模型拿不到答案。
+
 [English](README.md) | 简体中文
 
-![pi-ask-question-lite：ask 正在问第 1 题（共 2 题），三个选项加 Custom，右边是所选选项的预览，底部一行是按键提示](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
+![pi-ask-question-lite：一次 ask 调用问到第 1 题共 2 题，三个选项加 Custom，右侧预览，底部一行键位提示](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
 
-默认一次问 1–4 题，每题 1–6 个选项；你按一个键就能作答。Esc 中止整轮，模型拿不到答案，也不会再来一句。本包没有运行时依赖。
+## 目录
 
-## 功能
-
-- 单选：`Enter` 选中当前项；数字键直接选第 N 项。两者都会跳到下一道未答题。
-- 多选：`Enter` 勾选或取消当前项；数字键勾选或取消第 N 项。移到 `→ Confirm` 按 `Enter` 提交该题。
-- 每题都有 `+ Custom…` 自由输入行。`Shift+Enter` 换行，`Enter` 提交。
-- 焦点行前面是 `›`。底部提示行只列当前模式能用的键，`ui.showHints: false` 关掉这一行。
-- `e` 在当前选项上写补充说明。单选只为选中项保留一条；多选每个选项各记一条，取消勾选时一并清掉。
-- `Ctrl+Enter` 提交已答的题，其余标成 skipped。
-- `Esc` 中止。本轮立刻结束，模型拿不到任何答案。
-- Tab 栏用 `tabLabel`（缺省 `Q1`、`Q2`…）当标签并高亮当前题。题干在下方按宽折行。放不下时，在首选项按 `↑` 进入阅读，用 `↑` / `↓` 滚动，按 `Enter` 返回。
-- `Ctrl+]` 把面板折叠成一行进度，再按一次展开；焦点、答案与草稿都保留。改 `keys.collapse` 换键，设 `off` 关闭。
-- 选项可以带 Markdown 的 `preview`。宽终端显示在选项右侧，窄终端堆叠在下方。
-- 聊天记录里的调用行是 `Ask <tabLabel1 · tabLabel2>`。每题一行 `✓ <tabLabel>: <answer>`，补充说明写成 `<label> (note: …)`；没答的题用暗色标为 `skipped`。按 `Ctrl+O` 展开成完整题干和逐条选项。
-- 对话框占编辑器槽位，不盖对话区。高度上限由 `ui.maxHeightRatio` 决定。
+- [安装](#安装)
+- [快速开始](#快速开始)
+- [为什么](#为什么)
+- [功能](#功能)
+- [使用](#使用)
+- [配置](#配置)
+- [文档](#文档)
+- [许可证](#许可证)
 
 ## 安装
 
 ```bash
-pi install npm:pi-ask-question-lite              # npm
-pi install /path/to/pi-ask-question-lite         # 本地检出
-pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
+pi install npm:pi-ask-question-lite                    # npm
+pi install ./packages/pi-ask-question-lite             # 从工作区安装
+pi -e ./packages/pi-ask-question-lite/src/index.ts     # 只在本进程加载
 ```
 
-需要 Node `>= 22.19`，并且要在交互式 TUI 里跑。非 TUI 下 `ask` 抛错，并告诉模型不要重试。
+需要 Node `>= 22.19` 与交互式 TUI。不在 TUI 里时 `ask` 抛错，并告诉模型不要重试。
 
 升级用 `pi update --extensions`，卸载用 `pi remove <source>`。
+
+用 `pi list` 确认装上：
+
+```text
+User packages:
+  npm:pi-ask-question-lite
+    <agent-dir>/npm/node_modules/pi-ask-question-lite
+```
+
+## 快速开始
+
+对模型说：
+
+```text
+Ask me which test runner to use, and which CI provider.
+```
+
+对话框占编辑区，不占对话：
+
+```text
+Test runner | CI provider
+Which test runner should the new package use?
+
+› 1. vitest      Runs the existing suites unchanged
+  2. node:test   No dependency, slower to set up
+  3. + Custom…
+
+↑↓ move · Tab switch · Enter pick · e note · Ctrl+] fold · Esc abort
+```
+
+第一题按 `Enter` 或 `1`，再答第二题。对话里每题一行：
+
+```text
+Ask Test runner · CI provider
+✓ Test runner: vitest
+✓ CI provider: GitHub Actions
+```
+
+改按 `Esc`，本轮立刻结束：模型拿不到答案，也没有第二次回复。
+
+## 为什么
+
+- 问题混在正文里容易被顺手带过，答案也不好解析回来。
+- 模型已经给出三个选项时，让人手打一长串太慢。
+- 中止不了的对话框会让模型干等一个你不想给的答案。
+
+## 功能
+
+- 同一个对话框里单选与多选并存，数字键直接选中或切换。
+- 每题都带 `+ Custom…` 自由输入行，按 `e` 给当前选项加备注。
+- 选项可带 Markdown 预览：宽终端并排显示，窄终端堆在下面。
+- `Ctrl+Enter` 提交已答的题、其余记为跳过；`Ctrl+]` 把面板折成一行，焦点、答案与草稿都留着。
+- `Esc` 中止本轮。对话里只留一行调用记录，`Ctrl+O` 展开完整结果。
+- 对话框占编辑区，高度由 `ui.maxHeightRatio` 兜住，不吃对话行数。
 
 ## 使用
 
@@ -44,58 +94,58 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `questions` | array | 是 | 1 到 `limits.maxQuestions` 题（默认 4）。 |
-| `questions[].tabLabel` | string | 否 | Tab 标签。缺省用 `Q1`、`Q2`… |
-| `questions[].question` | string | 是 | 题干。去掉首尾空白后不能为空。 |
+| `questions[].tabLabel` | string | 否 | 标签名。默认 `Q1`、`Q2`… |
+| `questions[].question` | string | 是 | 题干，去空白后非空。 |
 | `questions[].multiSelect` | boolean | 否 | 默认 `false`。 |
 | `questions[].options` | array | 是 | 1 到 `limits.maxOptions` 个选项（默认 6）。 |
-| `questions[].options[].label` | string | 是 | 去掉首尾空白后不能为空。 |
-| `questions[].options[].reason` | string | 否 | 为什么选它。label 已经说清就不写。 |
+| `questions[].options[].label` | string | 是 | 去空白后非空。 |
+| `questions[].options[].reason` | string | 否 | 为什么选它。标签本身说清了就省掉。 |
 | `questions[].options[].preview` | string | 否 | Markdown。 |
 
-任意层级出现类型错或未知键，整次调用都被拒绝。选项超过 9 个仍能显示，但只有 1–9 有数字热键。
+任一层出现类型不符或未知键，整次调用被拒。超过 9 个选项照样渲染，但只有 1–9 有数字快捷键。
 
-模型支持严格工具 schema 时，参数在生成阶段就被约束成这份 schema，形状错的调用到不了这里。不支持严格 schema 的模型改用普通工具调用。
+模型支持严格工具 schema 时，provider 在生成阶段就把参数约束到这份 schema，坏调用到不了。其他模型退回普通工具调用。
 
 ### 快捷键
 
-| 键 | 作用 |
+| 键 | 动作 |
 | --- | --- |
-| `↑` / `↓` | 在选项、`+ Custom…` 与（多选）`→ Confirm` 之间移动 |
-| `Tab` / `Shift+Tab` / `←` / `→` | 切题 |
-| `1`–`9` | 选第 N 个选项（多选时切换勾选） |
-| `Enter` | 单选：选中并推进；多选：勾选/取消，或在 `→ Confirm` 上提交该题 |
-| `e` | 给当前选项写补充说明（`keys.annotate`） |
+| `↑` / `↓` | 在选项、`+ Custom…` 与（多选时）`→ Confirm` 之间移动 |
+| `Tab` / `Shift+Tab` / `←` / `→` | 切换题目 |
+| `1`–`9` | 选中该选项（多选时切换） |
+| `Enter` | 单选：选中并进入下一题。多选：切换该选项，或在 `→ Confirm` 上收尾 |
+| `e` | 给当前选项加备注（`keys.annotate`） |
 | `Ctrl+Enter` | 提前提交（`keys.submitEarly`） |
-| `Ctrl+]` | 折叠 / 展开面板（`keys.collapse`） |
-| `Esc` | 中止本轮，或退出当前编辑 |
+| `Ctrl+]` | 折叠或展开面板（`keys.collapse`） |
+| `Esc` | 中止本轮，或退出当前编辑框 |
 
 ## 配置
 
-只有一个全局文件：`<agent-dir>/pi-ask-question-lite/config.json`。`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。扩展只读这个文件，不写。文件不存在时全部取默认值。
+一个全局文件：`<agent-dir>/pi-ask-question-lite/config.json`。`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。扩展只读不写。文件不存在时全部用默认值。
 
-修改配置后执行 `/reload` 或重启 pi 生效。
+改完跑 `/reload` 或重启 pi。
 
 ```jsonc
 {
-  "tools": { "ask": { "name": "ask" } },             // 工具名
+  "tools": { "ask": { "name": "ask" } },             // tool name
   "limits": {
-    "maxQuestions": 4,                               // 每次最多几题（整数 >= 1）
-    "maxOptions": 6                                  // 每题最多几个选项（整数 >= 2）
+    "maxQuestions": 4,                               // max questions per call (integer >= 1)
+    "maxOptions": 6                                  // max options per question (integer >= 2)
   },
   "ui": {
-    "maxHeightRatio": 0.45,                          // 对话框高度占比，限制在 0.2–0.8
-    "bell": true,                                    // 弹窗挂载时响一次
-    "showHints": true,                               // 是否画底部快捷键行
-    "preview": { "minSideBySideWidth": 100 }         // 窄于此宽度时预览改为堆叠（整数 >= 20）
+    "maxHeightRatio": 0.45,                          // dialog height share, clamped to 0.2–0.8
+    "bell": true,                                    // ring once when the dialog appears
+    "showHints": true,                               // draw the bottom key hint line
+    "preview": { "minSideBySideWidth": 100 }         // below this width the preview stacks (integer >= 20)
   },
   "keys": {
-    "annotate": "e",                                 // 在当前选项上写补充说明
-    "submitEarly": "ctrl+enter",                     // 提交已答的题，其余跳过
-    "collapse": "ctrl+]"                             // 折叠成一行；"off" 关闭
+    "annotate": "e",                                 // note editor on the focused option
+    "submitEarly": "ctrl+enter",                     // submit answered, skip the rest
+    "collapse": "ctrl+]"                             // collapse to one line; "off" disables
   },
-  "guidance": {                                      // 模型看到的文案；`tool-name` 换成工具名
+  "guidance": {                                      // what the model sees; `tool-name` becomes the tool name
     "description": "Show a question form in the interactive terminal.",
-    "promptSnippet": "",                             // 工具清单那一行；空串 = 不出现
+    "promptSnippet": "",                             // tool-list line; empty = omitted
     "promptGuidelines": [
       "tool-name: Check code, docs, or tools first. Ask only when intent or trade-offs are unclear.",
       "tool-name: Ask independent questions together. Defer follow-ups.",
@@ -106,27 +156,27 @@ pi -e /path/to/pi-ask-question-lite/src/index.ts # 只对本次进程生效
 }
 ```
 
-`tools.ask.name` 须匹配 `^[A-Za-z][A-Za-z0-9_]*$`。两个 limits 键只接受整数。`ui.maxHeightRatio` 超出 0.2–0.8 时限制到边界，不报错。
+`tools.ask.name` 必须匹配 `^[A-Za-z][A-Za-z0-9_]*$`。两个上限只收整数。`ui.maxHeightRatio` 越界夹到 0.2–0.8，不抛错。
 
-`guidance.promptSnippet` 为空串时不注册工具清单那一行。`guidance.description` 与每条 guideline 里的 `tool-name` 都会换成工具名。
+`guidance.promptSnippet` 为空就不注册工具表那一行。`guidance.description` 与每条指引里的 `tool-name` 会替换成工具名。
 
-只有 `keys.collapse` 另接受 `off`。按键写法是修饰键按 `ctrl+shift+alt+super` 顺序，后面接单个字母、数字、符号或特殊键名。对话框已占用的键不能再用：方向键、`Tab`、`Shift+Tab`、`Enter`、`Esc`、`Space`、`1`–`9`，以及旧终端别名 `ctrl+m`、`ctrl+j`、`ctrl+i`、`ctrl+[`、`ctrl+h`。两个键也不能重复。
+只有 `keys.collapse` 收 `off`。一个键是按 `ctrl+shift+alt+super` 顺序的修饰键，加一个字母、数字、符号或特殊键名。这些键被占用：方向键、`Tab`、`Shift+Tab`、`Enter`、`Esc`、`Space`、`1`–`9`，以及老终端别名 `ctrl+m`、`ctrl+j`、`ctrl+i`、`ctrl+[`、`ctrl+h`。任意两个键不能重复。
 
-报错时消息带绝对路径，每个错误一行 `字段路径: 原因`。下列情况抛出：JSON 损坏、键名未知、类型错、整数低于下限、工具名不符合规则、按键格式非法、占用对话框已用的键、键位冲突。
+报错带绝对路径，每个毛病一行 `path: reason`。这些情况会抛：JSON 非法、未知键、类型不符、整数低于下限、工具名不合模式、键名格式错误、键与对话框已用的键冲突、键与另一个键重复。
 
-`keys.submitEarly` 默认 `ctrl+enter`，只有支持 Kitty 协议的终端能区分。旧终端发送裸 `\r`，这个键等同 `Enter`。需要区分就换一个键。
+`keys.submitEarly` 默认 `ctrl+enter`，只有支持 Kitty 协议的终端报得出这个键。老终端发的是普通 `\r`，于是它等同 `Enter`。介意就换一个键。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖规则、不变量与测试点 |
-| [GLOSSARY](docs/GLOSSARY.md) | 每个词指什么 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖方向、不变量与测试点 |
+| [GLOSSARY](docs/GLOSSARY.md) | 术语含义 |
 | [Modules](docs/modules/) | 代码读不出的内容 |
 | [Decisions](docs/decisions/README.md) | 一条决策一份文件 |
-| [Spec](docs/specs/0001-pi-ask-question-lite.md) | 契约、验收标准、不做什么 |
-| [Research](docs/research/) | Esc 中止与按键识别背后的宿主机实测 |
-| [Audit](docs/audit/) | 一次一份验收记录 |
+| [Spec](docs/specs/0001-pi-ask-question-lite.md) | 契约、验收标准与不做的 |
+| [Research](docs/research/) | Esc 中止与按键识别的宿主实测 |
+| [Audit](docs/audit/) | 验收记录，一次一份 |
 | [Todos](docs/todos/) | 实施清单 |
 | [CHANGELOG.md](CHANGELOG.md) | 发布记录 |
 

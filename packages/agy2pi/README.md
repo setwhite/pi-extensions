@@ -1,25 +1,33 @@
 # agy2pi
 
+A standalone CLI that hands Antigravity CLI tasks to pi subagents in herdr panes.
+
 English | [简体中文](README.zh-CN.md)
 
-A standalone CLI that hands Antigravity CLI (AGY) tasks to pi subagents running in herdr panes. It is not a pi extension: it registers nothing in a pi session, and the host never loads it.
+It is not a pi extension: it registers nothing in a pi session, and the host never loads it.
 
-## Features
+```text
+$ agy2pi
+invalid_args: usage: agy2pi <spawn|steer|wait|inspect|stop|install-plugin> [options]
+  spawn --id <id> (--objective <text> | --objective-file <path> | --objective-stdin) [--no-wait]
+  steer <target> (--message <text> | --message-file <path> | --message-stdin) [--no-wait]
+  wait <target>
+  inspect [target] [--all] [--history]
+  stop <target> [--remove-worktree]
+  install-plugin [--workspace]
+```
 
-- The child runs on its own. `spawn` opens a herdr pane, starts a separate `pi` process, delivers the objective and waits for it to settle. `--no-wait` returns at once; `wait` picks the run up later.
-- It is an ordinary Node program: no `pi install`, no tool registration, no host API. The CLI reuses the herdr core of [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) as a library. `prepack` bundles it with esbuild into `dist/bin.js`.
-- `run.json` is CLI-only cross-process state. Only an `agy2pi` process writes `runs/<runKey>/run.json`, and every later `agy2pi` process reads it. A restarted CLI or a fresh CLI process takes an existing CLI run over by bumping `generation`; the older waiter prints `superseded` and exits 0. The pi extension never writes `run.json`, so it never takes a CLI run over, and `agy2pi` cannot take over a run the extension spawned inside pi.
-- The child pi process writes `result.json`, `questions.json` and `output-<seq>.md`. Both sides read those files, and neither side needs the other's process to be alive.
-- Long text never goes through argv: `--objective-file` or `--objective-stdin` for the task, `--context-file` for background, `--message-file` or `--message-stdin` for a follow-up.
-- `--worktree` gives each child its own checkout, so parallel writers never overwrite each other's files.
+## Contents
 
-The plugin has three parts:
-
-| Part | Job |
-|---|---|
-| Rule `rules/AGENTS.md` | Discipline: when to dispatch, and to stay out of the way afterwards |
-| Skill `skills/agy2pi/SKILL.md` | Reference: how to call the CLI |
-| CLI `agy2pi` | Bridge: opens the pane, starts the child, waits for settlement |
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Why](#why)
+- [Features](#features)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Docs](#docs)
+- [Development](#development)
+- [License](#license)
 
 ## Install
 
@@ -28,7 +36,7 @@ npm i -g agy2pi
 agy2pi install-plugin
 ```
 
-`install-plugin` runs `agy plugin install <package>/plugins/agy2pi-subagents` and prints the scope and the source path. Run `agy2pi inspect` afterwards to confirm the CLI can read the state directory.
+`install-plugin` runs `agy plugin install <package>/plugins/agy2pi-subagents` and prints the scope and the source path.
 
 For one project only, add `--workspace`: the plugin is copied to `<cwd>/.agents/plugins/agy2pi-subagents`, where AGY discovers it. Repeating the command is idempotent.
 
@@ -52,7 +60,56 @@ Requirements:
 - `agy` on `PATH`, for `install-plugin` only.
 - The dispatching terminal inside a herdr pane, so `HERDR_SOCKET_PATH` is set. `inspect` and `install-plugin` never need herdr, and `wait` on a run that already reached a final state reads the disk only.
 
+Check the install with `agy2pi inspect`. On a fresh state it prints:
+
+```text
+(no runs)
+```
+
 Upgrade with `npm i -g agy2pi@latest`. Remove the CLI with `npm rm -g agy2pi`, and drop the plugin with `agy plugin uninstall agy2pi-subagents`. A workspace install is removed by deleting `<cwd>/.agents/plugins/agy2pi-subagents`.
+
+## Quick start
+
+Inside a herdr pane, with `pi-herdr-subagents-lite` in the local pi:
+
+```bash
+agy2pi spawn --id alpha --objective "Read README.md and answer with its first heading."
+```
+
+A new herdr pane opens, a child `pi` process starts there, and the command blocks until the first turn settles:
+
+```text
+[subagent alpha] done
+runKey: 1796463455247-r1msspcy-alpha
+full text: <agent-dir>/pi-herdr-subagents-lite/runs/1796463455247-r1msspcy-alpha/output-2.md
+```
+
+Read the status line, not the exit code: a child that settled as `done`, `needs_input` or `failed` all exit 0.
+
+Add `--no-wait` to return at once, then collect the run later with `agy2pi wait alpha`.
+
+## Why
+
+- AGY has no way to hand a long task to a pi agent that keeps its own context.
+- A child hidden behind a blocked request cannot be watched, steered or taken over by a human.
+- A result that only lives in the parent process dies with it; the settlement has to sit on disk and be readable by the next process.
+
+## Features
+
+- The child runs on its own. `spawn` opens a herdr pane, starts a separate `pi` process, delivers the objective and waits for it to settle.
+- It is an ordinary Node program: no `pi install`, no tool registration, no host API. The CLI reuses the herdr core of [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) as a library. `prepack` bundles it with esbuild into `dist/bin.js`.
+- `run.json` is CLI-only cross-process state. A restarted CLI or a fresh CLI process takes an existing CLI run over by bumping `generation`; the older waiter prints `superseded` and exits 0. The pi extension never writes `run.json`, so it never takes a CLI run over.
+- The child pi process writes `result.json`, `questions.json` and `output-<seq>.md`. Both sides read those files, and neither side needs the other's process to be alive.
+- Long text never goes through argv: `--objective-file` or `--objective-stdin` for the task, `--context-file` for background, `--message-file` or `--message-stdin` for a follow-up.
+- `--worktree` gives each child its own checkout, so parallel writers never overwrite each other's files.
+
+The plugin has three parts:
+
+| Part | Job |
+|---|---|
+| Rule `rules/AGENTS.md` | Discipline: when to dispatch, and to stay out of the way afterwards |
+| Skill `skills/agy2pi/SKILL.md` | Reference: how to call the CLI |
+| CLI `agy2pi` | Bridge: opens the pane, starts the child, waits for settlement |
 
 ## Usage
 

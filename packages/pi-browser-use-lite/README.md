@@ -1,20 +1,23 @@
 # pi-browser-use-lite
 
+Five `chrome_*` tools that drive the browser you are already logged into, through a local bridge.
+
 English | [简体中文](README.zh-CN.md)
 
 ![pi-browser-use-lite: chrome_see pulls the post links out of the logged-in Reddit tab on the left, while the pi session on the right drives it](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-browser-use-lite/assets/cover.png)
 
-Five `chrome_*` tools drive your own browser: the tabs you are logged into, with your cookies and sessions. The pi extension registers the tools and runs a local bridge on `127.0.0.1`; a companion Chrome extension polls that bridge and runs each command through `chrome.debugger`.
+## Contents
 
-## Features
-
-- Five tools, each with one job: `chrome_act` for interaction, `chrome_see` for reading, `chrome_tab` for tabs, `chrome_vision` for screenshots, `chrome_cdp` for raw CDP calls.
-- Each session gets its own browser window, and the tools never touch your own tabs. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true, which is the default.
-- The window opens unfocused. When a click or key press hits a hidden page, the extension enables focus emulation so Chrome accepts the input without raising the window. Reads never do this.
-- Input goes through trusted CDP events, so pages that reject synthetic events still react.
-- Console and network capture starts at navigation, not at the first read.
-- The tools stay out of the model's tool list until you run `/chrome authorize on`. Registration is inactive by default, so they also stay out of the codemode description.
-- Every failure carries a class and a `hint` that says what to do next.
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Why](#why)
+- [Features](#features)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Docs](#docs)
+- [Development](#development)
+- [Credits](#credits)
+- [License](#license)
 
 ## Install
 
@@ -32,13 +35,48 @@ The companion extension ships inside the package. Load it once per browser:
 
 Then authorize the tools for this session:
 
-```
+```text
 /chrome authorize on
 ```
 
 The five `chrome_*` tools appear only after this. `/chrome authorize off` removes them again. Authorization ends with the session; set `policy.authorizeOnStart` to start each session authorized. Type `/chrome ` and press Tab to list the subcommands.
 
+Check the install with `pi list`:
+
+```text
+User packages:
+  npm:pi-browser-use-lite
+    <agent-dir>/npm/node_modules/pi-browser-use-lite
+```
+
 Upgrade with `pi update --extensions`, remove with `pi remove <source>`. The loaded browser extension needs no reinstall.
+
+## Quick start
+
+Authorize the tools, then ask for something that needs your session:
+
+```text
+Open the dashboard tab and read the three account balances.
+```
+
+The model lists tabs with `chrome_tab`, picks the one you named, and reads it with `chrome_see`. Every session gets its own browser window, so the tools never touch your own tabs.
+
+The check that costs nothing is `/chrome status`: it prints one `field: value` line per field, and `connected: yes` means the bridge sees the extension. When `connected` is `no`, the reply also prints the directory to load and the three install steps.
+
+## Why
+
+- A fresh headless browser is logged out of everything, so it cannot see the page you actually want read.
+- Copying cookies into a scripted browser hands your session to a second process.
+- Screenshot-only automation cannot click a button that only reacts to trusted input, and cannot read the network or console.
+
+## Features
+
+- Five tools, each with one job: `chrome_act` for interaction, `chrome_see` for reading, `chrome_tab` for tabs, `chrome_vision` for screenshots, `chrome_cdp` for raw CDP calls.
+- Each session gets its own browser window, and the tools never touch your own tabs. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true, which is the default.
+- The window opens unfocused. When a click or key press hits a hidden page, the extension enables focus emulation so Chrome accepts the input without raising the window. Reads never do this.
+- Input goes through trusted CDP events, so pages that reject synthetic events still react.
+- Console and network capture starts at navigation, not at the first read.
+- The tools stay out of the model's tool list until you run `/chrome authorize on`. Every failure carries a class and a `hint` that says what to do next.
 
 ## Usage
 
@@ -127,8 +165,6 @@ The CDP result comes back unchanged, cut at `output.evalChars`.
 | `queued` | Commands waiting for an answer. |
 | `target` | Tab id of this session's automation target, or `none`. |
 
-When `connected` is `no`, the reply also prints the directory to load and the three install steps.
-
 ## Configuration
 
 One JSON file: `<agent-dir>/pi-browser-use-lite/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. Run `/reload` or restart pi after editing the config. Without the file every value is the default.
@@ -172,7 +208,7 @@ A wrong type or an unknown key fails startup and names every bad field at once. 
 
   // Screenshots
   "screenshot": {
-    "dir": "/home/me/.pi/agent/pi-browser-use-lite/screenshots",  // created on first use
+    "dir": "/home/me/.pi/agent/pi-browser-use-lite/screenshots",  // defaults to <agent-dir>/pi-browser-use-lite/screenshots; created on first use
     "format": "png",            // png | jpeg
     "keepNewest": 20            // older screenshots in that directory are deleted
   },
@@ -188,11 +224,42 @@ A wrong type or an unknown key fails startup and names every bad field at once. 
 
   // Override the built-in prompts per tool. "" clears description or promptSnippet; [] adds no rules.
   // Rules are sentences: the tool name prefix is added for you, so a rename keeps them correct
+  // Model-visible copy, per tool. Omit a field to keep the built-in text; "" clears a text and [] clears the rules. The values below are the built-ins, so keeping them changes nothing.
   "guidance": {
     "chrome_act": {
-      "description": "Drive the user's real browser.",
-      "promptSnippet": "Drive the browser",
-      "promptGuidelines": ["pass see: refs on navigate."]
+      "description": "Interact with the user's browser.",
+      "promptSnippet": "",
+      "promptGuidelines": [
+        "Confirm before destructive actions.",
+        "Use refs from the latest snapshot.",
+        "Filter eval results. Output over output.evalChars is truncated."
+      ]
+    },
+    "chrome_see": {
+      "description": "Read a page snapshot or browser logs.",
+      "promptSnippet": "",
+      "promptGuidelines": [
+        "To click by label, find the control with query. Use the matching ref.",
+        "Use changes to compare with the last snapshot."
+      ]
+    },
+    "chrome_tab": {
+      "description": "Manage this session's tabs.",
+      "promptSnippet": "",
+      "promptGuidelines": [
+        "Switch or close only tabs the user named.",
+        "Reuse the ID from list or an opened line."
+      ]
+    },
+    "chrome_vision": {
+      "description": "Save a screenshot and return its path.",
+      "promptSnippet": "",
+      "promptGuidelines": ["Read the returned image path."]
+    },
+    "chrome_cdp": {
+      "description": "Send a CDP command. Long output is truncated.",
+      "promptSnippet": "",
+      "promptGuidelines": ["Prefer high-level tools."]
     }
   }
 }

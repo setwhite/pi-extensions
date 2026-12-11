@@ -3,7 +3,13 @@
  * 默认值从 loadConfig 读：不存在的目录会回落到每一项的缺省值，省去再抄一份常量。
  */
 
-import { readFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -62,7 +68,21 @@ describe("配置文档与默认值对账", () => {
 
 	it("示例的值逐字等于 loadConfig 的默认值", () => {
 		for (const key of CONFIG_KEYS) {
+			// guidance 在示例里逐字段写全内置文案，由下一个用例单独对账
+			if (key === "guidance") continue;
 			expect(ZH[key], key).toEqual(DEFAULTS[key]);
+		}
+	});
+
+	it("写全的 guidance 原样通过校验，键是固定的工具 id", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-herdr-docs-"));
+		try {
+			const pkgDir = join(dir, "pi-herdr-subagents-lite");
+			mkdirSync(pkgDir, { recursive: true });
+			writeFileSync(join(pkgDir, "config.json"), JSON.stringify(ZH), "utf-8");
+			expect(loadConfig(dir).guidance).toEqual(ZH.guidance);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });

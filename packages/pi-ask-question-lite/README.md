@@ -1,37 +1,87 @@
 # pi-ask-question-lite
 
+The model asks 1–4 questions in one dialog; you answer with keys, and Esc aborts the turn.
+
 English | [简体中文](README.zh-CN.md)
 
 ![pi-ask-question-lite: one ask call asking question 1 of 2, three options plus Custom, a preview on the right and the key hints on the bottom row](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
 
-The model asks 1–4 questions, each with 1–6 options. You answer with one key. Esc aborts the turn: the model gets no answers and no second reply. No runtime dependencies.
+## Contents
 
-## Features
-
-- Single select: `Enter` picks the focused option. A digit picks that option. Both move to the next unanswered question.
-- Multi select: `Enter` toggles the focused option. A digit toggles that option. Move to `→ Confirm` and press `Enter` to finish.
-- Every question has a `+ Custom…` row for free text. `Shift+Enter` adds a newline, `Enter` confirms.
-- The focused row starts with `›`. The hint line lists only keys that work in the current mode. `ui.showHints: false` hides it.
-- `e` opens a note on the focused option. Single select keeps one note on the selected option. Multi select keeps one note per option and drops it when you uncheck it.
-- `Ctrl+Enter` submits the answered questions and marks the rest as skipped.
-- `Esc` aborts. The turn ends at once and the model gets no answers.
-- The tab bar labels each question with its `tabLabel` (or `Q1`, `Q2`…) and highlights the active one. The question wraps below. If it does not fit, press `↑` from the first option to read it. Scroll with `↑` / `↓` and press `Enter` to go back.
-- `Ctrl+]` collapses the panel to one line with progress; press it again to expand. Focus, answers and drafts stay. Change it with `keys.collapse`, or set `off` to disable.
-- An option can carry a `preview` in Markdown. Wide terminals show it beside the options, narrow ones stack it below.
-- In the chat, the call line is `Ask <tabLabel1 · tabLabel2>`. Each question gets one `✓ <tabLabel>: <answer>` line. A note is written as `<label> (note: …)`; skipped questions show a dim `skipped`. `Ctrl+O` expands a result into full questions with per-option lines.
-- The dialog takes the editor slot, never the chat. Height is capped by `ui.maxHeightRatio`.
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Why](#why)
+- [Features](#features)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Docs](#docs)
+- [License](#license)
 
 ## Install
 
 ```bash
-pi install npm:pi-ask-question-lite              # npm
-pi install /path/to/pi-ask-question-lite         # local checkout
-pi -e /path/to/pi-ask-question-lite/src/index.ts # this process only
+pi install npm:pi-ask-question-lite                    # npm
+pi install ./packages/pi-ask-question-lite             # local checkout
+pi -e ./packages/pi-ask-question-lite/src/index.ts     # this process only
 ```
 
 Requires Node `>= 22.19` and an interactive TUI. Outside the TUI, `ask` throws and tells the model not to retry.
 
 Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
+
+Check the install with `pi list`:
+
+```text
+User packages:
+  npm:pi-ask-question-lite
+    <agent-dir>/npm/node_modules/pi-ask-question-lite
+```
+
+## Quick start
+
+Ask the model for a decision:
+
+```text
+Ask me which test runner to use, and which CI provider.
+```
+
+The dialog takes the editor slot, never the chat:
+
+```text
+Test runner | CI provider
+Which test runner should the new package use?
+
+› 1. vitest      Runs the existing suites unchanged
+  2. node:test   No dependency, slower to set up
+  3. + Custom…
+
+↑↓ move · Tab switch · Enter pick · e note · Ctrl+] fold · Esc abort
+```
+
+Answer the first question with `Enter` or `1`, then the second. The chat gets one line per answer:
+
+```text
+Ask Test runner · CI provider
+✓ Test runner: vitest
+✓ CI provider: GitHub Actions
+```
+
+Press `Esc` instead and the turn ends at once: the model gets no answers and no second reply.
+
+## Why
+
+- A question buried in prose gets answered by accident, and the answer is hard to parse back.
+- Free-form typing is slow when the model offers three options and one is clearly better.
+- A dialog that cannot be aborted leaves the model waiting on an answer you do not want to give.
+
+## Features
+
+- Single select and multi select in one dialog. A digit picks or toggles that option.
+- Every question carries a `+ Custom…` row for free text, and `e` opens a note on the focused option.
+- Options can carry Markdown previews; wide terminals show them beside the options, narrow ones stack them.
+- `Ctrl+Enter` submits the answered questions and marks the rest as skipped. `Ctrl+]` folds the panel to one line and keeps focus, answers and drafts.
+- `Esc` aborts the turn. In the chat the call is one line, `Ctrl+O` expands the full result.
+- The dialog takes the editor slot and its height is capped by `ui.maxHeightRatio`, so the chat keeps its lines.
 
 ## Usage
 

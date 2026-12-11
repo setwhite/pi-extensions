@@ -1,23 +1,23 @@
 # pi-herdr-subagents-lite
 
+Each subagent runs as a separate pi process in its own herdr tab; results arrive later as messages.
+
 English | [简体中文](README.zh-CN.md)
 
 ![pi-herdr-subagents-lite: a subagent spawns into its own herdr tab and the tool returns at once](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-herdr-subagents-lite/assets/cover.png)
 
-Run each subagent as a separate pi process in its own herdr tab. One tool with four actions: `spawn`, `steer`, `inspect`, `stop`. Results arrive later as messages.
+## Contents
 
-## Features
-
-- A human can take over the pane at any time.
-- `spawn` returns at once. Settlements are saved immediately so they can be replayed after a restart. Settlements inside `aggregateWindowMs` merge into one message. After the window closes, the next `turn_end` injects it if the main session is busy; otherwise it goes directly to pi.
-- Every turn with a non-empty answer is written to `output-<seq>.md`, one file per turn. The settlement carries that path plus an inline summary cut at `summaryMaxChars`.
-- A silent child is not a hang. `stallWarnMs` is the native timeout of the `agent.wait` long request: when it fires you get one `stalled` notice with the current status and how long the child has been silent. The pane keeps running, the run state does not change, and the wait re-arms. Each silent window warns once; `steer` resets the clock.
-- A child that hits HTTP 429, a rate limit or a quota, or that aborts its turn, settles as `failed` with `errorKind` (`rate_limited`, `aborted` or `error`) and a trimmed reason. The pane stays for takeover, and nothing switches models or retries on its own.
-- Depth is capped at one. A child registers only `request_input`; it cannot spawn grandchildren.
-- A child's question is recorded in `result.json`, never shown as a dialog in its pane. The parent either answers with `steer` or batches several children's questions into one `ask` call for you.
-- `worktree: true` gives a child its own checkout, so parallel writers never overwrite each other's files.
-- Zero UI rendering and zero per-turn context injection: the main session's prefix cache stays intact.
-- It uses herdr's local Socket, not CLI subprocesses. The only polling is startup readiness: `agent.get` every 100ms until `interactive_ready`, capped at 30s.
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Why](#why)
+- [Features](#features)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Docs](#docs)
+- [Development](#development)
+- [Credits](#credits)
+- [License](#license)
 
 ## Install
 
@@ -32,6 +32,45 @@ Do not pass `-l`: it writes project settings only, so a child started elsewhere 
 Requires Node `>= 22.19`, pi and herdr. The package does not pin a pi or herdr version. The parent pi must run inside a herdr pane; otherwise the tool returns `not_in_herdr`.
 
 Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
+
+Check the install with `pi list`:
+
+```text
+User packages:
+  npm:pi-herdr-subagents-lite
+    <agent-dir>/npm/node_modules/pi-herdr-subagents-lite
+```
+
+## Quick start
+
+Start pi inside a herdr pane and let the model call the tool:
+
+```json
+{"action":"spawn","id":"alpha","objective":"Read README.md and answer with its first heading."}
+```
+
+The call returns at once with:
+
+```json
+{"id":"alpha","status":"running"}
+```
+
+A new herdr tab opens and the child starts working. Do not wait for it in the same turn: a `[subagent alpha] done` message arrives later, with the summary, the absolute path of the full answer and the `runKey`.
+
+## Why
+
+- A subagent that runs in the same process blocks the chat and shares the main session's context.
+- A background process with no pane cannot be watched, steered or taken over by a human.
+- A result that arrives later has to survive a restart, or it is lost while the parent waits for it.
+
+## Features
+
+- A human can take over the pane at any time.
+- `spawn` returns at once. Settlements are saved immediately so they can be replayed after a restart. Settlements inside `aggregateWindowMs` merge into one message. After the window closes, the next `turn_end` injects it if the main session is busy; otherwise it goes directly to pi.
+- Every turn with a non-empty answer is written to `output-<seq>.md`, one file per turn. The settlement carries that path plus an inline summary cut at `summaryMaxChars`.
+- A silent child is not a hang. `stallWarnMs` is the native timeout of the `agent.wait` long request: when it fires you get one `stalled` notice with the current status and how long the child has been silent. Each silent window warns once; `steer` resets the clock.
+- A child that hits HTTP 429, a rate limit or a quota, or that aborts its turn, settles as `failed` with `errorKind` (`rate_limited`, `aborted` or `error`). The pane stays for takeover, and nothing retries on its own.
+- Depth is capped at one. A child registers only `request_input`; it cannot spawn grandchildren. `worktree: true` gives a child its own checkout.
 
 ## Usage
 
@@ -76,6 +115,8 @@ One tool, named `subagent` by default (`toolName` renames it). Every call takes 
 
 Error codes: `invalid_id`, `duplicate_id`, `unknown_id`, `max_concurrent`, `not_ready`, `cancelled`, `spawn_failed`, `steer_failed`, `not_in_herdr`.
 
+It talks to herdr's local socket, not CLI subprocesses. The only polling is startup readiness: `agent.get` every 100ms until `interactive_ready`, capped at 30s. There is zero UI rendering and zero per-turn context injection, so the main session's prefix cache stays intact.
+
 ### Files
 
 - `<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` holds `result.json`, `questions.json` and one `output-<seq>.md` per turn with a non-empty answer. `seq` is that turn's `result.json` sequence, so a later `steer` never overwrites an earlier answer. An empty turn writes no file.
@@ -110,8 +151,27 @@ One global file: `<agent-dir>/pi-herdr-subagents-lite/config.json`. `<agent-dir>
   "closeChildrenOn": ["quit", "reload"],
   // Default 2592000000 (30 days), range 0..31536000000 ms. 0 = never prune.
   "runRetentionMs": 2592000000,
-  // Default {}. Per-tool prompt overrides, keyed by tool id: subagent takes description, promptSnippet, promptGuidelines and spawnNote; request_input takes the first three. "" clears a text, [] clears the rules.
-  "guidance": {}
+  // Default {}. Per-tool prompt overrides, keyed by tool id. "" clears a text, [] clears the rules. The values below are the built-in text, so keeping them changes nothing.
+  "guidance": {
+    // Fixed tool id, not the configured toolName.
+    "subagent": {
+      "description": "Run pi subagents in herdr panes. Results arrive as messages.",
+      "promptSnippet": "",
+      "promptGuidelines": [
+        "tool-name: After spawn, do not wait or poll.",
+        "tool-name: Delegate long, noisy, or parallel work. Keep quick checks local.",
+        "tool-name: On needs_input, reply with steer. Ask the user first if it is their decision."
+      ],
+      "spawnNote": "Do not duplicate; do other work or end the turn."
+    },
+    "request_input": {
+      "description": "Send questions to the parent agent. Answers arrive as messages.",
+      "promptSnippet": "",
+      "promptGuidelines": [
+        "tool-name: Ask independent questions together. Do not ask in prose."
+      ]
+    }
+  }
 }
 ```
 

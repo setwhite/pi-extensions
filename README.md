@@ -1,10 +1,74 @@
 # pi-extensions
 
+Six published pi packages in one repository: five extensions and one standalone CLI.
+
 English | [简体中文](README.zh-CN.md)
 
-Six independently published packages: five pi extensions and one standalone CLI. Install only what you need, and no extension depends on another.
+## Contents
 
-## Packages
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Why](#why)
+- [Features](#features)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Docs](#docs)
+- [Development](#development)
+- [Release](#release)
+- [License](#license)
+
+## Install
+
+Each package installs on its own; none depends on another.
+
+```sh
+pi install npm:<package>                 # any package from the table below
+pi install ./packages/pi-todo-lite       # from the working copy
+npm i -g agy2pi && agy2pi install-plugin # the CLI, which is not a pi package
+```
+
+Check the install with `pi list`:
+
+```text
+User packages:
+  npm:pi-todo-lite
+    <agent-dir>/npm/node_modules/pi-todo-lite
+```
+
+Upgrade extensions with `pi update --extensions`, remove them with `pi remove <source>`.
+
+## Quick start
+
+Install one package and use it in the same session:
+
+```sh
+pi install npm:pi-todo-lite
+```
+
+Ask for a plan:
+
+```text
+Record three tasks with todo: write the README, run the tests, tag the release.
+```
+
+A task table appears in the top-right corner, `alt+t` folds it to one line, and nothing is added to the chat. The other five packages start the same way; each README has its own quick start.
+
+## Why
+
+- One lockfile and one check pipeline for packages that share a toolchain, instead of six copies of the same config.
+- The packages stay independent: no package imports another, and each one releases on its own.
+- Package-scoped docs and decisions sit next to the code they describe, so a change to one package never drags the other five along.
+
+## Features
+
+- Five pi extensions and one standalone CLI, each installable alone.
+- No extension depends on another; `agy2pi` reuses `pi-herdr-subagents-lite` as a library, not at runtime.
+- One `pnpm-lock.yaml` for all six packages, pinned by `packageManager`.
+- Five checks at the root: lint, import graph, docs, typecheck, tests.
+- Every package ships an English and a Chinese README, `docs/` in Chinese, and model-visible copy in English.
+- Each package releases on its own from `packages/<pkg>/package.json`.
+
+## Usage
 
 | Package | What it does | Extra requirement |
 |---|---|---|
@@ -15,14 +79,6 @@ Six independently published packages: five pi extensions and one standalone CLI.
 | [pi-ask-question-lite](packages/pi-ask-question-lite/README.md) | `ask` asks 1–4 questions at once: single choice, multi choice, inline notes. Esc aborts the turn | None |
 | [agy2pi](packages/agy2pi/README.md) | A standalone CLI that hands Antigravity CLI tasks to pi subagents in herdr panes. Not a pi extension | herdr, plus `pi-herdr-subagents-lite` in the local pi |
 
-## Install
-
-```sh
-pi install npm:<package>                 # any package from the table
-pi install ./packages/pi-todo-lite       # from the working copy
-npm i -g agy2pi && agy2pi install-plugin # the CLI, which is not a pi package
-```
-
 Notes:
 
 - Never pass `-l` to `pi install` for `pi-herdr-subagents-lite`. `-l` writes project settings only, so a child started elsewhere never loads the package.
@@ -30,7 +86,49 @@ Notes:
 - `agy2pi` installs globally and registers nothing in pi. Without `pi-herdr-subagents-lite` in the local pi, its children cannot write their settlements.
 - A git install only reads the repository root, so it cannot reach a package subdirectory. Published versions come from npm.
 
-Upgrade extensions with `pi update --extensions`, remove them with `pi remove <source>`.
+## Configuration
+
+Each extension reads one JSON file and has no other switch. `<agent-dir>` is `PI_CODING_AGENT_DIR`, or `~/.pi/agent` when unset. A missing file means every default is in force; an unknown key or a wrong type stops the session and lists the bad fields.
+
+| Package | File under `<agent-dir>` |
+|---|---|
+| `pi-web-search-lite` | `pi-web-search-lite/config.json` |
+| `pi-todo-lite` | `pi-todo/config.json` |
+| `pi-herdr-subagents-lite` | `pi-herdr-subagents-lite/config.json` |
+| `pi-browser-use-lite` | `pi-browser-use-lite/config.json` |
+| `pi-ask-question-lite` | `pi-ask-question-lite/config.json` |
+
+`agy2pi` has no file of its own; it reads `pi-herdr-subagents-lite/config.json` on every call.
+
+Each package's README holds the full example with every default. The file is read when a session starts, not watched, so a change takes effect in the next session; for `agy2pi`, in the next command. Extension state sits next to the config: oversized results spill to `pi-web-search-lite/spill/`, run directories under `pi-herdr-subagents-lite/runs/`.
+
+## Docs
+
+Every package keeps `docs/` next to its code. It stays out of the npm tarball and is read on GitHub.
+
+| Package | ARCHITECTURE | GLOSSARY | modules | decisions | specs | research | audit | todos |
+|---|---|---|---|---|---|---|---|---|
+| `agy2pi` | ✓ | ✓ | ✓ | — | — | — | — | — |
+| `pi-web-search-lite` | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| `pi-todo-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | — | — |
+| `pi-herdr-subagents-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
+| `pi-browser-use-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
+| `pi-ask-question-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+| Path | Content |
+|---|---|
+| `docs/ARCHITECTURE.md` | Modules, dependency direction, invariants and test points |
+| `docs/GLOSSARY.md` | The only source for terms |
+| `docs/modules/` | What code cannot tell |
+| `docs/decisions/` | One file per decision |
+| `docs/specs/` | External contracts |
+| `docs/research/` | Measurements of other systems |
+| `docs/audit/` | One acceptance record per review |
+| `docs/todos/` | Implementation checklists |
+
+Repository-level decisions live in [docs/decisions/](docs/decisions/): why the packages share one repository.
+
+Conventions: every package ships an English and a Chinese README. `docs/` is written in Chinese. Model-visible copy is English. One decision per file, cited as `DEC-0001`; every `decisions/` directory carries its own `README.md` index.
 
 ## Development
 
@@ -102,34 +200,6 @@ Each of the six packages releases on its own. Bump `version` in `packages/<pkg>/
 - `agy2pi` ships `dist/` and `plugins/` only, so its `prepack` runs esbuild over `src/bin.ts` and bundles the whole CLI into `dist/bin.js`. The other five ship `src/` as TypeScript.
 - Every package has its `package.json` `files` entries checked against the real tarball before publishing, so a missing directory fails the job instead of the install.
 - Publishing uses npm trusted publishing over OIDC. The first release of a brand-new package still has to go out by hand with `npm publish`.
-
-## Docs
-
-Every package keeps `docs/` next to its code. It stays out of the npm tarball and is read on GitHub.
-
-| Package | ARCHITECTURE | GLOSSARY | modules | decisions | specs | research | audit | todos |
-|---|---|---|---|---|---|---|---|---|
-| `agy2pi` | ✓ | ✓ | ✓ | — | — | — | — | — |
-| `pi-web-search-lite` | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| `pi-todo-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | — | — |
-| `pi-herdr-subagents-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
-| `pi-browser-use-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
-| `pi-ask-question-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-
-| Path | Content |
-|---|---|
-| `docs/ARCHITECTURE.md` | Modules, dependency direction, invariants and test points |
-| `docs/GLOSSARY.md` | The only source for terms |
-| `docs/modules/` | What code cannot tell |
-| `docs/decisions/` | One file per decision |
-| `docs/specs/` | External contracts |
-| `docs/research/` | Measurements of other systems |
-| `docs/audit/` | One acceptance record per review |
-| `docs/todos/` | Implementation checklists |
-
-Repository-level decisions live in [docs/decisions/](docs/decisions/): why the packages share one repository.
-
-Conventions: every package ships an English and a Chinese README. `docs/` is written in Chinese. Model-visible copy is English. One decision per file, cited as `DEC-0001`; every `decisions/` directory carries its own `README.md` index.
 
 ## License
 

@@ -1,10 +1,74 @@
 # pi-extensions
 
+六个已发布的 pi 包放在一个仓库里：五个扩展，一个独立 CLI。
+
 [English](README.md) | 简体中文
 
-六个独立发布的包：五个 pi 扩展，一个独立 CLI。按需安装，扩展之间互不依赖。
+## 目录
 
-## 包
+- [安装](#安装)
+- [快速开始](#快速开始)
+- [为什么](#为什么)
+- [功能](#功能)
+- [使用](#使用)
+- [配置](#配置)
+- [文档](#文档)
+- [开发](#开发)
+- [发布](#发布)
+- [许可证](#许可证)
+
+## 安装
+
+各包装各的，互不依赖。
+
+```sh
+pi install npm:<包名>                    # 下表任一包
+pi install ./packages/pi-todo-lite       # 从工作区安装，不经过 npm
+npm i -g agy2pi && agy2pi install-plugin # CLI，它不是 pi 包
+```
+
+用 `pi list` 确认装上：
+
+```text
+User packages:
+  npm:pi-todo-lite
+    <agent-dir>/npm/node_modules/pi-todo-lite
+```
+
+升级扩展用 `pi update --extensions`，卸载用 `pi remove <source>`。
+
+## 快速开始
+
+装一个包，当场用起来：
+
+```sh
+pi install npm:pi-todo-lite
+```
+
+让模型排个计划：
+
+```text
+Record three tasks with todo: write the README, run the tests, tag the release.
+```
+
+右上角出现任务表，`alt+t` 折成一行，对话行数不变。另外五个包同样起步，各自的 README 有各自的快速开始。
+
+## 为什么
+
+- 共用一套工具链的包，用一份 lockfile 和一套检查，不用把同样的配置抄六份。
+- 包之间保持独立：没有包 import 另一个包，每个包各自发版。
+- 包级文档与决策跟代码放在一起，改一个包不会拖上另外五个。
+
+## 功能
+
+- 五个 pi 扩展加一个独立 CLI，每个都能单独安装。
+- 扩展之间零依赖；`agy2pi` 只在构建期把 `pi-herdr-subagents-lite` 当库用，运行时不依赖。
+- 六个包共用一份 `pnpm-lock.yaml`，由 `packageManager` 固定版本。
+- 仓库根五项检查：lint、依赖图、文档、typecheck、测试。
+- 每个包都有中英两版 README，`docs/` 用中文，模型可见文案用英文。
+- 每个包按 `packages/<pkg>/package.json` 的版本各自发布。
+
+## 使用
 
 | 包 | 做什么 | 额外要求 |
 |---|---|---|
@@ -15,14 +79,6 @@
 | [pi-ask-question-lite](packages/pi-ask-question-lite/README.zh-CN.md) | `ask` 一次问 1–4 题：单选、多选、就地补充。Esc 中止本轮 | 无 |
 | [agy2pi](packages/agy2pi/README.zh-CN.md) | 独立 CLI：把 Antigravity CLI 的任务派给跑在 herdr pane 里的 pi 子代理。不是 pi 扩展 | herdr，本机 pi 已安装 `pi-herdr-subagents-lite` |
 
-## 安装
-
-```sh
-pi install npm:<包名>                    # 包名见上表
-pi install ./packages/pi-todo-lite       # 从工作区安装，不经过 npm
-npm i -g agy2pi && agy2pi install-plugin # CLI，它不是 pi 包
-```
-
 注意：
 
 - `pi-herdr-subagents-lite` 不能加 `-l`。`-l` 只写项目设置，在别处启动的子进程就不会加载本包。
@@ -30,7 +86,49 @@ npm i -g agy2pi && agy2pi install-plugin # CLI，它不是 pi 包
 - `agy2pi` 全局安装，不往 pi 里注册任何东西。本机 pi 未安装 `pi-herdr-subagents-lite` 时，它的子代理写不出结算。
 - pi 的 git 安装只认仓库根，指不到子目录。所以发布版只能从 npm 安装。
 
-升级扩展用 `pi update --extensions`，卸载用 `pi remove <source>`。
+## 配置
+
+每个扩展只读一个 JSON 文件，没有别的开关。`<agent-dir>` 取 `PI_CODING_AGENT_DIR`，未设时为 `~/.pi/agent`。文件不存在就全用默认值；未知键或类型不对会让会话启动失败，并列出全部坏字段。
+
+| 包 | `<agent-dir>` 下的文件 |
+|---|---|
+| `pi-web-search-lite` | `pi-web-search-lite/config.json` |
+| `pi-todo-lite` | `pi-todo/config.json` |
+| `pi-herdr-subagents-lite` | `pi-herdr-subagents-lite/config.json` |
+| `pi-browser-use-lite` | `pi-browser-use-lite/config.json` |
+| `pi-ask-question-lite` | `pi-ask-question-lite/config.json` |
+
+`agy2pi` 没有自己的文件，每次调用读 `pi-herdr-subagents-lite/config.json`。
+
+各包 README 里有带全部默认值的完整示例。文件只在会话启动时读一次，不做监听，所以改动在下一个会话生效；`agy2pi` 则是下一条命令。运行状态也放在配置旁边：超大结果溢出到 `pi-web-search-lite/spill/`，运行目录在 `pi-herdr-subagents-lite/runs/`。
+
+## 文档
+
+每个包的 `docs/` 跟代码同仓，不进 npm 包，只在 GitHub 读。
+
+| 包 | ARCHITECTURE | GLOSSARY | modules | decisions | specs | research | audit | todos |
+|---|---|---|---|---|---|---|---|---|
+| `agy2pi` | ✓ | ✓ | ✓ | — | — | — | — | — |
+| `pi-web-search-lite` | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| `pi-todo-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | — | — |
+| `pi-herdr-subagents-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
+| `pi-browser-use-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
+| `pi-ask-question-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+| 位置 | 写什么 |
+|---|---|
+| `docs/ARCHITECTURE.md` | 模块、依赖方向、不变量与测试点 |
+| `docs/GLOSSARY.md` | 术语的唯一命名来源 |
+| `docs/modules/` | 代码读不出的内容 |
+| `docs/decisions/` | 一条决策一份文件 |
+| `docs/specs/` | 对外契约 |
+| `docs/research/` | 外部实测记录 |
+| `docs/audit/` | 验收记录，一次一份 |
+| `docs/todos/` | 实施清单 |
+
+仓库级决策在 [docs/decisions/](docs/decisions/)：为什么把包合成一个仓库。
+
+约定：每个包都有中英两版 README。`docs/` 用中文。模型可见文案用英文。决策一条一文件，正文引用写 `DEC-0001`；每个 `decisions/` 目录自带 `README.md` 索引。
 
 ## 开发
 
@@ -102,34 +200,6 @@ CI 在 Linux（Node 22 与 24）与 Windows（Node 22）上跑完整五项检查
 - `agy2pi` 只发布 `dist/` 与 `plugins/`，所以它的 `prepack` 用 esbuild 打包 `src/bin.ts`，整个 CLI 打进 `dist/bin.js`。另外五个包直接发布 `src/` 的 TypeScript。
 - 每个包发布前都用真实 tarball 核对 `package.json` 的 `files` 条目。少写一个目录会让发布任务失败，而不是等用户安装后才出错。
 - 发布走 npm 可信发布（OIDC）。全新包的第一次发布仍要手动 `npm publish`。
-
-## 文档
-
-每个包的 `docs/` 跟代码同仓，不进 npm 包，只在 GitHub 读。
-
-| 包 | ARCHITECTURE | GLOSSARY | modules | decisions | specs | research | audit | todos |
-|---|---|---|---|---|---|---|---|---|
-| `agy2pi` | ✓ | ✓ | ✓ | — | — | — | — | — |
-| `pi-web-search-lite` | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| `pi-todo-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | — | — |
-| `pi-herdr-subagents-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
-| `pi-browser-use-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
-| `pi-ask-question-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-
-| 位置 | 写什么 |
-|---|---|
-| `docs/ARCHITECTURE.md` | 模块、依赖方向、不变量与测试点 |
-| `docs/GLOSSARY.md` | 术语的唯一命名来源 |
-| `docs/modules/` | 代码读不出的内容 |
-| `docs/decisions/` | 一条决策一份文件 |
-| `docs/specs/` | 对外契约 |
-| `docs/research/` | 外部实测记录 |
-| `docs/audit/` | 验收记录，一次一份 |
-| `docs/todos/` | 实施清单 |
-
-仓库级决策在 [docs/decisions/](docs/decisions/)：为什么把包合成一个仓库。
-
-约定：每个包都有中英两版 README。`docs/` 用中文。模型可见文案用英文。决策一条一文件，正文引用写 `DEC-0001`；每个 `decisions/` 目录自带 `README.md` 索引。
 
 ## 许可证
 
