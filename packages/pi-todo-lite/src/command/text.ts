@@ -1,4 +1,4 @@
-/** 用户给带空格的路径时会加引号。 */
+/** 只剥配对的外层引号，保留里面的空格。 */
 export function stripQuotes(value: string): string {
 	const quote = value[0];
 	if (
@@ -6,7 +6,7 @@ export function stripQuotes(value: string): string {
 		(quote === '"' || quote === "'") &&
 		value.endsWith(quote)
 	)
-		return value.slice(1, -1).trim();
+		return value.slice(1, -1);
 	return value;
 }
 

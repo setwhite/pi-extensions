@@ -16,8 +16,13 @@ import type {
 	ExtensionToolContext,
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import type { AutocompleteItem, Component, TUI } from "@earendil-works/pi-tui";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	type AutocompleteItem,
+	CombinedAutocompleteProvider,
+	type Component,
+	type TUI,
+} from "@earendil-works/pi-tui";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import piTodo, { compareByName } from "../src/index.ts";
 import { exportFileName } from "../src/view/index.ts";
 
@@ -1342,11 +1347,57 @@ describe("index：/todos 补全", () => {
 		// 引号已经闭合，或者目录不存在：没有候选
 		expect(harnessed.complete('import "a b.md"')).toBeNull();
 		expect(harnessed.complete("import missing/")).toBeNull();
-		// 开了引号就一路带引号，补完自动闭合
+		// 开了引号就一路带引号，补到文件时闭合
 		expect(harnessed.complete('import "a')).toEqual([
 			{ value: `import "a b.md"`, label: "a b.md" },
 			{ value: `import "a.md"`, label: "a.md" },
 		]);
+	});
+
+	it.each([
+		["/todos import my", '/todos import "my plans/tasks.md"'],
+		["/todos import 'my", "/todos import 'my plans/tasks.md'"],
+	])("先补全带空格的目录，再补全文件（%s）", async (prefix, expected) => {
+		useConfig();
+		const cwd = makeTempDir("cwd");
+		mkdirSync(join(cwd, "my plans"));
+		writeFileSync(join(cwd, "my plans", "tasks.md"), "", "utf-8");
+		const harnessed = harness({ cwd });
+		piTodo(harnessed.api);
+		emit(harnessed, "session_start");
+		const provider = new CombinedAutocompleteProvider(
+			harnessed.commands.map(({ name, options }) => ({ name, ...options })),
+			cwd,
+		);
+		const options = { signal: new AbortController().signal };
+		async function complete(line: string, cursor: number, label: string) {
+			const suggestions = await provider.getSuggestions(
+				[line],
+				0,
+				cursor,
+				options,
+			);
+			assert.exists(suggestions);
+			const item = suggestions.items.find((item) => item.label === label);
+			assert.exists(item);
+			return provider.applyCompletion(
+				[line],
+				0,
+				cursor,
+				item,
+				suggestions.prefix,
+			);
+		}
+
+		const {
+			lines: [directory],
+			cursorCol,
+		} = await complete(prefix, prefix.length, "my plans/");
+		assert.exists(directory);
+		const typed = `${directory.slice(0, cursorCol)}t${directory.slice(cursorCol)}`;
+		const result = await complete(typed, cursorCol + 1, "tasks.md");
+
+		expect(result.lines).toEqual([expected]);
 	});
 
 	it("开了单引号就一路用单引号：不换成双引号，补出来的路径能原样导入", async () => {
@@ -1687,6 +1738,21 @@ describe("index：/todos import（T10）", () => {
 		expect(harnessed.notes.at(-1)).toEqual({
 			message: `Imported 1 task from ${join(cwd, "a  b.md")}`,
 			type: "info",
+		});
+	});
+
+	it("带引号的路径保留文件名开头的空格", async () => {
+		useConfig();
+		const cwd = makeTempDir("cwd");
+		writeFileSync(join(cwd, " checklist.md"), "- [ ] 正确文件\n", "utf-8");
+		writeFileSync(join(cwd, "checklist.md"), "- [ ] 另一个文件\n", "utf-8");
+		const harnessed = harness({ cwd });
+		piTodo(harnessed.api);
+
+		await harnessed.run('import " checklist.md"');
+
+		expect(harnessed.entries.at(-1)?.data).toEqual({
+			tasks: [{ content: "正确文件", status: "pending" }],
 		});
 	});
 

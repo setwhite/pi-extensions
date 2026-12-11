@@ -35,10 +35,12 @@ function completeImport(
 		.map((entry) => {
 			const isDir = entry.isDirectory();
 			const path = `${typedDir}${entry.name}${isDir ? "/" : ""}`;
-			// stripQuotes 只剥最外一层，所以开了哪种引号就一路用它：带空格或已经开了引号就补上
+			// Pi 补全命令参数时不会移除光标后的引号，补到文件再闭合。
 			const mark = quote === "" ? '"' : quote;
 			const value =
-				quote !== "" || /[\s"']/.test(path) ? `${mark}${path}${mark}` : path;
+				quote !== "" || /[\s"']/.test(path)
+					? `${mark}${path}${isDir ? "" : mark}`
+					: path;
 			return {
 				value: `import ${value}`,
 				label: isDir ? `${entry.name}/` : entry.name,
