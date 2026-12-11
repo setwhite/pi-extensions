@@ -1,11 +1,16 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
 	type AgentSession,
+	AgentSessionRuntime,
 	createAgentSession,
 	DefaultResourceLoader,
+	type ExtensionFactory,
 	type ExtensionUIContext,
+	InteractiveMode,
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
@@ -18,7 +23,7 @@ const BASE_URL = "https://fixture.invalid/v1";
 const MODEL = "host-test";
 const MANUAL_WATERMARK = 700;
 
-function stubModelEndpoint() {
+function stubModelEndpoint(prewarmGate?: Promise<void>) {
 	const fetchModel = vi.fn<typeof fetch>(async (input, init) => {
 		if (
 			String(input) !== `${BASE_URL}/chat/completions` ||
@@ -27,6 +32,7 @@ function stubModelEndpoint() {
 			throw new Error(`Unexpected model request: ${String(input)}`);
 		}
 		const prewarm = init.body.includes("Output groups only:");
+		if (prewarm && prewarmGate !== undefined) await prewarmGate;
 		const content = prewarm
 			? "p001 History\n> Prior turns -> p001"
 			: "x".repeat(400);
@@ -55,12 +61,57 @@ function stubModelEndpoint() {
 	return fetchModel;
 }
 
-async function startSession(watermark: number) {
+function testTerminal() {
+	let receive: ((data: string) => void) | undefined;
+	const terminal = {
+		start(onInput: (data: string) => void) {
+			receive = onInput;
+		},
+		stop() {
+			receive = undefined;
+		},
+		async drainInput() {},
+		write() {},
+		columns: 160,
+		rows: 30,
+		kittyProtocolActive: false,
+		moveBy() {},
+		hideCursor() {},
+		showCursor() {},
+		clearLine() {},
+		clearFromCursor() {},
+		clearScreen() {},
+		setTitle() {},
+		setProgress() {},
+		setProgramStatus() {},
+	};
+	return {
+		terminal,
+		type(data: string) {
+			if (receive === undefined) throw new Error("Terminal is not running");
+			receive(data);
+		},
+	};
+}
+
+async function startSession(
+	watermark: number,
+	options: {
+		prewarmGate?: Promise<void>;
+		hotZone?: number;
+		terminal?: ReturnType<typeof testTerminal>;
+		beforeRam?: ExtensionFactory;
+	} = {},
+) {
 	const cwd = await mkdtemp(join(tmpdir(), "pi-download-ram-host-"));
+	const pagesDir = join(cwd, "pages");
 	let session: AgentSession | undefined;
+	let interactive: InteractiveMode | undefined;
 	onTestFinished(async () => {
+		interactive?.stop();
 		session?.dispose();
 		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
 		await rm(cwd, { recursive: true, force: true });
 	});
 	const configPath = join(cwd, "config.json");
@@ -68,12 +119,22 @@ async function startSession(watermark: number) {
 		configPath,
 		JSON.stringify({
 			watermark: { tokens: watermark, reserveTokens: 0 },
-			hotZone: { tokens: 150 },
-			pages: { dir: join(cwd, "pages"), retentionDays: 0 },
+			hotZone: { tokens: options.hotZone ?? 150 },
+			pages: { dir: pagesDir, retentionDays: 0 },
 			prewarm: { waitMs: 5_000, retries: 0 },
 		}),
 	);
-	const fetchModel = stubModelEndpoint();
+	const fetchModel = stubModelEndpoint(options.prewarmGate);
+	const status = vi.fn<ExtensionUIContext["setStatus"]>();
+	let readStatus = () => status.mock.lastCall?.[1];
+	const observeTuiStatus: ExtensionFactory = (pi) => {
+		pi.on("session_start", (_event, ctx) => {
+			ctx.ui.setFooter((_tui, _theme, footer) => {
+				readStatus = () => footer.getExtensionStatuses().get(KIND);
+				return { render: () => [], invalidate() {} };
+			});
+		});
+	};
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(cwd, "auth.json"),
 		modelsPath: null,
@@ -105,7 +166,11 @@ async function startSession(watermark: number) {
 		cwd,
 		agentDir: cwd,
 		settingsManager,
-		extensionFactories: [createWiring({ configPath })],
+		extensionFactories: [
+			...(options.terminal === undefined ? [] : [observeTuiStatus]),
+			...(options.beforeRam === undefined ? [] : [options.beforeRam]),
+			createWiring({ configPath }),
+		],
 		noExtensions: true,
 		noSkills: true,
 		noContextFiles: true,
@@ -123,29 +188,213 @@ async function startSession(watermark: number) {
 		sessionManager: manager,
 		noTools: "all",
 	}));
-	const status = vi.fn<ExtensionUIContext["setStatus"]>();
-	// Observe the real extension status to await background prewarm without a sleep.
 	const ui: Pick<ExtensionUIContext, "setStatus" | "notify"> = {
 		setStatus: status,
 		notify() {},
 	};
-	await session.bindExtensions({ uiContext: ui as ExtensionUIContext });
+	if (options.terminal === undefined) {
+		await session.bindExtensions({ uiContext: ui as ExtensionUIContext });
+	} else {
+		vi.stubEnv("PI_CODING_AGENT_DIR", cwd);
+		vi.stubEnv("PI_OFFLINE", "1");
+		const runtime = new AgentSessionRuntime(
+			session,
+			{
+				cwd,
+				agentDir: cwd,
+				modelRuntime,
+				settingsManager,
+				resourceLoader,
+				diagnostics: [],
+			},
+			async () => {
+				throw new Error("Unexpected session replacement");
+			},
+		);
+		interactive = new InteractiveMode(runtime, {
+			terminal: options.terminal.terminal,
+			// Pi 1.9.1's fullscreen first-run animation intercepts input.
+			tuiMode: "regular",
+		});
+		await interactive.init();
+	}
 	const waitForPrewarm = () =>
 		vi.waitFor(
 			() => {
-				expect(status).toHaveBeenCalledWith(KIND, expect.any(String));
-				expect(status).toHaveBeenLastCalledWith(KIND, undefined);
+				if (options.terminal === undefined)
+					expect(status).toHaveBeenCalledWith(KIND, expect.any(String));
+				expect(readStatus()).toBeUndefined();
 			},
 			{ timeout: 5_000 },
 		);
-	return { session, manager, fetchModel, waitForPrewarm };
+	return { session, manager, pagesDir, fetchModel, readStatus, waitForPrewarm };
 }
 
-async function fillHistory(session: AgentSession) {
-	for (const turn of ["a", "b", "c"]) {
+async function fillHistory(session: AgentSession, turns = "abc") {
+	for (const turn of turns) {
 		await session.prompt(turn.repeat(400));
 	}
 }
+
+function compactionEffects({
+	session,
+	manager,
+	pagesDir,
+}: Awaited<ReturnType<typeof startSession>>) {
+	return {
+		pagesPresent: existsSync(pagesDir),
+		entries: manager
+			.getEntries()
+			.flatMap((entry) =>
+				entry.type === "context_edit" ||
+				entry.type === "compaction" ||
+				entry.type === "usage"
+					? [entry.type]
+					: [],
+			),
+		tokens: session.getSessionStats().tokens.total,
+	};
+}
+
+it("skips watermark compaction on terminal Esc without moving the wait before settlement", async () => {
+	let release = (): void => undefined;
+	const prewarmGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const terminal = testTerminal();
+	let settlements = 0;
+	let aborted = false;
+	const fixture = await startSession(600, {
+		prewarmGate,
+		terminal,
+		beforeRam: (pi) => {
+			pi.on("agent_before_settle", () => {
+				settlements += 1;
+			});
+			pi.on("agent_settled", (event) => {
+				aborted = event.aborted;
+			});
+		},
+	});
+	const { session, fetchModel, readStatus } = fixture;
+	await fillHistory(session, "ab");
+	const prompt = fillHistory(session, "c");
+
+	try {
+		await vi.waitFor(() => {
+			expect(readStatus()).toBe("waiting for prewarm…");
+			expect(fetchModel).toHaveBeenCalledTimes(4);
+		});
+		const settlementsWhenWaiting = settlements;
+		terminal.type("\x1b");
+		const settledBeforeReply = await Promise.race([
+			prompt.then(() => true),
+			delay(2_000, false, { ref: false }),
+		]);
+		release();
+		await Promise.all([prompt, fetchModel.mock.results.at(-1)?.value]);
+
+		expect({
+			settlementsWhenWaiting,
+			aborted,
+			settledBeforeReply,
+			...compactionEffects(fixture),
+		}).toEqual({
+			settlementsWhenWaiting: 3,
+			aborted: true,
+			settledBeforeReply: true,
+			pagesPresent: false,
+			entries: [],
+			tokens: 0,
+		});
+	} finally {
+		release();
+		await prompt;
+	}
+});
+
+it.each([
+	{ key: "Esc", input: "\x1b[27;1:1u", skip: true },
+	{ key: "Enter", input: "\r", skip: false },
+])(
+	"handles $key in an earlier settle dialog with prewarm ready",
+	async ({ input, skip }) => {
+		let release = (): void => undefined;
+		const prewarmGate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const terminal = testTerminal();
+		const dialog = "Finish the user turn?";
+		let dialogOpen = false;
+		let settlements = 0;
+		let answer: string | undefined;
+		let aborted: boolean | undefined;
+		const fixture = await startSession(600, {
+			hotZone: 450,
+			prewarmGate,
+			terminal,
+			beforeRam: (pi) => {
+				pi.on("agent_before_settle", async (_event, ctx) => {
+					if (++settlements === 3) {
+						answer = await ctx.ui.select(dialog, ["Finish"], {
+							timeout: 5_000,
+						});
+					}
+				});
+				pi.on("ui_prompt_start", (event) => {
+					if (event.title === dialog) dialogOpen = true;
+				});
+				pi.on("agent_settled", (event) => {
+					aborted = event.aborted;
+				});
+			},
+		});
+		const { session, readStatus, fetchModel, waitForPrewarm } = fixture;
+
+		try {
+			await fillHistory(session, "ab");
+			await vi.waitFor(() => {
+				expect(fetchModel).toHaveBeenCalledTimes(3);
+				expect(readStatus()).toBe("prewarming directory…");
+			});
+		} finally {
+			release();
+		}
+		await waitForPrewarm();
+		terminal.type("\x1b");
+
+		const prompt = fillHistory(session, "c");
+		try {
+			await vi.waitFor(() => expect(dialogOpen).toBe(true));
+			expect(compactionEffects(fixture)).toEqual({
+				pagesPresent: false,
+				entries: [],
+				tokens: 0,
+			});
+			// A Kitty Escape release is not a key press and must not skip compaction.
+			terminal.type("\x1b[27;1:3u");
+			terminal.type(input);
+		} finally {
+			await prompt;
+		}
+
+		expect(answer).toBe(skip ? undefined : "Finish");
+		expect(aborted).toBe(false);
+		expect(compactionEffects(fixture)).toEqual(
+			skip
+				? { pagesPresent: false, entries: [], tokens: 0 }
+				: { pagesPresent: true, entries: ["compaction"], tokens: 15 },
+		);
+		if (skip) {
+			await fillHistory(session, "d");
+			expect(compactionEffects(fixture)).toEqual({
+				pagesPresent: true,
+				entries: ["compaction"],
+				tokens: 15,
+			});
+		}
+	},
+);
 
 it("commits a ready manual compaction below the watermark without a model request", async () => {
 	const { session, manager, fetchModel, waitForPrewarm } =
@@ -168,7 +417,7 @@ it("commits a ready manual compaction below the watermark without a model reques
 	expect(fetchModel).toHaveBeenCalledTimes(requests);
 });
 
-it.each(["turn settlement", "manual"])(
+it.each(["settlement", "manual"])(
 	"counts prewarm usage once after %s compaction",
 	async (mode) => {
 		const manual = mode === "manual";

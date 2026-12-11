@@ -1,7 +1,7 @@
 # pi 1.8.0 扩展底座能力调研
 
 调研对象：本机安装的 `@earendil-works/pi-coding-agent@1.8.0`（`2026-12-03` 发布）及其依赖 `pi-ai`、`pi-agent-core`，加本仓 `packages/*` 现有文档与 QA 配置。
-只回答"能不能"和"签名是什么"，不写实现方案。
+这是开发前的能力调研。当前压缩时机见[规格](../specs/0001-demand-paging-compaction.md#水位线与热区)。
 
 路径别名，下文所有 `别名/路径:行号` 都按这张表展开。
 
@@ -24,7 +24,7 @@
 
 5. `appendCompaction` 也重算 `tokensBefore`。扩展只需要给 `summary`、`firstKeptEntryId`、`details`、`usage`。
 
-6. `session_before_compact` 只在 pi 已经决定压缩时触发，切点由 pi 的 `prepareCompaction` 先算好。返回的 `compaction.firstKeptEntryId` 可以覆盖它，但 token 估算与文件追踪得自己算。想按自己的水位线决定时机，只能 cancel 原生压缩，改在 `agent_before_settle` 写 compaction draft。
+6. `session_before_compact` 只在 pi 已经决定压缩时触发，切点由 pi 的 `prepareCompaction` 先算好。返回的 `compaction.firstKeptEntryId` 可以覆盖它，但 token 估算与文件追踪得自己算。想按自己的水位线决定时机，需从可写边界提交 compaction draft。
 
 7. `context` 与 `context_with_system` 是每请求临时改，不落盘、不进分支。`context` 返回改过的列表会把所有 system 消息折叠成一个 head。两者都不适合做持久压缩。
 
@@ -42,7 +42,7 @@
 
 14. 1.8.0 没有 `session_switch` 事件。实际是 `session_before_switch` / `session_before_fork` / `session_shutdown` / `session_start`。`/tree` 只有 `session_before_tree` / `session_tree`，不重启扩展运行时。
 
-15. 最稳的挂载点是 `turn_end` 抓料加触发后台预热（不等结果），`agent_before_settle` 跨过 128K 时提交 compaction draft。`agent_end` 不是最终空闲，`ctx.compact()` 会先 abort 当前 run。
+15. `turn_end` 适合抓料和启动后台预热。`agent_before_settle` 可以提交 compaction draft，但 Pi 1.8.0 在这里不提供取消信号。`agent_end` 不是最终空闲，`ctx.compact()` 会先 abort 当前 run。
 
 16. 本仓决策目录叫 `docs/decisions/`（DEC-NNNN），没有 `docs/adr/`。`docs/research/` 多数包用 `NNNN-*.md`，本包现有 5 篇不编号。
 

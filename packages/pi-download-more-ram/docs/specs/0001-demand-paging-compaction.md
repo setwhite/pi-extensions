@@ -19,7 +19,7 @@ pi 1.8.0 的原生压缩在四处不合适。
 ### 水位线与热区
 
 - 生效水位线 = `min(watermark.tokens, 窗口 - watermark.reserveTokens)`。小窗口模型自动降级，不需要单独配置。
-- 估算 ≥ 生效水位线时，在 `agent_before_settle` 提交压缩草稿。
+- 估算 ≥ 生效水位线时，在 `agent_before_settle` 等待预热并提交压缩草稿。`turn_end` 只触发预热，不提交。
 - 更早触发的原生阈值压缩由 `session_before_compact` 处理。接管见[压缩写入](#压缩写入)，放行见[失败与打断](#失败与打断)。
 - 热区 = 切点之后原样保留的条目，目标 `hotZone.tokens`。切点落在 pi turn 边界：`toolResult` 之后，或没有工具调用的 `assistant` 之后。绝不切在 `assistant(toolCall)` 与其 `toolResult` 之间。
 - 压缩后估算必须低于水位线。压完仍超就继续缩热区，不许出现「压了等于没压」。
@@ -122,7 +122,7 @@ Pages = single page or range.
 | 预热 4xx 鉴权类、模型不存在 | 不重试，直接判失败 |
 | 到线时预热未完成 | 在边界上等待，上限 `prewarm.waitMs` |
 | 等待超时 | 跳过本轮压缩，提示一行；计数 +1 |
-| 用户 Esc 打断等待 | 本轮不压，不落盘，计数 +1 |
+| 到线后，交互终端在收尾提交开始前收到 Esc | 跳过本轮压缩，不落盘、不记预热用量，计数 +1。即使预热已就绪，或 Esc 同时关闭菜单或补全，也跳过。等待中不等模型回包。已开始的提交不回滚。 |
 | 连续跳过达 `compaction.maxSkips` | 放行 pi 原生压缩，直到下一次成功压缩后计数归零 |
 | `/tree` / `/fork` / 切换会话 | `abortAll()`，作废在途预热与等待；页留原目录不动 |
 | 压缩后仍高于水位线 | 继续缩热区，缩到下限仍超则跳过一次并计数 |
@@ -175,7 +175,7 @@ Pages = single page or range.
 | AC10 | 压缩写入 | 到线一次写 1 条 `compaction` 与 N 条 `context_edit`；`firstKeptEntryId` 为热区首条；`details.kind` 正确 |
 | AC11 | 热区卸载 | 超阈值的 `toolResult` 换成一行指针并写页；同一条不重复替换 |
 | AC12 | 预热失败与等待 | 429 重试 3 次退避后放弃；到线等待；超时跳过并提示一行 |
-| AC13 | 打断 | 等待中或提交前 abort：零落盘，无 compaction 和 usage，计数 +1 |
+| AC13 | Esc 跳过本轮压缩 | 用未打补丁的 Pi 接收终端 Esc。等待中按键，先于模型回包结束；产物已就绪时按键，即使只关闭收尾对话框也不提交。两种情况均不新增页、索引、页号计数器、`context_edit`、`compaction` 或预热用量，跳过计数 +1。下一轮可按原规则压缩。 |
 | AC14 | 连续跳过上限 | 第 `maxSkips` 次跳过后不再 `cancel` 原生压缩 |
 | AC15 | 分支切换 | `session_before_switch` 时作废在途预热；页留在旧分支目录；新分支不认领 |
 | AC16 | 配置校验 | 未知字段、类型错、越界一次报全，每条带字段路径 |
@@ -190,7 +190,7 @@ Pages = single page or range.
 - 不注册任何工具，不加 `promptSnippet` / `promptGuidelines`，系统提示词零改动。
 - 不用独立小模型，不实现并行分块。
 - 不做追加式段链，`context` 钩子保持不注册。
-- 不做回合中途压缩，只在边界动。
+- 不把水位线压缩提前到 `turn_end`。不为 RPC 或 SDK 的 `abort()` 提供收尾取消保证。
 - 不做向量检索或三视图索引，回读只靠 `read` / `grep` / `ls`。
 - 不接管子代理会话。
 - 不跨会话共享页。

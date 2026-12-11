@@ -1327,17 +1327,26 @@ describe("prewarm wiring", () => {
 		const pending = host.fire("agent_before_settle", {
 			outcome: "completed",
 		});
+		await vi.waitFor(() =>
+			expect(host.statuses.get("pi-download-more-ram")).toBe(
+				"waiting for prewarm…",
+			),
+		);
 		abort.abort();
 
 		expect(await pending).toEqual([undefined]);
 		expect(host.notifications).toEqual([]);
 		expect(existsSync(pagesDir)).toBe(false);
-		const [compactResult] = (await host.fire("session_before_compact", {
-			reason: "threshold",
-			preparation: { tokensBefore: 1_500 },
-			signal: new AbortController().signal,
-		})) as [{ cancel?: boolean }];
-		expect(compactResult?.cancel).toBe(true);
+		const cancels: (boolean | undefined)[] = [];
+		for (let index = 0; index < 3; index += 1) {
+			const [result] = (await host.fire("session_before_compact", {
+				reason: "threshold",
+				preparation: { tokensBefore: 1_500 },
+				signal: new AbortController().signal,
+			})) as [{ cancel?: boolean } | undefined];
+			cancels.push(result?.cancel);
+		}
+		expect(cancels).toEqual([true, true, undefined]);
 		await host.fire("session_shutdown", { reason: "quit" });
 	});
 
@@ -1387,6 +1396,10 @@ describe("prewarm wiring", () => {
 	});
 
 	it("discards a prewarm that resolves after Esc", async () => {
+		let release = (): void => undefined;
+		const reply = new Promise<void>((resolve) => {
+			release = resolve;
+		});
 		const { manager, configPath, pagesDir } = await setup({
 			prewarm: { waitMs: 5_000 },
 		});
@@ -1399,7 +1412,7 @@ describe("prewarm wiring", () => {
 				signal: abort.signal,
 				stream: (() => ({
 					result: async () => {
-						await new Promise((resolve) => setTimeout(resolve, 40));
+						await reply;
 						return answer("p001-001 实现落地\n> 页文件怎么写 -> p001").result();
 					},
 				})) as unknown as PrewarmStream,
@@ -1412,10 +1425,16 @@ describe("prewarm wiring", () => {
 			outcome: "completed",
 		});
 		const pending = host.fire("agent_before_settle", { outcome: "completed" });
+		await vi.waitFor(() =>
+			expect(host.statuses.get("pi-download-more-ram")).toBe(
+				"waiting for prewarm…",
+			),
+		);
 		abort.abort();
 
 		expect(await pending).toEqual([undefined]);
-		await new Promise((resolve) => setTimeout(resolve, 80));
+		release();
+		await reply;
 		expect(existsSync(pagesDir)).toBe(false);
 		expect(host.notifications).toEqual([]);
 	});

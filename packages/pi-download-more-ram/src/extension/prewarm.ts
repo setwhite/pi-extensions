@@ -88,13 +88,14 @@ export async function waitForPrewarm(
 	options: WiringOptions,
 	config: Config,
 	branch: readonly SessionEntry[],
+	signal: AbortSignal | undefined,
 ): Promise<PreparedCompaction | undefined> {
 	const controller = ensureController(state, ctx, options);
 	if (controller === undefined) return undefined;
 	const key = prewarmKey(ctx, branch);
 	if (key === undefined) return undefined;
 	setStatus(ctx, "waiting for prewarm…");
-	const result = await controller.wait(key, config.prewarm.waitMs, ctx.signal);
+	const result = await controller.wait(key, config.prewarm.waitMs, signal);
 	switch (result.kind) {
 		case "ready":
 			clearStatus(ctx);
@@ -122,7 +123,8 @@ export async function triggerPrewarm(
 	options: WiringOptions,
 ): Promise<void> {
 	const config = state.config;
-	if (config?.watermark.enabled !== true) return;
+	const signal = ctx.signal;
+	if (config?.watermark.enabled !== true || signal?.aborted === true) return;
 	const usage = ctx.getContextUsage();
 	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
 	if (contextWindow === undefined || contextWindow <= 0) return;
@@ -156,7 +158,7 @@ export async function triggerPrewarm(
 		log(ctx, config, "warn", `prewarm setup failed: ${messageOf(error)}`);
 		return;
 	}
-	if (job === undefined) return;
+	if (job === undefined || signal?.aborted) return;
 	const running = controller.start(job);
 	setStatus(ctx, "prewarming directory…");
 	const done = (): void => {
