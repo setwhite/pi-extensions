@@ -2,6 +2,11 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 0.16.1 — 2026-12-11
+
+- 改：缩短 Pi 启动等待。会话启动时异步读取配置，照常补投结算。
+- 改：首次在 herdr 中调用子代理工具时，才清理过期目录并初始化 Socket 客户端。
+
 ## 0.16.0 — 2026-12-11
 
 **BREAKING**：直接使用 `./protocol` 的调用方改用 `OutboxStore.acknowledge(keys)`，只确认已投递的结算。Pi 中的 `subagent` 工具调用方式不变。
