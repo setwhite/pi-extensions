@@ -191,6 +191,18 @@ describe("loadConfig", () => {
 		expect(high.fetch.minChars).toBe(100_000);
 	});
 
+	it.each(["defaultMaxResults", "maxResultsLimit"])(
+		"search.%s 拒绝小数",
+		(field) => {
+			const configPath = writeConfig(
+				JSON.stringify({ search: { [field]: 3.7 } }),
+			);
+			expect(() => loadConfig({ configPath, env: {} })).toThrow(
+				`search.${field}: expected an integer`,
+			);
+		},
+	);
+
 	it("search.maxResultsLimit 越界被 clamp 到 1–20，defaultMaxResults 不超过 limit", () => {
 		const low = loadConfig({
 			configPath: writeConfig(

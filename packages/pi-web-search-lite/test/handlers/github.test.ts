@@ -1,3 +1,4 @@
+import { EventEmitter, once } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -169,24 +170,27 @@ describe("github handler：探测失败", () => {
 		expect(authProbes).toBe(2);
 	});
 
-	it("未登录是定论，会被缓存", async () => {
-		const stub = ghStub({
-			auth: {
-				ok: false,
-				stdout: "",
-				stderr: "You are not logged into any GitHub hosts.",
-				error: "",
-			},
-		});
-		const ctx = baseContext({ execGh: stub.exec });
+	it("gh 未登录后无需重载，登录成功就恢复 GitHub 抓取", async () => {
+		let loggedIn = false;
+		const exec: GhExecutor = async (_command, args) => {
+			if (args[0] === "--version") return ok("gh version");
+			if (args[0] !== "auth") return ok(JSON.stringify(ISSUE));
+			return loggedIn
+				? ok("Logged in")
+				: {
+						ok: false,
+						stdout: "",
+						stderr: "You are not logged into any GitHub hosts.",
+					};
+		};
+		const ctx = baseContext({ execGh: exec });
+		const url = new URL("https://github.com/o/r/issues/7");
 
-		const first = asSkip(
-			await githubHandler.run(new URL("https://github.com/o/r"), ctx),
+		expect(asSkip(await githubHandler.run(url, ctx)).reason).toContain(
+			"not authenticated",
 		);
-		await githubHandler.run(new URL("https://github.com/o/r"), ctx);
-
-		expect(first.reason).toContain("not authenticated");
-		expect(stub.calls.map((args) => args[0])).toEqual(["--version", "auth"]);
+		loggedIn = true;
+		expect(asHandled(await githubHandler.run(url, ctx)).title).toContain("#7");
 	});
 
 	it("ENOENT 是定论：归 not-found 并缓存，第二次不再探测", async () => {
@@ -325,7 +329,35 @@ describe("github handler：取消", () => {
 		expect(handled.title).toContain("#7");
 	});
 
-	it("探测途中被取消：向上抛并清掉这条缓存，下一次重新探测", async () => {
+	it("并行的 GitHub 请求不共用另一条请求的取消信号", async () => {
+		const first = new AbortController();
+		const probe = new EventEmitter();
+		const started = once(probe, "started");
+		const exec: GhExecutor = async (_command, args, options) => {
+			if (args[0] === "--version" && options.signal === first.signal) {
+				probe.emit("started");
+				await once(first.signal, "abort");
+				options.signal.throwIfAborted();
+			}
+			return ok(args[0] === "issue" ? JSON.stringify(ISSUE) : "OK");
+		};
+		const url = new URL("https://github.com/o/r/issues/7");
+		const cancelled = githubHandler.run(
+			url,
+			baseContext({ execGh: exec, signal: first.signal }),
+		);
+		await started;
+		const active = githubHandler.run(url, baseContext({ execGh: exec }));
+		const settled = Promise.allSettled([cancelled, active]);
+		first.abort();
+
+		expect(await settled).toMatchObject([
+			{ status: "rejected", reason: { name: "AbortError" } },
+			{ status: "fulfilled", value: { kind: "handled" } },
+		]);
+	});
+
+	it("探测途中被取消：向上抛并不写缓存，下一次重新探测", async () => {
 		const controller = new AbortController();
 		let versionProbes = 0;
 		let authProbes = 0;

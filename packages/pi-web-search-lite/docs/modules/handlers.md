@@ -5,5 +5,5 @@
 - `compare` 的 basehead 是单个路径段：`#`、`?`、空格与中文要逐段 `encodeURIComponent`，斜杠仍作分隔。任一侧含 `..` 就判不命中，防路径穿越。
 - 分支名含 `/` 会被解析错，请求失败后顺延；`/releases/latest` 只支持 `/releases/tag/<tag>`。
 - reddit 只换域名，正文仍由全局 `fetch.extractors` 抓。媒体域 `i.redd.it` / `v.redd.it` / `preview.redd.it` 不改写。redlib 的挑战页是 HTTP 200 且字数够，会被当成成功。
-- `gh` 可用性只缓存定论：`ENOENT` / `EACCES` 与未登录进缓存；超时和其它退出码不缓存，下次重探。调用方取消以 `AbortError` 上抛，不记成 not-found。
+- `gh` 只共享已完成的成功探测与 `ENOENT` / `EACCES` 结论。未登录可以在运行时恢复，所以不缓存。并行调用不共享在途探测，取消只影响发起那次探测的调用。
 - 代理故障可能被 `gh` 误报成凭据失效；这类结论不缓存，网络恢复后会重探。

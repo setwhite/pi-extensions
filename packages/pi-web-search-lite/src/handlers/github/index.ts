@@ -232,6 +232,8 @@ export const githubHandler: PageHandler = {
 		}
 
 		const page = renderTarget(target, outputs, settings.maxChars);
+		if (page === undefined)
+			return skip("no matching directory in the GitHub tree listing");
 		const handled: HandlerSuccess = {
 			kind: "handled",
 			handler: "github",

@@ -8,6 +8,7 @@ const EMPTY_BODY = "_(empty body)_";
 export interface TruncatedText {
 	content: string;
 	truncated: boolean;
+	fullContent?: string;
 }
 
 export interface RenderedPage extends TruncatedText {
@@ -20,6 +21,7 @@ export function truncateText(content: string, maxChars: number): TruncatedText {
 	return {
 		content: `${kept}\n\n[... truncated: original ${content.length} chars, kept first ${maxChars} chars ...]`,
 		truncated: true,
+		fullContent: content,
 	};
 }
 
@@ -27,7 +29,7 @@ export function renderTarget(
 	target: GitHubTarget,
 	outputs: string[],
 	maxChars: number,
-): RenderedPage {
+): RenderedPage | undefined {
 	const first = outputs[0] ?? "";
 	let page: { title: string; content: string };
 	switch (target.kind) {
@@ -40,12 +42,12 @@ export function renderTarget(
 				content: renderBlob(target.path, first),
 			};
 			break;
-		case "tree":
-			page = {
-				title: treeTitle(target),
-				content: renderTree(first, target.path),
-			};
+		case "tree": {
+			const content = renderTree(first, target.path);
+			if (content === undefined) return undefined;
+			page = { title: treeTitle(target), content };
 			break;
+		}
 		case "issue":
 			page = renderIssue(target, first);
 			break;
@@ -128,13 +130,14 @@ function treeTitle(target: Extract<GitHubTarget, { kind: "tree" }>): string {
 	return target.path === "" ? root : `${root}/${target.path}`;
 }
 
-function renderTree(raw: string, path: string): string {
+function renderTree(raw: string, path: string): string | undefined {
 	// 整仓列表按目录边界裁到子目录：前缀带 `/`，避免 src/ 命中 srcs/
 	const prefix = path === "" ? "" : `${path}/`;
 	const entries = raw
 		.split("\n")
 		.map((line) => line.trim())
 		.filter((line) => line !== "" && line.startsWith(prefix));
+	if (path !== "" && entries.length === 0) return undefined;
 	const lines = ["```text", ...entries.slice(0, TREE_MAX_ENTRIES), "```"];
 	if (entries.length > TREE_MAX_ENTRIES) {
 		lines.push(

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
 import type { GitHubTarget } from "../../src/handlers/github/index.ts";
 import {
@@ -7,6 +8,12 @@ import {
 import { ISSUE, PULL, RELEASE, REPO } from "./fixtures.ts";
 
 const MAX = 150_000;
+
+function renderPage(...args: Parameters<typeof renderTarget>) {
+	const page = renderTarget(...args);
+	assert.ok(page);
+	return page;
+}
 
 const repo: GitHubTarget = { kind: "repo", owner: "o", repo: "r" };
 const blob: GitHubTarget = {
@@ -66,7 +73,7 @@ const run: GitHubTarget = {
 describe("renderTarget", () => {
 	it("仓库首页：信息 + README", () => {
 		const readme = Buffer.from("# 标题\n仓库说明", "utf-8").toString("base64");
-		const page = renderTarget(repo, [JSON.stringify(REPO), readme], MAX);
+		const page = renderPage(repo, [JSON.stringify(REPO), readme], MAX);
 
 		expect(page.title).toBe("o/r");
 		expect(page.content).toContain("# o/r");
@@ -78,7 +85,7 @@ describe("renderTarget", () => {
 	});
 
 	it("blob：文件路径 + 原文", () => {
-		const page = renderTarget(blob, ["const a = 1;\n"], MAX);
+		const page = renderPage(blob, ["const a = 1;\n"], MAX);
 
 		expect(page.title).toBe("o/r/src/a.ts");
 		expect(page.content).toContain("src/a.ts");
@@ -86,7 +93,7 @@ describe("renderTarget", () => {
 	});
 
 	it("tree：路径列表 + 上限提示", () => {
-		const page = renderTarget(tree, ["src/a.ts\nsrc/b.ts"], MAX);
+		const page = renderPage(tree, ["src/a.ts\nsrc/b.ts"], MAX);
 
 		expect(page.title).toBe("o/r@main");
 		expect(page.content).toContain("src/a.ts");
@@ -94,7 +101,7 @@ describe("renderTarget", () => {
 	});
 
 	it("issue：标题 / 状态 / 作者 / 正文 / 评论", () => {
-		const page = renderTarget(issue, [JSON.stringify(ISSUE)], MAX);
+		const page = renderPage(issue, [JSON.stringify(ISSUE)], MAX);
 
 		expect(page.title).toBe("#7 崩溃：设置页空白");
 		expect(page.content).toContain("崩溃：设置页空白");
@@ -107,7 +114,7 @@ describe("renderTarget", () => {
 	});
 
 	it("pull：分支 / 变更行数 / 正文", () => {
-		const page = renderTarget(pull, [JSON.stringify(PULL)], MAX);
+		const page = renderPage(pull, [JSON.stringify(PULL)], MAX);
 
 		expect(page.title).toBe("#12 修复设置页白屏");
 		expect(page.content).toContain("MERGED");
@@ -117,14 +124,14 @@ describe("renderTarget", () => {
 	});
 
 	it("pull /files：diff 代码块", () => {
-		const page = renderTarget(pullFiles, ["diff --git a/x b/x\n+line"], MAX);
+		const page = renderPage(pullFiles, ["diff --git a/x b/x\n+line"], MAX);
 
 		expect(page.content).toContain("```diff");
 		expect(page.content).toContain("+line");
 	});
 
 	it("release：tag / 作者 / 正文", () => {
-		const page = renderTarget(release, [JSON.stringify(RELEASE)], MAX);
+		const page = renderPage(release, [JSON.stringify(RELEASE)], MAX);
 
 		expect(page.title).toBe("v0.2.0");
 		expect(page.content).toContain("v0.2.0");
@@ -135,21 +142,21 @@ describe("renderTarget", () => {
 
 describe("renderTarget：jq 输出直出", () => {
 	it("commit：标题带短 sha，正文原样", () => {
-		const page = renderTarget(commit, ["- Author: alice <a@b>"], MAX);
+		const page = renderPage(commit, ["- Author: alice <a@b>"], MAX);
 
 		expect(page.title).toBe("o/r@58fddbe");
 		expect(page.content).toBe("- Author: alice <a@b>");
 	});
 
 	it("compare：标题带 spec", () => {
-		const page = renderTarget(compare, ["- Status: ahead"], MAX);
+		const page = renderPage(compare, ["- Status: ahead"], MAX);
 
 		expect(page.title).toBe("o/r main...dev");
 		expect(page.content).toBe("- Status: ahead");
 	});
 
 	it("run：摘要与失败日志拼接，空的附加输出被丢掉", () => {
-		const page = renderTarget(run, ["JOBS\nX test in 30s", ""], MAX);
+		const page = renderPage(run, ["JOBS\nX test in 30s", ""], MAX);
 
 		expect(page.title).toBe("o/r run 42652602921");
 		expect(page.content).toBe("JOBS\nX test in 30s");
@@ -177,7 +184,7 @@ describe("truncateText", () => {
 
 describe("renderTarget 超 maxChars", () => {
 	it("按 maxChars 截断并标记", () => {
-		const page = renderTarget(issue, [JSON.stringify(ISSUE)], 120);
+		const page = renderPage(issue, [JSON.stringify(ISSUE)], 120);
 
 		expect(page.truncated).toBe(true);
 		expect(page.content).toContain("[... truncated:");

@@ -50,6 +50,20 @@ describe("github handler：tree 子目录", () => {
 		expect(result.content).not.toContain("test/x.ts");
 	});
 
+	it("递归列表里没有该目录时顺延，而不是返回空正文成功", async () => {
+		const stub = ghStub({ reply: () => ok(FULL_TREE) });
+
+		const result = await githubHandler.run(
+			new URL("https://github.com/o/r/tree/main/missing"),
+			baseContext({ execGh: stub.exec }),
+		);
+
+		expect(result).toMatchObject({
+			kind: "skipped",
+			reason: expect.stringContaining("no matching directory"),
+		});
+	});
+
 	it("仓库根照旧渲染全部条目，标题不带子目录", async () => {
 		const stub = ghStub({ reply: () => ok(FULL_TREE) });
 

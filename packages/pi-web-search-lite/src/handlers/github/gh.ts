@@ -1,4 +1,4 @@
-/** gh 子进程层：执行器、env、`gh --version` + `gh auth status` 可用性探测（按 command 进程内缓存一次）。 */
+/** gh 子进程层：执行器、env、`gh --version` + `gh auth status` 可用性探测。 */
 
 import { execFile } from "node:child_process";
 import type { GhExecResult, GhExecutor, GhRunOptions } from "../types.ts";
@@ -83,36 +83,26 @@ interface ProbeOptions {
 	signal?: AbortSignal;
 }
 
-/** not-found / auth 是定论；transport 不是——一次网络故障不该把本会话的 GitHub 处理锁死。 */
+/** 认证和网络状态可在会话运行时恢复，失败后下一次调用重探。 */
 interface ProbeFailure {
 	kind: "not-found" | "auth" | "transport";
 	reason: string;
 }
 
-const probeCache = new Map<string, Promise<GhAvailability>>();
+const probeCache = new Map<string, GhAvailability>();
 
-/** 进程内缓存一次探测，不做逐 URL 探测。取消在入口就拒绝：既不起子进程，也不碰缓存。 */
-export function checkGhAvailable(
+/** 只共享已完成的结论；在途探测仍由各自调用方取消。 */
+export async function checkGhAvailable(
 	command: string,
 	options: ProbeOptions,
 ): Promise<GhAvailability> {
-	if (options.signal?.aborted === true) return Promise.reject(abortError());
-	const key = command;
-	const cached = probeCache.get(key);
-	if (cached) return cached;
-	const probe = runProbe(command, options).then(
-		({ availability, cache }) => {
-			if (!cache) probeCache.delete(key);
-			return availability;
-		},
-		(error: unknown) => {
-			// 取消与异常都不是结论：连同失败一起把条目清掉，别让一次被中断的探测污染本会话
-			probeCache.delete(key);
-			throw error;
-		},
-	);
-	probeCache.set(key, probe);
-	return probe;
+	if (options.signal?.aborted === true) throw abortError();
+	const cached = probeCache.get(command);
+	if (cached !== undefined) return cached;
+	const { availability, cache } = await runProbe(command, options);
+	if (cache && (availability.ok || !probeCache.has(command)))
+		probeCache.set(command, availability);
+	return availability;
 }
 
 /** 清空探测缓存；仅测试用。 */
@@ -120,7 +110,7 @@ export function resetGhProbeCache(): void {
 	probeCache.clear();
 }
 
-/** 一次探测：走通就把同一份 env 交给业务命令。auth 结论可缓存，传输层故障不缓存。 */
+/** 一次探测：走通就把同一份 env 交给业务命令。 */
 async function runProbe(
 	command: string,
 	options: ProbeOptions,
@@ -131,7 +121,7 @@ async function runProbe(
 		return { availability: { ok: true, env }, cache: true };
 	return {
 		availability: { ok: false, reason: outcome.reason },
-		cache: outcome.kind !== "transport",
+		cache: outcome.kind === "not-found",
 	};
 }
 

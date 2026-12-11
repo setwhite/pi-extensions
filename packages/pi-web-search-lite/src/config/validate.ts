@@ -10,6 +10,7 @@ import {
 	optionalString,
 	readBoolean,
 	readEnum,
+	readInteger,
 	readNullableNumber,
 	readNumber,
 	readString,
@@ -295,14 +296,14 @@ function readSearch(value: unknown, errors: Errors): SearchSettings {
 		"search",
 		errors,
 	);
-	const maxResultsLimit = readNumber(
+	const maxResultsLimit = readInteger(
 		raw.maxResultsLimit,
 		DEFAULT_MAX_RESULTS_LIMIT,
 		"search.maxResultsLimit",
 		errors,
 		RANGES.maxResultsLimit,
 	);
-	const defaultMaxResults = readNumber(
+	const defaultMaxResults = readInteger(
 		raw.defaultMaxResults,
 		DEFAULT_MAX_RESULTS,
 		"search.defaultMaxResults",

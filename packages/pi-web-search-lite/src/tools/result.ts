@@ -24,6 +24,8 @@ export interface FinalizeOptions {
 	maxInlineChars: number | null;
 	maxInlineLines: number | null;
 	spillToFile: boolean;
+	/** 正文已在上游截断时，只把原文用于 spill。 */
+	fullText?: string;
 	/** spill 根目录（`config.spillRoot`）；只在截断且 spillToFile 为真时用到。 */
 	spillRoot: string;
 	/** 会话标识：每个会话一个子目录。缺省归到 `unscoped`。 */
@@ -49,14 +51,14 @@ export async function finalizeContent(
 		maxBytes: clampToHost(options.maxInlineChars, DEFAULT_MAX_BYTES),
 		maxLines: clampToHost(options.maxInlineLines, DEFAULT_MAX_LINES),
 	});
-	if (!result.truncated)
+	if (!result.truncated && options.fullText === undefined)
 		return { content: text, truncated: false, fullOutputPath: undefined };
 
 	let fullOutputPath: string | undefined;
 	let spillFailure: string | undefined;
 	if (options.spillToFile) {
 		try {
-			fullOutputPath = await writeSpill(text, options);
+			fullOutputPath = await writeSpill(options.fullText ?? text, options);
 		} catch (error) {
 			// 落盘失败不该连累这次抓取：正文还在，用一行说清楚没写成
 			spillFailure = error instanceof Error ? error.message : String(error);
@@ -64,7 +66,11 @@ export async function finalizeContent(
 	}
 
 	const notes = [
-		`[... output truncated: ${result.totalLines} lines / ${result.totalBytes} bytes total, kept ${result.outputLines} lines here.]`,
+		...(result.truncated
+			? [
+					`[... output truncated: ${result.totalLines} lines / ${result.totalBytes} bytes total, kept ${result.outputLines} lines here.]`,
+				]
+			: []),
 		fullOutputPath !== undefined
 			? `Full output written to ${fullOutputPath}; read that file to continue.`
 			: spillFailure !== undefined

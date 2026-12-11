@@ -118,6 +118,7 @@ export async function executeFetch(
 		url: string;
 		title: string;
 		content: string;
+		fullContent?: string;
 		source: FetchSource;
 		truncated: boolean;
 	};
@@ -126,6 +127,7 @@ export async function executeFetch(
 			url: handlerRun.result.url,
 			title: handlerRun.result.title,
 			content: handlerRun.result.content,
+			fullContent: handlerRun.result.fullContent,
 			source: handlerRun.result.handler as FetchSource,
 			truncated: handlerRun.result.truncated,
 		};
@@ -146,6 +148,7 @@ export async function executeFetch(
 			url: extracted.url,
 			title: extracted.title ?? extracted.url,
 			content: extracted.content,
+			fullContent: extracted.fullContent,
 			source: extracted.extractor,
 			truncated: extracted.truncated,
 		};
@@ -162,6 +165,10 @@ export async function executeFetch(
 
 	const envelope = await finalizeContent(`${header}\n\n${page.content}`, {
 		...config.context,
+		fullText:
+			page.fullContent === undefined
+				? undefined
+				: `${header}\n\n${page.fullContent}`,
 		spillRoot: config.spillRoot,
 		sessionId,
 		fileStem: "web-fetch",
@@ -171,7 +178,7 @@ export async function executeFetch(
 		title: page.title,
 		source: page.source,
 		mode: "extract",
-		chars: page.content.length,
+		chars: (page.fullContent ?? page.content).length,
 		visibleChars: envelope.content.length,
 		truncated: page.truncated || envelope.truncated,
 		handlerSkips,

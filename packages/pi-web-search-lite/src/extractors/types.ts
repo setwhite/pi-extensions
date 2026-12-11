@@ -53,4 +53,5 @@ export class ExtractError extends Error {
 export interface ExtractedPage extends ExtractedContent {
 	extractor: ExtractorId;
 	truncated: boolean;
+	fullContent?: string;
 }

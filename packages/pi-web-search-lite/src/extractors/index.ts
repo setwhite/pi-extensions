@@ -73,6 +73,7 @@ export async function extractWithChain(
 					? `${content.slice(0, ctx.maxCharsPerPage)}\n\n[... truncated: original ${content.length} chars, kept first ${ctx.maxCharsPerPage} chars ...]`
 					: content,
 				truncated,
+				...(truncated ? { fullContent: content } : {}),
 			};
 		} catch (error) {
 			// 调用方取消不是「这家提取器不行」：继续试只会把取消伪装成全链失败

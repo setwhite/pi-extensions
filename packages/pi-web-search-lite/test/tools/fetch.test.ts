@@ -328,6 +328,51 @@ describe("executeFetch：截断与失败", () => {
 		expect(readFileSync(path ?? "", "utf-8")).toContain("长正文");
 	});
 
+	it.each([
+		{ source: "html", maxInlineChars: null },
+		{ source: "html", maxInlineChars: 1_000 },
+		{ source: "github", maxInlineChars: null },
+	])(
+		"$source 正文先被截断时，spill 仍保留尾部（内联上限 $maxInlineChars）",
+		async ({ source, maxInlineChars }) => {
+			const tail = "END OF THE FULL ARTICLE";
+			const body = "Useful words in the full article. ".repeat(100) + tail;
+			const http = fakeHttp(() => ({
+				text: `<html><body><article><p>${body}</p></article></body></html>`,
+			}));
+			const stub = ghStub({
+				reply: () => ({
+					ok: true,
+					stdout: JSON.stringify({ ...ISSUE, body }),
+					stderr: "",
+				}),
+			});
+			const result = await executeFetch(
+				makeConfig({
+					fetch: { extractors: ["html"], maxCharsPerPage: 1_000 },
+					handlers: { github: { maxChars: 1_000 } },
+					context: { maxInlineChars, spillToFile: true },
+				}),
+				{
+					url:
+						source === "github"
+							? "https://github.com/o/r/issues/7"
+							: "https://example.com/long",
+				},
+				undefined,
+				{ http, execGh: stub.exec },
+			);
+			const path = result.details.fullOutputPath;
+			if (path) spilled.push(path);
+
+			expect(result.details.source).toBe(source);
+			expect(result.details.truncated).toBe(true);
+			expect(firstText(result)).not.toContain(tail);
+			expect(path).toBeDefined();
+			expect(readFileSync(path ?? "", "utf-8")).toContain(tail);
+		},
+	);
+
 	it("全部提取器失败时抛错并汇总原因", async () => {
 		const http = fakeHttp(() => ({ text: "<html><body>太短</body></html>" }));
 

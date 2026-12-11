@@ -43,6 +43,7 @@ export interface HandlerSuccess {
 	title: string;
 	content: string;
 	truncated: boolean;
+	fullContent?: string;
 }
 
 /** 命中但未处理：工具层据此在结果里注明顺延原因。 */

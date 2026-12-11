@@ -142,6 +142,20 @@ export function readNumber(
 	return clamp(value, range);
 }
 
+export function readInteger(
+	value: unknown,
+	fallback: number,
+	path: string,
+	errors: Errors,
+	range: readonly [number, number],
+): number {
+	if (value !== undefined && !Number.isInteger(value)) {
+		errors.push(`${path}: expected an integer, got ${JSON.stringify(value)}`);
+		return clamp(fallback, range);
+	}
+	return readNumber(value, fallback, path, errors, range);
+}
+
 export function readNullableNumber(
 	value: unknown,
 	path: string,
