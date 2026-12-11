@@ -1,12 +1,8 @@
 # 架构 · pi-todo-lite
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块页只写代码读不出的内容，见 `docs/modules/`，字段与默认值以代码和测试为准。
-
 ## 1. 命名与拆分规则
 
-- 一个模块一个目录，对外只经 `index.ts`。`src/index.ts` 是入口，不算模块。
 - 模块名小写、职责名词：`config`、`plan`、`view`、`tool`、`command`、`overlay`、`extension`。
-- 模块内一个文件一件事；`types.ts` 只放该模块对外的契约。
 - 测试在 `test/<模块>/` 镜像；入口与组合模块由 `test/index.test.ts` 覆盖。
 - 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
 
@@ -25,22 +21,7 @@
 
 ## 3. 依赖方向
 
-依赖只能从上往下。反向引用不允许。
-
-| 从 | 可以引用的本地模块 |
-|---|---|
-| `config/` | 无 |
-| `plan/` | 无 |
-| `view/` | `plan/`（只取类型） |
-| `tool/` | `config/`、`plan/`、`view/` |
-| `command/` | `config/`、`plan/`、`view/` |
-| `overlay/` | `config/`、`plan/`、`view/` |
-| `extension/` | `command/`、`config/`、`overlay/`、`plan/`、`tool/` |
-| `src/index.ts` | `command/`、`extension/` |
-
-模块出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：宿主包、`typebox`、`node:` 各允许出现在哪个文件，由它钉住。`edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`），改图时两边一起改。
-
-宿主包只在 `extension/` 取值，`src/index.ts`、`command/`、`overlay/` 与 `tool/` 只取类型；`pi-tui` 的取值只在 `overlay/`，`command/` 与 `extension/` 只取类型；`typebox` 只在 `tool/`；`node:` 只在 `config/` 与 `command/`。浮窗需要的宽度截断在 `overlay/` 内完成，其余模块只收发普通值，测试不用 mock 宿主。
+本地边由本包 `scripts/import-graph.mjs` 执行（`pnpm check:imports`），本节不复述。非推断项：宿主包只在 `extension/` 取值，`pi-tui` 取值只在 `overlay/`，`typebox` 只在 `tool/`，`node:` 只在 `config/` 与 `command/`；其余模块只取类型或收普通值。
 
 ## 4. 不变量
 
@@ -57,18 +38,7 @@ README 的配置示例故意抄一份 `DEFAULTS`，由 `test/docs.test.ts` 逐�
 
 ## 5. 测试 seam
 
-测试只经模块的公开边界。
-
-| 模块 | 测试文件 | 边界 |
-|---|---|---|
-| `config/` | `test/config/config.test.ts` | `loadConfig({ agentDir } 或 { configPath })` |
-| `plan/` | `test/plan/plan.test.ts` | `validateTasks` / `replayTasks` / `formatTasks` |
-| `view/` | `test/view/view.test.ts` | 渲染函数与导出/解析函数 |
-| 入口 | `test/index.test.ts` | 注册的工具、命令、快捷键与事件；浮窗生命周期 |
-| 文档 | `test/docs.test.ts` | README 配置块与 `DEFAULTS` 逐字一致 |
-| 发布 | `test/package.test.ts` | `files` 与实际文件一致，测试与文档不发布 |
-
-`test/index.test.ts` 用 fake api + fake ctx，不启真终端；不 mock 模块内部。`command/`、`extension/`、`overlay/`、`tool/` 不另建测试目录，行为由入口 seam 覆盖。
+测试只经模块公开边界；seam 见 `test/<module>/` 与 `test/index.test.ts`。入口用 fake api + fake ctx；`command/`、`extension/`、`overlay/`、`tool/` 的行为由入口 seam 覆盖。
 
 ## 6. 文档职责
 
@@ -81,8 +51,6 @@ README 的配置示例故意抄一份 `DEFAULTS`，由 `test/docs.test.ts` 逐�
 | `docs/decisions/` | 背景、定成什么、为什么、代价 | 字段表、契约细节 |
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
 | `CHANGELOG.md` | 各版本的用户可见变更 | 契约与理由 |
-
-内容归属冲突时以本表裁决。跨文档只允许指针，不允许复述。
 
 ## 7. 约束
 

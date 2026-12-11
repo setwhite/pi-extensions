@@ -25,19 +25,9 @@
 
 ## 3. 依赖方向
 
-~~~text
-bin -> cli
-cli -> cli
-cli -> pi-herdr-subagents-lite/config
-cli -> pi-herdr-subagents-lite/herdr
-cli -> pi-herdr-subagents-lite/protocol
-cli -> pi-herdr-subagents-lite/run
-~~~
+依赖只有一条：`bin -> cli`，包外只认 Core 的四个窄出口与 `node:*`。这张表由 `scripts/import-graph.mjs` 与 `test/boundary.test.ts` 执行；改边先改脚本，本节不复述。
 
-- 包外只认这四个窄出口与 `node:*`；禁止 `pi-herdr-subagents-lite` 根入口、`extension`、`tool`、`child`、`@earendil-works/pi-coding-agent`、`typebox`。
-- run 记录的读写只经 `protocol` 的 `readTextFile` / `writeRunMeta` / `readRunMeta` / `listRunMetas`。插件目录是包内静态资源，`install.ts` 用 `node:fs` 复制它；`exec.ts` 用 `node:child_process` 跑 `agy`。除这两处外 CLI 不直接碰文件与子进程。
-- `node:util` 的 `parseArgs` 是唯一参数解析器。
-- 上述边由 `scripts/import-graph.mjs`（`pnpm check:imports`）与 `test/boundary.test.ts` 执行：前者查模块边与包外白名单，后者直接断言源码里的 import 字面量与 150 行上限。改边界先改本文档。
+非推断项：run 记录的读写只经 `protocol`；插件目录复制用 `node:fs`（`install.ts`），`agy` 子进程用 `node:child_process`（`exec.ts`），其余文件不碰文件与子进程。
 
 ## 4. 不变量
 
@@ -64,13 +54,7 @@ cli -> pi-herdr-subagents-lite/run
 
 ## 5. 测试 seam
 
-| seam | 用法 | 覆盖 |
-|---|---|---|
-| `cliEnv` + fake `HerdrClient` + 真实临时目录 | 注入环境、标准流、时钟与信号；两个 `cliEnv` 共用一个根目录即两个进程 | `spawn` 落盘与白名单、跨进程 `steer` / `stop` 接管、`wait` 终态与 `stalled`、信号不关子 pane、错误码与僵尸槽位 |
-| `commandFake`（`CliDeps.runCommand`） | 记录外部命令调用并返回预设 `code` / `stdout` / `stderr`，不真跑子进程 | `install-plugin` 的全局与工作区两条路径、`agy` 缺失与非 0 退出 |
-| `test/boundary.test.ts` | 读源码 import 字面量与行数 | 包外白名单、零宿主依赖、单文件 150 行 |
-
-mock 只有两处：注入的 `HerdrClient` 与 `runCommand`。不 mock 模块内部，不 mock Node fs。
+测试只经 `src/cli/` 的公开入口；seam 与覆盖见 `test/` 下的文件名。mock 只有注入的 `HerdrClient` 与 `runCommand`，不 mock 模块内部，不 mock Node fs。
 
 ## 6. 文档职责
 
@@ -81,8 +65,6 @@ mock 只有两处：注入的 `HerdrClient` 与 `runCommand`。不 mock 模块�
 | `docs/modules/cli.md` | 代码读不出的原因、顺序、副作用、不变量与取舍 | 依赖方向、契约字段表 |
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
 | `../../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md` | CLI 契约与验收 | 决策理由、内部签名 |
-
-内容归属冲突时以本表裁决。跨文档只允许指针，不允许复述。
 
 ## 7. 约束
 

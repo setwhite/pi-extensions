@@ -44,12 +44,13 @@ pnpm install # once at the root; all six packages share pnpm-lock.yaml
 
 ### Checks
 
-Four checks, all run from the repository root:
+Five checks, all run from the repository root:
 
 ```sh
-pnpm check         # the four checks below, in order
+pnpm check         # the five checks below, in order
 pnpm lint          # biome checks format and lint; warnings fail
 pnpm check:imports # dependency direction and module exports, from each package's scripts/import-graph.mjs
+pnpm check:docs    # links, module pages and duplicated paragraphs in agent-facing docs
 pnpm typecheck     # tsc --noEmit in every package
 pnpm test          # vitest; no network
 ```
@@ -90,9 +91,9 @@ export PI_E2E_KEEP=1        # keep the e2e temp directory
 git config core.hooksPath .githooks # enable the commit hook
 ```
 
-pre-commit runs the three static checks (`pnpm lint`, `pnpm check:imports`, `pnpm typecheck`) and stops there; tests stay out. To include tests before a commit, run `pnpm -C packages/<pkg> check` first.
+pre-commit runs the four static checks (`pnpm lint`, `pnpm check:imports`, `pnpm check:docs`, `pnpm typecheck`) and stops there; tests stay out. To include tests before a commit, run `pnpm -C packages/<pkg> check` first.
 
-CI runs all four checks on Linux (Node 22 and 24) and Windows (Node 22), see [ci.yml](.github/workflows/ci.yml).
+CI runs all five checks on Linux (Node 22 and 24) and Windows (Node 22), see [ci.yml](.github/workflows/ci.yml).
 
 ## Release
 

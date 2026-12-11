@@ -37,32 +37,7 @@
 
 ## 3. 依赖方向
 
-~~~text
-index -> child
-index -> extension
-child -> protocol
-child ..> config       (type-only)
-extension -> tool
-extension -> protocol
-extension -> run
-extension -> herdr
-extension -> config
-tool -> run
-tool -> protocol
-tool ..> config        (type-only)
-run -> protocol
-run -> herdr
-~~~
-
-- 只能沿箭头依赖，禁止反向 import。`config`、`herdr`、`protocol` 是叶子，彼此不 import，只认 Node 内置模块。
-- `config` 只认 Node 的文件和路径模块。Pi 主壳从宿主取 agent 目录；`agy2pi` 仍用纯函数 `agentDir(configured, home)`。
-- `protocol` 是结果文件、`run.json` 与 outbox 的唯一落盘口：`node:fs/promises` 只出现在 `config`、`protocol`、`run/prune.ts` 与 `run/worktree.ts`；`readTextFile` 是文本参数（如 `--context-file`）的唯一读取入口。
-- `node:child_process` 只出现在 `run/worktree.ts`：herdr 已经收掉 workspace 时，回收只剩磁盘上的 git checkout（[`research/0010`](research/0010-worktree-remove-and-pane-busy.md)）。
-- `herdr` 只认 `node:net`，不知道 run、工具与状态机。
-- `run` 不 import pi，也不拼 pi 的 argv / env：命令边界在 `run/child.ts`（只声明 `kind` / `args` / `env` 三个位置），pi 的具体值由 `extension/pi-child.ts` 注入。`herdr.startAgent` 的 `kind` 同样由调用方传。
-- 宿主包 `@earendil-works/pi-coding-agent` 只在 `extension/index.ts` 取 agent 目录；`src/index.ts`、`tool/index.ts`、`child/index.ts` 与 `child/tool.ts` 只取类型。`typebox` 只在 `tool/schema.ts` 与 `child/tool.ts`。
-- 子侧零主侧依赖：`child` 只 import `protocol`，以及 `config` 的类型（运行期不读配置）；宿主面仅 pi 的类型与 `typebox` schema。`src/index.ts` 按深度动态加载，子进程根本不加载主侧模块。
-- 上述边与模块出口由仓库根的 `scripts/check-imports.mjs` 执行（`pnpm check:imports`）。改图时同步改本包 `scripts/import-graph.mjs` 的 `edges` / `singleImport`。`test/boundary.test.ts` 直接断言分层：Core 零宿主依赖，`child` 零主侧依赖。
+三层依赖由 `scripts/import-graph.mjs` 与 `test/boundary.test.ts` 执行，本节不复述。非推断项：`config`/`herdr`/`protocol` 是叶子；`node:fs/promises` 只在 `config`、`protocol`、`run/prune.ts`、`run/worktree.ts`；`node:child_process` 只在 `run/worktree.ts`；`run` 不拼 pi 的 argv/env，边界在 `run/child.ts`。
 
 ## 4. 不变量
 
@@ -73,21 +48,7 @@ run -> herdr
 
 ## 5. 测试 seam
 
-`test/` 按被测模块分目录：`config/` `herdr/` `protocol/` `run/` `tool/` `extension/` `child/`。装配与入口装配的测试是 `test/index.test.ts`，分层约束是 `test/boundary.test.ts`。共享夹具放 `test/support/`。一个文件一个行为面，单文件同样 150 行上限。
-
-| seam | 用法 | 覆盖 |
-|---|---|---|
-| `run/rules.ts` | 纯函数，表驱动，零 mock | id 校验、状态迁移、槽位、信封截断 |
-| `protocol/*` + 临时目录 + 真实 fs | 真实读写，不 mock fs | runKey 生成、原子替换、seq 单调、每回合 `output-<seq>.md`、`questions.json` 保状态、outbox 去重 / 过期 / 分会话上限 |
-| `createRunService` + fake `HerdrClient` + 临时 runs 目录 | 注入 fake client，手动 resolve `agent.wait`，真实 fs 写 `result.json` | spawn、steer 打断与超时兜底、stop 幂等与 `removeWorktree`（含 `workspace_not_found` 的磁盘兜底与调用顺序）、done 自动关 pane、worktree 回滚、`agent_pane_busy` 退避重试、pane 消失兜底、无 result 兜底、收尾不投递、长等 abort、`stalled` 提醒不杀 pane、`state: "error"` 结算 failed、等就绪中取消 |
-| `createTransport` / `createHerdrClient` + 假本地 Socket | 真实 named pipe / UDS 上跑假服务端，逐行 JSON-RPC | 结果帧、错误码、超时、断线重连、abort 销毁 socket、命令参数映射 |
-| fake pi 扩展 API（主侧） | `test/support/fake-pi.ts` 记录注册与投递，手动触发事件 | 忙时只落盘、`turn_end` 注入、空闲才投递、收尾关 pane |
-| `test/index.test.ts` + 两个入口 | 按 `PI_SUBAGENT_DEPTH` 断言实际加载的模块 | 深度 0 装 `extension`，>= 1 只装 `child` |
-| fake pi 扩展 API（子侧 `child`） | 同一套 fake pi，只触发 `turn_end` 与工具调用 | 只注册 `request_input`、`turn_end` 落盘、`outcome` 为 error / aborted 时写结构化错误 |
-| `createDelivery` + 真实 outbox + 假 pi | `test/support/delivery-env.ts` 拨忙闲、写盘失败与会话身份 | 忙时只写 outbox、`drain` 与 `flush` 只消费一次、投递失败保留条目、两个会话共用一份 outbox 各投自己的 |
-| `test/boundary.test.ts` + `scripts/import-graph.mjs` | 读源码 import 语句与依赖表比对 | Core 零 pi / 零 `typebox`、子侧零主侧依赖、模块出口、单文件 150 行 |
-
-mock 只有两处：注入的 `HerdrClient`、fake pi 扩展 API。不 mock 模块内部，不 mock Node fs。真实 herdr 行为变化时，先补[研究记录](research/README.md)再改代码。
+测试只经模块公开边界；seam 见 `test/<module>/` 与测试名。mock 只有注入的 `HerdrClient` 与 fake pi 扩展 API；不 mock 模块内部，不 mock Node fs。真实 herdr 行为变化时先补研究记录。
 
 ## 6. 文档职责
 

@@ -4,9 +4,7 @@
 
 ## 1. 命名与拆分规则
 
-- 一个模块一个目录，对外只经 `index.ts`。`src/index.ts` 是入口，不算模块。
 - 模块名小写、职责名词；领域缩写可用（`fs`、`http`）。
-- 模块内一个文件一件事；`types.ts` 只放该模块对外的契约。
 - 模块文档放 `docs/modules/<module>.md`，与模块同名；子模块页用 kebab-case（如 `wait-for.md`）。
 - 测试放 `test/<域>/`：Pi 扩展侧按 `src/` 模块，Chrome 扩展侧统一在 `test/extension/`。seam 表是准绳。
 - 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
@@ -107,8 +105,6 @@
 | `docs/decisions/` | 背景、决定了什么、为什么、砍了什么 | 字段表、契约细节 |
 | `docs/research/` | 外部世界的实测数据 | 本包的契约与决策 |
 | `CHANGELOG.md` | 各版本的用户可见变更 | 契约与理由 |
-
-内容归属冲突时以本表裁决。跨文档只允许指针，不允许复述内容。
 
 `docs/decisions/` 一条一文件，编号即顺序。新决策取最大号加一。改其中一条时新开一条，并在旧条注明取代关系。删减项不新开文件，追加进 [0007](decisions/0007-drop-redundant-pieces.md)。
 

@@ -1,12 +1,8 @@
 # 架构 · pi-ask-question-lite
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块页只写代码读不出的内容，见 `docs/modules/`，字段与默认值以代码和测试为准。
-
 ## 1. 命名与拆分规则
 
-- 一个模块一个目录，对外只经 `index.ts`。`src/index.ts` 是入口，不算模块。
 - 模块名小写、职责名词：`config`、`schema`、`state`、`view`、`preview`、`component`、`extension`。
-- 模块内一个文件一件事；`types.ts` 只放该模块对外的契约。
 - 测试在 `test/<模块>/` 镜像；入口与组合模块由 `test/index.test.ts` 覆盖。
 - 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
 
@@ -25,22 +21,7 @@
 
 ## 3. 依赖方向
 
-| 从 | 可以引用的本地模块 |
-|---|---|
-| `config/` | 无 |
-| `schema/` | 无 |
-| `state/` | `schema/`（仅 `import type`） |
-| `view/` | `schema/`、`state/`（仅 `import type`） |
-| `preview/` | 无 |
-| `component/` | `config/`、`preview/`、`schema/`（仅 `import type`）、`state/`、`view/` |
-| `extension/` | `component/`、`config/`、`preview/`、`schema/`、`state/`、`view/` |
-| `src/index.ts` | `extension/`、`preview/` |
-
-宿主包与 `node:` 的模块出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：`@earendil-works/pi-coding-agent` 的取值只在 `preview/` 与 `extension/`，入口和 `component/` 只取类型；`@earendil-works/pi-tui` 的取值在 `component/`、`extension/` 与 `preview/`；`typebox` 只在 `extension/`；`node:` 只在 `config/`。本地 `type` 边由 `typeOnlyIn` 钉住：`state/` 拿 `schema/`、`view/` 拿 `schema/` 与 `state/`、`component/` 拿 `schema/` 都必须是 `import type`。
-
-`edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`）。改图时两边一起改。
-
-渲染与按键能力集中在 `component/` 与 `preview/`，`extension/` 只做注册与执行；其余模块只收发普通值，测试不用 mock 宿主。
+本地边与 `import type` 要求由本包 `scripts/import-graph.mjs` 执行（`pnpm check:imports`），本节不复述。非推断项：宿主包取值只在 `preview/` 与 `extension/`；`typebox` 只在 `extension/`；`node:` 只在 `config/`。
 
 ## 4. 不变量
 
@@ -56,19 +37,7 @@
 
 ## 5. 测试 seam
 
-每个模块只经一个公开边界测。
-
-| 模块 | 测试文件 | 边界 |
-|---|---|---|
-| `config/` | `test/config/config.test.ts` | `loadConfig({ agentDir } 或 { configPath })` |
-| `schema/` | `test/schema/schema.test.ts` | `parseAskInput(input, limits)` |
-| `state/` | `test/state/state.test.ts` | `createSession(questions)` 与 `reduce(session, action)` |
-| `view/` | `test/view/view.test.ts` | `renderPanel(session, layout, style)` 与 `summarize(outcome)` |
-| 入口 | `test/index.test.ts` | 注册的 `ToolDefinition` 与 `ctx.ui.custom` 拉起的组件；喂按键，看 `done` 的结果与事件。缓存用例用 `MARKDOWN_CACHE_LIMIT` 与 `Markdown.prototype.render` 的调用计数当探针 |
-| 文档 | `test/docs.test.ts` | README 配置块与 `DEFAULTS` 一致 |
-| 发布 | `test/package.test.ts` | `files` 与实际文件一致 |
-
-`test/index.test.ts` 用 fake api + fake ctx，不启真终端；不 mock 模块内部。`component/`、`extension/`、`preview/` 不另建测试目录，行为由入口 seam 覆盖。
+测试只经每个模块的公开边界；seam 见 `test/<module>/` 的文件与测试名。入口测试用 fake api + fake ctx，不启真终端；不 mock 模块内部。
 
 ## 6. 文档职责
 
@@ -82,8 +51,6 @@
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
 | `docs/audit/` | 独立验收结论与质量建议 | 契约细节 |
 | `docs/todos/` | 任务拆解与进度 | 契约细节 |
-
-内容归属冲突时以本表裁决。跨文档只允许指针，不允许复述。
 
 ## 7. 约束
 

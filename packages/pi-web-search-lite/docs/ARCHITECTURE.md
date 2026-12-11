@@ -4,7 +4,6 @@
 
 ## 1. 命名与拆分规则
 
-- 一个模块一个目录，对外只经 `index.ts`。`src/index.ts` 是入口，不算模块。
 - 模块名小写、职责名词；集合型模块用复数（`providers`、`extractors`、`handlers`）。
 - 模块内一个文件一件事，多文件模块在目录内平铺（如 `src/providers/tavily.ts`）。
 - 模块文档放 `docs/modules/<module>.md`，与模块同名；子模块页用 kebab-case。
@@ -27,31 +26,7 @@
 
 ## 3. 依赖方向
 
-下图路径都相对 `src/`。
-
-```
-index.ts
-  └─→ extension/index.ts
-        ├─→ config/index.ts（不依赖任何业务模块）
-        └─→ tools/search.ts ─→ providers/ ─┐
-            tools/fetch.ts ──→ extractors/ ─┴─→ http/index.ts ─→ ssrf/index.ts
-                             ├─→ handlers/（gh 子进程，不走 http/）
-                             └─→ ssrf/index.ts（入口 URL 校验）
-tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/render.ts（pi-tui）
-```
-
-主图未画的补充边：
-
-- 值边：扩展入口从 Pi 取 agent 目录。`src/tools/{search,fetch}.ts → src/tools/render.ts`。这条边把 `renderCall` / `renderResult` 挂到工具定义上。
-- 运行时依赖：`src/http/index.ts` 调宿主的 `globalThis.fetch`，不是 import 边。代理与 dispatcher 由 pi 装好的那份 fetch 负责（[DEC-0015](decisions/0015-proxy-follows-pi.md)）。
-- type-only 边：`src/index.ts ⇢ 宿主 ExtensionAPI`；`src/extension/index.ts ⇢ 宿主 ExtensionAPI`；`src/tools/render.ts ⇢ src/tools/{search,fetch}.ts`，复用 `SearchDetails` / `SearchParams`、`FetchDetails` / `FetchParams`。
-
-规则：
-
-- 只能沿图中箭头依赖，禁止反向 import。`src/index.ts` 只依赖 `extension/`。`config/` 不 import 业务模块。`ssrf/` 不依赖仓库内其它模块。`http/` 只依赖 `ssrf/`。
-- `providers/` / `extractors/` / `handlers/` 三者互不依赖。需要组合时由 `tools/` 编排。
-- 宿主包 `@earendil-works/pi-coding-agent` 在生产代码里只出现三处：`src/index.ts` 只取类型，`src/extension/index.ts` 取 agent 目录，`src/tools/result.ts` 取结果截断函数。`@earendil-works/pi-tui` 只在 `src/tools/render.ts`。
-- 上述边与模块出口由仓库根 `scripts/check-imports.mjs` 执行（`pnpm check:imports`）。改图时同步改本包 `scripts/import-graph.mjs` 的 `edges` / `singleImport`。
+主图与补充边由仓库根 `scripts/check-imports.mjs` 执行（`pnpm check:imports`），本节不复述。非推断项：宿主包生产代码只出现在 `src/index.ts`（类型）、`src/extension/index.ts`（agent 目录）、`src/tools/result.ts`（截断函数）；`pi-tui` 只在 `src/tools/render.ts`；出站 HTTP 只经 `http/`。
 
 ## 4. 不变量
 
@@ -82,12 +57,10 @@ tools/{search,fetch}.ts ─→ tools/result.ts（宿主截断工具） / tools/r
 | `docs/modules/<模块>.md`                              | 代码读不出的原因、顺序、副作用、不变量与取舍       | 其它模块的内容；代码或测试已表达的 API、契约、默认值 |
 | `docs/GLOSSARY.md`                                    | 本扩展特有术语的唯一命名来源                       | 实现细节                                             |
 
-内容归属冲突时以本表裁决。跨文档只允许指针，不允许复述内容。
-
 ## 7. 约束
 
 - 发布产物只有 `src/` 与根 `CHANGELOG.md`（`files` 列这两项）。`CHANGELOG.md` 进包，pi 才能读它显示更新日志。
 - 根 README 的封面图放 `assets/`，不进发布产物，README 里用 GitHub raw 绝对地址引用。
 - 手动验收用隔离 agent 目录：`PI_CODING_AGENT_DIR=<临时目录> pi --extension ./src/index.ts -p "<prompt>"`。临时目录只放真实 `auth.json` 与最小 `settings.json`。
-- 四条闸是 `pnpm lint`、`pnpm check:imports`、`pnpm typecheck`、`pnpm test`，提交前钩子与 CI 跑同一批。交付前跑这四条，发版前另跑 `pnpm test:e2e`。
+- 五条闸是 `pnpm lint`、`pnpm check:imports`、`pnpm check:docs`、`pnpm typecheck`、`pnpm test`，提交前钩子与 CI 跑同一批。交付前跑这五条，发版前另跑 `pnpm test:e2e`。
 - 新增能力不得改动依赖方向。必须改动时，先更新本文件与 `scripts/import-graph.mjs`。

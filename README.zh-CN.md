@@ -44,12 +44,13 @@ pnpm install # 在仓库根安装一次，六个包共用 pnpm-lock.yaml
 
 ### 全仓检查
 
-四项检查都在仓库根跑。
+五项检查都在仓库根跑。
 
 ```sh
-pnpm check         # 下面四项按顺序运行
+pnpm check         # 下面五项按顺序运行
 pnpm lint          # biome 查格式与 lint，warning 也算失败
 pnpm check:imports # 按各包 scripts/import-graph.mjs 校验依赖方向与模块出口
+pnpm check:docs    # 查链接、模块页与智能体文档间的重复段落
 pnpm typecheck     # 各包 tsc --noEmit
 pnpm test          # vitest 跑测试，全程不访问网络
 ```
@@ -90,9 +91,9 @@ export PI_E2E_KEEP=1        # 保留 e2e 临时目录
 git config core.hooksPath .githooks # 启用提交钩子
 ```
 
-pre-commit 只跑三项静态检查（`pnpm lint`、`pnpm check:imports`、`pnpm typecheck`），不跑测试。提交前想连测试一起过，先跑 `pnpm -C packages/<pkg> check`。
+pre-commit 只跑四项静态检查（`pnpm lint`、`pnpm check:imports`、`pnpm check:docs`、`pnpm typecheck`），不跑测试。提交前想连测试一起过，先跑 `pnpm -C packages/<pkg> check`。
 
-CI 在 Linux（Node 22 与 24）与 Windows（Node 22）上跑完整四项检查，见 [ci.yml](.github/workflows/ci.yml)。
+CI 在 Linux（Node 22 与 24）与 Windows（Node 22）上跑完整五项检查，见 [ci.yml](.github/workflows/ci.yml)。
 
 ## 发布
 

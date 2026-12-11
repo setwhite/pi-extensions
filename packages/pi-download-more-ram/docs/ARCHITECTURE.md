@@ -1,12 +1,8 @@
 # 架构 · pi-download-more-ram
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块页只写代码读不出的内容，见 `docs/modules/`，字段与默认值以代码和测试为准。
-
 ## 1. 命名与拆分规则
 
-- 一个模块一个目录，对外只经 `index.ts`。`src/index.ts` 是入口，不算模块。
 - 模块名小写、职责名词：`config`、`pages`、`directory`、`plan`、`prewarm`、`extension`。
-- 模块内一个文件一件事；`types.ts` 只放该模块对外的契约。
 - 测试在 `test/<模块>/` 镜像。
 - 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
 
@@ -24,19 +20,7 @@
 
 ## 3. 依赖方向
 
-| 从 | 可以引用的本地模块 |
-|---|---|
-| `config/` | 无 |
-| `directory/` | 无 |
-| `plan/` | `config/`（只引类型） |
-| `pages/` | `config/` |
-| `prewarm/` | `config/`、`directory/`、`pages/` |
-| `extension/` | `config/`、`directory/`、`pages/`、`plan/`、`prewarm/` |
-| `src/index.ts` | `extension/` |
-
-宿主包只在 `src/extension/` 与 `src/prewarm/types.ts`（只引类型）里 import。`node:fs` 只在 `src/config/load.ts`，`node:fs/promises` 只在 `src/pages/`，`node:os` 只在 `src/config/paths.ts`，`node:path` 只在 `src/config/paths.ts` 与 `src/pages/`。其余文件入参出参都是普通值，测试不需要 mock 宿主。
-
-上述模块出口由本包 `scripts/import-graph.mjs` 的 `singleImport` 钉住；`edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`）。
+边表由本包 `scripts/import-graph.mjs` 执行（`pnpm check:imports`），本节不复述。非推断项：宿主包只在 `src/extension/` 与 `src/prewarm/types.ts`（仅类型）；`node:fs` 只在 `config/load.ts`，`node:fs/promises` 只在 `pages/`，`node:os`/`node:path` 只在 `config/paths.ts` 与 `pages/`。
 
 ## 4. 不变量
 
@@ -62,15 +46,7 @@
 
 ## 5. 测试 seam
 
-只在这几处黑盒测行为：
-
-| 边界 | 测试文件 | 测什么 |
-|---|---|---|
-| `createWiring` 注册的宿主事件 | `test/boundary.test.ts` | `turn_end` 触发、`agent_before_settle` 提交、`session_before_compact` 接管与放行、切换作废 |
-| `PrewarmController` 的 `start` / `wait` / `abortAll` | `test/prewarm/prewarm.test.ts`、`test/prewarm/index-file.test.ts` | 请求形状、重试与失败分类、等待超时、打断、产物 |
-| `pages/` 的导出函数 | `test/pages/pages.test.ts` | 页路径与格式、页清单读回、index 文件、计数器、过期清理 |
-| `docs/specs` 的 AC | `test/e2e/fetch.test.ts` | 端到端 fetch 级请求断言 |
-| Pi `AgentSession` 的公开入口与会话统计 | `test/e2e/host.test.ts` | 宿主保存扩展压缩结果与统计用量 |
+测试只经 `createWiring`、`PrewarmController`、`pages/` 导出与真实临时目录；seam 与覆盖见 `test/`。不 mock 模块内部，不伪造宿主事件。
 
 ## 6. 文档职责
 
@@ -84,8 +60,6 @@
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
 | `docs/research/` | 外部事实与调研结论 | 当前契约 |
 | `docs/todos/` | 当前拆解与进度 | 契约细节 |
-
-内容归属冲突时以本表裁决。跨文档只允许指针，不允许复述。
 
 ## 7. 约束
 

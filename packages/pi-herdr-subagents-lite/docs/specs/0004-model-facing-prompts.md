@@ -71,97 +71,26 @@ description 与 guideline 见上。另两处：
 
 ### 4. `rules/AGENTS.md`
 
-全文替换为英语，常驻 20 行以内：
+常驻规则保持 20 行以内、英语，只写分工与异步纪律。全文见
+[`rules/AGENTS.md`](../../../agy2pi/plugins/agy2pi-subagents/rules/AGENTS.md)。这里只记代码读不出的取舍：
 
-```md
-# pi subagents
-
-- Delegate code reading, edits, test runs and worktree work to a pi child through the `agy2pi` skill; leave light read-only exploration to the built-in research.
-- One task per child. Open another only for parallel work, independent review, or a context that has grown too long.
-- Run `agy2pi spawn`, `steer` and `wait` through `run_command` with `WaitMsBeforeAsync: 500`. Do not set `NotificationTimeoutSeconds`.
-- After dispatch, end the turn or do unrelated work. The exit notification wakes you. Do not sleep, poll with `inspect`, or dispatch twice.
-- After a `stalled` notification, run `agy2pi wait <runKey>` only if you still need the result.
-- A failed child still exits 0. Read the status line and the `error:` line.
-```
+- 只读探索留给 AGY 内置 research；读改代码、跑测试与 worktree 工作交给子代理。
+- `spawn` / `steer` / `wait` 走 `run_command` 的 `WaitMsBeforeAsync: 500`，不设 `NotificationTimeoutSeconds`。
+- 派发后结束本轮或做无关工作；`stalled` 只软提醒，不重派。
+- 子代理 `failed` 仍退出 0，读状态行与 `error:` 行。
 
 ### 5. `skills/agy2pi/SKILL.md`
 
-全文替换为英语：
+全文见 [`SKILL.md`](../../../agy2pi/plugins/agy2pi-subagents/skills/agy2pi/SKILL.md)。它只写代码读不出的调用纪律：
 
-````md
----
-name: agy2pi
-description: Dispatch, steer, inspect and stop pi subagents.
----
+- 长文本走 `--*-file` 或 stdin，不进 argv。
+- 只在用户点名时传 `--model` / `--thinking`。
+- 接力只传 `full text` 与 `worktree` 路径，不粘正文。
+- 默认保留 worktree，只有显式 `--remove-worktree` 才删。
+- 任务单四格：目标、可改文件、必须跑通的命令、交付物。
+- 结果按 `needs_input` / `failed` / `stalled` / `superseded` 分派下一步。
 
-# agy2pi
-
-## Commands
-
-```bash
-agy2pi spawn --id <id> (--objective <text> | --objective-file <path> | --objective-stdin) \
-  [--context <text> | --context-file <path>] [--cwd <dir>] [--worktree] \
-  [--tools a,b] [--skills a,b] [--model <m>] [--thinking <t>]
-agy2pi steer <runKey|id> (--message <text> | --message-file <path> | --message-stdin)
-agy2pi wait <runKey|id>
-agy2pi inspect [runKey|id] [--history] [--all]
-agy2pi stop <runKey|id> [--remove-worktree]
-```
-
-`spawn`, `steer` and `wait` wait for the child to settle or report `stalled`. `--id` matches `^[a-z][a-z0-9_-]{0,31}$`.
-
-## Rules
-
-- Pass multi-line text with `--*-file` or stdin, never in argv.
-- Pass `--model` or `--thinking` only when the user named one.
-- Hand down paths. Put the upstream `full text` and `worktree` into `--context`, never the text.
-- Keep the worktree until the branch is merged or dropped. `stop` keeps it unless you pass `--remove-worktree`.
-
-Task sheet:
-
-```text
-Goal:
-Files you may change:
-Commands that must pass:
-Expected deliverable:
-```
-
-## Output
-
-```text
-[subagent alpha] done
-runKey: 1796463455247-r1msspcy-alpha
-? Drop the legacy flag? (src/cli/flags.ts) [yes | no]
-full text: <agent-dir>/pi-herdr-subagents-lite/runs/1796463455247-r1msspcy-alpha/output-2.md
-```
-
-The status line comes first, then `runKey:`, then whichever exist: `error: <kind> (<hint>)`, the summary, `? <question> (<context>) [<option> | ...]`, `worktree:`, `full text:`, a truncation note. Status is one of `starting`, `running`, `interrupting`, `needs_input`, `done`, `failed`, `cancelled`.
-
-`stop` prints `worktreeCleanup:` as `removed`, `kept`, `failed` or `not_applicable`.
-
-## Notifications and next actions
-
-- `running (stalled, ...)`: the pane stays open. Do not spawn the child again.
-- `superseded`: another process took over waiting. Do not wait here again.
-- `needs_input`: answer with `steer` when you can decide; ask the user first when you cannot.
-- `failed` with `error: rate_limited`: report to the user.
-
-## Errors
-
-Exit 1 prints `<code>: <message>`; a failure without a code prints `error: <message>`.
-
-- `invalid_args`: a required flag is missing. Read the usage line.
-- `invalid_id`: the id breaks the pattern above. Rename it.
-- `duplicate_id`: the id is taken in this directory. Pick another.
-- `unknown_id`: no run matches. Run `agy2pi inspect` first.
-- `ambiguous_id`: the short id matches several runs. Pass the runKey.
-- `max_concurrent`: wait for one run to settle or stop one.
-- `not_ready`: the child is still starting. Retry the same command.
-- `cancelled`: the run is already stopped. Do not steer it.
-- `read_failed`: a `--*-file` path could not be read. Check the path.
-- `agy_missing`: antigravity is not installed. Stop and tell the user.
-- `not_in_herdr`: this shell is not inside a herdr pane. Stop and tell the user.
-````
+命令、参数、状态、错误码与行序不在这里复述：它们由 `packages/agy2pi/test/plugin-text.test.ts` 与 `test/envelope.test.ts` 对代码逐项断言，改代码时测试先红。
 
 ### 6. 与 spec 0003 §8 的四处差异
 

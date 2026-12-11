@@ -9,8 +9,9 @@
 	"scripts": {
 		"lint": "pnpm -r --no-bail lint",
 		"check:imports": "pnpm -r --no-bail check:imports",
+		"check:docs": "node scripts/check-docs.mjs",
 		"typecheck": "pnpm -r --no-bail typecheck",
 		"test": "pnpm -r --no-bail test",
-		"check": "pnpm lint && pnpm check:imports && pnpm typecheck && pnpm test"
+		"check": "pnpm lint && pnpm check:imports && pnpm check:docs && pnpm typecheck && pnpm test"
 	}
 }
