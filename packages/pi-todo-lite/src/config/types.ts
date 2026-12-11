@@ -59,7 +59,6 @@ export type Config = {
 	};
 };
 
-export type LoadOptions = {
-	configPath?: string;
-	env?: NodeJS.ProcessEnv;
-};
+export type LoadOptions =
+	| { agentDir: string; configPath?: undefined }
+	| { configPath: string; agentDir?: string };

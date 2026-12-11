@@ -26,13 +26,7 @@ export const singleImport = [
 			"src/overlay/",
 			"src/tool/",
 		],
-		typeOnlyIn: [
-			"src/index.ts",
-			"src/command/",
-			"src/extension/",
-			"src/overlay/",
-			"src/tool/",
-		],
+		typeOnlyIn: ["src/index.ts", "src/command/", "src/overlay/", "src/tool/"],
 	},
 	// pi-tui 的取值只在 overlay；extension 只借 KeyId 类型。
 	{

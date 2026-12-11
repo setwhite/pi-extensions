@@ -40,7 +40,7 @@
 
 模块出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：宿主包、`typebox`、`node:` 各允许出现在哪个文件，由它钉住。`edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`），改图时两边一起改。
 
-宿主包只在 `src/index.ts`、`command/`、`extension/`、`overlay/`、`tool/` 以 `import type` 出现；`pi-tui` 的取值只在 `overlay/`，`command/` 与 `extension/` 只取类型；`typebox` 只在 `tool/`；`node:` 只在 `config/` 与 `command/`。浮窗需要的宽度截断在 `overlay/` 内完成，其余模块只收发普通值，测试不用 mock 宿主。
+宿主包只在 `extension/` 取值，`src/index.ts`、`command/`、`overlay/` 与 `tool/` 只取类型；`pi-tui` 的取值只在 `overlay/`，`command/` 与 `extension/` 只取类型；`typebox` 只在 `tool/`；`node:` 只在 `config/` 与 `command/`。浮窗需要的宽度截断在 `overlay/` 内完成，其余模块只收发普通值，测试不用 mock 宿主。
 
 ## 4. 不变量
 
@@ -61,7 +61,7 @@ README 的配置示例故意抄一份 `DEFAULTS`，由 `test/docs.test.ts` 逐�
 
 | 模块 | 测试文件 | 边界 |
 |---|---|---|
-| `config/` | `test/config/config.test.ts` | `loadConfig({ configPath, env })` |
+| `config/` | `test/config/config.test.ts` | `loadConfig({ agentDir } 或 { configPath })` |
 | `plan/` | `test/plan/plan.test.ts` | `validateTasks` / `replayTasks` / `formatTasks` |
 | `view/` | `test/view/view.test.ts` | 渲染函数与导出/解析函数 |
 | 入口 | `test/index.test.ts` | 注册的工具、命令、快捷键与事件；浮窗生命周期 |

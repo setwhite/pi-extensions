@@ -1,6 +1,7 @@
-import type {
-	ExtensionAPI,
-	ExtensionContext,
+import {
+	type ExtensionAPI,
+	type ExtensionContext,
+	getAgentDir,
 } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
 import { registerTodoCommand } from "../command/index.ts";
@@ -10,7 +11,7 @@ import { replayTasks, STATE_CUSTOM_TYPE, type Task } from "../plan/index.ts";
 import { registerTodoTool } from "../tool/index.ts";
 
 export function createExtension(pi: ExtensionAPI): void {
-	const config = loadConfig();
+	const config = loadConfig({ agentDir: getAgentDir() });
 	const toolName = config.tools.todo.name;
 	const widgetConfig = createWidgetConfig(config);
 	/** 只经 commit / restore 改变；浮窗与底栏每次渲染读它。 */

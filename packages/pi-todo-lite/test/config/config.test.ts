@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -46,28 +46,22 @@ afterEach(() => {
 
 describe("resolveConfigPath", () => {
 	it("入参 configPath 优先，并转成绝对路径", () => {
-		expect(
-			resolveConfigPath({ configPath: "relative/config.json", env: {} }),
-		).toBe(join(process.cwd(), "relative", "config.json"));
+		expect(resolveConfigPath({ configPath: "relative/config.json" })).toBe(
+			join(process.cwd(), "relative", "config.json"),
+		);
 	});
 
-	it("没有 configPath 时取 $PI_CODING_AGENT_DIR 下的 pi-todo/config.json", () => {
+	it("没有 configPath 时取给定目录下的 pi-todo/config.json", () => {
 		const agentDir = join(makeTempDir(), "agent");
 
-		expect(resolveConfigPath({ env: { PI_CODING_AGENT_DIR: agentDir } })).toBe(
+		expect(resolveConfigPath({ agentDir })).toBe(
 			join(agentDir, "pi-todo", "config.json"),
 		);
 	});
 
-	it("$PI_CODING_AGENT_DIR 是相对路径时按 cwd 解析成绝对路径", () => {
-		expect(
-			resolveConfigPath({ env: { PI_CODING_AGENT_DIR: "relative/agent" } }),
-		).toBe(join(process.cwd(), "relative", "agent", "pi-todo", "config.json"));
-	});
-
-	it("都没有时落到 ~/.pi/agent/pi-todo/config.json", () => {
-		expect(resolveConfigPath({ env: {} })).toBe(
-			join(homedir(), ".pi", "agent", "pi-todo", "config.json"),
+	it("agent 目录是相对路径时按 cwd 解析成绝对路径", () => {
+		expect(resolveConfigPath({ agentDir: "relative/agent" })).toBe(
+			join(process.cwd(), "relative", "agent", "pi-todo", "config.json"),
 		);
 	});
 });
@@ -75,7 +69,7 @@ describe("resolveConfigPath", () => {
 describe("loadConfig：零行高界面（AC1）", () => {
 	it("缺省时 ui.mode 是 overlay，浮窗四键取默认值", () => {
 		const path = join(makeTempDir(), "missing", "config.json");
-		const config = loadConfig({ configPath: path, env: {} });
+		const config = loadConfig({ configPath: path });
 
 		expect(config.ui.mode).toBe("overlay");
 		expect(config.ui.overlay).toEqual({
@@ -89,7 +83,7 @@ describe("loadConfig：零行高界面（AC1）", () => {
 	it("ui.mode 只认 overlay 与 status", () => {
 		const path = writeConfig(JSON.stringify({ ui: { mode: "widget" } }));
 
-		expect(captureError(() => loadConfig({ configPath: path, env: {} }))).toBe(
+		expect(captureError(() => loadConfig({ configPath: path }))).toBe(
 			`pi-todo config ${path}: ui.mode: expected one of overlay | status, got "widget"`,
 		);
 	});
@@ -99,7 +93,7 @@ describe("loadConfig：零行高界面（AC1）", () => {
 			JSON.stringify({ ui: { widget: { placement: "aboveEditor" } } }),
 		);
 
-		expect(captureError(() => loadConfig({ configPath: path, env: {} }))).toBe(
+		expect(captureError(() => loadConfig({ configPath: path }))).toBe(
 			`pi-todo config ${path}: ui.widget.placement: removed; use ui.mode ("overlay" | "status")`,
 		);
 	});
@@ -109,9 +103,7 @@ describe("loadConfig：零行高界面（AC1）", () => {
 			JSON.stringify({ ui: { overlay: { anchor: "middle" } } }),
 		);
 
-		expect(
-			captureError(() => loadConfig({ configPath: path, env: {} })),
-		).toContain(
+		expect(captureError(() => loadConfig({ configPath: path }))).toContain(
 			'ui.overlay.anchor: expected one of top-left | top-center | top-right | left-center | center | right-center | bottom-left | bottom-center | bottom-right, got "middle"',
 		);
 	});
@@ -122,9 +114,7 @@ describe("loadConfig：零行高界面（AC1）", () => {
 				JSON.stringify({ ui: { overlay: { minTerminalWidth: value } } }),
 			);
 
-			expect(
-				captureError(() => loadConfig({ configPath: path, env: {} })),
-			).toContain(
+			expect(captureError(() => loadConfig({ configPath: path }))).toContain(
 				`ui.overlay.minTerminalWidth: expected positive integer, got ${value}`,
 			);
 		}
@@ -133,27 +123,25 @@ describe("loadConfig：零行高界面（AC1）", () => {
 			JSON.stringify({ ui: { overlay: { minTerminalWidth: 40.5 } } }),
 		);
 
-		expect(
-			captureError(() => loadConfig({ configPath: path, env: {} })),
-		).toContain("ui.overlay.minTerminalWidth: expected integer, got 40.5");
+		expect(captureError(() => loadConfig({ configPath: path }))).toContain(
+			"ui.overlay.minTerminalWidth: expected integer, got 40.5",
+		);
 	});
 
 	it("width 接受正整数与百分比字符串，0 与乱写的串报错", () => {
 		const ok = writeConfig(
 			JSON.stringify({ ui: { overlay: { width: "40%" } } }),
 		);
-		expect(loadConfig({ configPath: ok, env: {} }).ui.overlay.width).toBe(
-			"40%",
-		);
+		expect(loadConfig({ configPath: ok }).ui.overlay.width).toBe("40%");
 
 		for (const value of [0, 12.5, "0%", "wide", ""]) {
 			const path = writeConfig(
 				JSON.stringify({ ui: { overlay: { width: value } } }),
 			);
 
-			expect(
-				captureError(() => loadConfig({ configPath: path, env: {} })),
-			).toContain("ui.overlay.width: expected positive integer or percentage");
+			expect(captureError(() => loadConfig({ configPath: path }))).toContain(
+				"ui.overlay.width: expected positive integer or percentage",
+			);
 		}
 	});
 
@@ -163,9 +151,7 @@ describe("loadConfig：零行高界面（AC1）", () => {
 				JSON.stringify({ ui: { overlay: { width: value } } }),
 			);
 
-			expect(loadConfig({ configPath: path, env: {} }).ui.overlay.width).toBe(
-				value,
-			);
+			expect(loadConfig({ configPath: path }).ui.overlay.width).toBe(value);
 		}
 
 		for (const value of ["101%", "150%", "9999%"]) {
@@ -173,9 +159,7 @@ describe("loadConfig：零行高界面（AC1）", () => {
 				JSON.stringify({ ui: { overlay: { width: value } } }),
 			);
 
-			expect(
-				captureError(() => loadConfig({ configPath: path, env: {} })),
-			).toBe(
+			expect(captureError(() => loadConfig({ configPath: path }))).toBe(
 				`pi-todo config ${path}: ui.overlay.width: expected positive integer or percentage at most "100%", got "${value}"`,
 			);
 		}
@@ -195,9 +179,7 @@ describe("loadConfig：零行高界面（AC1）", () => {
 				JSON.stringify({ ui: { shortcut: { toggle: value } } }),
 			);
 
-			expect(loadConfig({ configPath: path, env: {} }).ui.shortcut.toggle).toBe(
-				value,
-			);
+			expect(loadConfig({ configPath: path }).ui.shortcut.toggle).toBe(value);
 		}
 	});
 
@@ -215,9 +197,7 @@ describe("loadConfig：零行高界面（AC1）", () => {
 				JSON.stringify({ ui: { shortcut: { toggle: value } } }),
 			);
 
-			expect(
-				captureError(() => loadConfig({ configPath: path, env: {} })),
-			).toBe(
+			expect(captureError(() => loadConfig({ configPath: path }))).toBe(
 				`pi-todo config ${path}: ui.shortcut.toggle: expected a key name like "alt+t", or "off", got ${JSON.stringify(value)}`,
 			);
 		}
@@ -226,7 +206,7 @@ describe("loadConfig：零行高界面（AC1）", () => {
 			JSON.stringify({ ui: { shortcut: { toggle: 5 } } }),
 		);
 
-		expect(captureError(() => loadConfig({ configPath: path, env: {} }))).toBe(
+		expect(captureError(() => loadConfig({ configPath: path }))).toBe(
 			`pi-todo config ${path}: ui.shortcut.toggle: expected a key name like "alt+t", or "off", got 5`,
 		);
 	});
@@ -236,17 +216,18 @@ describe("loadConfig：零行高界面（AC1）", () => {
 			JSON.stringify({ ui: { overlay: { margin: { bottom: 0 } } } }),
 		);
 
-		expect(loadConfig({ configPath: path, env: {} }).ui.overlay.margin).toEqual(
-			{ top: 1, right: 2, bottom: 0, left: 1 },
-		);
+		expect(loadConfig({ configPath: path }).ui.overlay.margin).toEqual({
+			top: 1,
+			right: 2,
+			bottom: 0,
+			left: 1,
+		});
 
 		const bad = writeConfig(
 			JSON.stringify({ ui: { overlay: { margin: { left: -1 } } } }),
 		);
 
-		expect(
-			captureError(() => loadConfig({ configPath: bad, env: {} })),
-		).toContain(
+		expect(captureError(() => loadConfig({ configPath: bad }))).toContain(
 			"ui.overlay.margin.left: expected non-negative integer, got -1",
 		);
 	});
@@ -256,7 +237,7 @@ describe("loadConfig", () => {
 	it("配置文件缺失时全部取默认值，不报错", () => {
 		const path = join(makeTempDir(), "missing", "config.json");
 
-		expect(loadConfig({ configPath: path, env: {} })).toEqual(DEFAULTS);
+		expect(loadConfig({ configPath: path })).toEqual(DEFAULTS);
 	});
 
 	it("部分字段缺省时其余沿用默认值，嵌套对象逐键合并", () => {
@@ -266,7 +247,7 @@ describe("loadConfig", () => {
 				ui: { widget: { glyphs: { pending: "o" } } },
 			}),
 		);
-		const config = loadConfig({ configPath: path, env: {} });
+		const config = loadConfig({ configPath: path });
 
 		expect(config.plan.maxTasks).toBe(5);
 		expect(config.plan.maxSubjectChars).toBe(DEFAULTS.plan.maxSubjectChars);
@@ -280,23 +261,21 @@ describe("loadConfig", () => {
 
 	it("每次返回独立对象，改返回值不动 DEFAULTS", () => {
 		const path = join(makeTempDir(), "missing", "config.json");
-		const first = loadConfig({ configPath: path, env: {} });
+		const first = loadConfig({ configPath: path });
 
 		const defaultGuidelines = [...DEFAULTS.guidance.promptGuidelines];
 		first.guidance.promptGuidelines.push("extra");
 		first.ui.widget.glyphs.pending = "?";
 
 		expect(DEFAULTS.guidance.promptGuidelines).toEqual(defaultGuidelines);
-		expect(
-			loadConfig({ configPath: path, env: {} }).ui.widget.glyphs.pending,
-		).toBe("[ ]");
+		expect(loadConfig({ configPath: path }).ui.widget.glyphs.pending).toBe(
+			"[ ]",
+		);
 	});
 
 	it("JSON 损坏：报绝对路径与 invalid JSON", () => {
 		const path = writeConfig("{ not json");
-		const message = captureError(() =>
-			loadConfig({ configPath: path, env: {} }),
-		);
+		const message = captureError(() => loadConfig({ configPath: path }));
 
 		expect(message.startsWith(`pi-todo config ${path}: invalid JSON`)).toBe(
 			true,
@@ -305,9 +284,7 @@ describe("loadConfig", () => {
 
 	it("顶层不是对象：报 expected object, got <值>", () => {
 		const path = writeConfig("5");
-		const message = captureError(() =>
-			loadConfig({ configPath: path, env: {} }),
-		);
+		const message = captureError(() => loadConfig({ configPath: path }));
 
 		expect(message).toBe(`pi-todo config ${path}: expected object, got 5`);
 	});
@@ -315,9 +292,7 @@ describe("loadConfig", () => {
 	it("对象位置放数组或标量：报字段路径 + expected object", () => {
 		const arrayPath = writeConfig(JSON.stringify({ plan: [] }));
 
-		expect(
-			captureError(() => loadConfig({ configPath: arrayPath, env: {} })),
-		).toBe(
+		expect(captureError(() => loadConfig({ configPath: arrayPath }))).toBe(
 			`pi-todo config ${arrayPath}: plan: expected object, got array of 0`,
 		);
 	});
@@ -330,12 +305,12 @@ describe("loadConfig", () => {
 			}),
 		);
 
-		expect(
-			captureError(() => loadConfig({ configPath: rootPath, env: {} })),
-		).toContain("nope: unknown key");
-		expect(
-			captureError(() => loadConfig({ configPath: deepPath, env: {} })),
-		).toContain("ui.widget.glyphs.typo: unknown key");
+		expect(captureError(() => loadConfig({ configPath: rootPath }))).toContain(
+			"nope: unknown key",
+		);
+		expect(captureError(() => loadConfig({ configPath: deepPath }))).toContain(
+			"ui.widget.glyphs.typo: unknown key",
+		);
 	});
 
 	it("类型错按 expected <类型>, got <值> 报，字符串带回引号", () => {
@@ -343,7 +318,7 @@ describe("loadConfig", () => {
 			JSON.stringify({ ui: { widget: { maxLines: "9" } } }),
 		);
 
-		expect(captureError(() => loadConfig({ configPath: path, env: {} }))).toBe(
+		expect(captureError(() => loadConfig({ configPath: path }))).toBe(
 			`pi-todo config ${path}: ui.widget.maxLines: expected number, got "9"`,
 		);
 	});
@@ -352,9 +327,7 @@ describe("loadConfig", () => {
 		const path = writeConfig(
 			JSON.stringify({ ui: { widget: { maxLines: "9".repeat(500) } } }),
 		);
-		const message = captureError(() =>
-			loadConfig({ configPath: path, env: {} }),
-		);
+		const message = captureError(() => loadConfig({ configPath: path }));
 
 		expect(message).toBe(
 			`pi-todo config ${path}: ui.widget.maxLines: expected number, got ${JSON.stringify("9".repeat(32))}…`,
@@ -365,9 +338,7 @@ describe("loadConfig", () => {
 			JSON.stringify({ ui: { widget: { maxLines: `a${"𠀋".repeat(40)}` } } }),
 		);
 
-		expect(
-			captureError(() => loadConfig({ configPath: longPath, env: {} })),
-		).toBe(
+		expect(captureError(() => loadConfig({ configPath: longPath }))).toBe(
 			`pi-todo config ${longPath}: ui.widget.maxLines: expected number, got ${JSON.stringify(`a${"𠀋".repeat(31)}`)}…`,
 		);
 	});
@@ -380,12 +351,12 @@ describe("loadConfig", () => {
 			JSON.stringify({ ui: { widget: { maxLines: 4.5 } } }),
 		);
 
-		expect(
-			captureError(() => loadConfig({ configPath: boolPath, env: {} })),
-		).toContain('plan.requireSingleInProgress: expected boolean, got "true"');
-		expect(
-			captureError(() => loadConfig({ configPath: floatPath, env: {} })),
-		).toContain("ui.widget.maxLines: expected integer, got 4.5");
+		expect(captureError(() => loadConfig({ configPath: boolPath }))).toContain(
+			'plan.requireSingleInProgress: expected boolean, got "true"',
+		);
+		expect(captureError(() => loadConfig({ configPath: floatPath }))).toContain(
+			"ui.widget.maxLines: expected integer, got 4.5",
+		);
 	});
 
 	it("枚举错列出全部合法值", () => {
@@ -393,7 +364,7 @@ describe("loadConfig", () => {
 			JSON.stringify({ lifecycle: { onFinish: "faded" } }),
 		);
 
-		expect(captureError(() => loadConfig({ configPath: path, env: {} }))).toBe(
+		expect(captureError(() => loadConfig({ configPath: path }))).toBe(
 			`pi-todo config ${path}: lifecycle.onFinish: expected one of model | keep | clear, got "faded"`,
 		);
 	});
@@ -403,9 +374,7 @@ describe("loadConfig", () => {
 			JSON.stringify({ tools: { todo: { name: "1todo" } } }),
 		);
 
-		expect(
-			captureError(() => loadConfig({ configPath: path, env: {} })),
-		).toContain(
+		expect(captureError(() => loadConfig({ configPath: path }))).toContain(
 			'tools.todo.name: expected a name starting with a letter and containing only letters, digits or underscores, got "1todo"',
 		);
 	});
@@ -415,9 +384,9 @@ describe("loadConfig", () => {
 			JSON.stringify({ guidance: { promptGuidelines: ["ok", 3] } }),
 		);
 
-		expect(
-			captureError(() => loadConfig({ configPath: path, env: {} })),
-		).toContain("guidance.promptGuidelines[1]: expected string, got 3");
+		expect(captureError(() => loadConfig({ configPath: path }))).toContain(
+			"guidance.promptGuidelines[1]: expected string, got 3",
+		);
 	});
 
 	it("多处错误一次列完，不半途而废", () => {
@@ -428,9 +397,9 @@ describe("loadConfig", () => {
 				ui: { widget: { maxLines: "9", completedStyle: "faded" } },
 			}),
 		);
-		const lines = captureError(() =>
-			loadConfig({ configPath: path, env: {} }),
-		).split("\n");
+		const lines = captureError(() => loadConfig({ configPath: path })).split(
+			"\n",
+		);
 
 		expect(lines).toEqual([
 			`pi-todo config ${path}: nope: unknown key`,
@@ -447,7 +416,7 @@ describe("loadConfig", () => {
 				ui: { widget: { maxLines: 50 } },
 			}),
 		);
-		const config = loadConfig({ configPath: path, env: {} });
+		const config = loadConfig({ configPath: path });
 
 		expect([
 			config.plan.maxTasks,
@@ -464,7 +433,7 @@ describe("loadConfig", () => {
 				commands: { export: { enabled: false } },
 			}),
 		);
-		const config = loadConfig({ configPath: path, env: {} });
+		const config = loadConfig({ configPath: path });
 
 		expect([config.plan.maxTasks, config.ui.widget.maxLines]).toEqual([1, 3]);
 		expect(config.commands.export.enabled).toBe(false);
@@ -477,38 +446,31 @@ describe("loadConfig", () => {
 				ui: { widget: { maxLines: 4 } },
 			}),
 		);
-		const config = loadConfig({ configPath: path, env: {} });
+		const config = loadConfig({ configPath: path });
 
 		expect([config.plan.maxTasks, config.ui.widget.maxLines]).toEqual([37, 4]);
 	});
 
-	it("configPath 优先于 $PI_CODING_AGENT_DIR", () => {
+	it("configPath 优先于 agent 目录", () => {
 		const agentDir = writeAgentConfig(
 			JSON.stringify({ plan: { maxTasks: 7 } }),
 		);
 		const path = writeConfig(JSON.stringify({ plan: { maxTasks: 9 } }));
 
-		expect(
-			loadConfig({ configPath: path, env: { PI_CODING_AGENT_DIR: agentDir } })
-				.plan.maxTasks,
-		).toBe(9);
+		expect(loadConfig({ configPath: path, agentDir }).plan.maxTasks).toBe(9);
 	});
 
-	it("$PI_CODING_AGENT_DIR 优先于 ~/.pi/agent", () => {
+	it("读取给定 agent 目录下的配置文件", () => {
 		const agentDir = writeAgentConfig(
 			JSON.stringify({ plan: { maxTasks: 7 } }),
 		);
 
-		expect(
-			loadConfig({ env: { PI_CODING_AGENT_DIR: agentDir } }).plan.maxTasks,
-		).toBe(7);
+		expect(loadConfig({ agentDir }).plan.maxTasks).toBe(7);
 	});
 
-	it("$PI_CODING_AGENT_DIR 指向的目录没有配置文件时取默认值", () => {
+	it("agent 目录没有配置文件时取默认值", () => {
 		const agentDir = join(makeTempDir(), "agent");
 
-		expect(loadConfig({ env: { PI_CODING_AGENT_DIR: agentDir } })).toEqual(
-			DEFAULTS,
-		);
+		expect(loadConfig({ agentDir })).toEqual(DEFAULTS);
 	});
 });

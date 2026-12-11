@@ -9,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -337,6 +337,19 @@ const SCHEMA = {
 };
 
 describe("index：注册（AC1）", () => {
+	it("PI_CODING_AGENT_DIR 含波浪号时加载该目录的配置", () => {
+		const dir = useConfig({ tools: { todo: { name: "tasklist" } } });
+		const home = dirname(dir);
+		vi.stubEnv("HOME", home);
+		vi.stubEnv("USERPROFILE", home);
+		vi.stubEnv("PI_CODING_AGENT_DIR", `~/${basename(dir)}`);
+		const { api, tools } = harness();
+
+		piTodo(api);
+
+		expect(tools.map((tool) => tool.name)).toEqual(["tasklist"]);
+	});
+
 	it("工具名取 tools.todo.name，sequential，label 是 Todo", () => {
 		useConfig({ tools: { todo: { name: "tasklist" } } });
 		const harnessed = harness();
