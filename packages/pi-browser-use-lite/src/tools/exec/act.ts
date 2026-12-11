@@ -64,20 +64,15 @@ interface ActPlan {
 export async function runAct(
 	ctx: RunContext,
 	params: ActParams,
-	timeoutMs?: number,
 ): Promise<ToolResult> {
-	if (params.action === "batch") return runBatch(ctx, params, timeoutMs);
+	if (params.action === "batch") return runBatch(ctx, params);
 	// 先查参数：解析 tab 与发命令都要过桥，注定失败的调用不该占一趟往返。
 	assertArgs(params);
-	return runOne(ctx, params, timeoutMs);
+	return runOne(ctx, params);
 }
 
-async function runOne(
-	ctx: RunContext,
-	params: ActParams,
-	timeoutMs?: number,
-): Promise<ToolResult> {
-	const plan = await planOf(ctx, params, timeoutMs);
+async function runOne(ctx: RunContext, params: ActParams): Promise<ToolResult> {
+	const plan = await planOf(ctx, params);
 	const result = await call(ctx, plan.command, plan.params, plan.timeoutMs);
 	if (plan.recordsTarget) {
 		const id = targetIdOf(result);
@@ -118,10 +113,10 @@ async function runOne(
 async function runBatch(
 	ctx: RunContext,
 	params: ActParams,
-	timeoutMs?: number,
 ): Promise<ToolResult> {
 	const steps = batchStepsOf(params);
-	const deadline = Date.now() + (timeoutMs ?? DEFAULT_TIMEOUT_MS);
+	const deadline = Date.now() + DEFAULT_TIMEOUT_MS;
+	const batch = { ...ctx, deadline };
 	const done: string[] = [];
 	let failed = 0;
 	for (const [index, step] of steps.entries()) {
@@ -133,7 +128,7 @@ async function runBatch(
 				done.join("\n"),
 			);
 		try {
-			const result = await runOne(ctx, step.params, remaining);
+			const result = await runOne(batch, step.params);
 			done.push(textOf(result));
 		} catch (cause) {
 			const info = cause instanceof ExecError ? cause.info : classify(cause);
@@ -155,7 +150,7 @@ async function runBatch(
 		steps: steps.length,
 		failed,
 	};
-	await appendSnapshot(ctx, lines, details, params);
+	await appendSnapshot(batch, lines, details, params);
 	return okResult(lines.join("\n"), details);
 }
 
@@ -336,20 +331,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 一个动作的翻法。定位方式、超时与 target 记录都在这里定。
  * 走到这里时 `assertArgs` 已经查过必填参数。
  */
-async function planOf(
-	ctx: RunContext,
-	params: ActParams,
-	timeoutMs?: number,
-): Promise<ActPlan> {
-	const limit = timeoutMs ?? DEFAULT_TIMEOUT_MS;
-	// batch 的分步会传剩余预算，顶层调用不传。有预算时导航与等待都不许越过它。
-	const budget = timeoutMs;
+async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
+	const limit = DEFAULT_TIMEOUT_MS;
 	const tab = await tabParams(ctx, params.tab, limit);
 	const config = ctx.deps.config;
 	switch (params.action) {
 		case "navigate": {
-			// 扩展等加载用配置的导航超时；宿主的 send 超时比它多 2 秒当保险。整批的预算比这两个都短时按预算来。
-			const loadMs = withinBudget(config.timing.navigateTimeoutMs, budget);
+			// 扩展等加载用配置的导航超时；宿主的 send 超时比它多 2 秒当保险。
+			const loadMs = config.timing.navigateTimeoutMs;
 			return {
 				command: "page.navigate",
 				params: {
@@ -359,7 +348,7 @@ async function planOf(
 					timeoutMs: loadMs,
 				},
 				line: `ok: navigate ${String(params.url)}`,
-				timeoutMs: withinBudget(navigateTimeoutMs(config), budget),
+				timeoutMs: navigateTimeoutMs(config),
 				recordsTarget: true,
 			};
 		}
@@ -447,14 +436,10 @@ async function planOf(
 					...tab,
 					kind: params.kind,
 					value: params.value,
-					// kind 与 value 不变，只有等待上限跟着整批的剩余预算走。
-					timeoutMs: withinBudget(waitMs, budget),
+					timeoutMs: waitMs,
 				},
 				line: `ok: wait ${String(params.kind)}=${String(params.value)}`,
-				timeoutMs: Math.min(
-					Math.max(limit, waitMs + 2_000),
-					budget ?? Number.POSITIVE_INFINITY,
-				),
+				timeoutMs: Math.max(limit, waitMs + 2_000),
 			};
 		}
 		default:
@@ -465,11 +450,6 @@ async function planOf(
 /** 动作名不在 12 个之内。schema 挡过一遍，执行器再挡一次。 */
 function unknownAction(action: string): ExecError {
 	return badArgs(`unknown action: ${action}`);
-}
-
-/** 有整批预算时取剩余预算与原有值的较小者；没有预算就是原有值。 */
-function withinBudget(original: number, budget: number | undefined): number {
-	return budget === undefined ? original : Math.min(original, budget);
 }
 
 /** 一次只能用一个定位方式；坐标必须成对。 */

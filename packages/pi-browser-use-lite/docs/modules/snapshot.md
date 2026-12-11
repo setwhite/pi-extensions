@@ -1,7 +1,7 @@
 # snapshot
 
 - 采集与裁剪分家：页面脚本一次采全部可见数据，4 个模式共用；模式裁剪、diff 与上限在包装层，脱离浏览器可测。
-- 基线按标签存 `storage.session`，每次快照都写，换模式不丢基线。
+- 读取基线按标签存 `storage.session`，换模式也沿用。动作前后的临时基线不写入它，否则附带的 `changes` 快照会读到已经被动作消耗的差异。
 - `maxElements` 与 `textChars` 由宿主传入，扩展侧不留第二份默认值。
 - 元素字符预算不在这里：一行渲染成什么样由宿主 `format/elementLine` 决定，扩展只管条数。
 - 遍历进 open shadow root，顺序是宿元素 → 影子树 → light 子树，ref 跟着这个顺序。关闭的 root 读出来是 `null`，静默跳过。

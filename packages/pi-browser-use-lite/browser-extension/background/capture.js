@@ -108,11 +108,16 @@ export async function listNetwork(tabId, { clear = false } = {}) {
  */
 export async function networkRequest(tabId, requestId) {
 	const buffer = await bufferOf(tabId);
-	const record = buffer.network.find((entry) => entry.id === requestId);
+	const record = requestOf(buffer, requestId);
 	if (record === undefined)
 		throw new Error(`bad_args: no request with id ${requestId}`);
 
 	const detail = { ...record };
+	if (detail.redirected)
+		return {
+			...detail,
+			responseBodyNote: "the response body is only available for the final hop",
+		};
 	try {
 		const body = await sendCommand(tabId, "Network.getResponseBody", {
 			requestId,
@@ -170,7 +175,23 @@ function pushConsole(buffer, { type, args = [], timestamp }) {
 		buffer.console.splice(0, buffer.console.length - CONSOLE_LIMIT);
 }
 
-function pushRequest(buffer, { requestId, request = {}, timestamp }) {
+function pushRequest(
+	buffer,
+	{ requestId, request = {}, redirectResponse, timestamp },
+) {
+	if (redirectResponse !== undefined) {
+		const previous = requestOf(buffer, requestId);
+		if (previous !== undefined) {
+			previous.status = redirectResponse.status;
+			markDuration(buffer, { requestId, timestamp });
+			// CDP 复用 requestId，留给最后一跳取响应体。
+			let hop = 1;
+			while (requestOf(buffer, `${requestId}:redirect:${hop}`) !== undefined)
+				hop += 1;
+			previous.id = `${requestId}:redirect:${hop}`;
+			previous.redirected = true;
+		}
+	}
 	const record = {
 		id: requestId,
 		method: request.method ?? "GET",
@@ -192,8 +213,12 @@ function pushRequest(buffer, { requestId, request = {}, timestamp }) {
 		buffer.starts.delete(dropped.id);
 }
 
+function requestOf(buffer, requestId) {
+	return buffer.network.findLast((entry) => entry.id === requestId);
+}
+
 function markStatus(buffer, { requestId, response = {} }) {
-	const record = buffer.network.find((entry) => entry.id === requestId);
+	const record = requestOf(buffer, requestId);
 	if (record !== undefined) record.status = response.status;
 }
 
@@ -201,7 +226,7 @@ function markDuration(buffer, { requestId, timestamp }) {
 	const startedAt = buffer.starts.get(requestId);
 	// 耗时只算一次：起点时间用完就丢，否则每个完成的请求都在这儿留一条。
 	buffer.starts.delete(requestId);
-	const record = buffer.network.find((entry) => entry.id === requestId);
+	const record = requestOf(buffer, requestId);
 	if (record === undefined || startedAt === undefined) return;
 	record.durationMs = Math.round((timestamp - startedAt) * 1000);
 }

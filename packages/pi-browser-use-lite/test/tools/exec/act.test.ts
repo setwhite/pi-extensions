@@ -535,6 +535,46 @@ it("AC3: batch 结束后支持顶层 see", async () => {
 	expect(result.details?.snapshot).toStrictEqual({ mode: "text" });
 });
 
+it.each(["step", "batch"])(
+	"batch 的 %s 快照只用同一个截止时刻前的剩余预算",
+	async (where) => {
+		const clock = { now: 0 };
+		vi.spyOn(Date, "now").mockImplementation(() => clock.now);
+		const { run, sent } = harness({
+			reply: (action) => {
+				if (action === "tab.list") {
+					clock.now += 10_000;
+					return { tabs: [{ id: 7 }] };
+				}
+				if (action === "page.click") clock.now += 9_000;
+				return {};
+			},
+		});
+
+		await run("chrome_act", {
+			action: "batch",
+			tab: "7",
+			...(where === "batch" ? { see: "refs" } : {}),
+			steps: [
+				{
+					action: "click",
+					ref: "e1",
+					...(where === "step" ? { see: "refs" } : {}),
+				},
+			],
+		});
+
+		expect(
+			sent.map(({ action, timeoutMs }) => [action, timeoutMs]),
+		).toStrictEqual([
+			["tab.list", 30_000],
+			["page.click", 20_000],
+			["tab.list", 11_000],
+			["page.snapshot", 1_000],
+		]);
+	},
+);
+
 it("AC2: batch 里 navigate 的超时被剩余预算夹住", async () => {
 	const clock = { now: 0 };
 	vi.spyOn(Date, "now").mockImplementation(() => clock.now);

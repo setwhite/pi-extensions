@@ -9,6 +9,8 @@ import {
 import { append, el, loadSnapshotPage, PAGE_SOURCE } from "./fake-page.ts";
 
 interface SnapshotModule {
+	markBaseline: (tabId: number) => Promise<unknown>;
+	changesSince: (tabId: number, baseline: unknown) => Promise<unknown>;
 	snapshotPage: (params: {
 		tabId: number;
 		mode?: string;
@@ -318,6 +320,26 @@ it("AC8: 第一次快照的 changes 为空并注明没有上一次", async () =>
 	expect(changes.added).toBe(0);
 	expect(changes.lines).toEqual([]);
 	expect(changes.note).toBe("no previous snapshot");
+});
+
+it("动作变更只比较动作前后，不消耗上一次快照以来的变化", async () => {
+	const body = el("body", {}, [el("button", {}, ["Save"])]);
+	mountPage(body);
+	stubChrome({ executeScript: runInPage });
+	const { snapshotPage, markBaseline, changesSince } = await loadSnapshot();
+	const params = { tabId: 308, maxElements: 80, textChars: 18_000 };
+	await snapshotPage(params);
+	append(body, el("button", {}, ["Async"]));
+
+	const beforeAction = await markBaseline(params.tabId);
+	append(body, el("button", {}, ["New"]));
+	expect(await changesSince(params.tabId, beforeAction)).toEqual({
+		added: 1,
+		removed: 0,
+		updated: 0,
+	});
+	const snapshot = await snapshotPage({ ...params, mode: "changes" });
+	expect(snapshot.changes).toMatchObject({ added: 2, removed: 0, updated: 0 });
 });
 
 it("AC8: 基线按标签页保存，跨 mode 切换保留", async () => {

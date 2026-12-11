@@ -10,6 +10,7 @@ import {
 	type ActionName,
 	type BridgeStatus,
 	DEFAULT_COMMAND_TIMEOUT_MS,
+	FIRST_POLL_GRACE_MS,
 } from "../../protocol/index.ts";
 import { errorInfo } from "../errors.ts";
 
@@ -56,6 +57,7 @@ export interface RunContext {
 	sessionKey: string;
 	/** 调用方取消。桥把它变成 `aborted`。 */
 	signal?: AbortSignal;
+	deadline?: number;
 }
 
 /** 一次工具调用的默认上限。SPEC-0001 非功能：30 秒。 */
@@ -95,7 +97,10 @@ export async function call(
 ): Promise<unknown> {
 	const { bridge } = ctx.deps;
 	await bridge.start();
-	const status = await bridge.waitForFirstPoll();
+	const status = await bridge.waitForFirstPoll(
+		boundedTimeout(ctx, FIRST_POLL_GRACE_MS),
+	);
+	const limit = boundedTimeout(ctx, timeoutMs);
 	if (!status.connected)
 		throw new ExecError(
 			errorInfo(
@@ -104,11 +109,23 @@ export async function call(
 				`no extension is polling ${new URL(status.url).host}; the extension and pi must use the same port`,
 			),
 		);
-	return await bridge.send(
-		action,
-		{ sessionKey: ctx.sessionKey, ...params },
-		{ timeoutMs, signal: ctx.signal },
-	);
+	const command = { sessionKey: ctx.sessionKey, ...params };
+	const bounded =
+		ctx.deadline !== undefined && typeof params.timeoutMs === "number"
+			? { ...command, timeoutMs: Math.min(params.timeoutMs, limit) }
+			: command;
+	return await bridge.send(action, bounded, {
+		timeoutMs: limit,
+		signal: ctx.signal,
+	});
+}
+
+function boundedTimeout(ctx: RunContext, limit: number): number {
+	if (ctx.deadline === undefined) return limit;
+	const remaining = ctx.deadline - Date.now();
+	if (remaining <= 0)
+		throw new ExecError(errorInfo("timeout", "batch ran out of its budget"));
+	return Math.min(limit, remaining);
 }
 
 /** 列出本会话窗口里的标签页。 */

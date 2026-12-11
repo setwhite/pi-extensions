@@ -216,12 +216,12 @@ export async function dispatch(action, params = {}) {
 	await startCapture(tabId);
 	const withTab = { ...params, tabId };
 	if (!CHANGED_ACTIONS.has(action)) return await route(withTab);
-	await markBaseline(tabId);
+	const baseline = await markBaseline(tabId);
 	const before = OPENING_ACTIONS.has(action)
 		? await windowTabIds(tabId)
 		: undefined;
 	const result = await route(withTab);
-	const changed = await changedOrNothing(tabId);
+	const changed = await changedOrNothing(tabId, baseline);
 	const opened = before === undefined ? [] : await openedSince(tabId, before);
 	// 没开就不带这个字段：多一个恒为空的键，读结果的人要判断两次。
 	const extra = changed === undefined ? {} : { changed };
@@ -235,9 +235,9 @@ export async function dispatch(action, params = {}) {
  * 只有「页面不在了」才降级，其它错误照抛。
  * @returns {Promise<{ added: number, removed: number, updated: number } | undefined>} 变更量
  */
-async function changedOrNothing(tabId) {
+async function changedOrNothing(tabId, baseline) {
 	try {
-		return await changesSince(tabId);
+		return await changesSince(tabId, baseline);
 	} catch (error) {
 		if (PAGE_GONE.test(messageOf(error))) return undefined;
 		throw error;

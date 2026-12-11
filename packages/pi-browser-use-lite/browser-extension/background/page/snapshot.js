@@ -81,21 +81,24 @@ export async function elementAt(tabId, { ref, selector, scroll } = {}) {
 /**
  * 拍一次基线。改元素的动作前调它，`changesSince` 从这里开始比。
  * @param {number} tabId 标签 id
- * @returns {Promise<void>}
  */
 export async function markBaseline(tabId) {
 	const payload = await runPage(tabId, "collect", {});
-	await writeBaseline(tabId, payload.elements.map(tripleOf));
+	return payload.elements.map(tripleOf);
 }
 
 /**
- * 与上一次基线比出增删改，并把当前页写成新基线。
+ * 与动作前的临时基线比出增删改，不推进读取快照的基线。
  * @param {number} tabId 标签 id
+ * @param {ReturnType<typeof tripleOf>[]} baseline 动作前的元素
  * @returns {Promise<{ added: number, removed: number, updated: number }>} 变更量
  */
-export async function changesSince(tabId) {
+export async function changesSince(tabId, baseline) {
 	const payload = await runPage(tabId, "collect", {});
-	const { added, removed, updated } = await takeChanges(tabId, payload);
+	const { added, removed, updated } = summarizeChanges(
+		baseline,
+		payload.elements.map(tripleOf),
+	);
 	return { added, removed, updated };
 }
 

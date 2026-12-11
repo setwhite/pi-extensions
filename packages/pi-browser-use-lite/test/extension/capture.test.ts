@@ -148,6 +148,55 @@ it("AC4: network 记方法、URL、状态与耗时；请求体截断并注明", 
 	expect(kept + Number(note?.[1])).toBe(200_500);
 });
 
+it("重定向的各跳保留各自的状态与耗时，响应体只属于最后一跳", async () => {
+	const { stub, capture } = await setup(7, {
+		send: (method) =>
+			method === "Network.getResponseBody" ? { body: "final" } : {},
+	});
+	await capture.startCapture(7);
+	const source = { tabId: 7 };
+	stub.emit(source, "Network.requestWillBeSent", {
+		requestId: "r1",
+		request: { url: "https://a/start" },
+		timestamp: 1,
+	});
+	stub.emit(source, "Network.requestWillBeSent", {
+		requestId: "r1",
+		request: { url: "https://a/next" },
+		redirectResponse: { status: 302 },
+		timestamp: 1.25,
+	});
+	stub.emit(source, "Network.requestWillBeSent", {
+		requestId: "r1",
+		request: { url: "https://a/final" },
+		redirectResponse: { status: 307 },
+		timestamp: 1.75,
+	});
+	stub.emit(source, "Network.responseReceived", {
+		requestId: "r1",
+		response: { status: 200 },
+	});
+	stub.emit(source, "Network.loadingFinished", {
+		requestId: "r1",
+		timestamp: 2.5,
+	});
+
+	const { records } = await capture.listNetwork(7);
+	expect(records).toMatchObject([
+		{ url: "https://a/start", status: 302, durationMs: 250 },
+		{ url: "https://a/next", status: 307, durationMs: 500 },
+		{ id: "r1", url: "https://a/final", status: 200, durationMs: 750 },
+	]);
+	expect(new Set(records.map((record) => record.id)).size).toBe(3);
+	expect(
+		await capture.networkRequest(7, String(records[0]?.id)),
+	).not.toHaveProperty("responseBody");
+	expect(await capture.networkRequest(7, "r1")).toMatchObject({
+		url: "https://a/final",
+		responseBody: "final",
+	});
+});
+
 it("AC5: 同一标签再导航一次，上一次的请求还在", async () => {
 	const { stub, capture } = await setup(7);
 	await capture.startCapture(7);
