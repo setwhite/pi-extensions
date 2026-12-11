@@ -1,11 +1,10 @@
 import type {
 	AgentBeforeSettleEvent,
 	AgentBeforeSettleEventResult,
-	ExtensionAPI,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { historyTokens, reachedWatermark } from "../plan/index.ts";
-import { commitArtifact, recordUsage, usable } from "./artifact.ts";
+import { commitArtifact, usable } from "./artifact.ts";
 import { detailsOf } from "./details.ts";
 import { writeOffloadPages } from "./offload.ts";
 import { preflight } from "./preflight.ts";
@@ -19,7 +18,6 @@ export async function settle(
 	ctx: ExtensionContext,
 	event: AgentBeforeSettleEvent,
 	options: WiringOptions,
-	pi: ExtensionAPI,
 ): Promise<AgentBeforeSettleEventResult | undefined> {
 	const config = state.config;
 	if (config?.watermark.enabled !== true) return undefined;
@@ -82,7 +80,6 @@ export async function settle(
 		usage: artifact.usage?.usage,
 	});
 
-	recordUsage(pi, state, artifact);
 	// 宿主保存边界草稿时不发 session_compact，不能再把已提交的文件当成待写文件。
 	state.controller?.abortAll();
 	state.skips = 0;

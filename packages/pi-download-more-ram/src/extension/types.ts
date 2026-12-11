@@ -34,7 +34,6 @@ export type State = {
 	config?: Config;
 	configError?: string;
 	reportedConfig: boolean;
-	recorded: WeakSet<object>;
 	controller?: PrewarmController;
 	skips: number;
 };

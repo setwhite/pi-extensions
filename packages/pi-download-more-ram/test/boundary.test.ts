@@ -355,13 +355,7 @@ describe("agent_before_settle", () => {
 		expect(compaction.summary.startsWith("## Pages")).toBe(true);
 		expect(compaction.summary).toContain("页文件怎么写");
 		expect(compaction.usage).toEqual(USAGE);
-		expect(host.records).toHaveLength(1);
-		expect(host.records[0]).toMatchObject({
-			kind: "pi-download-more-ram",
-			provider: "fake",
-			model: "model",
-			note: "prewarm",
-		});
+		expect(host.records).toEqual([]);
 	});
 
 	it("replaces an oversized hot-zone tool result with one pointer and writes its page", async () => {
@@ -628,23 +622,6 @@ describe("agent_before_settle", () => {
 		expect(compaction.summary.match(/^## Pages$/gm)).toHaveLength(1);
 	});
 
-	it("records the prepared usage once even when the same artifact is committed twice", async () => {
-		const { manager, host, configPath, pagesDir } = await setup();
-		append(manager, [
-			{ kind: "user", tokens: 100 },
-			{ kind: "assistant", tokens: 100 },
-			{ kind: "user", tokens: 100 },
-			{ kind: "assistant", tokens: 100 },
-		]);
-		const artifact = prepared(pagesDir);
-		createWiring({ configPath, prepared: () => artifact })(host.api);
-
-		await host.fire("agent_before_settle", { outcome: "completed" });
-		await host.fire("agent_before_settle", { outcome: "completed" });
-
-		expect(host.records).toHaveLength(1);
-	});
-
 	it("carries previous pages forward in details.pages", async () => {
 		const { manager, host, configPath, pagesDir } = await setup();
 		const ids = append(manager, [
@@ -742,7 +719,7 @@ describe("agent_before_settle", () => {
 });
 
 describe("session_before_compact", () => {
-	it("cancels the native threshold compaction and substitutes its own result", async () => {
+	it("substitutes the native threshold compaction with its own result", async () => {
 		const { manager, host, configPath, pagesDir } = await setup();
 		const ids = append(manager, [
 			{ kind: "user", tokens: 100 },
@@ -758,13 +735,14 @@ describe("session_before_compact", () => {
 			signal: new AbortController().signal,
 		})) as [{ cancel?: boolean; compaction?: Record<string, unknown> }];
 
-		expect(result?.cancel).toBe(true);
+		expect(result?.cancel).toBeUndefined();
 		expect(result?.compaction).toMatchObject({
 			firstKeptEntryId: ids[2],
 			tokensBefore: 800,
 			details: { kind: "pi-download-more-ram" },
 		});
 		expect(result?.compaction?.usage).toEqual(USAGE);
+		expect(host.records).toEqual([]);
 	});
 
 	it("takes over manual compaction even below the watermark", async () => {
@@ -788,7 +766,7 @@ describe("session_before_compact", () => {
 			signal: new AbortController().signal,
 		})) as [{ cancel?: boolean; compaction?: Record<string, unknown> }];
 
-		expect(result?.cancel).toBe(true);
+		expect(result?.cancel).toBeUndefined();
 		expect(result?.compaction).toMatchObject({
 			firstKeptEntryId: ids[2],
 		});
@@ -962,7 +940,7 @@ describe("prewarm wiring", () => {
 			"## t1  user",
 		);
 		expect(host.statuses.get("pi-download-more-ram")).toBeUndefined();
-		expect(host.records).toHaveLength(1);
+		expect(compaction.usage).toEqual(USAGE);
 		expect(pagesDir).toContain("pages");
 	});
 

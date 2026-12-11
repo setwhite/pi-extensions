@@ -20,7 +20,7 @@
 | [`directory`](modules/directory.md) | 目录的纯逻辑：解析模型输出、渲染两行式、继承旧行、预算与搬运判定。不碰 fs、不碰宿主 |
 | [`plan`](modules/plan.md) | 纯决策：水位线、切点、热区卸载项、跳过与放行判定 |
 | [`prewarm`](modules/prewarm.md) | 后台整理请求：组装指令、调 `streamSimple`、退避重试、等待与超时、拼装目录与搬运；成功后只产出待提交的页与 index |
-| [`extension`](modules/extension.md) | 接线：事件注册、草稿提交、预热产物提交、`appendUsage`、状态提示。唯一 import 宿主包的模块 |
+| [`extension`](modules/extension.md) | 接线：事件注册、草稿提交、预热产物提交、状态提示。唯一 import 宿主包的模块 |
 
 ## 3. 依赖方向
 
@@ -70,6 +70,7 @@
 | `PrewarmController` 的 `start` / `wait` / `abortAll` | `test/prewarm/prewarm.test.ts`、`test/prewarm/index-file.test.ts` | 请求形状、重试与失败分类、等待超时、打断、产物 |
 | `pages/` 的导出函数 | `test/pages/pages.test.ts` | 页路径与格式、页清单读回、index 文件、计数器、过期清理 |
 | `docs/specs` 的 AC | `test/e2e/fetch.test.ts` | 端到端 fetch 级请求断言 |
+| Pi `AgentSession` 的公开入口与会话统计 | `test/e2e/host.test.ts` | 宿主保存扩展压缩结果与统计用量 |
 
 ## 6. 文档职责
 

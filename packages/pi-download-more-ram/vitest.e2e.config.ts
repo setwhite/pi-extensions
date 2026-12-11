@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-	// fake pi API 跑完整回合：逐文件串行，慢机也不抢。
+	// fetch 契约和宿主回归逐文件串行，避免争抢资源。
 	test: {
 		include: ["test/e2e/**/*.test.ts"],
 		fileParallelism: false,

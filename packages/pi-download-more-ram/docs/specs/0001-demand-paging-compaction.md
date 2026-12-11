@@ -20,7 +20,7 @@ pi 1.8.0 的原生压缩在四处不合适。
 
 - 生效水位线 = `min(watermark.tokens, 窗口 - watermark.reserveTokens)`。小窗口模型自动降级，不需要单独配置。
 - 估算 ≥ 生效水位线时，在 `agent_before_settle` 提交压缩草稿。
-- 更早触发的原生阈值压缩在 `session_before_compact` 里 `cancel`。除了「连续跳过达上限」那一种情况，一律 `cancel`。
+- 更早触发的原生阈值压缩由 `session_before_compact` 处理。接管见[压缩写入](#压缩写入)，放行见[失败与打断](#失败与打断)。
 - 热区 = 切点之后原样保留的条目，目标 `hotZone.tokens`。切点落在 pi turn 边界：`toolResult` 之后，或没有工具调用的 `assistant` 之后。绝不切在 `assistant(toolCall)` 与其 `toolResult` 之间。
 - 压缩后估算必须低于水位线。压完仍超就继续缩热区，不许出现「压了等于没压」。
 
@@ -106,6 +106,10 @@ Pages = single page or range.
 1. N 条 `context_edit`：热区里超过 `hotZone.maxToolResultTokens` 的 `toolResult`，`replacement` 为一行 `prompt.archived` 渲染结果，默认 ``When checking {about}, read `{path}` ``。同一条内容只替换一次。
 2. 一条 `compaction`：`summary` 为新目录，`firstKeptEntryId` 为热区首条，`details` 为 `{ kind: "pi-download-more-ram", version: 1, pages, groups, indexRef }`，`usage` 为本次整理请求的真实用量。
 
+接管已开启、产物就绪且通过准入时，`session_before_compact` 返回 `compaction`，不同时返回 `cancel: true`。手动压缩不要求先到水位线。
+
+已采纳的预热用量只随 `compaction.usage` 写入，不为同一次请求另写 `usage` 条目。
+
 压缩本身零模型调用。预热产物已就绪时，从判断到落盘只有字符串拼装与磁盘写。
 
 ### 失败与打断
@@ -174,6 +178,8 @@ Pages = single page or range.
 | AC15 | 分支切换 | `session_before_switch` 时作废在途预热；页留在旧分支目录；新分支不认领 |
 | AC16 | 配置校验 | 未知字段、类型错、越界一次报全，每条带字段路径 |
 | AC17 | 请求形状 | fetch 级断言：无顶层 `systemPrompt`、无 `tools`、`sessionId` 与主请求相同、未传 `cacheRetention: "none"` |
+| AC18 | 手动压缩接管 | 水位线以下，预热已就绪且通过手动准入。真实 Pi 的 `session.compact()` 成功，恰好新增一条本扩展的 `compaction`，压缩期间未增加模型请求。 |
+| AC19 | 预热用量只记一次 | 真实 Pi 分别跑手动压缩与回合结束压缩。每次预热返回 10 输入、5 输出 token，主回合用量为 0。`getSessionStats()` 的输入、输出增量分别为 10、5，且不新增同一次预热的独立 `usage` 条目。 |
 
 ## 不做的
 

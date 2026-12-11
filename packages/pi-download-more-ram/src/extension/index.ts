@@ -18,7 +18,6 @@ export function createWiring(
 	return (pi) => {
 		const state: State = {
 			reportedConfig: false,
-			recorded: new WeakSet(),
 			skips: 0,
 		};
 
@@ -40,12 +39,12 @@ export function createWiring(
 
 		pi.on("agent_before_settle", async (event, ctx) => {
 			ensureConfig(state, options, ctx);
-			return settle(state, ctx, event, options, pi);
+			return settle(state, ctx, event, options);
 		});
 
 		pi.on("session_before_compact", async (event, ctx) => {
 			ensureConfig(state, options, ctx);
-			return compact(state, ctx, event, options, pi);
+			return compact(state, ctx, event, options);
 		});
 
 		pi.on("session_compact", (_event, ctx) => {

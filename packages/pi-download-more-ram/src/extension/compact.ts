@@ -1,11 +1,10 @@
 import type {
-	ExtensionAPI,
 	ExtensionContext,
 	SessionBeforeCompactEvent,
 	SessionBeforeCompactResult,
 } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import { commitArtifact, recordUsage, usable } from "./artifact.ts";
+import { commitArtifact, usable } from "./artifact.ts";
 import { detailsOf } from "./details.ts";
 import { preflight } from "./preflight.ts";
 import { readyPrewarm } from "./prewarm.ts";
@@ -17,7 +16,6 @@ export async function compact(
 	ctx: ExtensionContext,
 	event: SessionBeforeCompactEvent,
 	options: WiringOptions,
-	pi: ExtensionAPI,
 ): Promise<SessionBeforeCompactResult | undefined> {
 	const config = state.config;
 	if (config?.watermark.enabled !== true) return undefined;
@@ -52,10 +50,8 @@ export async function compact(
 	if (!(await commitArtifact(state, ctx, config, artifact))) {
 		return { cancel: true };
 	}
-	recordUsage(pi, state, artifact);
 	state.skips = 0;
 	return {
-		cancel: true,
 		compaction: {
 			summary,
 			firstKeptEntryId: plan.firstKeptEntryId,
