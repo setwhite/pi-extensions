@@ -1,6 +1,6 @@
 {
   "name": "agy2pi",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Run pi subagents in herdr panes from any CLI.",
   "type": "module",
   "license": "MIT",

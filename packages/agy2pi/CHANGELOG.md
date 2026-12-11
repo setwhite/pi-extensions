@@ -2,6 +2,10 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
 
+## 0.2.4 — 2026-12-11
+
+- 改：`rules/AGENTS.md` 删掉强制派发纪律，改用 pi 的 subagent 工具的说法：``Delegate long, noisy, or parallel work through the `agy2pi` skill. Keep quick checks local.`` 主代理可以自己跑快速检查。
+
 ## 0.2.3 — 2026-12-11
 
 - 改：SKILL.md 补 `error: aborted` 的处置。pane 会保留，需要结果时再跑 `agy2pi wait <runKey>`。
