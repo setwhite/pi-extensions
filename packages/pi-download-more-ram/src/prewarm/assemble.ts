@@ -44,27 +44,24 @@ export async function assemble(
 		directoryBudget(text, estimateTokens, job.config.index.budgetTokens)
 			.overBudget;
 
-	if (!budget(inherited) || all.length === 0) {
-		return {
-			summary: inherited,
-			groups: all,
-			...(previous.indexRef === undefined
-				? {}
-				: { indexRef: previous.indexRef }),
-		};
-	}
+	const inheritedDirectory: Assembled = {
+		summary: inherited,
+		groups: all,
+		...(previous.indexRef === undefined ? {} : { indexRef: previous.indexRef }),
+		...(previous.pendingIndex === undefined
+			? {}
+			: { file: previous.pendingIndex }),
+	};
+	if (!budget(inherited) || all.length === 0) return inheritedDirectory;
 
 	const previousIndex =
-		previous.indexRef === undefined
+		previous.pendingIndex?.content ??
+		(previous.indexRef === undefined
 			? undefined
-			: await readTextFile(previous.indexRef);
+			: await readTextFile(previous.indexRef));
 	if (previous.indexRef !== undefined && previousIndex === undefined) {
 		// 读不到旧搬运行就不搬：宁可超预算，也不能把旧行丢在上下文外。
-		return {
-			summary: inherited,
-			groups: all,
-			indexRef: previous.indexRef,
-		};
+		return inheritedDirectory;
 	}
 	const foreign = previous.ours ? "" : (previous.summary ?? "");
 	const previousNumber = indexNumberOf(previous.indexRef ?? "");
@@ -82,15 +79,7 @@ export async function assemble(
 		moved.push(group);
 		candidate = buildMoved(foreign, kept, moved, previousIndex, job, path);
 	}
-	if (moved.length === 0) {
-		return {
-			summary: inherited,
-			groups: all,
-			...(previous.indexRef === undefined
-				? {}
-				: { indexRef: previous.indexRef }),
-		};
-	}
+	if (moved.length === 0) return inheritedDirectory;
 
 	const content = joinLines([
 		previousIndex ?? "",
@@ -100,7 +89,7 @@ export async function assemble(
 		summary: candidate.summary,
 		groups: kept,
 		indexRef: path,
-		file: { number, content },
+		file: { target: job.target, number, content },
 	};
 }
 

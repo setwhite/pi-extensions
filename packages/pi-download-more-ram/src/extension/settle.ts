@@ -83,6 +83,8 @@ export async function settle(
 	});
 
 	recordUsage(pi, state, artifact);
+	// 宿主保存边界草稿时不发 session_compact，不能再把已提交的文件当成待写文件。
+	state.controller?.abortAll();
 	state.skips = 0;
 	clearStatus(ctx);
 	return { entries: written.edits };

@@ -9,7 +9,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
 	type AgentBeforeSettleEventResult,
 	type ContextUsage,
@@ -181,6 +181,7 @@ async function setup(
 		retentionDays?: number;
 		prewarm?: { retries?: number; backoffMs?: number; waitMs?: number };
 		index?: { budgetTokens?: number };
+		signal?: AbortSignal;
 	} = {},
 ): Promise<{
 	manager: SessionManager;
@@ -211,11 +212,11 @@ async function setup(
 		"utf8",
 	);
 	const manager = SessionManager.create("/work", join(dir, "sessions"));
-	const host = hostOf(manager, {
-		tokens: 1_500,
-		contextWindow: 2_000,
-		percent: 75,
-	});
+	const host = hostOf(
+		manager,
+		{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+		{ signal: options.signal },
+	);
 	return { manager, host, configPath, pagesDir };
 }
 
@@ -830,6 +831,67 @@ function llmMessages(): Parameters<NonNullable<PrewarmStream>>[1]["messages"] {
 	return [{ role: "user", content: "主会话", timestamp: 1 }];
 }
 
+function twoDirectoryAnswers(
+	first = "p001 First topic\n> First page -> p001",
+): PrewarmStream {
+	const groups = [first, "p002 Second topic\n> Second page -> p002"];
+	return () => answer(groups.shift() ?? "");
+}
+
+async function finishPrewarm(host: Host) {
+	await host.fire("turn_end", { context: { llmMessages: llmMessages() } });
+	await vi.waitFor(() =>
+		expect(host.statuses.get("pi-download-more-ram")).toBeUndefined(),
+	);
+}
+
+async function twoReadyPrewarms(
+	options: {
+		budgetTokens?: number;
+		firstGroup?: string;
+		signal?: AbortSignal;
+	} = {},
+) {
+	const { manager, host, configPath, pagesDir } = await setup({
+		hotZone: 300,
+		...(options.budgetTokens === undefined
+			? {}
+			: { index: { budgetTokens: options.budgetTokens } }),
+		signal: options.signal,
+	});
+	prewarmEntries(manager);
+	const firstLeaf = manager.getLeafId();
+	if (firstLeaf === null) throw new Error("missing first leaf");
+	const firstDir = join(
+		pagesDir,
+		manager.getSessionId().slice(0, 8),
+		firstLeaf.slice(0, 8),
+	);
+	const stream = vi.fn(twoDirectoryAnswers(options.firstGroup));
+	createWiring({ configPath, prewarm: { stream } })(host.api);
+
+	await finishPrewarm(host);
+	append(manager, [
+		{ kind: "user", tokens: 100 },
+		{ kind: "assistant", tokens: 100 },
+	]);
+	await finishPrewarm(host);
+	expect(stream).toHaveBeenCalledTimes(2);
+	expect(existsSync(pagesDir)).toBe(false);
+	return { host, pagesDir, firstDir };
+}
+
+async function settleCompaction(host: Host) {
+	const [result] = (await host.fire("agent_before_settle", {
+		outcome: "completed",
+	})) as [AgentBeforeSettleEventResult];
+	const compaction = result?.entries?.find(
+		(entry) => entry.type === "compaction",
+	);
+	if (compaction?.type !== "compaction") throw new Error("missing compaction");
+	return compaction;
+}
+
 describe("prewarm wiring", () => {
 	it("keeps parallel tool results in the same cold page as their calls", async () => {
 		const { manager, host, configPath } = await setup({
@@ -993,6 +1055,99 @@ describe("prewarm wiring", () => {
 		expect(files.filter((name) => name.endsWith(".md"))).toHaveLength(1);
 	});
 
+	it("commits the pages retained across two completed prewarms", async () => {
+		const { host, firstDir } = await twoReadyPrewarms();
+
+		const compaction = await settleCompaction(host);
+
+		const { pages } = compaction.details as {
+			pages: { number: number; path: string }[];
+		};
+		expect(pages.map((page) => page.number)).toEqual([1, 2]);
+		expect(dirname(pages[0]?.path ?? "")).toBe(firstDir);
+		for (const { path } of pages) {
+			expect(compaction.summary).toContain(path.replaceAll("\\", "/"));
+		}
+		const [first, second] = await Promise.all(
+			pages.map(({ path }) => readFile(path, "utf8")),
+		);
+		expect(first).toContain(`## t1  user\n${"u".repeat(400)}`);
+		expect(second).toContain(`## t5  user\n${"u".repeat(400)}`);
+	});
+
+	it("writes an inherited pending index at its original path", async () => {
+		const { host, firstDir } = await twoReadyPrewarms({
+			budgetTokens: 400,
+			firstGroup: `p001 First topic${"\n> First page -> p001".repeat(32)}`,
+		});
+		const indexPath = join(firstDir, "index-001.md");
+
+		const compaction = await settleCompaction(host);
+
+		expect(compaction.details).toMatchObject({ indexRef: indexPath });
+		expect(compaction.summary).toContain(indexPath.replaceAll("\\", "/"));
+		expect(await readFile(indexPath, "utf8")).toContain("- First topic");
+	});
+
+	it("moves pending index rows into the replacement index without writing the superseded file", async () => {
+		const { host, pagesDir } = await twoReadyPrewarms({ budgetTokens: 20 });
+
+		const compaction = await settleCompaction(host);
+
+		const { indexRef } = compaction.details as { indexRef: string };
+		expect(basename(indexRef)).toBe("index-002.md");
+		expect(compaction.summary).toContain(indexRef.replaceAll("\\", "/"));
+		const index = await readFile(indexRef, "utf8");
+		expect(index.split("\n").filter((line) => line.startsWith("- "))).toEqual([
+			"- First topic",
+			"- Second topic",
+		]);
+		expect(index).toContain("When checking First page, read");
+		expect(index).toContain("When checking Second page, read");
+		const files = await readdir(pagesDir, { recursive: true });
+		expect(
+			files
+				.map((path) => basename(path))
+				.filter((name) => name.startsWith("index-")),
+		).toEqual(["index-002.md"]);
+	});
+
+	it("does not submit an already committed page again on the next prewarm", async () => {
+		const { manager, host, configPath } = await setup({ hotZone: 300 });
+		prewarmEntries(manager);
+		createWiring({
+			configPath,
+			prewarm: { stream: twoDirectoryAnswers() },
+		})(host.api);
+
+		await finishPrewarm(host);
+		const first = await settleCompaction(host);
+		manager.appendCompaction(
+			first.summary,
+			first.firstKeptEntryId,
+			1_500,
+			first.details,
+			true,
+			first.usage,
+		);
+		const { pages } = first.details as { pages: { path: string }[] };
+		const firstPage = pages[0]?.path;
+		if (firstPage === undefined) throw new Error("missing first page");
+		await rm(firstPage);
+
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		await finishPrewarm(host);
+		const second = await settleCompaction(host);
+
+		expect(second.summary).toContain("Second topic");
+		expect(existsSync(firstPage)).toBe(false);
+	});
+
 	it("moves the directory into index-001.md at the boundary", async () => {
 		const { manager, configPath } = await setup({
 			index: { budgetTokens: 20 },
@@ -1108,6 +1263,23 @@ describe("prewarm wiring", () => {
 		})) as [{ cancel?: boolean }];
 		expect(compactResult?.cancel).toBe(true);
 		await host.fire("session_shutdown", { reason: "quit" });
+	});
+
+	it("writes nothing when Esc aborts before committing the second ready prewarm", async () => {
+		const abort = new AbortController();
+		const { host, pagesDir } = await twoReadyPrewarms({
+			budgetTokens: 20,
+			signal: abort.signal,
+		});
+
+		abort.abort();
+		const result = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toEqual([undefined]);
+		expect(existsSync(pagesDir)).toBe(false);
+		expect(host.records).toEqual([]);
 	});
 
 	it("lets native compaction through after maxSkips", async () => {

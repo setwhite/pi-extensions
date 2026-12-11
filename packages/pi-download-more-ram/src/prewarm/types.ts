@@ -57,6 +57,7 @@ export type PreviousDirectory = {
 	readonly ours: boolean;
 	readonly groups: readonly DirectoryGroup[];
 	readonly indexRef?: string;
+	readonly pendingIndex?: IndexFile;
 };
 
 export type PrewarmJob = {
@@ -71,7 +72,7 @@ export type PrewarmJob = {
 	/** 本次要落盘的页。模型成功后才写。 */
 	readonly pages: readonly PrewarmPage[];
 	readonly previous: PreviousDirectory;
-	/** 当前分支目录；index 文件也写在这里。 */
+	/** 当前分支目录；新建 index 写在这里。 */
 	readonly target: PageWriteTarget;
 	readonly config: Config;
 };
@@ -95,6 +96,7 @@ export type PrewarmOptions = {
 };
 
 export type IndexFile = {
+	readonly target: PageWriteTarget;
 	readonly number: number;
 	readonly content: string;
 };

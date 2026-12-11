@@ -46,7 +46,7 @@ task: 实现落地
 
 页头只有两行：`# p<序号>` 与 `task: <最近一条 user 消息首行，截断 60 字>`。正文每个 pi turn 一个 `## t<n>  <role>  <tool>  exit=<code>` 标题，标题后原样贴内容。标题里没有的字段不写。
 
-- 写入时机：预热时写页；热区里被卸载的大工具结果在压缩时写页。
+- 写入时机：预热只生成待写页。预热页和热区卸载页都在压缩提交时写入。
 - 原件不可变：同一路径再次写入直接跳过。
 
 ### 复用前缀整理
@@ -90,7 +90,7 @@ Pages = single page or range.
 - 指针行模板由 `prompt.pointer` 决定，默认 ``When checking {topic}, read `{path}` ``。路径一律绝对路径，正斜杠，反引号包裹。
 - 指针条数由模型决定，程序不设上限、不截断。
 - 旧行继承：新摘要 = 上一条本扩展 compaction 的 `summary` 原文 + 新组。上一条不是本扩展写的（`details.kind` 不匹配）时，把它当普通段落原样放在最前面，不往下拼目录。
-- 目录超 `index.budgetTokens` 时，在下一次预热期间把最旧的若干组写成 `index-<序号>.md`（至少补到 3 位），目录里换成一行：
+- 目录超 `index.budgetTokens` 时，预热把最旧的若干组收进待写文件 `index-<序号>.md`（至少补到 3 位），目录里换成一行：
 
 ```text
 - 更早的历史：<最早若干组的主题，逗号分隔> …
@@ -169,7 +169,7 @@ Pages = single page or range.
 | AC10 | 压缩写入 | 到线一次写 1 条 `compaction` 与 N 条 `context_edit`；`firstKeptEntryId` 为热区首条；`details.kind` 正确 |
 | AC11 | 热区卸载 | 超阈值的 `toolResult` 换成一行指针并写页；同一条不重复替换 |
 | AC12 | 预热失败与等待 | 429 重试 3 次退避后放弃；到线等待；超时跳过并提示一行 |
-| AC13 | 打断 | 等待中 abort：零落盘，无 compaction，计数 +1 |
+| AC13 | 打断 | 等待中或提交前 abort：零落盘，无 compaction 和 usage，计数 +1 |
 | AC14 | 连续跳过上限 | 第 `maxSkips` 次跳过后不再 `cancel` 原生压缩 |
 | AC15 | 分支切换 | `session_before_switch` 时作废在途预热；页留在旧分支目录；新分支不认领 |
 | AC16 | 配置校验 | 未知字段、类型错、越界一次报全，每条带字段路径 |

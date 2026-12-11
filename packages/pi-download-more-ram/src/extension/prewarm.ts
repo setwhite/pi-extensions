@@ -239,11 +239,13 @@ async function buildPrewarmJob(
 	);
 	const previousSummary = base?.summary ?? previousEntry?.summary;
 	const previousIndexRef = base?.indexRef ?? indexRefOf(previousEntry);
+	const pendingIndex = base?.commit?.index;
 	const previous: PreviousDirectory = {
 		...(previousSummary === undefined ? {} : { summary: previousSummary }),
 		ours: base === undefined ? ours : true,
 		groups: previousGroups,
 		...(previousIndexRef === undefined ? {} : { indexRef: previousIndexRef }),
+		...(pendingIndex === undefined ? {} : { pendingIndex }),
 	};
 	return {
 		key,
@@ -252,7 +254,7 @@ async function buildPrewarmJob(
 		sessionId,
 		pageRefs: uniquePages([...previousPages, ...fresh]),
 		pageList,
-		pages: planned,
+		pages: [...(base?.commit?.pages ?? []), ...planned],
 		previous,
 		target,
 		config,

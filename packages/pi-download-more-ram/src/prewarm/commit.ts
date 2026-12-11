@@ -9,11 +9,8 @@ export async function commitPrewarm(
 	for (const planned of pending.pages) {
 		await writePage(planned.page, planned.target);
 	}
-	if (pending.index !== undefined) {
-		await writeIndexFile(
-			pending.target,
-			pending.index.number,
-			pending.index.content,
-		);
+	const { index } = pending;
+	if (index !== undefined) {
+		await writeIndexFile(index.target, index.number, index.content);
 	}
 }
