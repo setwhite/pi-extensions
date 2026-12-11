@@ -1,26 +1,36 @@
-import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import type {
+	ExtensionAPI,
+	ExtensionFactory,
+} from "@earendil-works/pi-coding-agent";
 
 function depthOf(raw: string | undefined): number {
 	const value = Number.parseInt(raw ?? "0", 10);
 	return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-/**
- * 组合根只做入口分流：深度 >= 1 动态加载子侧入口，否则加载 pi 主壳。
- * 两侧不互相 import，子进程因此不会加载 herdr Socket 客户端与 run 状态机。
- */
-const extension: ExtensionFactory = async (pi) => {
-	const depth = depthOf(process.env.PI_SUBAGENT_DEPTH);
+async function loadRole(
+	pi: ExtensionAPI,
+	depth: number,
+	runDir: string | undefined,
+) {
 	if (depth >= 1) {
 		const { createChildExtension } = await import("./child/index.ts");
-		await createChildExtension({
-			runDir: process.env.PI_SUBAGENT_RUN_DIR,
-			depth,
-		})(pi);
+		await createChildExtension({ runDir, depth })(pi);
 		return;
 	}
-	const { createMainExtension } = await import("./extension/index.ts");
-	await createMainExtension(process.env)(pi);
+	const { loadMain } = await import("./extension/index.ts");
+	return loadMain(pi, process.env);
+}
+
+const extension: ExtensionFactory = (pi) => {
+	const depth = depthOf(process.env.PI_SUBAGENT_DEPTH);
+	const runDir = process.env.PI_SUBAGENT_RUN_DIR;
+	// 工厂也会在不启动会话的命令里运行。会话切换时复用已装配的一侧。
+	let role: ReturnType<typeof loadRole> | undefined;
+	pi.on("session_start", async (event, ctx) => {
+		role ??= loadRole(pi, depth, runDir);
+		await (await role)?.(event, ctx);
+	});
 };
 
 export default extension;

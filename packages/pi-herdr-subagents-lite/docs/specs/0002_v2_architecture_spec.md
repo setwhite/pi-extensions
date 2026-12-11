@@ -183,7 +183,7 @@ export interface RequestInputParameters {
   - `interruptGraceMs`: 整数，默认 `3000`。
   - `stallWarnMs`: 整数，默认 `900000`（15 分钟），范围 `0..86400000`，`0` 表示关闭卡死提醒；作 `agent.wait` 的原生 `timeout_ms`（[DEC-0079](../decisions/0079-stall-warning.md)）。
   - `closeChildrenOn`: 字符串数组，默认 `["quit", "reload"]`。
-  - `runRetentionMs`: 整数，默认 30 天，会话启动时清理过期 `<runsDir>/<runKey>/` 与 `<sessionsDir>/<runKey>/` 目录。
+  - `runRetentionMs`: 整数，默认 30 天。在 herdr 中首次调用主工具时，清理过期的 `<runsDir>/<runKey>/` 与 `<sessionsDir>/<runKey>/` 目录。
 - 测试 Seam
   - 纯函数判定（`run` 内部纯模块）: 零 mock 表驱动测试，覆盖 `id` 校验、状态合法迁移、并发槽位与超长信封截断。
   - `run` 流程编排: 注入 fake `HerdrClient` 与临时目录，覆盖 `spawn`、`steer`（含 `interrupting` 竞争与超时兜底）、`stop` 幂等、`done` 自动关 pane、`worktree` 回滚与意外关 pane 兜底。

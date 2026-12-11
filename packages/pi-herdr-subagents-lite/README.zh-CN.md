@@ -82,7 +82,7 @@ pi -e /path/to/pi-herdr-subagents-lite/src/index.ts # 只对本次进程生效
 - 尚未投递的结算放在 `<agent-dir>/pi-herdr-subagents-lite/outbox.json.d/`。旧的 `outbox.json` 仍可读取。
 - 子会话放在 `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，与 run 文件分开。交给父代理的路径指不到会话正文。
 - `runKey` 每次 spawn 重新生成（`<毫秒时间戳>-<8 位 base36>-<id>`）。同名 id 在另一个父会话或并行 spawn 里各用一套目录，旧 `result.json` 到不了新 run。
-- `runs/` 与 `sessions/` 两个目录都在会话启动时按 `runRetentionMs` 清理。
+- 在 herdr 中首次调用子代理工具时，按 `runRetentionMs` 清理 `runs/` 与 `sessions/` 下的过期目录。
 
 ## 配置
 

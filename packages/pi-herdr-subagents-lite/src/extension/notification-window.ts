@@ -1,4 +1,5 @@
-import { type EnvelopeHandler, errorText } from "../run/index.ts";
+import { errorText } from "../protocol/index.ts";
+import type { EnvelopeHandler } from "../run/index.ts";
 import type { Delivery } from "./deliver.ts";
 
 /** 合并窗口只推迟通知。窗口内到达的结算仍立即排队落盘。 */

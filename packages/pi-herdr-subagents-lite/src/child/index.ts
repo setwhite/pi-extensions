@@ -1,6 +1,5 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type { GuidanceFace } from "../config/index.ts";
-import { errorText, writeChildResult } from "../protocol/index.ts";
 import { childFailure } from "./error.ts";
 import { guidanceFromEnv } from "./guidance.ts";
 import { createRequestInputTool } from "./tool.ts";
@@ -40,7 +39,7 @@ function errorMessageOf(message: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
-/** 子代理侧：只注册提问工具，并在每个回合结束同步落盘。 */
+/** 子代理侧：只注册提问工具，并在每个回合结束落盘。 */
 export function registerChild(pi: ChildRegistrar, options: ChildOptions): void {
 	const { runDir, depth } = options;
 	const guidance =
@@ -51,6 +50,9 @@ export function registerChild(pi: ChildRegistrar, options: ChildOptions): void {
 	pi.registerTool(createRequestInputTool({ runDir, guidance }));
 
 	pi.on("turn_end", async (event: ChildTurnEndEvent, ctx) => {
+		const { errorText, writeChildResult } = await import(
+			"../protocol/index.ts"
+		);
 		try {
 			const failure = childFailure(
 				event.outcome,

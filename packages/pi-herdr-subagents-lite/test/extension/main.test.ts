@@ -1,6 +1,10 @@
+import { existsSync, mkdirSync, utimesSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HerdrClient } from "../../src/herdr/index.ts";
+import { fakeClient } from "../support/fake-client.ts";
 import { mainEnv } from "../support/main-env.ts";
+import { waitFor } from "../support/pump.ts";
 
 type Executable = {
 	name: string;
@@ -17,6 +21,60 @@ describe("main extension", () => {
 		await fire("session_start", { type: "session_start", reason: "new" });
 
 		expect(tools.map((tool) => tool.name)).toEqual(["subagent"]);
+	});
+
+	it("creates one herdr client on concurrent first calls, not on session start", async () => {
+		const createClient = vi.fn(() => fakeClient().client);
+		const { fire, tools } = mainEnv({}, { createClient });
+
+		await fire("session_start", { type: "session_start", reason: "new" });
+
+		expect(createClient).not.toHaveBeenCalled();
+		const tool = tools[0] as unknown as Executable;
+		await Promise.all([
+			tool.execute("first", { action: "inspect" }),
+			tool.execute("second", { action: "inspect" }),
+		]);
+		expect(createClient).toHaveBeenCalledTimes(1);
+	});
+
+	it("closes a client that finishes opening after session shutdown", async () => {
+		let resolveClient!: (client: HerdrClient) => void;
+		const client = new Promise<HerdrClient>((resolve) => {
+			resolveClient = resolve;
+		});
+		const createClient = vi.fn(() => client);
+		const { fake, fire, tools } = mainEnv({}, { createClient });
+		await fire("session_start", { type: "session_start", reason: "new" });
+		const tool = tools[0] as unknown as Executable;
+		const rejected = expect(
+			tool.execute("call", { action: "inspect" }),
+		).rejects.toThrow("subagent session has ended");
+		await waitFor(() => createClient.mock.calls.length > 0);
+
+		await fire("session_shutdown", {
+			type: "session_shutdown",
+			reason: "quit",
+		});
+		resolveClient(fake.client);
+
+		await rejected;
+		expect(fake.calls).toEqual(["close"]);
+	});
+
+	it("prunes expired run directories only on first use", async () => {
+		const { fire, tools, runsDir } = mainEnv({ runRetentionMs: 1000 });
+		const expired = join(runsDir, "expired");
+		mkdirSync(expired, { recursive: true });
+		utimesSync(expired, 0, 0);
+
+		await fire("session_start", { type: "session_start", reason: "new" });
+
+		expect(existsSync(expired)).toBe(true);
+		await (tools[0] as unknown as Executable).execute("call", {
+			action: "inspect",
+		});
+		expect(existsSync(expired)).toBe(false);
 	});
 
 	it("registers the tool without a client outside herdr", async () => {

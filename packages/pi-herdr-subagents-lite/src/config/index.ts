@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { readGuidance } from "./guidance.ts";
 import { configFile } from "./paths.ts";
 import { isRaw, type Raw, Reader } from "./reader.ts";
@@ -49,16 +50,8 @@ function parse(raw: Raw, file: string): Config {
 	return config;
 }
 
-function readRaw(file: string): Raw {
-	let text: string;
-	try {
-		text = readFileSync(file, "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-			return {};
-		}
-		throw error;
-	}
+function parseText(text: string | undefined, file: string): Config {
+	if (text === undefined) return parse({}, file);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
@@ -68,10 +61,26 @@ function readRaw(file: string): Raw {
 	if (!isRaw(parsed)) {
 		throw new Error(`invalid config ${file}: expected a JSON object`);
 	}
-	return parsed;
+	return parse(parsed, file);
+}
+
+function missingConfig(error: NodeJS.ErrnoException): undefined {
+	if (error.code !== "ENOENT") throw error;
+	return undefined;
 }
 
 export function loadConfig(agentDirectory: string): Config {
 	const file = configFile(agentDirectory);
-	return parse(readRaw(file), file);
+	let text: string | undefined;
+	try {
+		text = readFileSync(file, "utf8");
+	} catch (error) {
+		text = missingConfig(error as NodeJS.ErrnoException);
+	}
+	return parseText(text, file);
+}
+
+export async function loadConfigAsync(agentDirectory: string): Promise<Config> {
+	const file = configFile(agentDirectory);
+	return parseText(await readFile(file, "utf8").catch(missingConfig), file);
 }

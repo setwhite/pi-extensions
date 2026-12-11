@@ -1,7 +1,7 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { GuidanceFace } from "../config/index.ts";
-import { type ChildQuestion, writeChildResult } from "../protocol/index.ts";
+import type { ChildQuestion } from "../protocol/index.ts";
 
 export interface RequestInputParameters {
 	questions: ChildQuestion[];
@@ -62,6 +62,7 @@ export function createRequestInputTool({ runDir, guidance }: RequestInputDeps) {
 		),
 		parameters: inputParameters,
 		async execute(_toolCallId: string, params: RequestInputParameters) {
+			const { writeChildResult } = await import("../protocol/index.ts");
 			const seq = await writeChildResult(runDir, {
 				state: "needs_input",
 				questions: params.questions,

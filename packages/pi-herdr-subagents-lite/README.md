@@ -82,7 +82,7 @@ Error codes: `invalid_id`, `duplicate_id`, `unknown_id`, `max_concurrent`, `not_
 - Undelivered settlements sit in `<agent-dir>/pi-herdr-subagents-lite/outbox.json.d/`. The old `outbox.json` is still readable.
 - The child session lives at `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`, apart from the run files. A path handed to the parent agent never leads to the transcript.
 - `runKey` is generated per spawn (`<ms timestamp>-<8 base36 chars>-<id>`). The same id in another parent session or a parallel spawn gets its own directories, so an old `result.json` never reaches a new run.
-- Both trees are pruned at session start once older than `runRetentionMs`.
+- The first subagent tool call inside herdr prunes expired directories in both trees according to `runRetentionMs`.
 
 ## Configuration
 

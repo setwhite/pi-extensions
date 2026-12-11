@@ -47,6 +47,7 @@ export const singleImport = [
 	{
 		specifier: /^node:fs\/promises$/,
 		only: [
+			"src/config/index.ts",
 			"src/protocol/atomic.ts",
 			"src/protocol/child-result.ts",
 			"src/protocol/meta.ts",

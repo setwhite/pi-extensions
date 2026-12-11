@@ -1,7 +1,9 @@
 # extension
 
 - 根入口按 `PI_SUBAGENT_DEPTH` 动态加载 `child` 或本模块，子进程不加载主侧（[DEC-0078](../decisions/0078-three-layer-boundaries.md)）。
-- `session_start` 清理过期 run 目录；`inHerdr` 为真才建 Socket 客户端与 run 服务。为假时工具照样注册，调用回 `not_in_herdr`。`enabled: false` 时什么都不注册。
+- 首次 `session_start` 异步读一次配置，主工具和子进程的提示词共享该配置。补投仍在 `session_start` 执行，不依赖工具调用。
+- 首次调用主工具时，共享一次 run 服务初始化。它先清理过期目录，再创建 Socket 客户端；只有发送请求才连接 Socket。会话提前结束时不保留刚打开的客户端。
+- 不在 herdr 会话里也注册工具，但调用回 `not_in_herdr`，不初始化 run 服务。`enabled: false` 时不注册主工具。
 - `pi-child.ts` 是唯一的 pi CLI 适配口：`kind: "pi"`、argv 与 `PI_*` 环境变量交给 `run/child.ts` 声明的边界。env 注入落在建 pane 的 `tab.create` / `pane.split` 上，不在 `agent.start`。
 - run 服务一结算就交给 `stage` 落盘。合并窗口只推迟通知，不延迟写盘。窗口结束后，忙时 `turn_end` 调 `drain` 取本会话条目并返回 `custom_message` 加 `continue: true`；`outcome: "aborted"` 的回合不注入。
 - 空闲时 `flush` 调 `sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })`。`busy` 由 `agent_start` 置真，`agent_settled` 与 `session_start` 置假。

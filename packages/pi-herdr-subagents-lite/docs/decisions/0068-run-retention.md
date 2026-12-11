@@ -1,6 +1,6 @@
 # 0068 run 附属文件按保留期清理
 
-`runs/` 下的 brief、identity、inbox、回合事件、artifact 按修改时间保留 `runRetentionMs`（默认 30 天，`0` 永不清理）。每次会话启动清一次，本次会话在跑的 run 一律不删。
+`runs/` 下的 brief、identity、inbox、回合事件、artifact 按修改时间保留 `runRetentionMs`（默认 30 天，`0` 永不清理）。本次会话在跑的 run 一律不删。清理时机见[当前契约](../specs/0002_v2_architecture_spec.md)。
 
 这些文件只增不减。一个 run 十几 KB，超长结果还要额外写 artifact。
 

@@ -1,13 +1,6 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import {
-	type RunService,
-	spawnFace,
-	steerFace,
-	stopFace,
-	ToolError,
-	viewFace,
-} from "../run/index.ts";
+import type { RunService } from "../run/index.ts";
 import { parameters, type SubagentParameters } from "./schema.ts";
 import { toolText } from "./text.ts";
 
@@ -35,7 +28,7 @@ function failed(code: string, message: string) {
 
 export interface SubagentToolDeps {
 	config: Config;
-	service: () => RunService;
+	service: () => RunService | Promise<RunService>;
 	/** 由入口判定的 herdr 身份：为假时只回 `not_in_herdr`，不碰服务。 */
 	inHerdr: boolean;
 }
@@ -60,8 +53,10 @@ export function createSubagentTool({
 					"run pi inside a herdr pane; there is no fallback",
 				);
 			}
+			const { spawnFace, steerFace, stopFace, ToolError, viewFace } =
+				await import("../run/index.ts");
 			try {
-				const runs = service();
+				const runs = await service();
 				switch (params.action) {
 					case "spawn":
 						return ok(spawnFace(await runs.spawn(params)), text.spawnNote);

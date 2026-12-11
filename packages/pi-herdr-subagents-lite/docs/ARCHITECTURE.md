@@ -24,7 +24,7 @@
 
 | 模块 | 职责 |
 |---|---|
-| `index.ts` | 入口分流：按 `PI_SUBAGENT_DEPTH` 动态加载 `child` 或 `extension`；深度 0 装配配置、Socket 与投递位置 |
+| `index.ts` | 入口分流：按 `PI_SUBAGENT_DEPTH` 动态加载 `child` 或 `extension`；工厂只注册会话启动事件 |
 | [`config`](modules/config.md) | 配置读取与严格校验；纯函数路径布局（agent 目录、runs / sessions、outbox） |
 | [`herdr`](modules/herdr.md) | herdr 本地 Socket 客户端：NDJSON 传输 + 11 个命令的窄接口 |
 | [`protocol`](modules/protocol.md) | 父子共用的信封与落盘契约：run 路径、原子写、结果文件与 `run.json` 读写、outbox 队列 |
@@ -33,7 +33,7 @@
 | [`extension`](modules/extension.md) | pi 装配：主侧生命周期、结算投递、pi CLI 适配、收尾清理 |
 | [`child`](modules/child.md) | 子侧独立入口：只注册 `request_input`，`turn_end` 原子落盘 |
 
-入口不是模块。它在加载时读一次 `PI_SUBAGENT_DEPTH`，据此只 import 一层：深度 0 装 `extension`，>= 1 只装 `child`。`PI_SUBAGENT_RUN_DIR` 是子侧身份，`HERDR_SOCKET_PATH` 是主侧身份。
+入口不是模块。工厂只读身份环境变量并注册事件；首次 `session_start` 根据 `PI_SUBAGENT_DEPTH` 只加载一侧。`PI_SUBAGENT_RUN_DIR` 是子侧身份，`HERDR_SOCKET_PATH` 是主侧身份。
 
 ## 3. 依赖方向
 
@@ -55,8 +55,8 @@ run -> herdr
 ~~~
 
 - 只能沿箭头依赖，禁止反向 import。`config`、`herdr`、`protocol` 是叶子，彼此不 import，只认 Node 内置模块。
-- `config` 只认 `node:fs` / `node:path`。Pi 主壳从宿主取 agent 目录；`agy2pi` 仍用纯函数 `agentDir(configured, home)`。
-- `protocol` 是结果文件、`run.json` 与 outbox 的唯一落盘口：`node:fs/promises` 只出现在 `protocol`、`run/prune.ts` 与 `run/worktree.ts`；`readTextFile` 是文本参数（如 `--context-file`）的唯一读取入口。
+- `config` 只认 Node 的文件和路径模块。Pi 主壳从宿主取 agent 目录；`agy2pi` 仍用纯函数 `agentDir(configured, home)`。
+- `protocol` 是结果文件、`run.json` 与 outbox 的唯一落盘口：`node:fs/promises` 只出现在 `config`、`protocol`、`run/prune.ts` 与 `run/worktree.ts`；`readTextFile` 是文本参数（如 `--context-file`）的唯一读取入口。
 - `node:child_process` 只出现在 `run/worktree.ts`：herdr 已经收掉 workspace 时，回收只剩磁盘上的 git checkout（[`research/0010`](research/0010-worktree-remove-and-pane-busy.md)）。
 - `herdr` 只认 `node:net`，不知道 run、工具与状态机。
 - `run` 不 import pi，也不拼 pi 的 argv / env：命令边界在 `run/child.ts`（只声明 `kind` / `args` / `env` 三个位置），pi 的具体值由 `extension/pi-child.ts` 注入。`herdr.startAgent` 的 `kind` 同样由调用方传。

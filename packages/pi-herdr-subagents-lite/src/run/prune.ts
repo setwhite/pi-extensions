@@ -1,7 +1,7 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-/** 会话启动时清掉过期的 <root>/<runKey>/ 目录（runs 与 sessions 各跑一次）；retentionMs 为 0 表示永不清理。 */
+/** 清掉过期的 <root>/<runKey>/ 目录；retentionMs 为 0 表示永不清理。 */
 export async function pruneAgedDirs(
 	runsDir: string,
 	retentionMs: number,
