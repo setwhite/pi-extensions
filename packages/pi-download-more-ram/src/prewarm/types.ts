@@ -49,10 +49,12 @@ export type PreparedCompaction = {
 export type PrewarmPage = {
 	readonly page: PagePlan;
 	readonly target: PageWriteTarget;
-	readonly entry: PageListEntry;
+	readonly entry: PageListEntry & PageRef;
 };
 
 export type PreviousDirectory = {
+	readonly pages: readonly PageRef[];
+	readonly pendingPages?: readonly PrewarmPage[];
 	readonly summary?: string;
 	readonly ours: boolean;
 	/** 本扩展摘要继承的原生摘要；重建目录时仍保留。 */
@@ -68,10 +70,7 @@ export type PrewarmJob = {
 	readonly messages: readonly Message[];
 	readonly model: Parameters<Stream>[0];
 	readonly sessionId: string;
-	/** 进页清单与输出解析的全部页（含旧页）。 */
-	readonly pageRefs: readonly PageRef[];
-	readonly pageList: readonly PageListEntry[];
-	/** 本次要落盘的页。模型成功后才写。 */
+	/** 本次新规划的页。只让模型为这些页写提示。 */
 	readonly pages: readonly PrewarmPage[];
 	readonly previous: PreviousDirectory;
 	/** 当前分支目录；新建 index 写在这里。 */

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Config } from "../../src/config/index.ts";
 import { DEFAULTS } from "../../src/config/index.ts";
-import type { PageListEntry, PageRef } from "../../src/directory/index.ts";
 import type { PagePlan, PageWriteTarget } from "../../src/pages/index.ts";
 import {
 	type PreparedCompaction,
@@ -87,17 +86,6 @@ afterEach(async () => {
 	}
 });
 
-function pageList(number = 1, task = "实现落地"): PageListEntry {
-	return {
-		number,
-		from: 1,
-		to: 2,
-		task,
-		anchors: ["开始写代码"],
-		tools: ["bash"],
-	};
-}
-
 function pagePlan(number = 1, task = "实现落地"): PagePlan {
 	return {
 		number,
@@ -117,47 +105,32 @@ function pagePlan(number = 1, task = "实现落地"): PagePlan {
 	};
 }
 
-async function jobOf(
+function jobOf(
 	directory: string,
-	options: {
-		config?: Config;
-		pages?: readonly PageListEntry[];
-		plans?: readonly PagePlan[];
-		previous?: PrewarmJob["previous"];
-		pageRefs?: readonly PageRef[];
-	} = {},
-): Promise<PrewarmJob> {
+	options: { config?: Config } = {},
+): PrewarmJob {
 	const target: PageWriteTarget = {
 		dir: join(directory, "pages"),
 		sessionId: "session0001",
 		branchLeafId: "leaf0001",
 	};
-	const pages = options.pages ?? [pageList()];
-	const plans = options.plans ?? [pagePlan()];
-	const pageRefs =
-		options.pageRefs ??
-		pages.map((entry) => ({
-			number: entry.number,
-			from: entry.from,
-			to: entry.to,
-			task: entry.task,
-			anchors: entry.anchors,
-			tools: entry.tools,
-			path: join(target.dir, "p001-t1-2-abcd1234.md"),
-		}));
+	const page = pagePlan();
+	const entry = {
+		number: page.number,
+		from: page.from,
+		to: page.to,
+		task: page.task,
+		anchors: ["开始写代码"],
+		tools: ["bash"],
+		path: join(target.dir, "p001-t1-2-abcd1234.md"),
+	};
 	return {
 		key: "leaf0001",
 		messages: [{ role: "user", content: "主会话", timestamp: 1 }],
 		model: { id: "model" } as PrewarmJob["model"],
 		sessionId: target.sessionId,
-		pageRefs,
-		pageList: pages,
-		pages: plans.map((page, index) => ({
-			page,
-			target,
-			entry: pages[index] ?? pageList(page.number),
-		})),
-		previous: options.previous ?? { ours: false, groups: [] },
+		pages: [{ page, target, entry }],
+		previous: { ours: false, groups: [], pages: [] },
 		target,
 		config: options.config ?? config(),
 	};
@@ -180,7 +153,7 @@ async function run(
 	const controller = new PrewarmController({
 		stream:
 			options.stream ??
-			streamOf(() => assistant("p001-001 实现落地\n> 页文件怎么写 -> p001")),
+			streamOf(() => assistant("p001 实现落地：页文件怎么写")),
 		now: () => 1_000,
 		...(sleeper === undefined
 			? {}
@@ -202,15 +175,14 @@ async function run(
 describe("prewarm request", () => {
 	it("keeps main messages byte-identical and appends exactly one user", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		let seenContext: unknown;
 		let seenOptions: unknown;
 		const stream = ((_model: unknown, context: unknown, options: unknown) => {
 			seenContext = context;
 			seenOptions = options;
 			return {
-				result: async () =>
-					assistant("p001-001 实现落地\n> 页文件怎么写 -> p001"),
+				result: async () => assistant("p001 实现落地：页文件怎么写"),
 			};
 		}) as unknown as PrewarmStream;
 		await run(job, { stream });
@@ -232,12 +204,20 @@ describe("prewarm request", () => {
 		expect(seenOptions).not.toHaveProperty("tools");
 	});
 
+	it("still builds a page entry when a completed response has no hints", async () => {
+		const directory = await temporaryDir();
+		const { artifact } = await run(jobOf(directory), {
+			stream: streamOf(() => assistant("")),
+		});
+
+		expect(artifact?.summary).toContain("When checking 实现落地, read");
+		expect(artifact?.summary).toContain("p001-t1-2-abcd1234.md");
+	});
+
 	it("does not send a second request for the same leaf", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
-		const stream = streamOf(() =>
-			assistant("p001-001 实现落地\n> 页文件怎么写 -> p001"),
-		);
+		const job = jobOf(directory);
+		const stream = streamOf(() => assistant("p001 实现落地：页文件怎么写"));
 		const controller = new PrewarmController({ stream });
 		controller.start(job);
 		controller.start(job);
@@ -250,7 +230,7 @@ describe("prewarm request", () => {
 describe("prewarm retries", () => {
 	it("retries 429 with exponential backoff then gives up", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory, {
+		const job = jobOf(directory, {
 			config: {
 				...config(),
 				prewarm: { retries: 3, backoffMs: 10, waitMs: 100 },
@@ -274,7 +254,7 @@ describe("prewarm retries", () => {
 
 	it("does not retry auth failures", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		const stream = streamOf(() =>
 			assistant("", { stopReason: "error", errorMessage: "401 unauthorized" }),
 		);
@@ -292,7 +272,7 @@ describe("prewarm retries", () => {
 
 	it("does not retry an unclassified provider error", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		const stream = streamOf(() =>
 			assistant("", {
 				stopReason: "error",
@@ -317,9 +297,9 @@ describe("prewarm retries", () => {
 
 	it("fails without writing a half directory when output is truncated", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		const stream = streamOf(() =>
-			assistant("p001-001 半份", { stopReason: "length" }),
+			assistant("p001 半份", { stopReason: "length" }),
 		);
 		const { artifact, result } = await run(job, { stream });
 
@@ -332,7 +312,7 @@ describe("prewarm retries", () => {
 describe("prewarm abort and wait", () => {
 	it("returns aborted and leaves no files when the branch switches mid-request", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		const stream = ((_model: unknown, _context: unknown, options: never) => {
 			const signal = (options as { signal: AbortSignal }).signal;
 			return {
@@ -357,12 +337,12 @@ describe("prewarm abort and wait", () => {
 
 	it("waits for a slow request that finishes before the deadline", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		const controller = new PrewarmController({
 			stream: (() => ({
 				result: async () => {
 					await new Promise((resolve) => setTimeout(resolve, 10));
-					return assistant("p001-001 实现落地\n> 页文件怎么写 -> p001");
+					return assistant("p001 实现落地：页文件怎么写");
 				},
 			})) as unknown as PrewarmStream,
 		});
@@ -375,7 +355,7 @@ describe("prewarm abort and wait", () => {
 
 	it("times out without resolving the request", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		const controller = new PrewarmController({
 			stream: (() => ({
 				result: () => new Promise(() => undefined),
@@ -391,11 +371,10 @@ describe("prewarm abort and wait", () => {
 
 	it("leaves no files when a ready result races with an abort", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		const controller = new PrewarmController({
 			stream: (() => ({
-				result: async () =>
-					assistant("p001-001 实现落地\n> 页文件怎么写 -> p001"),
+				result: async () => assistant("p001 实现落地：页文件怎么写"),
 			})) as unknown as PrewarmStream,
 		});
 		controller.start(job);
@@ -411,12 +390,12 @@ describe("prewarm abort and wait", () => {
 
 	it("aborts the in-flight request when the wait signal aborts", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		const controller = new PrewarmController({
 			stream: (() => ({
 				result: async () => {
 					await new Promise((resolve) => setTimeout(resolve, 40));
-					return assistant("p001-001 实现落地\n> 页文件怎么写 -> p001");
+					return assistant("p001 实现落地：页文件怎么写");
 				},
 			})) as unknown as PrewarmStream,
 		});
@@ -435,7 +414,7 @@ describe("prewarm abort and wait", () => {
 
 	it("honours an already aborted wait signal", async () => {
 		const directory = await temporaryDir();
-		const job = await jobOf(directory);
+		const job = jobOf(directory);
 		const controller = new PrewarmController({
 			stream: (() => ({
 				result: () => new Promise(() => undefined),

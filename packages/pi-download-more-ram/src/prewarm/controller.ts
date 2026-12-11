@@ -1,6 +1,6 @@
 import {
 	buildTailInstruction,
-	parseDirectory,
+	groupsForPages,
 	renderPageList,
 	withTailInstruction,
 } from "../directory/index.ts";
@@ -137,32 +137,25 @@ export class PrewarmController {
 		job: PrewarmJob,
 		signal: AbortSignal,
 	): Promise<PreparedCompaction> {
+		const fresh = job.pages.map(({ entry }) => entry);
 		const instruction = buildTailInstruction(
-			renderPageList(job.pageList, job.config.index.maxAnchorChars),
+			renderPageList(fresh, job.config.index.maxAnchorChars),
 		);
 		const messages = withTailInstruction(job.messages, instruction, this.now());
 		const assistant = await this.complete(job, messages, signal);
-		const text = textOf(assistant);
-		if (text.trim() === "") throw new Error("prewarm returned no directory");
-
-		const parsed = parseDirectory(
-			text,
-			job.pageRefs,
+		const groups = groupsForPages(
+			fresh,
+			textOf(assistant),
 			job.config.index.maxPointerChars,
 		);
-		if (parsed.groups.length === 0) {
-			throw new Error("prewarm returned no usable groups");
-		}
-		const assembled = await assemble(job, parsed.groups);
+		const assembled = await assemble(job, groups);
 		if (signal.aborted) throw abortError();
 
-		const coveredTo = job.pageRefs.reduce(
-			(max, page) => Math.max(max, page.to),
-			0,
-		);
+		const pages = [...job.previous.pages, ...fresh];
+		const coveredTo = pages.reduce((max, page) => Math.max(max, page.to), 0);
 		return {
-			pages: job.pageRefs,
-			groups: parsed.groups,
+			pages,
+			groups,
 			...(coveredTo === 0 ? {} : { coveredTo }),
 			summary: assembled.summary,
 			detailsGroups: assembled.groups,
@@ -170,7 +163,7 @@ export class PrewarmController {
 				? {}
 				: { indexRef: assembled.indexRef }),
 			commit: {
-				pages: job.pages,
+				pages: [...(job.previous.pendingPages ?? []), ...job.pages],
 				target: job.target,
 				...(assembled.file === undefined ? {} : { index: assembled.file }),
 			},

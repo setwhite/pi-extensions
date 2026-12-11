@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
 	buildTailInstruction,
 	directoryBudget,
+	groupsForPages,
 	inheritSummary,
 	type PageListEntry,
 	type PageRef,
-	parseDirectory,
 	renderDirectory,
 	renderPageList,
 	withTailInstruction,
@@ -99,10 +99,9 @@ describe("tail instruction", () => {
 				"Pages:",
 				"p001  t1-2  u: a",
 				"",
-				"Output groups only:",
-				"<pages> <topic>",
-				"> <when> -> <page>",
-				"Pages = single page or range.",
+				"For each listed page, write a short hint for what to look up in it.",
+				"Output one line per page: <page> <hint>",
+				"Use only the listed page numbers. No paths or explanations.",
 			].join("\n"),
 		);
 	});
@@ -125,149 +124,52 @@ describe("tail instruction", () => {
 	});
 });
 
-describe("parseDirectory", () => {
-	const pages = [ref(1), ref(2), ref(3), ref(4)];
-
-	it("parses groups and resolves each pointer to an absolute page path", () => {
-		const parsed = parseDirectory(
-			[
-				"p001-003 实现落地",
-				"> 页文件怎么写 -> p002",
-				"> 配置校验怎么测 -> p003",
-				"p004 收尾",
-				"> 测试 -> p004",
-			].join("\n"),
-			pages,
+describe("groupsForPages", () => {
+	it("keeps one pointer per listed page in page order despite missing or duplicate hints", () => {
+		const groups = groupsForPages(
+			[ref(1), ref(2, "C:\\cold\\p002.md"), ref(3)],
+			"p002 配置校验怎么测\np009 不在清单里\np001 页文件怎么写\np001 重复提示",
 			60,
 		);
 
-		expect(parsed.dropped).toBe(0);
-		expect(parsed.groups).toEqual([
+		expect(groups).toEqual([
 			{
 				from: 1,
-				to: 3,
-				topic: "实现落地",
+				to: 1,
+				topic: "页文件怎么写",
 				pointers: [
-					{ when: "页文件怎么写", path: "/cold/p002-t1-2-abcd1234.md" },
-					{ when: "配置校验怎么测", path: "/cold/p003-t1-2-abcd1234.md" },
+					{ when: "页文件怎么写", path: "/cold/p001-t1-2-abcd1234.md" },
 				],
 			},
 			{
-				from: 4,
-				to: 4,
-				topic: "收尾",
-				pointers: [{ when: "测试", path: "/cold/p004-t1-2-abcd1234.md" }],
+				from: 2,
+				to: 2,
+				topic: "配置校验怎么测",
+				pointers: [{ when: "配置校验怎么测", path: "C:/cold/p002.md" }],
+			},
+			{
+				from: 3,
+				to: 3,
+				topic: "task 3",
+				pointers: [{ when: "task 3", path: "/cold/p003-t1-2-abcd1234.md" }],
 			},
 		]);
 	});
 
-	it("normalizes backslashes in page paths", () => {
-		const parsed = parseDirectory(
-			"p001 构建\n> 日志 -> p001",
-			[ref(1, "C:\\cold\\p001-t1-2-abcd1234.md")],
-			60,
-		);
-
-		expect(parsed.groups[0]?.pointers[0]?.path).toBe(
-			"C:/cold/p001-t1-2-abcd1234.md",
-		);
-	});
-
-	it("drops a group whose page is outside the page list", () => {
-		const parsed = parseDirectory(
-			"p001 保留\n> x -> p001\np009 越界\n> x -> p009",
-			pages,
-			60,
-		);
-
-		expect(parsed.groups.map((group) => group.topic)).toEqual(["保留"]);
-		expect(parsed.dropped).toBe(1);
-	});
-
-	it("drops a group without any pointer line", () => {
-		const parsed = parseDirectory(
-			"p001 保留\n> x -> p001\np002 只有主题",
-			pages,
-			60,
-		);
-
-		expect(parsed.groups.map((group) => group.topic)).toEqual(["保留"]);
-		expect(parsed.dropped).toBe(1);
-	});
-
-	it("drops a group whose topic is longer than maxPointerChars", () => {
-		const parsed = parseDirectory(
-			`p001 保留\n> x -> p001\np002 ${"主".repeat(61)}\n> x -> p002`,
-			pages,
-			60,
-		);
-
-		expect(parsed.groups.map((group) => group.topic)).toEqual(["保留"]);
-		expect(parsed.dropped).toBe(1);
-	});
-
-	it("drops a group whose pointer is longer than maxPointerChars", () => {
-		const parsed = parseDirectory(
-			`p001 保留\n> x -> p001\np002 构建\n> ${"问".repeat(61)} -> p002`,
-			pages,
-			60,
-		);
-
-		expect(parsed.groups.map((group) => group.topic)).toEqual(["保留"]);
-		expect(parsed.dropped).toBe(1);
-	});
-
-	it("backfills one fallback group when nothing parses", () => {
-		const parsed = parseDirectory(
-			"the model wrote prose instead",
-			[ref(1, "/cold/p001-t1-2-abcd1234.md")],
-			60,
-		);
-
-		expect(parsed.groups).toHaveLength(1);
-		expect(parsed.groups[0]).toMatchObject({
-			from: 1,
-			to: 1,
-			topic: "task 1",
-		});
-		expect(parsed.groups[0]?.pointers[0]).toEqual({
-			when: "task 1",
-			path: "/cold/p001-t1-2-abcd1234.md",
-		});
-	});
-
-	it("keeps page numbers out of the fallback topic when the task is empty", () => {
-		const parsed = parseDirectory(
-			"the model wrote prose instead",
-			[{ ...ref(3), task: "" }],
-			60,
-		);
-
-		expect(parsed.groups[0]?.topic).not.toMatch(/p\d{3}/);
-	});
-
-	it("does not invent a group when there are no pages", () => {
-		expect(parseDirectory("anything", [], 60)).toEqual({
-			groups: [],
-			dropped: 0,
-		});
-	});
-
-	it("counts every dropped group", () => {
-		const parsed = parseDirectory(
+	it("ignores ranges and overlong hints without removing any page", () => {
+		const groups = groupsForPages(
 			[
-				"p001 保留",
-				"> x -> p001",
-				"p009 越界",
-				"> x -> p009",
-				"p002 无指针",
-			].join("\n"),
-			pages,
+				{ ...ref(1), task: "原始任务描述\n下一行" },
+				{ ...ref(2), task: "" },
+			],
+			`p001-002 旧的格式\np002 ${"问".repeat(61)}`,
 			60,
 		);
 
-		expect(parsed.groups.map((group) => group.topic)).toEqual(["保留"]);
-		expect(parsed.dropped).toBe(2);
+		expect(groups.map((group) => group.topic)).toEqual([
+			"原始任务描述",
+			"工具结果",
+		]);
 	});
 });
 

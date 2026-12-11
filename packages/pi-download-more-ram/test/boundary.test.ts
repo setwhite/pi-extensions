@@ -812,10 +812,11 @@ function llmMessages(): Parameters<NonNullable<PrewarmStream>>[1]["messages"] {
 }
 
 function twoDirectoryAnswers(
-	first = "p001 First topic\n> First page -> p001",
+	first = "p001 First topic",
+	second = "p002 Second topic",
 ): PrewarmStream {
-	const groups = [first, "p002 Second topic\n> Second page -> p002"];
-	return () => answer(groups.shift() ?? "");
+	const hints = [first, second];
+	return () => answer(hints.shift() ?? "");
 }
 
 async function finishPrewarm(host: Host) {
@@ -828,7 +829,8 @@ async function finishPrewarm(host: Host) {
 async function twoReadyPrewarms(
 	options: {
 		budgetTokens?: number;
-		firstGroup?: string;
+		minPageTokens?: number;
+		stream?: PrewarmStream;
 		signal?: AbortSignal;
 	} = {},
 ) {
@@ -837,6 +839,7 @@ async function twoReadyPrewarms(
 		...(options.budgetTokens === undefined
 			? {}
 			: { index: { budgetTokens: options.budgetTokens } }),
+		minPageTokens: options.minPageTokens,
 		signal: options.signal,
 	});
 	prewarmEntries(manager);
@@ -847,7 +850,7 @@ async function twoReadyPrewarms(
 		manager.getSessionId().slice(0, 8),
 		firstLeaf.slice(0, 8),
 	);
-	const stream = vi.fn(twoDirectoryAnswers(options.firstGroup));
+	const stream = vi.fn(options.stream ?? twoDirectoryAnswers());
 	createWiring({ configPath, prewarm: { stream } })(host.api);
 
 	await finishPrewarm(host);
@@ -903,7 +906,7 @@ describe("prewarm wiring", () => {
 		const stream: PrewarmStream = (_model, context) => {
 			const tail = context.messages.at(-1);
 			if (tail?.role === "user") instruction = tail.content;
-			return answer("p001 工具\n> 工具输出 -> p001");
+			return answer("p001 工具输出");
 		};
 		createWiring({ configPath, prewarm: { stream } })(host.api);
 
@@ -920,9 +923,7 @@ describe("prewarm wiring", () => {
 			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
 			{
 				stream: (() =>
-					answer(
-						"p001-001 实现落地\n> 页文件怎么写 -> p001",
-					)) as unknown as PrewarmStream,
+					answer("p001 实现落地：页文件怎么写")) as unknown as PrewarmStream,
 			},
 		);
 		createWiring({ configPath })(host.api);
@@ -978,9 +979,7 @@ describe("prewarm wiring", () => {
 					Object.assign(new Error(`rmdir: ${code}`), { code }),
 				);
 			const stream = (() =>
-				answer(
-					"p001-001 实现落地\n> 页文件怎么写 -> p001",
-				)) as unknown as PrewarmStream;
+				answer("p001 实现落地：页文件怎么写")) as unknown as PrewarmStream;
 			createWiring({ configPath, prewarm: { stream } })(host.api);
 
 			try {
@@ -1018,7 +1017,7 @@ describe("prewarm wiring", () => {
 		let calls = 0;
 		const stream = (() => {
 			calls += 1;
-			return answer("p001-001 实现落地\n> 页文件怎么写 -> p001");
+			return answer("p001 实现落地：页文件怎么写");
 		}) as unknown as PrewarmStream;
 		const host = hostOf(
 			manager,
@@ -1069,9 +1068,15 @@ describe("prewarm wiring", () => {
 	});
 
 	it("writes an inherited pending index at its original path", async () => {
+		const firstHint = "首".repeat(60);
+		const secondHint = "次".repeat(60);
 		const { host, firstDir } = await twoReadyPrewarms({
-			budgetTokens: 400,
-			firstGroup: `p001 First topic${"\n> First page -> p001".repeat(32)}`,
+			budgetTokens: 250,
+			minPageTokens: 1,
+			stream: twoDirectoryAnswers(
+				`p001 ${firstHint}\np002 ${secondHint}`,
+				"p003 New page",
+			),
 		});
 		const indexPath = join(firstDir, "index-001.md");
 
@@ -1079,7 +1084,9 @@ describe("prewarm wiring", () => {
 
 		expect(compaction.details).toMatchObject({ indexRef: indexPath });
 		expect(compaction.summary).toContain(indexPath.replaceAll("\\", "/"));
-		expect(await readFile(indexPath, "utf8")).toContain("- First topic");
+		const index = await readFile(indexPath, "utf8");
+		expect(index).toContain(firstHint);
+		expect(index).toContain(secondHint);
 	});
 
 	it("moves pending index rows into the replacement index without writing the superseded file", async () => {
@@ -1095,8 +1102,8 @@ describe("prewarm wiring", () => {
 			"- First topic",
 			"- Second topic",
 		]);
-		expect(index).toContain("When checking First page, read");
-		expect(index).toContain("When checking Second page, read");
+		expect(index).toContain("When checking First topic, read");
+		expect(index).toContain("When checking Second topic, read");
 		const files = await readdir(pagesDir, { recursive: true });
 		expect(
 			files
@@ -1151,6 +1158,61 @@ describe("prewarm wiring", () => {
 			expect(second.summary.split(nativeSummary)).toHaveLength(2);
 		},
 	);
+
+	it("keeps every page reachable after reopening even if the model only describes an old page", async () => {
+		const { manager, host, configPath } = await setup({ hotZone: 300 });
+		prewarmEntries(manager);
+		const stream = vi
+			.fn<PrewarmStream>()
+			.mockImplementationOnce(() =>
+				answer("p001 First topic\n> First page -> p001"),
+			)
+			.mockImplementation(() =>
+				answer("p001 Duplicate old topic\n> Old page -> p001"),
+			);
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+
+		await finishPrewarm(host);
+		const first = await appendSettledCompaction(host, manager);
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		await finishPrewarm(host);
+		await appendSettledCompaction(host, manager);
+
+		const sessionFile = manager.getSessionFile();
+		if (sessionFile === undefined) throw new Error("missing session file");
+		const latest = SessionManager.open(sessionFile)
+			.getBranch()
+			.findLast((entry) => entry.type === "compaction");
+		if (latest === undefined) throw new Error("missing reopened compaction");
+		const { pages } = latest.details as {
+			pages: { number: number; path: string }[];
+		};
+		expect(pages.map((page) => page.number)).toEqual([1, 2]);
+		expect(latest.summary.startsWith(first.summary)).toBe(true);
+		const paths = Array.from(
+			latest.summary.matchAll(/read \x60([^\x60]+)\x60/g),
+			(match) => match[1],
+		);
+		expect(paths).toEqual(pages.map((page) => page.path.replaceAll("\\", "/")));
+		const contents = await Promise.all(
+			pages.map((page) => readFile(page.path, "utf8")),
+		);
+		expect(contents[0]).toContain("## t1  user");
+		expect(contents[1]).toContain("## t5  user");
+
+		const tail = stream.mock.calls[1]?.[1].messages.at(-1);
+		expect(tail?.role === "user" ? tail.content : undefined).toContain(
+			"\np002  ",
+		);
+		expect(tail?.role === "user" ? tail.content : undefined).not.toContain(
+			"\np001  ",
+		);
+	});
 
 	it("does not submit an already committed page again on the next prewarm", async () => {
 		const { manager, host, configPath } = await setup({ hotZone: 300 });
@@ -1234,9 +1296,7 @@ describe("prewarm wiring", () => {
 			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
 			{
 				stream: (() =>
-					answer(
-						"p001-001 实现落地\n> 页文件怎么写 -> p001",
-					)) as unknown as PrewarmStream,
+					answer("p001 实现落地：页文件怎么写")) as unknown as PrewarmStream,
 			},
 		);
 		createWiring({ configPath })(host.api);
@@ -1413,7 +1473,7 @@ describe("prewarm wiring", () => {
 				stream: (() => ({
 					result: async () => {
 						await reply;
-						return answer("p001-001 实现落地\n> 页文件怎么写 -> p001").result();
+						return answer("p001 实现落地：页文件怎么写").result();
 					},
 				})) as unknown as PrewarmStream,
 			},
@@ -1484,9 +1544,7 @@ describe("prewarm wiring", () => {
 		const stream = (() => ({
 			result: async () => {
 				await gate;
-				return await answer(
-					"p001-001 实现落地\n> 页文件怎么写 -> p001",
-				).result();
+				return await answer("p001 实现落地：页文件怎么写").result();
 			},
 		})) as unknown as PrewarmStream;
 		const host = hostOf(

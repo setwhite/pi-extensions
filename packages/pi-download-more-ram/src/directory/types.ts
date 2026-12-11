@@ -15,9 +15,8 @@ export type PageRef = {
 	readonly task: string;
 	/** 绝对路径；渲染前统一成正斜杠。 */
 	readonly path: string;
-	/** 页内 user 首句；旧页可能缺失，预热时从文件补。 */
+	/** 新页的 user 首句与工具名；旧页可能缺失。 */
 	readonly anchors?: readonly string[];
-	/** 页内工具名；旧页可能缺失，预热时从文件补。 */
 	readonly tools?: readonly string[];
 };
 
@@ -37,11 +36,6 @@ export type DirectoryGroup = {
 export type DirectoryPrompts = {
 	readonly pagesHeader: string;
 	readonly pointer: string;
-};
-
-export type ParsedDirectory = {
-	readonly groups: readonly DirectoryGroup[];
-	readonly dropped: number;
 };
 
 export type TailUserMessage = {

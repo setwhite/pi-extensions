@@ -52,10 +52,9 @@ export function buildTailInstruction(pageLines: readonly string[]): string {
 		"Pages:",
 		...pageLines,
 		"",
-		"Output groups only:",
-		"<pages> <topic>",
-		"> <when> -> <page>",
-		"Pages = single page or range.",
+		"For each listed page, write a short hint for what to look up in it.",
+		"Output one line per page: <page> <hint>",
+		"Use only the listed page numbers. No paths or explanations.",
 	].join("\n");
 }
 

@@ -31,11 +31,9 @@ function stubModelEndpoint(prewarmGate?: Promise<void>) {
 		) {
 			throw new Error(`Unexpected model request: ${String(input)}`);
 		}
-		const prewarm = init.body.includes("Output groups only:");
+		const prewarm = init.body.includes("Output one line per page:");
 		if (prewarm && prewarmGate !== undefined) await prewarmGate;
-		const content = prewarm
-			? "p001 History\n> Prior turns -> p001"
-			: "x".repeat(400);
+		const content = prewarm ? "p001 History" : "x".repeat(400);
 		const chunk = {
 			id: "chatcmpl-test",
 			object: "chat.completion.chunk",

@@ -4,11 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Config, DEFAULTS } from "../../src/config/index.ts";
-import type {
-	DirectoryGroup,
-	PageListEntry,
-	PageRef,
-} from "../../src/directory/index.ts";
+import type { DirectoryGroup } from "../../src/directory/index.ts";
 import type { PagePlan, PageWriteTarget } from "../../src/pages/index.ts";
 import {
 	commitPrewarm,
@@ -52,9 +48,7 @@ function stream(): PrewarmStream {
 	return (() => ({
 		result: async () => ({
 			role: "assistant",
-			content: [
-				{ type: "text", text: "p001-001 实现落地\n> 页文件怎么写 -> p001" },
-			],
+			content: [{ type: "text", text: "p001 实现落地" }],
 			api: "anthropic-messages",
 			provider: "fake",
 			model: "model",
@@ -76,20 +70,12 @@ function group(topic: string): DirectoryGroup {
 
 function jobOf(
 	directory: string,
-	previous: PrewarmJob["previous"],
+	previous: Omit<PrewarmJob["previous"], "pages">,
 ): PrewarmJob {
 	const target: PageWriteTarget = {
 		dir: join(directory, "pages"),
 		sessionId: "session0001",
 		branchLeafId: "leaf0001",
-	};
-	const entry: PageListEntry = {
-		number: 1,
-		from: 1,
-		to: 2,
-		task: "实现落地",
-		anchors: ["开始写代码"],
-		tools: ["bash"],
 	};
 	const plan: PagePlan = {
 		number: 1,
@@ -107,7 +93,7 @@ function jobOf(
 		tokens: 1,
 		bytes: 1,
 	};
-	const page: PageRef = {
+	const entry = {
 		number: 1,
 		from: 1,
 		to: 2,
@@ -121,10 +107,8 @@ function jobOf(
 		messages: [{ role: "user", content: "主会话", timestamp: 1 }],
 		model: { id: "model" } as PrewarmJob["model"],
 		sessionId: target.sessionId,
-		pageRefs: [page],
-		pageList: [entry],
 		pages: [{ page: plan, target, entry }],
-		previous,
+		previous: { ...previous, pages: [] },
 		target,
 		config: budget(25),
 	};

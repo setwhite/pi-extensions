@@ -1,4 +1,4 @@
-export { parseDirectory } from "./parse.ts";
+export { groupsForPages } from "./parse.ts";
 export {
 	buildTailInstruction,
 	directoryBudget,
@@ -14,6 +14,5 @@ export type {
 	DirectoryPrompts,
 	PageListEntry,
 	PageRef,
-	ParsedDirectory,
 	TailUserMessage,
 } from "./types.ts";

@@ -60,21 +60,18 @@ task: 实现落地
 
 ```text
 Pages:
-p007  t120-138  cont. p006 [实现落地]
-p008  t139-158  cont. p006
 p009  t159-171  u: 配置校验怎么测
 p010  t172-189  cont. p009
 
-Output groups only:
-<pages> <topic>
-> <when> -> <page>
-Pages = single page or range.
+For each listed page, write a short hint for what to look up in it.
+Output one line per page: <page> <hint>
+Use only the listed page numbers. No paths or explanations.
 ```
 
-页清单每页一行。`u:` 后面是该页内每条 user 消息首行，截断 `index.maxAnchorChars`；一页没有 user 消息时写 `cont. p<上一页>` 并在方括号里带任务原话；页内工具名并列在行尾。超过 3 条 user 行时省略为 `+N`。
+页清单只列此次规划的新页，每页一行。`u:` 后面是该页内每条 user 消息首行，截断 `index.maxAnchorChars`；一页没有 user 消息时写 `cont. p<上一页>` 并在方括号里带任务原话；页内工具名并列在行尾。超过 3 条 user 行时省略为 `+N`。
 
-- 模型输出只解析三行一组的形状：`<pages> <topic>` 与若干 `> <when> -> <page>`。页号越界、缺 `>` 行、主题超过 `index.maxPointerChars` 的组整组丢弃并计数。整份输出解析为空时，回填一行程序兜底组。
-- 模型输出被 provider 截断时（`stopReason === "length"`）判本次失败，不落盘半份目录。
+- 模型输出只读 `p<页号> <查找提示>`。忽略不在清单里的页号和超过 `index.maxPointerChars` 的提示。同一页取第一条有效提示。
+- 正常结束但没有有效提示的页沿用任务行。任务行为空时用「工具结果」。请求出错或被 provider 截断（`stopReason === "length"`）仍判本次失败。
 
 ### 目录
 
@@ -82,14 +79,15 @@ Pages = single page or range.
 
 ```text
 ## Pages
-- 实现落地
+- 页文件怎么写
   When checking 页文件怎么写, read `C:/.../p008-t139-158-2c9a.md`
+- 配置校验怎么测
   When checking 配置校验怎么测, read `C:/.../p011-t175-191-6d31.md`
 ```
 
 - 组行只有主题，不带页号、不带 token 数、不带轮次。
 - 指针行模板由 `prompt.pointer` 决定，默认 ``When checking {topic}, read `{path}` ``。路径一律绝对路径，正斜杠，反引号包裹。
-- 指针条数由模型决定，程序不设上限、不截断。
+- 程序从写入计划给每个新归档页生成一个组和一个指针。模型只提供查找提示，不决定是否列入目录或使用哪个路径。
 - 未搬运时，新摘要继承上一条本扩展 compaction 的 `summary` 原文，再追加新组。
 - 上一条不是本扩展写的（`details.kind` 不匹配）时，把旧摘要当普通段落原样放在新摘要开头。本扩展后续压缩和目录搬运都保留这段前缀，不把它当目录组。
 - 目录超 `index.budgetTokens` 时，预热把最旧的若干组收进待写文件 `index-<序号>.md`（至少补到 3 位），目录里换成一行：
@@ -166,9 +164,9 @@ Pages = single page or range.
 | AC1 | 低于水位线零改动 | fake 宿主跑到 `水位线 - hotZone - 1`：会话无新增 entry，模型零调用 |
 | AC2 | 页边界落在 pi turn 边界 | 表驱动：任意 token 序列下边界全在 `toolResult` 或纯文本 `assistant` 之后；单轮超限独立成页；字节先到时按字节切 |
 | AC3 | 页文件格式 | 写出 `p001`：第 1 行 `# p001`，第 2 行 `task: …`，正文每 turn 一个 `## t<n>`；同路径二次写入不变 |
-| AC4 | 页清单 | 含页号、user 首句截断、`cont. p<上一页>`、工具名；无 user 的页带任务原话 |
+| AC4 | 页清单 | 只含新页。列页号、user 首句和工具名；无 user 的页续用任务原话 |
 | AC5 | 前缀逐字节一致 | 组装的 `messages` 前 K 条与输入深比较相等，末尾恰好多 1 条 `user` |
-| AC6 | 输出解析 | 正常组解析成功；页号越界、缺 `>` 行、主题超长的组被丢弃并计数；全空时回填兜底组 |
+| AC6 | 查找提示 | 合法提示用于对应新页。重复、越界、超长或缺失的提示不改变目录里的页集合 |
 | AC7 | 目录渲染 | 两行式；指针路径绝对且文件存在；组行不含页号与 token 数 |
 | AC8 | 旧行逐字节继承 | 第二次压缩的 `summary` 以第一次的 `summary` 为前缀 |
 | AC9 | 两层目录 | 目录超预算时生成 `index-001.md`，上下文换成一行指针，原行全部进文件 |
@@ -184,6 +182,7 @@ Pages = single page or range.
 | AC19 | 预热用量只记一次 | 真实 Pi 分别跑手动压缩与回合结束压缩。每次预热返回 10 输入、5 输出 token，主回合用量为 0。`getSessionStats()` 的输入、输出增量分别为 10、5，且不新增同一次预热的独立 `usage` 条目。 |
 | AC20 | 再次搬运不丢原生摘要 | 从含多行原生摘要的压缩条目起步，触发两次目录搬运。分别覆盖第一次索引已提交和待提交。第二次搬运后的摘要以完整原生摘要开头且只保留一份；读新索引可找到两轮的目录组。 |
 | AC21 | 默认保留仍被引用的旧页 | 省略 `pages.retentionDays`。第一次压缩写出页后，把该页的修改时间回拨 8 天。第二次压缩后，按新目录的指针能读到同一路径的原文，修改时间不变。相同条件下显式设为 `7` 仍会清理该页。 |
+| AC22 | 新页回读 | 第二次整理只返回旧页提示。连续压缩两次并重开后，最新目录仍给两页各一个指针，且两条指针都能读出各自的原文 |
 
 ## 不做的
 

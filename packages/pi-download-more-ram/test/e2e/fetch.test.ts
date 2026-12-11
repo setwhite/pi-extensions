@@ -88,9 +88,7 @@ describe("prewarm request over fetch", () => {
 			response.end(
 				JSON.stringify({
 					role: "assistant",
-					content: [
-						{ type: "text", text: "p001-001 端到端\n> 页文件怎么写 -> p001" },
-					],
+					content: [{ type: "text", text: "p001 端到端：页文件怎么写" }],
 					api: "anthropic-messages",
 					provider: "fake",
 					model: "model",

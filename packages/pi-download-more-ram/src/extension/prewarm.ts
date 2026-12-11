@@ -4,14 +4,13 @@ import type {
 	TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import type { PageListEntry, PageRef } from "../directory/index.ts";
+import type { PageListEntry } from "../directory/index.ts";
 import {
 	nextPageNumber,
 	type PagePlan,
 	type PageTurn,
 	pagePathFor,
 	planPages,
-	readPageListEntry,
 } from "../pages/index.ts";
 import {
 	coldCutIndex,
@@ -213,55 +212,43 @@ async function buildPrewarmJob(
 	if (plans.length === 0) return undefined;
 
 	const planned: PrewarmPage[] = [];
-	const fresh: PageRef[] = [];
 	for (const plan of plans) {
-		const entry = pageListOfPlan(plan);
-		const path = await pagePathFor(plan, target);
-		planned.push({ page: plan, target, entry });
-		fresh.push({
-			number: entry.number,
-			from: entry.from,
-			to: entry.to,
-			task: entry.task,
-			anchors: entry.anchors,
-			tools: entry.tools,
-			path,
+		planned.push({
+			page: plan,
+			target,
+			entry: {
+				...pageListOfPlan(plan),
+				path: await pagePathFor(plan, target),
+			},
 		});
 	}
 
 	const messages = event.context?.llmMessages ?? [];
 	const model = ctx.model;
 	if (messages.length === 0 || model === undefined) return undefined;
-	const previousList = await pageListOfPrevious(
-		previousPages,
-		config.prompt.taskLine,
-	);
-	const pageList = [...previousList, ...planned.map((item) => item.entry)].sort(
-		(left, right) => left.number - right.number,
-	);
 	const previousSummary = base?.summary ?? previousEntry?.summary;
 	const previousIndexRef = base?.indexRef ?? indexRefOf(previousEntry);
-	const pendingIndex = base?.commit?.index;
+	const pending = base?.commit;
 	const previousIsOurs = base !== undefined || ours;
 	const foreignSummary = previousIsOurs
 		? retainedForeignSummary(branch, previousSummary)
 		: undefined;
 	const previous: PreviousDirectory = {
+		pages: previousPages,
+		...(pending === undefined ? {} : { pendingPages: pending.pages }),
 		...(previousSummary === undefined ? {} : { summary: previousSummary }),
 		ours: previousIsOurs,
 		...(foreignSummary === undefined ? {} : { foreignSummary }),
 		groups: previousGroups,
 		...(previousIndexRef === undefined ? {} : { indexRef: previousIndexRef }),
-		...(pendingIndex === undefined ? {} : { pendingIndex }),
+		...(pending?.index === undefined ? {} : { pendingIndex: pending.index }),
 	};
 	return {
 		key,
 		messages,
 		model,
 		sessionId,
-		pageRefs: uniquePages([...previousPages, ...fresh]),
-		pageList,
-		pages: [...(base?.commit?.pages ?? []), ...planned],
+		pages: planned,
 		previous,
 		target,
 		config,
@@ -313,29 +300,4 @@ function pageListOfPlan(plan: PagePlan): PageListEntry {
 			.filter((entry) => entry.role !== "user" && entry.role !== "assistant")
 			.map((entry) => entry.role),
 	};
-}
-
-async function pageListOfPrevious(
-	pages: readonly PageRef[],
-	taskLine: string,
-): Promise<PageListEntry[]> {
-	const entries: PageListEntry[] = [];
-	for (const page of pages) {
-		let anchors = page.anchors;
-		let tools = page.tools;
-		if (anchors === undefined || tools === undefined) {
-			const meta = await readPageListEntry(page.path, taskLine);
-			anchors = meta?.anchors ?? [];
-			tools = meta?.tools ?? [];
-		}
-		entries.push({
-			number: page.number,
-			from: page.from,
-			to: page.to,
-			task: page.task,
-			anchors,
-			tools,
-		});
-	}
-	return entries;
 }
