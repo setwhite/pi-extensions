@@ -2,6 +2,15 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 0.16.0 — 2026-12-11
+
+**BREAKING**：直接使用 `./protocol` 的调用方改用 `OutboxStore.acknowledge(keys)`，只确认已投递的结算。Pi 中的 `subagent` 工具调用方式不变。
+
+- 修：结算单独落盘，多个会话同时写入或在合并窗口内退出都不会丢已收到的结果。
+- 修：关闭 pane 失败后，再次执行 `stop` 会重试。
+- 修：配置和运行数据目录跟随 Pi，支持 `PI_CODING_AGENT_DIR` 中的 `~/`。
+- 新版能补投旧发件箱。回退旧版前，先补投新发件箱中的待投结果。
+
 ## 0.15.1 — 2026-12-10
 
 - 修：`subagent` 在 Anthropic 请求里保留 `action`、`id` 等参数声明。Pi 仍按动作校验，调用格式不变。
