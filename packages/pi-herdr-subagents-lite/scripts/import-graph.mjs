@@ -31,6 +31,7 @@ export const singleImport = [
 		specifier: /^@earendil-works\/pi-coding-agent$/,
 		only: [
 			"src/index.ts",
+			"src/extension/index.ts",
 			"src/tool/index.ts",
 			"src/child/index.ts",
 			"src/child/tool.ts",
@@ -64,7 +65,7 @@ export const singleImport = [
 	},
 	{
 		specifier: /^node:os$/,
-		only: ["src/extension/index.ts", "src/run/task.ts"],
+		only: ["src/run/task.ts"],
 	},
 	{
 		specifier:

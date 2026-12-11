@@ -1,7 +1,6 @@
-import { homedir } from "node:os";
-import type { GuidanceFace } from "../config/index.ts";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
-	agentDir,
+	type GuidanceFace,
 	loadConfig,
 	outboxFile,
 	runsDir,
@@ -45,7 +44,6 @@ export function createExtension(
 }
 
 export interface MainEnv {
-	PI_CODING_AGENT_DIR?: string;
 	HERDR_SOCKET_PATH?: string;
 	HERDR_ENV?: string;
 	HERDR_WORKSPACE_ID?: string;
@@ -61,13 +59,13 @@ function childGuidance(directory: string): GuidanceFace | undefined {
 }
 
 /**
- * pi 主壳的默认装配：读一次环境变量，保留 <agent-dir>/<package> 的向后兼容布局。
+ * pi 主壳的默认装配：用 Pi 解析的目录，保留 <agent-dir>/<package> 布局。
  * 子侧入口不经过这里，因此子进程不会加载 herdr Socket 客户端。
  */
 export function createMainExtension(
 	env: MainEnv,
 ): (pi: ExtensionRegistrar) => void {
-	const directory = agentDir(env.PI_CODING_AGENT_DIR, homedir());
+	const directory = getAgentDir();
 	return createExtension({
 		loadConfig: () => loadConfig(directory),
 		createClient: () => {

@@ -1,7 +1,7 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { basename, dirname, join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
 	createExtension,
 	createMainExtension,
@@ -35,15 +35,26 @@ describe("main entry", () => {
 		expect(tools.map((tool) => tool.name)).toEqual(["subagent"]);
 	});
 
-	it("reads PI_CODING_AGENT_DIR and registers the tool outside herdr", async () => {
-		const { pi, tools, fire } = fakePi();
-		createMainExtension({
-			PI_CODING_AGENT_DIR: mkdtempSync(join(tmpdir(), "pi-herdr-agent-")),
-			HERDR_ENV: "0",
-		})(pi);
+	it("loads config from PI_CODING_AGENT_DIR with a leading tilde", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "pi-herdr-agent-"));
+		try {
+			const data = join(directory, "pi-herdr-subagents-lite");
+			mkdirSync(data);
+			writeFileSync(join(data, "config.json"), '{"toolName":"helper"}');
+			const home = dirname(directory);
+			vi.stubEnv("HOME", home);
+			vi.stubEnv("USERPROFILE", home);
+			vi.stubEnv("PI_CODING_AGENT_DIR", `~/${basename(directory)}`);
+			vi.stubEnv("HERDR_ENV", "0");
+			const { pi, tools, fire } = fakePi();
+			createMainExtension(process.env)(pi);
 
-		await fire("session_start", { type: "session_start", reason: "new" });
+			await fire("session_start", { type: "session_start", reason: "new" });
 
-		expect(tools.map((tool) => tool.name)).toEqual(["subagent"]);
+			expect(tools.map((tool) => tool.name)).toEqual(["helper"]);
+		} finally {
+			vi.unstubAllEnvs();
+			rmSync(directory, { recursive: true, force: true });
+		}
 	});
 });

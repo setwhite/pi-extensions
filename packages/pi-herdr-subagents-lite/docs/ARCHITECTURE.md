@@ -46,7 +46,7 @@ extension -> tool
 extension -> protocol
 extension -> run
 extension -> herdr
-extension ..> config   (type-only)
+extension -> config
 tool -> run
 tool -> protocol
 tool ..> config        (type-only)
@@ -55,12 +55,12 @@ run -> herdr
 ~~~
 
 - 只能沿箭头依赖，禁止反向 import。`config`、`herdr`、`protocol` 是叶子，彼此不 import，只认 Node 内置模块。
-- `config` 只认 `node:fs` / `node:path`。`PI_CODING_AGENT_DIR` 与 `homedir()` 在 `extension/index.ts` 读，`agentDir(configured, home)` 只做拼装。
+- `config` 只认 `node:fs` / `node:path`。Pi 主壳从宿主取 agent 目录；`agy2pi` 仍用纯函数 `agentDir(configured, home)`。
 - `protocol` 是结果文件、`run.json` 与 outbox 的唯一落盘口：`node:fs/promises` 只出现在 `protocol`、`run/prune.ts` 与 `run/worktree.ts`；`readTextFile` 是文本参数（如 `--context-file`）的唯一读取入口。
 - `node:child_process` 只出现在 `run/worktree.ts`：herdr 已经收掉 workspace 时，回收只剩磁盘上的 git checkout（[`research/0010`](research/0010-worktree-remove-and-pane-busy.md)）。
 - `herdr` 只认 `node:net`，不知道 run、工具与状态机。
 - `run` 不 import pi，也不拼 pi 的 argv / env：命令边界在 `run/child.ts`（只声明 `kind` / `args` / `env` 三个位置），pi 的具体值由 `extension/pi-child.ts` 注入。`herdr.startAgent` 的 `kind` 同样由调用方传。
-- 宿主包 `@earendil-works/pi-coding-agent` 只允许出现在 `src/index.ts`、`extension/types.ts`、`tool/index.ts`、`child/index.ts`、`child/tool.ts`，且除 `src/index.ts` 外都是 type-only。`typebox` 只在 `tool/schema.ts` 与 `child/tool.ts`。
+- 宿主包 `@earendil-works/pi-coding-agent` 只在 `extension/index.ts` 取 agent 目录；`src/index.ts`、`tool/index.ts`、`child/index.ts` 与 `child/tool.ts` 只取类型。`typebox` 只在 `tool/schema.ts` 与 `child/tool.ts`。
 - 子侧零主侧依赖：`child` 只 import `protocol`，以及 `config` 的类型（运行期不读配置）；宿主面仅 pi 的类型与 `typebox` schema。`src/index.ts` 按深度动态加载，子进程根本不加载主侧模块。
 - 上述边与模块出口由仓库根的 `scripts/check-imports.mjs` 执行（`pnpm check:imports`）。改图时同步改本包 `scripts/import-graph.mjs` 的 `edges` / `singleImport`。`test/boundary.test.ts` 直接断言分层：Core 零宿主依赖，`child` 零主侧依赖。
 

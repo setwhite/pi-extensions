@@ -1,16 +1,15 @@
 // 真机 e2e 的前置条件：缺 herdr、pi 或模型 auth 时整组跳过。
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export const REPO = resolve(
 	dirname(fileURLToPath(import.meta.url)),
 	"..",
 	"..",
 );
-export const REAL_AGENT_DIR =
-	process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+export const REAL_AGENT_DIR = getAgentDir();
 
 export interface Prereq {
 	ok: boolean;

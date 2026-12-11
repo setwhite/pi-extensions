@@ -1,9 +1,6 @@
 import { join } from "node:path";
 
-/**
- * 纯路径解析：配置值与 home 都由调用方注入。
- * pi 主壳读 PI_CODING_AGENT_DIR 与 homedir 后调用它，Core 不碰进程环境。
- */
+/** CLI 的路径回退：配置值与 home 由调用方注入，Core 不读进程环境。 */
 export function agentDir(configured: string | undefined, home: string): string {
 	return configured === undefined || configured === ""
 		? join(home, ".pi", "agent")
