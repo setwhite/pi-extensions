@@ -6,7 +6,14 @@ import { metaPath } from "./paths.ts";
 import type { RunStatus } from "./status.ts";
 
 /** stop(removeWorktree) 的结果；写进 run.json 后跨进程可见。 */
-export type WorktreeCleanup = "removed" | "kept" | "failed" | "not_applicable";
+export const WORKTREE_CLEANUPS = [
+	"removed",
+	"kept",
+	"failed",
+	"not_applicable",
+] as const;
+
+export type WorktreeCleanup = (typeof WORKTREE_CLEANUPS)[number];
 
 /**
  * 每个 run 一份 <runDir>/run.json：CLI 进程之间只靠它交接所有权。

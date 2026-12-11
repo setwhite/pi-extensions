@@ -9,6 +9,7 @@ export {
 	listRunMetas,
 	type RunMeta,
 	readRunMeta,
+	WORKTREE_CLEANUPS,
 	type WorktreeCleanup,
 	writeRunMeta,
 } from "./meta.ts";
@@ -43,5 +44,5 @@ export {
 	type ErrorKind,
 	readChildResult,
 } from "./result.ts";
-export type { RunStatus } from "./status.ts";
+export { RUN_STATUSES, type RunStatus } from "./status.ts";
 export { readTextFile } from "./text.ts";
