@@ -36,7 +36,7 @@
 | `extension/` | `component/`、`config/`、`preview/`、`schema/`、`state/`、`view/` |
 | `src/index.ts` | `extension/`、`preview/` |
 
-宿主包与 `node:` 的模块出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：`@earendil-works/pi-coding-agent` 的取值只在 `preview/`，类型在 `component/`、`extension/` 与入口；`@earendil-works/pi-tui` 的取值在 `component/`、`extension/` 与 `preview/`；`typebox` 只在 `extension/`；`node:` 只在 `config/`。本地 `type` 边由 `typeOnlyIn` 钉住：`state/` 拿 `schema/`、`view/` 拿 `schema/` 与 `state/`、`component/` 拿 `schema/` 都必须是 `import type`。
+宿主包与 `node:` 的模块出口见本包 `scripts/import-graph.mjs` 的 `singleImport`：`@earendil-works/pi-coding-agent` 的取值只在 `preview/` 与 `extension/`，入口和 `component/` 只取类型；`@earendil-works/pi-tui` 的取值在 `component/`、`extension/` 与 `preview/`；`typebox` 只在 `extension/`；`node:` 只在 `config/`。本地 `type` 边由 `typeOnlyIn` 钉住：`state/` 拿 `schema/`、`view/` 拿 `schema/` 与 `state/`、`component/` 拿 `schema/` 都必须是 `import type`。
 
 `edges` 与上表由仓库根 `scripts/check-imports.mjs` 校验（`pnpm check:imports`）。改图时两边一起改。
 
@@ -60,7 +60,7 @@
 
 | 模块 | 测试文件 | 边界 |
 |---|---|---|
-| `config/` | `test/config/config.test.ts` | `loadConfig({ configPath, env })` |
+| `config/` | `test/config/config.test.ts` | `loadConfig({ agentDir } 或 { configPath })` |
 | `schema/` | `test/schema/schema.test.ts` | `parseAskInput(input, limits)` |
 | `state/` | `test/state/state.test.ts` | `createSession(questions)` 与 `reduce(session, action)` |
 | `view/` | `test/view/view.test.ts` | `renderPanel(session, layout, style)` 与 `summarize(outcome)` |

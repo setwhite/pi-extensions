@@ -27,10 +27,10 @@ afterEach(() => {
 });
 
 describe("resolveConfigPath", () => {
-	it("走 PI_CODING_AGENT_DIR，拼 pi-ask-question-lite/config.json", () => {
-		expect(
-			resolveConfigPath({ env: { PI_CODING_AGENT_DIR: "/tmp/agent" } }),
-		).toBe(join(resolve("/tmp/agent"), "pi-ask-question-lite", "config.json"));
+	it("在给定的 agent 目录下拼 pi-ask-question-lite/config.json", () => {
+		expect(resolveConfigPath({ agentDir: "/tmp/agent" })).toBe(
+			join(resolve("/tmp/agent"), "pi-ask-question-lite", "config.json"),
+		);
 	});
 });
 

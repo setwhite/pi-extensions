@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -20,7 +20,7 @@ import piAsk, { MARKDOWN_CACHE_LIMIT } from "../src/index.ts";
 
 const dirs: string[] = [];
 
-function useConfig(config?: unknown): void {
+function useConfig(config?: unknown): string {
 	const dir = mkdtempSync(join(tmpdir(), "pi-ask-index-"));
 	dirs.push(dir);
 	if (config !== undefined) {
@@ -32,6 +32,7 @@ function useConfig(config?: unknown): void {
 		);
 	}
 	vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+	return dir;
 }
 
 afterEach(() => {
@@ -174,6 +175,16 @@ const pairParams = {
 };
 
 describe("注册", () => {
+	it("PI_CODING_AGENT_DIR 含波浪号时加载该目录的配置", () => {
+		const dir = useConfig({ tools: { ask: { name: "question" } } });
+		const home = dirname(dir);
+		vi.stubEnv("HOME", home);
+		vi.stubEnv("USERPROFILE", home);
+		vi.stubEnv("PI_CODING_AGENT_DIR", `~/${basename(dir)}`);
+
+		expect(firstTool(setup().tools).name).toBe("question");
+	});
+
 	it("注册 ask 工具，model-only，guidance 占位换成工具名", () => {
 		useConfig();
 		const { tools } = setup();

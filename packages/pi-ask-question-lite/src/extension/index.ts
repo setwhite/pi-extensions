@@ -1,4 +1,7 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+	type ExtensionAPI,
+	getAgentDir,
+} from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { AskComponent } from "../component/index.ts";
@@ -61,7 +64,7 @@ function buildParameters(limits: AskLimits) {
 }
 
 export function createExtension(pi: ExtensionAPI): void {
-	const config = loadConfig();
+	const config = loadConfig({ agentDir: getAgentDir() });
 	const toolName = config.tools.ask.name;
 	const guidance = (text: string) => text.replaceAll(PLACEHOLDER, toolName);
 
