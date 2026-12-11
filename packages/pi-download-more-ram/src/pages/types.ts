@@ -45,15 +45,12 @@ export type PageWriteTarget = {
 	readonly prompt?: PagePrompts;
 };
 
-export type PageMeta = {
+/** 页文件里能重建页清单的字段。 */
+export type PageFileMeta = {
 	readonly number: number;
 	readonly from: number;
 	readonly to: number;
 	readonly task: string;
-};
-
-/** 页文件里能重建页清单的字段：user 首句与工具名。 */
-export type PageFileMeta = PageMeta & {
 	readonly anchors: readonly string[];
 	readonly tools: readonly string[];
 };

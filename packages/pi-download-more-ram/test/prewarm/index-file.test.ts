@@ -135,7 +135,7 @@ async function run(job: PrewarmJob): Promise<PreparedCompaction> {
 	controller.start(job);
 	const waited = await controller.wait(job.key, 500, undefined);
 	if (waited.kind !== "ready") throw new Error("prewarm failed");
-	await commitPrewarm(waited.artifact, job.config);
+	await commitPrewarm(waited.artifact);
 	return waited.artifact;
 }
 

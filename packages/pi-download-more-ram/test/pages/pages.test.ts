@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	cleanExpiredPages,
 	indexNumberOf,
@@ -23,9 +23,10 @@ import {
 	pageNumbersIn,
 	planPages,
 	readPageListEntry,
-	readPageMeta,
 	writePage,
 } from "../../src/pages/index.ts";
+
+vi.mock(import("node:fs/promises"), { spy: true });
 
 const temps: string[] = [];
 
@@ -268,13 +269,13 @@ describe("writePage", () => {
 		expect(await readFile(path, "utf8")).toContain(
 			"Page p001\nTask: hello\n\n## t1  user\nhello\n",
 		);
-		expect(await readPageMeta(path, "Task: {task}")).toEqual({
+		expect(await readPageListEntry(path, "Task: {task}")).toMatchObject({
 			number: 1,
 			from: 1,
 			to: 1,
 			task: "hello",
 		});
-		expect(await readPageMeta(path)).toBeUndefined();
+		expect(await readPageListEntry(path)).toBeUndefined();
 	});
 
 	it("keeps hostile ids inside the pages directory", async () => {
@@ -405,7 +406,7 @@ describe("nextIndexNumber", () => {
 	});
 });
 
-describe("readPageMeta", () => {
+describe("readPageListEntry", () => {
 	it("reads the page number, range and task back", async () => {
 		const directory = await temporaryDir();
 		const page = onePage(
@@ -420,7 +421,7 @@ describe("readPageMeta", () => {
 			branchLeafId: "b",
 		});
 
-		expect(await readPageMeta(path)).toEqual({
+		expect(await readPageListEntry(path)).toMatchObject({
 			number: 1,
 			from: 140,
 			to: 142,
@@ -435,13 +436,24 @@ describe("readPageMeta", () => {
 		await writeFile(standard, "not a page\n");
 		await writeFile(other, "# p001\ntask: x\n\n## t1  user\nx\n");
 
-		expect(await readPageMeta(join(directory, "missing.md"))).toBeUndefined();
-		expect(await readPageMeta(standard)).toBeUndefined();
-		expect(await readPageMeta(other)).toBeUndefined();
+		expect(
+			await readPageListEntry(join(directory, "p002-t1-1-abcdef12.md")),
+		).toBeUndefined();
+		expect(await readPageListEntry(standard)).toBeUndefined();
+		expect(await readPageListEntry(other)).toBeUndefined();
 	});
-});
 
-describe("readPageListEntry", () => {
+	it("reads the page file once per list entry", async () => {
+		const directory = await temporaryDir();
+		const path = join(directory, "p001-t1-1-abcdef12.md");
+		await writeFile(path, "# p001\ntask: task\n\n## t1  user\ntask\n");
+		const read = vi.mocked(readFile).mockClear();
+
+		await readPageListEntry(path);
+
+		expect(read.mock.calls).toEqual([[path, "utf8"]]);
+	});
+
 	it("reconstructs anchors and tool names from a page file", async () => {
 		const directory = await temporaryDir();
 		const path = await writePage(

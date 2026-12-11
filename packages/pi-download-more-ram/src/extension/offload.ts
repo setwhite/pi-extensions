@@ -1,13 +1,30 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+	ExtensionContext,
+	SessionBoundaryDraft,
+} from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
 import type { PageRef } from "../directory/index.ts";
-import { nextPageNumber, planPages, writePage } from "../pages/index.ts";
+import {
+	estimateTokens,
+	nextPageNumber,
+	planPages,
+	writePage,
+} from "../pages/index.ts";
 import type { CompactionPlan } from "../plan/index.ts";
 import type { PreparedCompaction } from "../prewarm/index.ts";
 import { pageEntryOf } from "./page.ts";
 import { pageTarget } from "./paths.ts";
 import { firstLine, slash } from "./text.ts";
-import type { BranchView, ViewEntry, WiringOptions } from "./types.ts";
+import type { BranchView, WiringOptions } from "./types.ts";
+
+export function estimatePointerTokens(
+	config: Config,
+	samplePath: string,
+): number {
+	return estimateTokens(
+		archivedLine(config.prompt.archived, "tool output", samplePath),
+	);
+}
 
 export async function writeOffloadPages(
 	config: Config,
@@ -16,23 +33,28 @@ export async function writeOffloadPages(
 	view: BranchView,
 	artifact: PreparedCompaction,
 	plan: CompactionPlan,
-): Promise<{ pages: PageRef[]; replacements: Map<string, string> }> {
+): Promise<{ pages: PageRef[]; edits: SessionBoundaryDraft[] }> {
+	if (plan.edits.length === 0) return { pages: [], edits: [] };
 	const target = pageTarget(config, ctx, options);
 	let next = await nextPageNumber(
 		target,
 		artifact.pages.map((page) => page.number),
 	);
 	const pages: PageRef[] = [];
-	const replacements = new Map<string, string>();
+	const edits: SessionBoundaryDraft[] = [];
 	for (const edit of plan.edits) {
 		const item = view.byId.get(edit.entryId);
-		if (item === undefined) continue;
+		if (item === undefined) {
+			throw new Error(`missing source entry for offload: ${edit.entryId}`);
+		}
 		const [page] = planPages([{ entries: [pageEntryOf(item)] }], {
 			minTokens: 1,
 			maxBytes: Number.MAX_SAFE_INTEGER,
 			firstPage: next,
 		});
-		if (page === undefined) continue;
+		if (page === undefined) {
+			throw new Error(`could not plan offload page for: ${edit.entryId}`);
+		}
 		const path = await writePage(page, target);
 		pages.push({
 			number: page.number,
@@ -41,20 +63,28 @@ export async function writeOffloadPages(
 			task: page.task,
 			path,
 		});
-		replacements.set(
-			edit.entryId,
-			archivedLine(config.prompt.archived, item, path),
-		);
+		const about =
+			item.command === undefined
+				? `${item.toolName ?? "tool"} output`
+				: firstLine(item.command);
+		edits.push({
+			type: "context_edit",
+			targetId: edit.entryId,
+			replacement: {
+				content: [
+					{
+						type: "text",
+						text: archivedLine(config.prompt.archived, about, path),
+					},
+				],
+			},
+		});
 		next = page.number + 1;
 	}
-	return { pages, replacements };
+	return { pages, edits };
 }
 
-function archivedLine(template: string, item: ViewEntry, path: string): string {
-	const about =
-		item.command === undefined
-			? `${item.toolName ?? "tool"} output`
-			: firstLine(item.command);
+function archivedLine(template: string, about: string, path: string): string {
 	return template
 		.replaceAll("{about}", about)
 		.replaceAll("{path}", slash(path));

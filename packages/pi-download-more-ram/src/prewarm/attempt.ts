@@ -65,21 +65,9 @@ export function textOf(assistant: AssistantMessage): string {
 
 function retryable(message: string): boolean {
 	if (/\b(429|5\d\d)\b/.test(message)) return true;
-	if (
-		/rate.?limit|overload|timeout|timed out|network|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket/i.test(
-			message,
-		)
-	) {
-		return true;
-	}
-	if (
-		/\b(400|401|403|404)\b|invalid.?api.?key|model.?not.?found|authentication|permission/i.test(
-			message,
-		)
-	) {
-		return false;
-	}
-	return true;
+	return /rate.?limit|overload|timeout|timed out|network|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket/i.test(
+		message,
+	);
 }
 
 export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {

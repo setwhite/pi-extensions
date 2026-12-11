@@ -7,7 +7,6 @@ import type { Config } from "../config/index.ts";
 import type { PageListEntry, PageRef } from "../directory/index.ts";
 import {
 	nextPageNumber,
-	type PageEntry,
 	type PagePlan,
 	type PageTurn,
 	pagePathFor,
@@ -16,6 +15,7 @@ import {
 } from "../pages/index.ts";
 import {
 	coldCutIndex,
+	cutPoints,
 	effectiveWatermark,
 	historyTokens,
 } from "../plan/index.ts";
@@ -37,8 +37,8 @@ import {
 } from "./details.ts";
 import { pageEntryOf } from "./page.ts";
 import { pageTarget } from "./paths.ts";
-import { project } from "./project.ts";
-import { clearStatus, setStatus } from "./status.ts";
+import { projectBranch } from "./project.ts";
+import { clearStatus, log, setStatus } from "./status.ts";
 import { firstLine, messageOf } from "./text.ts";
 import type { BranchView, State, ViewEntry, WiringOptions } from "./types.ts";
 
@@ -100,22 +100,13 @@ export async function waitForPrewarm(
 			clearStatus(ctx);
 			return result.artifact;
 		case "timeout":
-			ctx.ui.notify(
-				"pi-download-more-ram: prewarm timed out; skipped compaction",
-				"warning",
-			);
+			log(ctx, config, "warn", "prewarm timed out; skipped compaction");
 			break;
 		case "failed":
-			ctx.ui.notify(
-				`pi-download-more-ram: prewarm failed: ${result.message}`,
-				"warning",
-			);
+			log(ctx, config, "warn", `prewarm failed: ${result.message}`);
 			break;
 		case "none":
-			ctx.ui.notify(
-				"pi-download-more-ram: no prewarmed directory; skipped compaction",
-				"warning",
-			);
+			log(ctx, config, "warn", "no prewarmed directory; skipped compaction");
 			break;
 		case "aborted":
 			break;
@@ -135,8 +126,7 @@ export async function triggerPrewarm(
 	const usage = ctx.getContextUsage();
 	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
 	if (contextWindow === undefined || contextWindow <= 0) return;
-	const branch = ctx.sessionManager.getBranch();
-	const view = project(branch, ctx.sessionManager.buildSessionProjection());
+	const { branch, view } = projectBranch(ctx, config);
 	const history = historyTokens(view.entries, usage?.tokens ?? null);
 	if (
 		history <
@@ -163,10 +153,7 @@ export async function triggerPrewarm(
 			controller.readyFor(key),
 		);
 	} catch (error) {
-		ctx.ui.notify(
-			`pi-download-more-ram: prewarm setup failed: ${messageOf(error)}`,
-			"warning",
-		);
+		log(ctx, config, "warn", `prewarm setup failed: ${messageOf(error)}`);
 		return;
 	}
 	if (job === undefined) return;
@@ -273,34 +260,14 @@ async function buildPrewarmJob(
 }
 
 function pageTurns(entries: readonly ViewEntry[]): PageTurn[] {
-	const turns: PageTurn[] = [];
-	let current: PageEntry[] = [];
-	const pending = new Set<string>();
-	const flush = (): void => {
-		if (current.length === 0) return;
-		turns.push({ entries: current });
-		current = [];
-	};
-	for (const entry of entries) {
-		current.push(pageEntryOf(entry));
-		if (entry.plan.kind === "assistant") {
-			for (const id of entry.plan.toolCallIds ?? []) pending.add(id);
-		}
-		if (
-			entry.plan.kind === "toolResult" &&
-			entry.plan.toolCallId !== undefined
-		) {
-			pending.delete(entry.plan.toolCallId);
-		}
-		if (
-			pending.size === 0 &&
-			(entry.plan.kind === "assistant" || entry.plan.kind === "toolResult")
-		) {
-			flush();
-		}
-	}
-	flush();
-	return turns;
+	const ends = cutPoints(entries.map((entry) => entry.plan));
+	ends.push(entries.length);
+	let start = 0;
+	return ends.map((end) => {
+		const turn = { entries: entries.slice(start, end).map(pageEntryOf) };
+		start = end;
+		return turn;
+	});
 }
 
 function pageListOfPlan(plan: PagePlan): PageListEntry {

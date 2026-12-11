@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { buildConfig } from "./build.ts";
 import { DEFAULTS } from "./defaults.ts";
 import { absoluteDir, resolveConfigPath } from "./paths.ts";
+import { isRecord } from "./reader.ts";
 import type { Config, Fault, LoadOptions } from "./types.ts";
 
 /** 读 <agentDir>/pi-download-more-ram/config.json。只读，绝不写回。 */
@@ -43,8 +44,4 @@ function readConfigSource(path: string): string | undefined {
 function invalidConfig(path: string, faults: readonly Fault[]): Error {
 	const lines = faults.map((fault) => `  ${fault.path}: ${fault.message}`);
 	return new Error(`pi-download-more-ram config ${path}:\n${lines.join("\n")}`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }

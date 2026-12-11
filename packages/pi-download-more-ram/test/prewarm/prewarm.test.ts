@@ -290,6 +290,31 @@ describe("prewarm retries", () => {
 		expect(delays).toEqual([]);
 	});
 
+	it("does not retry an unclassified provider error", async () => {
+		const directory = await temporaryDir();
+		const job = await jobOf(directory);
+		const stream = streamOf(() =>
+			assistant("", {
+				stopReason: "error",
+				errorMessage: "unexpected response shape",
+			}),
+		);
+		const delays: number[] = [];
+		const { result } = await run(job, {
+			stream,
+			sleep: async (ms) => {
+				delays.push(ms);
+			},
+		});
+
+		expect(result).toEqual({
+			kind: "failed",
+			message: "unexpected response shape",
+		});
+		expect(stream.calls).toBe(1);
+		expect(delays).toEqual([]);
+	});
+
 	it("fails without writing a half directory when output is truncated", async () => {
 		const directory = await temporaryDir();
 		const job = await jobOf(directory);

@@ -6,7 +6,6 @@ import { rememberNextPage } from "./number.ts";
 import { PAGE_FILE, pad, pagePath } from "./path.ts";
 import type {
 	PageFileMeta,
-	PageMeta,
 	PagePlan,
 	PagePrompts,
 	PageTurn,
@@ -47,38 +46,22 @@ async function preparePageFile(
 	return { path: pagePath(page, target, fingerprint), content };
 }
 
-/** 从页文件读回页号、轮次范围与任务行；缺失或不是标准页文件时返回 undefined。 */
-export async function readPageMeta(
-	path: string,
-	taskLine: string = DEFAULTS.prompt.taskLine,
-): Promise<PageMeta | undefined> {
-	const name = basename(path);
-	const matched = PAGE_FILE.exec(name);
-	if (matched === null) return undefined;
-	const content = await readText(path);
-	if (content === undefined) return undefined;
-	const task = taskFromLine(content.split(/\r?\n/, 2)[1], taskLine);
-	if (task === undefined) return undefined;
-	return {
-		number: Number(matched[1]),
-		from: Number(matched[2]),
-		to: Number(matched[3]),
-		task,
-	};
-}
-
 /** 从页文件读回页号、轮次范围、任务行、user 首句与工具名；格式不符返回 undefined。 */
 export async function readPageListEntry(
 	path: string,
 	taskLine: string = DEFAULTS.prompt.taskLine,
 ): Promise<PageFileMeta | undefined> {
-	const meta = await readPageMeta(path, taskLine);
+	const matched = PAGE_FILE.exec(basename(path));
+	if (matched === null) return undefined;
 	const content = await readText(path);
-	if (meta === undefined || content === undefined) return undefined;
+	if (content === undefined) return undefined;
+	const [, header, ...body] = content.split(/\r?\n/);
+	const task = taskFromLine(header, taskLine);
+	if (task === undefined) return undefined;
 	const anchors: string[] = [];
 	const tools: string[] = [];
 	let userContent = false;
-	for (const line of content.split(/\r?\n/).slice(2)) {
+	for (const line of body) {
 		const heading = /^## t\d+ {2}(\S+)(?: {2}(.*))?$/.exec(line);
 		if (heading !== null) {
 			const role = heading[1] ?? "";
@@ -90,7 +73,14 @@ export async function readPageListEntry(
 		anchors.push(line.trim());
 		userContent = false;
 	}
-	return { ...meta, anchors, tools };
+	return {
+		number: Number(matched[1]),
+		from: Number(matched[2]),
+		to: Number(matched[3]),
+		task,
+		anchors,
+		tools,
+	};
 }
 
 export async function readTextFile(path: string): Promise<string | undefined> {

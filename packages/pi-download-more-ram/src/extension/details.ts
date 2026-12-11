@@ -2,9 +2,7 @@ import type {
 	CompactionEntry,
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import type { Config } from "../config/index.ts";
 import type { DirectoryGroup, PageRef } from "../directory/index.ts";
-import { estimateTokens } from "../pages/index.ts";
 import type { PreparedCompaction } from "../prewarm/index.ts";
 import { isRecord } from "./text.ts";
 import { KIND, VERSION } from "./types.ts";
@@ -69,11 +67,4 @@ export function groupsOf(entry: CompactionEntry | undefined): DirectoryGroup[] {
 	return Array.isArray(details.groups)
 		? (details.groups as DirectoryGroup[])
 		: [];
-}
-
-export function pointerTokens(config: Config): number {
-	const sample = config.prompt.archived
-		.replaceAll("{about}", "tool output")
-		.replaceAll("{path}", "/pages/leaf/p001-t1-2-abcdef12.md");
-	return estimateTokens(sample);
 }

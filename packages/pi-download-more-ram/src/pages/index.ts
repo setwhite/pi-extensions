@@ -2,7 +2,6 @@ export { cleanExpiredPages } from "./clean.ts";
 export {
 	pagePathFor,
 	readPageListEntry,
-	readPageMeta,
 	readTextFile,
 	renderTurn,
 	writePage,
@@ -18,7 +17,6 @@ export type {
 	PageEntry,
 	PageFileMeta,
 	PageLimits,
-	PageMeta,
 	PagePlan,
 	PagePrompts,
 	PageTurn,

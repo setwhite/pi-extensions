@@ -3,16 +3,14 @@ import type {
 	AgentBeforeSettleEventResult,
 	ExtensionAPI,
 	ExtensionContext,
-	SessionBoundaryDraft,
 } from "@earendil-works/pi-coding-agent";
 import { historyTokens, reachedWatermark } from "../plan/index.ts";
-import { commitPrewarm } from "../prewarm/index.ts";
-import { recordUsage, usable } from "./artifact.ts";
+import { commitArtifact, recordUsage, usable } from "./artifact.ts";
 import { detailsOf } from "./details.ts";
 import { writeOffloadPages } from "./offload.ts";
 import { preflight } from "./preflight.ts";
 import { waitForPrewarm } from "./prewarm.ts";
-import { project } from "./project.ts";
+import { projectBranch } from "./project.ts";
 import { clearStatus, notifyWriteFailure } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
 
@@ -31,8 +29,7 @@ export async function settle(
 	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
 	if (contextWindow === undefined || contextWindow <= 0) return undefined;
 
-	const branch = ctx.sessionManager.getBranch();
-	const view = project(branch, ctx.sessionManager.buildSessionProjection());
+	const { branch, view } = projectBranch(ctx, config);
 	const history = historyTokens(view.entries, usage?.tokens ?? null);
 	if (!reachedWatermark(config, contextWindow, history)) return undefined;
 
@@ -62,13 +59,7 @@ export async function settle(
 		state.skips += 1;
 		return undefined;
 	}
-	try {
-		await commitPrewarm(artifact, config);
-	} catch (error) {
-		state.controller?.abortAll();
-		notifyWriteFailure(ctx, error);
-		return undefined;
-	}
+	if (!(await commitArtifact(state, ctx, config, artifact))) return undefined;
 	let written: Awaited<ReturnType<typeof writeOffloadPages>>;
 	try {
 		written = await writeOffloadPages(
@@ -83,15 +74,7 @@ export async function settle(
 		notifyWriteFailure(ctx, error);
 		return undefined;
 	}
-	const entries: SessionBoundaryDraft[] = plan.edits.map((edit) => {
-		const replacement = written.replacements.get(edit.entryId) ?? "";
-		return {
-			type: "context_edit",
-			targetId: edit.entryId,
-			replacement: { content: [{ type: "text", text: replacement }] },
-		};
-	});
-	entries.push({
+	written.edits.push({
 		type: "compaction",
 		summary,
 		firstKeptEntryId: plan.firstKeptEntryId,
@@ -102,5 +85,5 @@ export async function settle(
 	recordUsage(pi, state, artifact);
 	state.skips = 0;
 	clearStatus(ctx);
-	return { entries };
+	return { entries: written.edits };
 }

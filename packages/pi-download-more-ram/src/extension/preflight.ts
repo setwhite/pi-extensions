@@ -7,7 +7,8 @@ import { inheritSummary } from "../directory/index.ts";
 import { estimateTokens } from "../pages/index.ts";
 import { type CompactionPlan, planCompaction } from "../plan/index.ts";
 import type { PreparedCompaction } from "../prewarm/index.ts";
-import { isOurs, latestCompaction, pointerTokens } from "./details.ts";
+import { isOurs, latestCompaction } from "./details.ts";
+import { estimatePointerTokens } from "./offload.ts";
 import type { BranchView } from "./types.ts";
 
 export type Preflight =
@@ -47,13 +48,16 @@ export function preflight(input: PreflightInput): Preflight {
 			artifact.groups,
 			config.prompt,
 		);
+	const samplePath = artifact.pages.at(-1)?.path;
 	const result = planCompaction({
 		config,
 		entries: view.entries,
 		contextWindow: input.contextWindow,
 		usageTokens: input.usageTokens,
 		summaryTokens: estimateTokens(summary),
-		pointerTokens: pointerTokens(config),
+		...(samplePath === undefined || input.allowOffload === false
+			? {}
+			: { pointerTokens: estimatePointerTokens(config, samplePath) }),
 		...(input.manual === undefined ? {} : { manual: input.manual }),
 		...(input.allowOffload === undefined
 			? {}

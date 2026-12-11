@@ -43,7 +43,8 @@ export async function cleanExpiredPages(
 		try {
 			if ((await readdir(branch)).length === 0) await rmdir(branch);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOENT" && code !== "ENOTEMPTY") throw error;
 		}
 	}
 	return removed;

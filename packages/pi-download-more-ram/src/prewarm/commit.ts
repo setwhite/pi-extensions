@@ -1,15 +1,8 @@
-import type { Config } from "../config/index.ts";
-import {
-	cleanExpiredPages,
-	writeIndexFile,
-	writePage,
-} from "../pages/index.ts";
+import { writeIndexFile, writePage } from "../pages/index.ts";
 import type { PreparedCompaction } from "./types.ts";
 
 export async function commitPrewarm(
 	artifact: PreparedCompaction,
-	config: Config,
-	now: number = Date.now(),
 ): Promise<void> {
 	const pending = artifact.commit;
 	if (pending === undefined) return;
@@ -23,5 +16,4 @@ export async function commitPrewarm(
 			pending.index.content,
 		);
 	}
-	await cleanExpiredPages(pending.target, config.pages.retentionDays, now);
 }

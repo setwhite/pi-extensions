@@ -7,6 +7,7 @@ import { compact } from "./compact.ts";
 import { triggerPrewarm } from "./prewarm.ts";
 import { settle } from "./settle.ts";
 import { clearStatus } from "./status.ts";
+import { messageOf } from "./text.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export type { PreparedCompaction } from "../prewarm/index.ts";
@@ -78,7 +79,7 @@ function ensureConfig(
 			env: options.env,
 		});
 	} catch (error) {
-		state.configError = error instanceof Error ? error.message : String(error);
+		state.configError = messageOf(error);
 		if (!state.reportedConfig) {
 			ctx.ui.notify(state.configError, "error");
 			state.reportedConfig = true;

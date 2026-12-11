@@ -52,4 +52,5 @@ export type ViewEntry = {
 export type BranchView = {
 	readonly entries: readonly PlanEntry[];
 	readonly byId: ReadonlyMap<string, ViewEntry>;
+	readonly missingSources: number;
 };

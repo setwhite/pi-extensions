@@ -1,11 +1,28 @@
 import type {
+	ExtensionContext,
 	SessionEntry,
 	SessionProjection,
 } from "@earendil-works/pi-coding-agent";
+import type { Config } from "../config/index.ts";
 import { estimateTokens } from "../pages/index.ts";
 import type { PlanEntry } from "../plan/index.ts";
+import { log } from "./status.ts";
 import { firstLine, isRecord } from "./text.ts";
 import type { AgentMessage, BranchView, ViewEntry } from "./types.ts";
+
+export function projectBranch(ctx: ExtensionContext, config: Config) {
+	const branch = ctx.sessionManager.getBranch();
+	const view = project(branch, ctx.sessionManager.buildSessionProjection());
+	if (view.missingSources > 0) {
+		log(
+			ctx,
+			config,
+			"debug",
+			`projection entries skipped for missing branch index: ${view.missingSources}`,
+		);
+	}
+	return { branch, view };
+}
 
 export function project(
 	branch: readonly SessionEntry[],
@@ -23,11 +40,15 @@ export function project(
 	const entries: PlanEntry[] = [];
 	const byId = new Map<string, ViewEntry>();
 	let task = "";
+	let missingSources = 0;
 	for (const projected of projection.entries) {
 		const source = projected.sourceEntry;
 		// 没有分支下标就没有页号，落不了页；跳过而不是伪造第 0 条。
 		const rawIndex = indices.get(source.id);
-		if (rawIndex === undefined) continue;
+		if (rawIndex === undefined) {
+			missingSources += 1;
+			continue;
+		}
 		const text = projected.messages
 			.map(messageText)
 			.filter((part) => part !== "")
@@ -37,7 +58,9 @@ export function project(
 		);
 		const kind = kindOf(source, role);
 		if (kind === "user") task = firstLine(text) || task;
-		const toolCallIds = toolCalls(projected.messages);
+		const toolCallIds = projected.messages.flatMap((message) =>
+			toolCalls(message).map((call) => call.id),
+		);
 		const result = projected.messages.find(
 			(message) => message.role === "toolResult",
 		);
@@ -62,7 +85,7 @@ export function project(
 		entries.push(view.plan);
 		byId.set(view.plan.id, view);
 	}
-	return { entries, byId };
+	return { entries, byId, missingSources };
 }
 
 function kindOf(
@@ -82,29 +105,17 @@ function kindOf(
 	}
 }
 
-function toolCalls(messages: readonly AgentMessage[]): string[] {
-	const ids: string[] = [];
-	for (const message of messages) {
-		if (message.role !== "assistant" || !Array.isArray(message.content)) {
-			continue;
-		}
-		for (const block of message.content) {
-			if (block.type === "toolCall") ids.push(block.id);
-		}
-	}
-	return ids;
+function toolCalls(message: AgentMessage) {
+	return message.role === "assistant" && Array.isArray(message.content)
+		? message.content.filter((block) => block.type === "toolCall")
+		: [];
 }
 
 function toolCommands(branch: readonly SessionEntry[]): Map<string, string> {
 	const commands = new Map<string, string>();
 	for (const entry of branch) {
 		if (entry.type !== "message") continue;
-		const message = entry.message;
-		if (message.role !== "assistant" || !Array.isArray(message.content)) {
-			continue;
-		}
-		for (const block of message.content) {
-			if (block.type !== "toolCall") continue;
+		for (const block of toolCalls(entry.message)) {
 			const command = block.arguments?.command;
 			if (typeof command === "string") commands.set(block.id, command);
 		}

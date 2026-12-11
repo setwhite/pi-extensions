@@ -1,5 +1,13 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	rmdir,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
@@ -11,7 +19,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWiring, type PreparedCompaction } from "../src/index.ts";
+import { pagePathFor } from "../src/pages/index.ts";
 import type { PrewarmStream } from "../src/prewarm/index.ts";
+
+vi.mock(import("node:fs/promises"), { spy: true });
 
 type Message = Parameters<SessionManager["appendMessage"]>[0];
 
@@ -26,7 +37,7 @@ const USAGE = {
 
 type Spec =
 	| { kind: "user"; tokens: number }
-	| { kind: "assistant"; tokens: number; toolCall?: string }
+	| { kind: "assistant"; tokens: number; toolCall?: string | readonly string[] }
 	| {
 			kind: "tool";
 			tokens: number;
@@ -42,10 +53,12 @@ function assistant(spec: Extract<Spec, { kind: "assistant" }>): Message {
 	const content: unknown[] = [];
 	if (spec.tokens > 0)
 		content.push({ type: "text", text: "x".repeat(spec.tokens * 4) });
-	if (spec.toolCall !== undefined) {
+	const calls =
+		typeof spec.toolCall === "string" ? [spec.toolCall] : (spec.toolCall ?? []);
+	for (const id of calls) {
 		content.push({
 			type: "toolCall",
-			id: spec.toolCall,
+			id,
 			name: "bash",
 			arguments: { command: "pnpm test" },
 		});
@@ -57,7 +70,7 @@ function assistant(spec: Extract<Spec, { kind: "assistant" }>): Message {
 		provider: "fake",
 		model: "model",
 		usage: USAGE,
-		stopReason: spec.toolCall === undefined ? "stop" : "toolUse",
+		stopReason: calls.length === 0 ? "stop" : "toolUse",
 		timestamp: 1,
 	} as Message;
 }
@@ -162,6 +175,10 @@ async function temporaryDir(prefix: string): Promise<string> {
 async function setup(
 	options: {
 		hotZone?: number;
+		logLevel?: "silent" | "warn" | "debug";
+		minPageTokens?: number;
+		pageDirParts?: readonly string[];
+		retentionDays?: number;
 		prewarm?: { retries?: number; backoffMs?: number; waitMs?: number };
 		index?: { budgetTokens?: number };
 	} = {},
@@ -172,18 +189,24 @@ async function setup(
 	pagesDir: string;
 }> {
 	const dir = await temporaryDir("boundary");
-	const pagesDir = join(dir, "pages");
+	const pagesDir = join(dir, "pages", ...(options.pageDirParts ?? []));
 	const configPath = join(dir, "config.json");
 	await writeFile(
 		configPath,
 		JSON.stringify({
 			watermark: { tokens: 1_000, reserveTokens: 0 },
 			hotZone: { tokens: options.hotZone ?? 800, maxToolResultTokens: 200 },
-			pages: { dir: pagesDir, retentionDays: 0 },
+			pages: {
+				dir: pagesDir,
+				retentionDays: options.retentionDays ?? 0,
+				...(options.minPageTokens === undefined
+					? {}
+					: { minTokens: options.minPageTokens }),
+			},
 			compaction: { maxSkips: 3 },
 			...(options.prewarm === undefined ? {} : { prewarm: options.prewarm }),
 			...(options.index === undefined ? {} : { index: options.index }),
-			log: { level: "silent" },
+			log: { level: options.logLevel ?? "warn" },
 		}),
 		"utf8",
 	);
@@ -259,6 +282,46 @@ describe("agent_before_settle", () => {
 		expect(manager.getBranch().map((entry) => entry.id)).toEqual(ids);
 	});
 
+	it.each(["debug", "warn"] as const)(
+		"reports a skipped projection source only at debug level (%s)",
+		async (logLevel) => {
+			const { manager, host, configPath, pagesDir } = await setup({ logLevel });
+			append(manager, [
+				{ kind: "user", tokens: 100 },
+				{ kind: "assistant", tokens: 100 },
+				{ kind: "user", tokens: 100 },
+				{ kind: "assistant", tokens: 100 },
+			]);
+			const projection = manager.buildSessionProjection();
+			const first = projection.entries[0];
+			if (first === undefined) throw new Error("missing projected entry");
+			vi.spyOn(manager, "buildSessionProjection").mockReturnValueOnce({
+				...projection,
+				entries: [
+					...projection.entries,
+					{ ...first, sourceEntry: { ...first.sourceEntry, id: "missing" } },
+				],
+			});
+			createWiring({ configPath, prepared: () => prepared(pagesDir) })(
+				host.api,
+			);
+
+			await host.fire("agent_before_settle", { outcome: "completed" });
+
+			expect(host.notifications).toEqual(
+				logLevel === "debug"
+					? [
+							{
+								type: "info",
+								message:
+									"pi-download-more-ram: projection entries skipped for missing branch index: 1",
+							},
+						]
+					: [],
+			);
+		},
+	);
+
 	it("submits one compaction with the hot-zone head, directory, details and usage", async () => {
 		const { manager, host, configPath, pagesDir } = await setup();
 		const ids = append(manager, [
@@ -332,13 +395,60 @@ describe("agent_before_settle", () => {
 		const pointer = Array.isArray(text) ? text[0] : undefined;
 		expect(pointer).toMatchObject({ type: "text" });
 		if (pointer?.type !== "text") throw new Error("missing pointer text");
-		expect(pointer.text).toContain("read `");
+		expect(pointer.text).toContain("When checking pnpm test, read `");
 		expect(pointer.text).toContain("/");
 		expect(pointer.text).not.toContain("\\");
 		const path = /read `([^`]+)`/.exec(pointer.text)?.[1];
 		expect(path).toBeDefined();
 		expect(existsSync(path ?? "")).toBe(true);
 		expect(await readFile(path ?? "", "utf8")).toContain("y".repeat(40));
+	});
+
+	it("shrinks the hot zone when a pointer in the actual pages directory would exceed the watermark", async () => {
+		const { manager, host, configPath, pagesDir } = await setup({
+			hotZone: 1_500,
+			pageDirParts: [
+				"long-directory".repeat(10),
+				"another-directory".repeat(10),
+			],
+		});
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: "call-1" },
+			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
+			{ kind: "assistant", tokens: 850 },
+		]);
+		const path = await pagePathFor(
+			{
+				number: 2,
+				from: 3,
+				to: 5,
+				task: "",
+				turns: [],
+				tokens: 300,
+				bytes: 1_200,
+			},
+			{
+				dir: pagesDir,
+				sessionId: manager.getSessionId(),
+				branchLeafId: ids[4] ?? "",
+			},
+		);
+		const artifact = prepared(pagesDir, {
+			pages: [{ number: 2, from: 3, to: 5, task: "", path }],
+			summary: "summary",
+		});
+		createWiring({ configPath, prepared: () => artifact })(host.api);
+
+		const [result] = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toMatchObject({
+			entries: [{ type: "compaction", firstKeptEntryId: ids[5] }],
+		});
 	});
 
 	it("continues page numbers after a compaction moves the leaf", async () => {
@@ -721,6 +831,32 @@ function llmMessages(): Parameters<NonNullable<PrewarmStream>>[1]["messages"] {
 }
 
 describe("prewarm wiring", () => {
+	it("keeps parallel tool results in the same cold page as their calls", async () => {
+		const { manager, host, configPath } = await setup({
+			hotZone: 200,
+			minPageTokens: 1,
+		});
+		append(manager, [
+			{ kind: "user", tokens: 10 },
+			{ kind: "assistant", tokens: 0, toolCall: ["first", "second"] },
+			{ kind: "tool", tokens: 10, toolCallId: "first" },
+			{ kind: "tool", tokens: 10, toolCallId: "second" },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		let instruction: unknown;
+		const stream: PrewarmStream = (_model, context) => {
+			const tail = context.messages.at(-1);
+			if (tail?.role === "user") instruction = tail.content;
+			return answer("p001 工具\n> 工具输出 -> p001");
+		};
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+
+		await host.fire("turn_end", { context: { llmMessages: llmMessages() } });
+
+		expect(instruction).toContain("\np001  t1-4  ");
+	});
+
 	it("waits at the boundary and commits the prewarmed directory", async () => {
 		const { manager, configPath, pagesDir } = await setup();
 		const ids = prewarmEntries(manager);
@@ -767,6 +903,59 @@ describe("prewarm wiring", () => {
 		expect(host.records).toHaveLength(1);
 		expect(pagesDir).toContain("pages");
 	});
+
+	it.each(["ENOTEMPTY", "EPERM"])(
+		"does not cancel a successful commit when cleanup rmdir fails with %s",
+		async (code) => {
+			const { manager, host, configPath, pagesDir } = await setup({
+				retentionDays: 7,
+			});
+			prewarmEntries(manager);
+			const emptyLeaf = join(
+				pagesDir,
+				manager.getSessionId().slice(0, 8),
+				"old-leaf",
+			);
+			await mkdir(emptyLeaf, { recursive: true });
+			const removeDir = vi
+				.mocked(rmdir)
+				.mockRejectedValueOnce(
+					Object.assign(new Error(`rmdir: ${code}`), { code }),
+				);
+			const stream = (() =>
+				answer(
+					"p001-001 实现落地\n> 页文件怎么写 -> p001",
+				)) as unknown as PrewarmStream;
+			createWiring({ configPath, prewarm: { stream } })(host.api);
+
+			try {
+				await host.fire("turn_end", {
+					context: { llmMessages: llmMessages() },
+					outcome: "completed",
+				});
+				const [result] = await host.fire("agent_before_settle", {
+					outcome: "completed",
+				});
+				expect(removeDir).toHaveBeenCalledWith(emptyLeaf);
+				expect(result).toMatchObject({
+					entries: [{ type: "compaction" }],
+				});
+				expect(host.notifications).toEqual(
+					code === "EPERM"
+						? [
+								{
+									type: "warning",
+									message:
+										"pi-download-more-ram: page cleanup failed: rmdir: EPERM",
+								},
+							]
+						: [],
+				);
+			} finally {
+				removeDir.mockReset();
+			}
+		},
+	);
 
 	it("reuses the ready artifact and writes its page once at settle", async () => {
 		const { manager, configPath, pagesDir } = await setup();
@@ -843,35 +1032,47 @@ describe("prewarm wiring", () => {
 		expect(index).toContain("- 实现落地");
 	});
 
-	it("times out at the boundary, skips compaction and hints once", async () => {
-		const { manager, configPath } = await setup({
-			prewarm: { waitMs: 10 },
-		});
-		prewarmEntries(manager);
-		const before = manager.getBranch().map((entry) => entry.id);
-		const host = hostOf(
-			manager,
-			{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
-			{ stream: (() => pendingAnswer()) as unknown as PrewarmStream },
-		);
-		createWiring({ configPath })(host.api);
+	it.each(["warn", "silent"] as const)(
+		"skips on prewarm timeout and respects the %s log level",
+		async (logLevel) => {
+			const { manager, configPath } = await setup({
+				prewarm: { waitMs: 10 },
+				logLevel,
+			});
+			prewarmEntries(manager);
+			const before = manager.getBranch().map((entry) => entry.id);
+			const host = hostOf(
+				manager,
+				{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+				{ stream: (() => pendingAnswer()) as unknown as PrewarmStream },
+			);
+			createWiring({ configPath })(host.api);
 
-		await host.fire("turn_end", {
-			context: { llmMessages: llmMessages() },
-			message: { role: "assistant" },
-			outcome: "completed",
-		});
-		const result = await host.fire("agent_before_settle", {
-			outcome: "completed",
-		});
+			await host.fire("turn_end", {
+				context: { llmMessages: llmMessages() },
+				message: { role: "assistant" },
+				outcome: "completed",
+			});
+			const result = await host.fire("agent_before_settle", {
+				outcome: "completed",
+			});
 
-		expect(result).toEqual([undefined]);
-		expect(manager.getBranch().map((entry) => entry.id)).toEqual(before);
-		expect(host.notifications).toHaveLength(1);
-		expect(host.notifications[0]?.message).toContain("timed out");
-		expect(host.notifications[0]?.type).toBe("warning");
-		await host.fire("session_shutdown", { reason: "quit" });
-	});
+			expect(result).toEqual([undefined]);
+			expect(manager.getBranch().map((entry) => entry.id)).toEqual(before);
+			expect(host.notifications).toEqual(
+				logLevel === "warn"
+					? [
+							{
+								type: "warning",
+								message:
+									"pi-download-more-ram: prewarm timed out; skipped compaction",
+							},
+						]
+					: [],
+			);
+			await host.fire("session_shutdown", { reason: "quit" });
+		},
+	);
 
 	it("skips once when Esc aborts the wait and still counts the skip", async () => {
 		const { manager, configPath, pagesDir } = await setup();

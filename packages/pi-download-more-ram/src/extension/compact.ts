@@ -5,13 +5,11 @@ import type {
 	SessionBeforeCompactResult,
 } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import { commitPrewarm } from "../prewarm/index.ts";
-import { recordUsage, usable } from "./artifact.ts";
+import { commitArtifact, recordUsage, usable } from "./artifact.ts";
 import { detailsOf } from "./details.ts";
 import { preflight } from "./preflight.ts";
 import { readyPrewarm } from "./prewarm.ts";
-import { project } from "./project.ts";
-import { notifyWriteFailure } from "./status.ts";
+import { projectBranch } from "./project.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function compact(
@@ -33,8 +31,7 @@ export async function compact(
 	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
 	if (contextWindow === undefined || contextWindow <= 0) return undefined;
 
-	const branch = ctx.sessionManager.getBranch();
-	const view = project(branch, ctx.sessionManager.buildSessionProjection());
+	const { branch, view } = projectBranch(ctx, config);
 	const artifact = options.prepared?.(ctx) ?? readyPrewarm(state, ctx, branch);
 	if (!usable(artifact)) return skipCompaction(state, config);
 	const checked = preflight({
@@ -52,11 +49,7 @@ export async function compact(
 	const { plan, previous, ours, summary } = checked;
 
 	if (event.signal.aborted) return { cancel: true };
-	try {
-		await commitPrewarm(artifact, config);
-	} catch (error) {
-		state.controller?.abortAll();
-		notifyWriteFailure(ctx, error);
+	if (!(await commitArtifact(state, ctx, config, artifact))) {
 		return { cancel: true };
 	}
 	recordUsage(pi, state, artifact);
