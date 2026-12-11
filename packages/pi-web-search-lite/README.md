@@ -1,21 +1,22 @@
 # pi-web-search-lite
 
+Two tools for pi: `web_search` finds pages, `web_fetch` extracts their text.
+
 English | [简体中文](README.zh-CN.md)
 
 ![A pi session: web_search returns 5 results via exa, then web_fetch extracts the first page](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-web-search-lite/assets/cover.png)
 
-Two tools for pi: `web_search` finds pages, `web_fetch` extracts text from a page. Outbound requests follow pi's proxy setting (`httpProxy` or `HTTP(S)_PROXY`).
+## Contents
 
-## Features
-
-- One of eight search providers: tavily, brave, exa, firecrawl, perplexity, parallel, keenable, deepseek. There is no fallback to another provider.
-- Fetching tries each entry of `fetch.extractors` in order. The default chain is `html` → `jina`, and neither entry needs a key. A missing key, an error or a body under `minChars` falls through to the next entry.
-- GitHub repo, file, directory, issue, pull, release, commit, compare and Actions run pages use `gh` when it is installed and logged in. Other GitHub pages use the extractor chain. When `gh` is missing or not logged in, the fetch falls back to the extractor chain and the result says why.
-- For Reddit, only the host changes, to a redlib instance. The extractor chain still fetches the text.
-- Private and loopback addresses are rejected, and every redirect hop is re-checked. The check reads the URL literal only and does no DNS lookup.
-- An oversize result is truncated. With `context.spillToFile: true`, the full text goes to `<agent-dir>/pi-web-search-lite/spill/<session id>/` and the path comes back for `read`; session directories untouched for 7 days are pruned at startup. With `spillToFile: false` nothing is written and no pruning runs.
-- Tool names, per-tool switches and the global `activation` switch are configurable. `activation: "deferred"` hands discovery of both tools to the host's `tool_search`, which saves context.
-- `guidance` overrides any field of the built-in English prompts.
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Why](#why)
+- [Features](#features)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Docs](#docs)
+- [Credits](#credits)
+- [License](#license)
 
 ## Install
 
@@ -23,11 +24,75 @@ Two tools for pi: `web_search` finds pages, `web_fetch` extracts text from a pag
 pi install npm:pi-web-search-lite
 ```
 
-Requires Node `>= 22.19`. Before the first call, set a search provider and its API key, in the config file or in the matching environment variable.
+Requires Node `>= 22.19` and one search provider key, in the config file or in the matching environment variable. Without a key, `web_search` fails and `web_fetch` still works.
 
 `gh` is optional: install GitHub CLI and run `gh auth login`. Without a working `gh`, GitHub pages fall back to the extractor chain.
 
 Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
+
+Check the install with `pi list`:
+
+```text
+User packages:
+  npm:pi-web-search-lite
+    <agent-dir>/npm/node_modules/pi-web-search-lite
+```
+
+## Quick start
+
+Set one provider key in `<agent-dir>/pi-web-search-lite/config.json`:
+
+```json
+{
+	"provider": "exa",
+	"apiKeys": { "exa": "your-key" }
+}
+```
+
+Ask for a search:
+
+```text
+Search for "earendil works pi" with max_results 2.
+```
+
+The model gets one block per hit, with a header naming the provider:
+
+```text
+web_search: 2 results (provider: exa, max_results: 2)
+
+1. earendil-works/pi
+   http://github.com/earendil-works/pi
+   AI agent toolkit: unified LLM API, agent loop, TUI, coding agent CLI
+
+2. Pi Coding Agent
+   https://pi.dev/
+   A minimal agent harness.
+```
+
+Ask it to read one of them and the body comes back under a three-line header naming the extractor that won:
+
+```text
+# Example Domain
+Source: https://example.com/
+Extracted by: extractor firecrawl
+```
+
+Outbound requests follow pi's proxy setting (`httpProxy` or `HTTP(S)_PROXY`).
+
+## Why
+
+- A model without web access falls back to memory for versions, prices and changelogs.
+- One search vendor in the tool layer locks the session to that vendor's key, quota and outages.
+- Raw HTML wastes context, and a page over the cap needs a path back to the full text, not a truncation note.
+
+## Features
+
+- One of eight search providers: tavily, brave, exa, firecrawl, perplexity, parallel, keenable, deepseek. There is no fallback to another provider.
+- Fetching tries each entry of `fetch.extractors` in order. The default chain is `html` → `jina`, and neither entry needs a key. A missing key, an error or a body under `minChars` falls through to the next entry.
+- GitHub repo, file, directory, issue, pull, release, commit, compare and Actions run pages use `gh` when it is installed and logged in. Other GitHub pages use the extractor chain.
+- For Reddit, only the host changes, to a redlib instance. The extractor chain still fetches the text.
+- Private and loopback addresses are rejected, and every redirect hop is re-checked. The check reads the URL literal only and does no DNS lookup.
+- An oversize result is truncated, and with `context.spillToFile` the full text goes to `<agent-dir>/pi-web-search-lite/spill/<session id>/` and the path comes back for `read`.
 
 ## Usage
 
@@ -67,18 +132,9 @@ A config that still carries a `proxy` key fails with a message that points at pi
 
 With `activation: "deferred"`, the host's `tool_search` discovers both tools. If the host provides no `tool_search`, the tools are activated directly at session start instead.
 
-**Minimal configuration**: select one search provider and set the key of that provider. The default provider is tavily.
-
-```json
-{
-	"provider": "exa",
-	"apiKeys": { "exa": "your-key" }
-}
-```
-
 Keys can also come from environment variables (`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY` / `FIRECRAWL_API_KEY` / `PERPLEXITY_API_KEY` / `PARALLEL_API_KEY` / `KEENABLE_API_KEY` / `DEEPSEEK_API_KEY` / `JINA_API_KEY`). Environment variables win over the file, and `WEB_SEARCH_PROVIDER` overrides `provider`.
 
-**Full example**: all options with comments. Key values, `userAgent` and the guidance fields are examples. All other values are the defaults.
+**Full example**: all options with comments. Key values and the guidance fields are examples. All other values are the defaults.
 
 ```jsonc
 {
@@ -100,8 +156,8 @@ Keys can also come from environment variables (`TAVILY_API_KEY` / `BRAVE_API_KEY
 
 	// Per-request timeout in milliseconds
 	"timeoutMs": 30000,
-	// Outbound User-Agent: defaults to "<package>/<version>" when omitted
-	"userAgent": "my-agent/1.0",
+	// Outbound User-Agent: empty = no custom value, the runtime's default applies; set one to override
+	"userAgent": "",
 
 	// Tool switches and renaming. A name must start with a letter, hold only letters, digits, "_" or "-", differ from the other tool, and not repeat a host tool name
 	"tools": {

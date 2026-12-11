@@ -87,6 +87,20 @@ describe("http：请求形状与响应", () => {
 		expect(stub.requests[0]?.headers["user-agent"]).toBe(UA);
 	});
 
+	it("userAgent 为空时不带自定义 user-agent，用运行时的默认头", async () => {
+		const stub = track(
+			await startStub((_req, res) => {
+				res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+				res.end("hello");
+			}),
+		);
+
+		const client = createHttpClient({ timeoutMs: 5_000, userAgent: "" });
+		await client.fetchText(`${stub.base}/page`);
+
+		expect(stub.requests[0]?.headers["user-agent"]).not.toBe(UA);
+	});
+
 	it("fetchJson 解析 JSON，POST 的 method / headers / body 原样送达", async () => {
 		const stub = track(
 			await startStub((req, res) => {

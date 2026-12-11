@@ -193,10 +193,9 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
 		let current = new URL(url);
 		let method = state.method;
 		let body = request?.body;
-		const headers: Record<string, string> = {
-			...request?.headers,
-			"user-agent": options.userAgent,
-		};
+		const headers: Record<string, string> = { ...request?.headers };
+		// 空 userAgent = 不带自定义头，由运行时补默认值
+		if (options.userAgent !== "") headers["user-agent"] = options.userAgent;
 
 		for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
 			let response: Response;

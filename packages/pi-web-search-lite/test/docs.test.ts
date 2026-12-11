@@ -18,6 +18,7 @@ import {
 	DEFAULT_PROVIDER,
 	DEFAULT_REDDIT_BASE_URL,
 	DEFAULT_TIMEOUT_MS,
+	DEFAULT_USER_AGENT,
 } from "../src/config/index.ts";
 import { buildConfig } from "../src/config/validate.ts";
 
@@ -98,6 +99,7 @@ describe("配置文档与校验器对账", () => {
 		expect(resolved).toMatchObject({
 			provider: DEFAULT_PROVIDER,
 			timeoutMs: DEFAULT_TIMEOUT_MS,
+			userAgent: DEFAULT_USER_AGENT,
 			activation: "eager",
 			context: {
 				maxInlineChars: null,

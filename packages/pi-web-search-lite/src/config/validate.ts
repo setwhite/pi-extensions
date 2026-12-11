@@ -115,12 +115,10 @@ export function buildConfig(
 			errors,
 			RANGES.timeoutMs,
 		),
-		userAgent: readString(
-			raw.userAgent,
+		// 允许显式 ""：与默认值同义，都不带自定义 User-Agent
+		userAgent:
+			optionalClearableString(raw.userAgent, "userAgent", errors) ??
 			DEFAULT_USER_AGENT,
-			"userAgent",
-			errors,
-		),
 		tools,
 		activation: readEnum(
 			raw.activation,

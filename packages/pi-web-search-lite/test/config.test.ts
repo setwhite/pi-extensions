@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,12 +9,6 @@ import {
 
 const loadConfig = (options: Omit<LoadConfigOptions, "agentDir">) =>
 	loadFromAgentDir({ agentDir: tmpdir(), ...options });
-
-const pkg = JSON.parse(
-	readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
-) as {
-	version: string;
-};
 
 const createdDirs: string[] = [];
 
@@ -85,7 +79,7 @@ describe("loadConfig", () => {
 				reddit: { enabled: true, baseUrl: "https://redlib.nadeko.net" },
 			},
 		});
-		expect(config.userAgent).toBe(`pi-web-search-lite/${pkg.version}`);
+		expect(config.userAgent).toBe("");
 	});
 
 	it("环境变量 API key 优先于配置文件，未覆盖的沿用文件值", () => {

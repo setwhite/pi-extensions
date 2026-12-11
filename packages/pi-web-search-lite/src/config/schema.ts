@@ -1,9 +1,6 @@
 /**
- * 配置形状：公开常量、类型与默认值。
- * 版本号运行时读自 package.json；校验逻辑在 validate.ts。
+ * 配置形状：公开常量、类型与默认值；校验逻辑在 validate.ts。
  */
-
-import { readFileSync } from "node:fs";
 
 export const PROVIDER_IDS = [
 	"tavily",
@@ -31,10 +28,6 @@ export type ExtractorId = (typeof EXTRACTOR_IDS)[number];
 
 export const TOOL_IDS = ["web_search", "web_fetch"] as const;
 export type ToolId = (typeof TOOL_IDS)[number];
-
-export const PACKAGE_NAME = "pi-web-search-lite";
-/** 包版本：运行时读自 package.json，与发布版本唯一同源。 */
-export const VERSION: string = readPackageVersion();
 
 export const CONFIG_SUBPATH = "pi-web-search-lite";
 export const CONFIG_FILE_NAME = "config.json";
@@ -72,7 +65,8 @@ export const RANGES = {
 export const MAX_INLINE_CHARS_MIN = 1_000;
 export const MAX_INLINE_LINES_MIN = 50;
 
-export const DEFAULT_USER_AGENT = `${PACKAGE_NAME}/${VERSION}`;
+/** 默认不发 User-Agent：空串表示请求不带该头，配置后才发送。 */
+export const DEFAULT_USER_AGENT = "";
 export const DEFAULT_PROVIDER: ProviderId = "tavily";
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RESULTS = 5;
@@ -163,15 +157,4 @@ export interface ResolvedConfig {
 	handlers: { github: GitHubHandlerSettings; reddit: RedditHandlerSettings };
 	/** 派生值，不由配置文件提供：spill 文件的根目录。 */
 	spillRoot: string;
-}
-
-function readPackageVersion(): string {
-	const url = new URL("../../package.json", import.meta.url);
-	const pkg = JSON.parse(readFileSync(url, "utf-8")) as { version?: unknown };
-	if (typeof pkg.version !== "string" || pkg.version.trim() === "") {
-		throw new Error(
-			`package.json has no usable version field: ${url.pathname}`,
-		);
-	}
-	return pkg.version;
 }
