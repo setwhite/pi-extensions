@@ -22,7 +22,7 @@ AC22（[docs/specs/0001-demand-paging-compaction.md:185](../../docs/specs/0001-d
 | `pnpm test:e2e` | exit 0，2 文件 7 项通过，6.04s |
 | `pnpm typecheck` / `pnpm lint` / `pnpm check:imports` | exit 0；56 文件无告警，`ok: 43 files` |
 
-AC22 专项用例见 [test/boundary.test.ts:1162](../../test/boundary.test.ts#L1162)。它第二次预热只返回 `p001 Duplicate old topic` 与旧页指针，然后：
+AC22 专项用例见 [test/boundary/index.test.ts](../../test/boundary/index.test.ts)。它第二次预热只返回 `p001 Duplicate old topic` 与旧页指针，然后：
 
 - `latest.details.pages` 页号为 `[1,2]`；
 - 摘要里所有指针行解析出的路径数组与上述页路径数组逐项相等（不是子集，也不允许多余项）；
@@ -62,5 +62,5 @@ AC22 专项用例见 [test/boundary.test.ts:1162](../../test/boundary.test.ts#L1
 
 - [src/pages/index.ts:4](../../src/pages/index.ts#L4) | `readPageListEntry` 已无产品调用方（旧页回填被删，现在只剩再导出与 `test/pages/pages.test.ts`） | 按「发现死代码只提醒删除」：连同其测试一起删，或写清保留理由
 - [src/directory/render.ts:86](../../src/directory/render.ts#L86) | 提示文本原样进 `- 主题` 与 `When checking {topic}`，提示自带反引号时整行内联代码嵌套（探针已复现） | 落盘前剥掉提示里的反引号，或换成另一种引用
-- [test/boundary.test.ts:1205](../../test/boundary.test.ts#L1205) | 两页原文只断言 `toContain` 各自标记，未断言页 2 不含页 1 的标记 | 补一条负向断言，把「各自的原文」钉死
+- [test/boundary/index.test.ts](../../test/boundary/index.test.ts) | 两页原文只断言 `toContain` 各自标记，未断言页 2 不含页 1 的标记 | 补一条负向断言，把「各自的原文」钉死
 - [src/prewarm/controller.ts:146](../../src/prewarm/controller.ts#L146) | 正常结束但一条提示都没解析到时，静默回落到任务行，无日志 | 加一条 `debug` 日志记录「命中 0 条提示」，否则模型退化只能靠人眼看目录

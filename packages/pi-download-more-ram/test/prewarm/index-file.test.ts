@@ -1,8 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { type Config, DEFAULTS } from "../../src/config/index.ts";
 import type { DirectoryGroup } from "../../src/directory/index.ts";
 import {
@@ -17,6 +16,7 @@ import {
 	type PrewarmJob,
 	type PrewarmStream,
 } from "../../src/prewarm/index.ts";
+import { temporaryDir } from "../temporary-dir.ts";
 
 const USAGE = {
 	input: 1,
@@ -26,20 +26,6 @@ const USAGE = {
 	totalTokens: 2,
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
-
-const temps: string[] = [];
-
-afterEach(async () => {
-	for (const directory of temps.splice(0)) {
-		await rm(directory, { recursive: true, force: true });
-	}
-});
-
-async function temporaryDir(): Promise<string> {
-	const directory = await mkdtemp(join(tmpdir(), "pi-download-ram-index-"));
-	temps.push(directory);
-	return directory;
-}
 
 function budget(tokens: number): Config {
 	const config = structuredClone(DEFAULTS);

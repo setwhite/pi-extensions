@@ -1,0 +1,243 @@
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { describe, expect, it, vi } from "vitest";
+import { createWiring } from "../../src/index.ts";
+import type { PrewarmStream } from "../../src/prewarm/index.ts";
+import { append, prepared, setup } from "./host.ts";
+import {
+	answer,
+	pendingAnswer,
+	prewarmEntries,
+	startPrewarm,
+	twoReadyPrewarms,
+} from "./prewarm.ts";
+
+describe("prewarm wiring", () => {
+	it.each(["warn", "silent"] as const)(
+		"skips on prewarm timeout and respects the %s log level",
+		async (logLevel) => {
+			const { manager, host, configPath } = await setup({
+				stream: pendingAnswer,
+				prewarm: { waitMs: 10 },
+				logLevel,
+			});
+			prewarmEntries(manager);
+			const before = manager.getBranch().map((entry) => entry.id);
+			createWiring({ configPath })(host.api);
+
+			await startPrewarm(host);
+			const result = await host.fire("agent_before_settle", {
+				outcome: "completed",
+			});
+
+			expect(result).toEqual([undefined]);
+			expect(manager.getBranch().map((entry) => entry.id)).toEqual(before);
+			expect(host.notifications).toEqual(
+				logLevel === "warn"
+					? [
+							{
+								type: "warning",
+								message:
+									"pi-download-more-ram: prewarm timed out; skipped compaction",
+							},
+						]
+					: [],
+			);
+			await host.fire("session_shutdown", { reason: "quit" });
+		},
+	);
+
+	it("skips once when Esc aborts the wait and still counts the skip", async () => {
+		const abort = new AbortController();
+		const { manager, host, configPath, pagesDir } = await setup({
+			signal: abort.signal,
+			stream: pendingAnswer,
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+
+		await startPrewarm(host);
+		const pending = host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+		await vi.waitFor(() =>
+			expect(host.status).toBe("RAM · Waiting for archive…"),
+		);
+		abort.abort();
+
+		expect(await pending).toEqual([undefined]);
+		expect(host.notifications).toEqual([]);
+		expect(existsSync(pagesDir)).toBe(false);
+		const cancels: (boolean | undefined)[] = [];
+		for (let index = 0; index < 3; index += 1) {
+			const [result] = (await host.fire("session_before_compact", {
+				reason: "threshold",
+				preparation: { tokensBefore: 1_500 },
+				signal: new AbortController().signal,
+			})) as [{ cancel?: boolean } | undefined];
+			cancels.push(result?.cancel);
+		}
+		expect(cancels).toEqual([true, true, undefined]);
+		await host.fire("session_shutdown", { reason: "quit" });
+	});
+
+	it("writes nothing when Esc aborts before committing the second ready prewarm", async () => {
+		const abort = new AbortController();
+		const { host, pagesDir } = await twoReadyPrewarms({
+			budgetTokens: 20,
+			signal: abort.signal,
+		});
+
+		abort.abort();
+		const result = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toEqual([undefined]);
+		expect(existsSync(pagesDir)).toBe(false);
+		expect(host.records).toEqual([]);
+	});
+
+	it.each(["none", "switch", "tree", "fork"] as const)(
+		"keeps the native fallback skip budget after interruption: %s",
+		async (interruption) => {
+			const { manager, host, configPath } = await setup({
+				stream: pendingAnswer,
+				prewarm: { waitMs: 100 },
+			});
+			prewarmEntries(manager);
+			createWiring({ configPath })(host.api);
+			if (interruption !== "none") {
+				await startPrewarm(host);
+				const oldWait = host.fire("agent_before_settle", {
+					outcome: "completed",
+				});
+				expect(host.status).toContain("Waiting");
+				await host.fire(`session_before_${interruption}`, { reason: "new" });
+				if (interruption === "switch") await host.fire("session_start");
+				expect(await oldWait).toEqual([undefined]);
+				expect(host.notifications).toEqual([]);
+			}
+
+			const results: { cancel?: boolean }[] = [];
+			for (let index = 0; index < 4; index += 1) {
+				const [result] = (await host.fire("session_before_compact", {
+					reason: "threshold",
+					preparation: { tokensBefore: 1_500 },
+					signal: new AbortController().signal,
+				})) as [{ cancel?: boolean }];
+				results.push(result ?? {});
+			}
+
+			expect(results.map((result) => result.cancel)).toEqual([
+				true,
+				true,
+				true,
+				undefined,
+			]);
+		},
+	);
+
+	it("discards a prewarm that resolves after Esc", async () => {
+		let release = (): void => undefined;
+		const reply = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const abort = new AbortController();
+		const { manager, host, configPath, pagesDir } = await setup({
+			prewarm: { waitMs: 5_000 },
+			signal: abort.signal,
+			stream: (() => ({
+				result: async () => {
+					await reply;
+					return answer("p001 实现落地：页文件怎么写").result();
+				},
+			})) as unknown as PrewarmStream,
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await startPrewarm(host);
+		const pending = host.fire("agent_before_settle", { outcome: "completed" });
+		await vi.waitFor(() =>
+			expect(host.status).toBe("RAM · Waiting for archive…"),
+		);
+		abort.abort();
+
+		expect(await pending).toEqual([undefined]);
+		release();
+		await reply;
+		// 等取消后的迟到结果走完，确认不会补报失败。
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(existsSync(pagesDir)).toBe(false);
+		expect(host.notifications).toEqual([]);
+	});
+
+	it("counts plan skips and eventually lets native compaction through", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 600 },
+			{ kind: "user", tokens: 600 },
+			{ kind: "assistant", tokens: 600 },
+		]);
+		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+
+		const results: { cancel?: boolean }[] = [];
+		for (let index = 0; index < 6; index += 1) {
+			const [result] = (await host.fire("session_before_compact", {
+				reason: "threshold",
+				preparation: { tokensBefore: 1_500 },
+				signal: new AbortController().signal,
+			})) as [{ cancel?: boolean }];
+			results.push(result ?? {});
+		}
+
+		expect(results.map((result) => result.cancel)).toEqual([
+			true,
+			true,
+			true,
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+
+	it("drops the in-flight prewarm on branch switch", async () => {
+		const { manager, host, configPath } = await setup({
+			stream: pendingAnswer,
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+
+		await startPrewarm(host);
+		await host.fire("session_before_switch", { reason: "new" });
+		const result = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toEqual([undefined]);
+		expect(host.notifications[0]?.message).toContain("no prewarmed");
+		await host.fire("session_shutdown", { reason: "quit" });
+	});
+});
+
+describe("session lifecycle", () => {
+	it("reloads the config on every session start", async () => {
+		const { host, configPath } = await setup();
+		const good = await readFile(configPath, "utf8");
+		createWiring({ configPath })(host.api);
+
+		await writeFile(configPath, "{ broken", "utf8");
+		await host.fire("session_start");
+		expect(host.notifications).toHaveLength(1);
+		expect(host.notifications[0]?.message).toContain("config");
+
+		await writeFile(configPath, good, "utf8");
+		await host.fire("session_start");
+		expect(host.notifications).toHaveLength(1);
+
+		await writeFile(configPath, "{ broken", "utf8");
+		await host.fire("session_start");
+		expect(host.notifications).toHaveLength(2);
+	});
+});

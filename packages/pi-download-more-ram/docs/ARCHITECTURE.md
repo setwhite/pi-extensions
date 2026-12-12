@@ -3,7 +3,7 @@
 ## 1. 命名与拆分规则
 
 - 模块名小写、职责名词：`config`、`pages`、`directory`、`plan`、`prewarm`、`extension`。
-- 测试在 `test/<模块>/` 镜像。
+- 模块测试在 `test/<模块>/` 镜像。跨模块的事件边界测试放在 [test/boundary/](../test/boundary/)，用 `pnpm exec vitest run test/boundary` 单独运行。
 - 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
 
 ## 2. 模块

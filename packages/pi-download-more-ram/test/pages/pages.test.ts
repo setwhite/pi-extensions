@@ -1,6 +1,5 @@
 import {
 	mkdir,
-	mkdtemp,
 	readdir,
 	readFile,
 	rm,
@@ -8,10 +7,9 @@ import {
 	utimes,
 	writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	cleanExpiredPages,
 	indexNumberOf,
@@ -28,21 +26,9 @@ import {
 	writePage,
 	writePreparedPage,
 } from "../../src/pages/index.ts";
+import { temporaryDir } from "../temporary-dir.ts";
 
 vi.mock(import("node:fs/promises"), { spy: true });
-
-const temps: string[] = [];
-
-async function temporaryDir(): Promise<string> {
-	const directory = await mkdtemp(join(tmpdir(), "pi-download-more-ram-page-"));
-	temps.push(directory);
-	return directory;
-}
-
-afterEach(async () => {
-	for (const directory of temps.splice(0))
-		await rm(directory, { recursive: true, force: true });
-});
 
 function entry(
 	index: number,

@@ -16,7 +16,7 @@
 
 ## 回归边界
 
-复用 [test/boundary.test.ts](../../test/boundary.test.ts) 的 `createWiring` 事件边界、`SessionManager` 和临时目录。用固定模型响应走实际预热，不注入预热产物。用生成的摘要和磁盘文件判定结果。
+复用 [test/boundary/host.ts](../../test/boundary/host.ts) 的 `createWiring` 事件边界、`SessionManager` 和临时目录。用固定模型响应走实际预热，不注入预热产物。用生成的摘要和磁盘文件判定结果。
 
 ## 开发验证
 

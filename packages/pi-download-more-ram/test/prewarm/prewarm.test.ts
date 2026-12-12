@@ -1,8 +1,6 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Config } from "../../src/config/index.ts";
 import { DEFAULTS } from "../../src/config/index.ts";
 import type { PagePlan, PageWriteTarget } from "../../src/pages/index.ts";
@@ -13,6 +11,7 @@ import {
 	type PrewarmStream,
 	type PrewarmWait,
 } from "../../src/prewarm/index.ts";
+import { temporaryDir } from "../temporary-dir.ts";
 
 const USAGE = {
 	input: 10,
@@ -83,20 +82,6 @@ function config(patch: Partial<Config["index"]> = {}): Config {
 	next.index = { ...next.index, ...patch };
 	return next;
 }
-
-const temps: string[] = [];
-
-async function temporaryDir(): Promise<string> {
-	const directory = await mkdtemp(join(tmpdir(), "pi-download-ram-prewarm-"));
-	temps.push(directory);
-	return directory;
-}
-
-afterEach(async () => {
-	for (const directory of temps.splice(0)) {
-		await rm(directory, { recursive: true, force: true });
-	}
-});
 
 function pagePlan(number = 1, task = "实现落地"): PagePlan {
 	return {

@@ -12,13 +12,13 @@
 
 ## 验收
 
-- AC20 通过：`pnpm exec vitest run test/boundary.test.ts -t 'preserves the native summary'`，期望覆盖「第一次索引已提交」与「待提交」两态，实际 `Tests 2 passed | 36 skipped`（用例见 [test/boundary.test.ts:1108](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/test/boundary.test.ts)）。独立探针 `.tmp/probe-0009.test.ts` 另写宿主（`SessionManager` + `createWiring`，固定预热响应走真实预热与边界提交，未注入 `prepared`），8 例全过：
+- AC20 通过：`pnpm exec vitest run test/boundary.test.ts -t 'preserves the native summary'`，期望覆盖「第一次索引已提交」与「待提交」两态，实际 `Tests 2 passed | 36 skipped`（用例见 [test/boundary/index.test.ts](../../test/boundary/index.test.ts)）。独立探针 `.tmp/probe-0009.test.ts` 另写宿主（`SessionManager` + `createWiring`，固定预热响应走真实预热与边界提交，未注入 `prepared`），8 例全过：
   - 已提交两轮搬运：原生摘要（多行且以换行结尾）逐字节出现在开头，全文出现 1 次，`summary.slice(NATIVE.length)` 不再含原生正文；`index-002.md` 组行为 `["First topic","Second topic"]`；摘要里最后一条指针与新索引路径逐字一致，`readFile(pointer)` 等于索引全文；摘要无 `index-001` 指针残留，新指针只 1 条。
   - 待提交两轮搬运：同上断言全部成立；首轮索引未落盘（分支目录里没有 `index-001.md`），`index-002.md` 同样含两轮组行。
   - 第三轮搬运（超出 AC20 两轮，加固）：`index-003.md` 组行为三轮全集，且 `index-003` 以 `index-002` 全文为前缀；原生前缀仍只 1 份。
   - 原生摘要无尾换行：前缀仍完整且只 1 份，索引两轮组行齐全。
   - 原生摘要里的 `- keep exit code 1` 未混进任何索引文件。
-- AC21 通过：`pnpm exec vitest run test/boundary.test.ts -t 'cleans an old referenced page only with explicit retention'`，实际 `Tests 2 passed | 36 skipped`（用例见 [test/boundary.test.ts:1183](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/test/boundary.test.ts)）。独立探针：
+- AC21 通过：`pnpm exec vitest run test/boundary.test.ts -t 'cleans an old referenced page only with explicit retention'`，实际 `Tests 2 passed | 36 skipped`（用例见 [test/boundary/storage.test.ts](../../test/boundary/storage.test.ts)）。独立探针：
   - 配置省略 `pages.retentionDays`：`loadConfig` 读到 `pages.retentionDays === 0`（[src/config/defaults.ts:10](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/src/config/defaults.ts)）。
   - 首轮压缩写出页后 `utimes` 回拨 8 天；第二轮压缩后从新摘要解析出的指针等于旧页路径，`readFile(pointer)` 等于原文，`stat().mtimeMs` 与回拨后完全一致，该指针只出现 1 条。
   - 显式 `retentionDays: 0`：旧页保留。
@@ -45,5 +45,5 @@
 
 - [src/extension/prewarm.ts:269](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/src/extension/prewarm.ts) | `retainedForeignSummary` 与 [src/directory/render.ts:111](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/src/directory/render.ts) 各自维护「前缀 + 换行分隔符」约定，换行判断写了两份 | skill://rules-design：同一约定应收在一处
 - [src/prewarm/assemble.ts:66](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/src/prewarm/assemble.ts) | `previous.ours ? previous.foreignSummary : previous.summary` 一个表达式同时表达「是否本扩展」与「前缀取自哪个字段」 | Mysterious Name：先取名 `foreign` 再传 `inheritSummary` 更直白
-- [test/boundary.test.ts:204](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/test/boundary.test.ts) | 用 `JSON.stringify` 丢弃 `undefined` 表达「省略 `retentionDays`」，测试意图隐式 | 隐式契约：显式写省略与显式两份配置更稳
-- [test/boundary.test.ts:1184](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/test/boundary.test.ts) | `it.each([undefined, 7])` 的用例名渲染成 `retentionDays=undefined` | 命名可读性
+- [test/boundary/host.ts](../../test/boundary/host.ts) | 用 `JSON.stringify` 丢弃 `undefined` 表达「省略 `retentionDays`」，测试意图隐式 | 隐式契约：显式写省略与显式两份配置更稳
+- [test/boundary/storage.test.ts](../../test/boundary/storage.test.ts) | `it.each([undefined, 7])` 的用例名渲染成 `retentionDays=undefined` | 命名可读性
