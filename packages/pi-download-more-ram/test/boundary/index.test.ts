@@ -20,28 +20,6 @@ import {
 } from "./prewarm.ts";
 
 describe("prewarm wiring", () => {
-	it("writes an inherited pending index at its original path", async () => {
-		const firstHint = "首".repeat(60);
-		const secondHint = "次".repeat(60);
-		const { host, firstDir } = await twoReadyPrewarms({
-			budgetTokens: 250,
-			minPageTokens: 1,
-			stream: twoDirectoryAnswers(
-				`p001 ${firstHint}\np002 ${secondHint}`,
-				"p003 New page",
-			),
-		});
-		const indexPath = join(firstDir, "index-001.md");
-
-		const compaction = await settleCompaction(host);
-
-		expect(compaction.details).toMatchObject({ indexRef: indexPath });
-		expect(compaction.summary).toContain(indexPath.replaceAll("\\", "/"));
-		const index = await readFile(indexPath, "utf8");
-		expect(index).toContain(firstHint);
-		expect(index).toContain(secondHint);
-	});
-
 	it("fails the commit when the index target is occupied and retries at the next number", async () => {
 		const stream = twoDirectoryAnswers(
 			"p001 one\np002 two",

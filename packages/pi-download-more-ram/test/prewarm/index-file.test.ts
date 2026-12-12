@@ -6,12 +6,14 @@ import { type Config, DEFAULTS } from "../../src/config/index.ts";
 import type { DirectoryGroup } from "../../src/directory/index.ts";
 import {
 	indexLinks,
+	indexPathFor,
 	type PagePlan,
 	type PageWriteTarget,
 } from "../../src/pages/index.ts";
 import {
 	commitPrewarm,
 	type DirectorySnapshot,
+	type PrewarmCommit,
 	PrewarmController,
 	type PrewarmJob,
 	type PrewarmStream,
@@ -157,6 +159,44 @@ describe("index files", () => {
 		const before = await readFile(first.indexRef ?? "", "utf8");
 		const after = await readFile(second.indexRef ?? "", "utf8");
 		expect(after.startsWith(before.trimEnd())).toBe(true);
+	});
+
+	it("writes an inherited pending index at its planned path", async () => {
+		const directory = await temporaryDir();
+		// 第一轮在 leaf0000 选定搬运行，第二轮的分支已走到 leaf0001。
+		const planned: PageWriteTarget = {
+			dir: join(directory, "pages"),
+			sessionId: "session0001",
+			branchLeafId: "leaf0000",
+		};
+		const content = "- 旧一\n  When checking 旧一, read `/pages/p001.md`";
+		const pending: PrewarmCommit = {
+			pages: [],
+			target: planned,
+			indexes: [{ target: planned, number: 1, content }],
+		};
+		const job = jobOf(directory, {
+			summary: "## Pages\n- 旧一",
+			ours: true,
+			groups: [group("旧一")],
+			indexRef: indexPathFor(planned, 1),
+			pending,
+		});
+		// 预算留足：本轮不搬运，只用轮次一选定的搬运行。
+		const artifact = await prepare({
+			...job,
+			config: budget(8_192),
+			target: { ...job.target, branchLeafId: "leaf0001" },
+		});
+
+		expect(artifact.directory.indexRef).toBe(indexPathFor(planned, 1));
+		expect(artifact.commit.indexes).toEqual(pending.indexes);
+		await commitPrewarm(artifact.commit);
+
+		expect(await readFile(indexPathFor(planned, 1), "utf8")).toBe(
+			`${content}\n`,
+		);
+		expect(existsSync(indexPathFor(artifact.commit.target, 1))).toBe(false);
 	});
 
 	it("keeps counting when the leaf already holds a four-digit index file", async () => {
