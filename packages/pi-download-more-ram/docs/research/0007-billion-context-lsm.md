@@ -1,8 +1,8 @@
 # billion-context 的 LSM 分层压缩调研
 
 调研对象：[ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)，v0.1.219，HEAD `a87b70e`（2026-12-07），内核 `acp-kernel` 0.0.226，论文 Preprint v0.2（2026-09-07）。
-源码克隆：[billion-context](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/_repos/billion-context)。
-论文：[paper/model-driven-incremental-hierarchical-compression-...md](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/_repos/billion-context/paper/model-driven-incremental-hierarchical-compression-training-free-multi-generational-context-management-for-long-lived-coding-agents.md)，下文简称 `paper`。
+源码克隆曾放在 `_repos/billion-context`，本地克隆已删除。
+论文：`paper/model-driven-incremental-hierarchical-compression-training-free-multi-generational-context-management-for-long-lived-coding-agents.md`，下文简称 `paper`。
 路径都相对克隆根，`:行号` 指该行。
 
 本文只补 0001–0006 没覆盖的外部事实。页表与三态页设计见 [0003](0003-virtual-memory-page-table-design.md)，pi 的压缩写入面见 [0006](0006-pi-runtime-capabilities.md)，追加式分段见 [0005](0005-pi-blackhole-engineering.md)。
@@ -73,7 +73,7 @@ Issue 数是开发日志，不是故障数。作者习惯给每个 PR 配一个�
 
 代价写在 README 里：证书 MITM（`README.md:261`），默认无鉴权（`README.md:525`），需要往系统提示词常驻一段 doctrine，还要注入 4 个工具（compress / decompress / search_context / acp_status），可选再加 acp_retrieve、acp_retire、acp_restore、acp_rewrite。
 
-这跟我们的两条不变量正面冲突：系统提示词零改动、不注册工具（见 [ARCHITECTURE](../ARCHITECTURE.md) 第 4 节、[ADR 0002](../adr/0002-local-cold-pages-without-custom-tools.md)）。它必须改提示词才能工作，我们不打算改。
+这跟我们的两条不变量正面冲突：系统提示词零改动、不注册工具（见 [ARCHITECTURE](../ARCHITECTURE.md) 第 4 节、[DEC-0003](../decisions/0003-local-pages-without-tools.md)）。它必须改提示词才能工作，我们不打算改。
 
 ### 3. 数据模型，与 LSM 词汇的逐项对照
 

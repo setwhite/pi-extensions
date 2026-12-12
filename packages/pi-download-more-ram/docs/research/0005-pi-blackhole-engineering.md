@@ -1,7 +1,7 @@
 # pi-blackhole 工程分析
 
 调研对象：[k0valik/pi-blackhole](https://github.com/k0valik/pi-blackhole)，v0.5.20，HEAD `72f1d64`（2026-11-29）。
-源码克隆：[pi-blackhole](file:///C:/Users/Charles%20Liu/Desktop/pi-extensions/packages/pi-download-more-ram/_repos/pi-blackhole)。
+源码克隆曾放在 `_repos/pi-blackhole`，本地克隆已删除。
 下文路径都相对克隆根目录，`:行号` 指该行。
 
 一句话：它把 pi 的 LLM 压缩换成"正则拼装的结构化摘要"，再叠一层后台记忆工人。压缩不调模型，记忆调。

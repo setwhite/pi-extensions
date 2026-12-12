@@ -1,6 +1,6 @@
 # 虚拟内存模型到 LLM 页表设计
 
-本文把 OS 虚拟内存模型推到 LLM 上下文的页表数据结构。压缩路线的实测数据见 [0001-context-compression-benchmarks.md](0001-context-compression-benchmarks.md)，记忆系统的同口径原表见 [0002-agent-memory-systems-benchmarks.md](0002-agent-memory-systems-benchmarks.md)。本文只借用这两篇的结论，不重复数值。
+本文把 OS 虚拟内存模型推到 LLM 上下文的页表数据结构。压缩路线的实测数据见调研 0001，记忆系统的同口径原表见调研 0002；两篇已在提交 865605c 删除，下文只保留文字引用。本文只借用这两篇的结论，不重复数值。
 
 ## 结论
 
@@ -31,7 +31,7 @@
 | 状态数 | 在窗口或在磁盘，两态 | 可以看半压缩的温页继续干活 | 分成原文热页、提炼温页、磁盘冷页三态 |
 | 缺页后果 | 缺页一定停下来要 | 缺页会装作记得，编造变量名、版本号或报错原因 | 页表要醒目，并用显式清单列出被换出的精确细节 |
 
-裂缝 4 的代价在压缩评测里有直接对应：把未解决问题写成已解决这类状态扭曲，是压缩后续作失败的主因，见 [0001-context-compression-benchmarks.md](0001-context-compression-benchmarks.md)。
+裂缝 4 的代价在压缩评测里有直接对应：把未解决问题写成已解决这类状态扭曲，是压缩后续作失败的主因，见调研 0001（已删除）。
 
 ### 双层页表
 
@@ -68,7 +68,7 @@ L2 是页表项，只展开当前活跃段。旧段折叠回 L1，需要时再�
 | kind | tool_out, file_read, diff, error, decision, rule | 页的来源类型 |
 | anchors | files, symbols, command, exitCode | 精确路径、符号、命令与退出码，供检索与校验 |
 
-锚点由程序写入，不交给模型改写。交给模型改写会漂移，而 Artifact 追踪正是压缩类方案的共同短板，见 [0001-context-compression-benchmarks.md](0001-context-compression-benchmarks.md)。
+锚点由程序写入，不交给模型改写。交给模型改写会漂移，而 Artifact 追踪正是压缩类方案的共同短板，见调研 0001（已删除）。
 
 #### 语义线索与缺页触发器
 
@@ -104,17 +104,17 @@ L2 是页表项，只展开当前活跃段。旧段折叠回 L1，需要时再�
 2. 到达水位线才做一次分段整理，把最旧整段压成 L1 的一行加磁盘引用。
 3. 整理动作与正常对话轮次分开，避免每轮重写前缀。
 
-缓存失效的代价见 [0001-context-compression-benchmarks.md](0001-context-compression-benchmarks.md) 的 KV Cache 小节。
+缓存失效的代价见调研 0001 的 KV Cache 小节（原文已删除）。
 
 ### 三视图检索
 
 冷页检索走三路混合：精确符号与路径匹配、词法全文搜索、语义向量检索。三路结果融合后取 top-k，回填为 warm 页。
 
-三视图的做法参考 SimpleMem 的混合索引，见 [0002-agent-memory-systems-benchmarks.md](0002-agent-memory-systems-benchmarks.md)。
+三视图的做法参考 SimpleMem 的混合索引，见调研 0002（已删除）。
 
 ### 页表预算
 
-页表本身也占窗口。它的 token 预算必须单独记账，并与正文预算分开。记忆系统横评里各方法的每查询 token 列可作为量级参考，见 [0002-agent-memory-systems-benchmarks.md](0002-agent-memory-systems-benchmarks.md)。
+页表本身也占窗口。它的 token 预算必须单独记账，并与正文预算分开。记忆系统横评里各方法的每查询 token 列可作为量级参考，见调研 0002（已删除）。
 
 ## 未决
 
