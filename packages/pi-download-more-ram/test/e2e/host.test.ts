@@ -219,9 +219,12 @@ async function startSession(
 	const waitForPrewarm = () =>
 		vi.waitFor(
 			() => {
-				if (options.terminal === undefined)
+				if (options.terminal === undefined) {
 					expect(status).toHaveBeenCalledWith(KIND, expect.any(String));
-				expect(readStatus()).toBeUndefined();
+					expect(readStatus()).toBeUndefined();
+				} else {
+					expect(readStatus()).toMatch(/pages? ready$/);
+				}
 			},
 			{ timeout: 5_000 },
 		);
@@ -280,7 +283,7 @@ it("skips watermark compaction on terminal Esc without moving the wait before se
 
 	try {
 		await vi.waitFor(() => {
-			expect(readStatus()).toBe("waiting for prewarm…");
+			expect(readStatus()).toBe("RAM · Waiting for archive… · Esc to skip");
 			expect(fetchModel).toHaveBeenCalledTimes(4);
 		});
 		const settlementsWhenWaiting = settlements;
@@ -353,7 +356,7 @@ it.each([
 			await fillHistory(session, "ab");
 			await vi.waitFor(() => {
 				expect(fetchModel).toHaveBeenCalledTimes(3);
-				expect(readStatus()).toBe("prewarming directory…");
+				expect(readStatus()).toBe("RAM · Preparing 1 page…");
 			});
 		} finally {
 			release();
@@ -383,6 +386,9 @@ it.each([
 				? { pagesPresent: false, entries: [], tokens: 0 }
 				: { pagesPresent: true, entries: ["compaction"], tokens: 15 },
 		);
+		expect(readStatus()).toBe(
+			skip ? undefined : "RAM · Compacted · 1 page total",
+		);
 		if (skip) {
 			await fillHistory(session, "d");
 			expect(compactionEffects(fixture)).toEqual({
@@ -395,8 +401,8 @@ it.each([
 );
 
 it("commits a ready manual compaction below the watermark without a model request", async () => {
-	const { session, manager, fetchModel, waitForPrewarm } =
-		await startSession(MANUAL_WATERMARK);
+	const { session, manager, fetchModel, waitForPrewarm, readStatus } =
+		await startSession(MANUAL_WATERMARK, { terminal: testTerminal() });
 	await fillHistory(session);
 	await waitForPrewarm();
 	expect(session.getContextUsage()?.tokens).toBeLessThan(MANUAL_WATERMARK);
@@ -413,6 +419,7 @@ it("commits a ready manual compaction below the watermark without a model reques
 		}),
 	]);
 	expect(fetchModel).toHaveBeenCalledTimes(requests);
+	expect(readStatus()).toBe("RAM · Compacted · 1 page total");
 });
 
 it.each(["settlement", "manual"])(

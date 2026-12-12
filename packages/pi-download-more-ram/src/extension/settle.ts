@@ -3,14 +3,14 @@ import type {
 	AgentBeforeSettleEventResult,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { historyTokens, reachedWatermark } from "../plan/index.ts";
-import { commitArtifact, usable } from "./artifact.ts";
-import { detailsOf } from "./details.ts";
-import { writeOffloadPages } from "./offload.ts";
+import { reachedWatermark } from "../plan/index.ts";
+import type { CompactionInput, PrewarmWait } from "../prewarm/index.ts";
+import { commitArtifact } from "./artifact.ts";
+import { fromPrepared } from "./details.ts";
 import { preflight } from "./preflight.ts";
-import { waitForPrewarm } from "./prewarm.ts";
-import { projectBranch } from "./project.ts";
-import { clearStatus, notifyWriteFailure } from "./status.ts";
+import { discardPrewarm } from "./prewarm.ts";
+import { snapshot } from "./project.ts";
+import { log, setStatus } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function settle(
@@ -29,70 +29,59 @@ export async function settle(
 			? AbortSignal.any([escapeSignal, hostSignal])
 			: (escapeSignal ?? hostSignal);
 
-	const usage = ctx.getContextUsage();
-	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
-	if (contextWindow === undefined || contextWindow <= 0) return undefined;
+	const current = snapshot(ctx, config);
+	if (
+		!current ||
+		!reachedWatermark(config, current.contextWindow, current.history)
+	)
+		return undefined;
 
-	const { branch, view } = projectBranch(ctx, config);
-	const history = historyTokens(view.entries, usage?.tokens ?? null);
-	if (!reachedWatermark(config, contextWindow, history)) return undefined;
+	let artifact: CompactionInput | undefined;
+	let waited: PrewarmWait | undefined;
+	if (options.prepared && !signal?.aborted) {
+		artifact = fromPrepared(current, options.prepared(ctx));
+	} else if (!signal?.aborted && current.key !== undefined) {
+		const { controller } = state;
+		const { key } = current;
+		if (controller?.hasInflight(key) && !controller.readyFor(key))
+			setStatus(
+				ctx,
+				escapeSignal
+					? "Waiting for archive… · Esc to skip"
+					: "Waiting for archive…",
+			);
 
-	const artifact = signal?.aborted
-		? undefined
-		: (options.prepared?.(ctx) ??
-			(await waitForPrewarm(state, ctx, options, config, branch, signal)));
+		waited = controller
+			? await controller.wait(key, config.prewarm.waitMs, signal)
+			: { kind: "none" };
+		// 切换会话后，本次等待不能更新新会话的状态行或跳过次数。
+		if (controller !== state.controller) return undefined;
+		setStatus(ctx);
+		if (waited.kind === "ready") artifact = waited.artifact;
+	}
 	if (signal?.aborted) {
-		// 晚到的预热结果不能再用已取消用户轮的上下文更新状态。
-		state.controller?.abortAll();
-		state.controller = undefined;
+		discardPrewarm(state, ctx);
 		state.skips += 1;
-		clearStatus(ctx);
 		return undefined;
 	}
-	if (!usable(artifact)) {
+	if (!artifact) {
+		if (waited?.kind === "timeout")
+			log(ctx, config, "warn", "prewarm timed out; skipped compaction");
+		else if (waited?.kind === "none")
+			log(ctx, config, "warn", "no prewarmed directory; skipped compaction");
 		if (options.prepared === undefined) state.skips += 1;
 		return undefined;
 	}
-	const checked = preflight({
-		config,
-		branch,
-		view,
-		artifact,
-		contextWindow,
-		usageTokens: usage?.tokens ?? null,
-	});
+	const checked = preflight(current, artifact, "settle");
 	if (checked.kind !== "ready") {
 		if (checked.kind === "skip") state.skips += 1;
 		return undefined;
 	}
-	const { plan, previous, ours, summary } = checked;
-
-	if (!(await commitArtifact(state, ctx, config, artifact))) return undefined;
-	let written: Awaited<ReturnType<typeof writeOffloadPages>>;
-	try {
-		written = await writeOffloadPages(
-			config,
-			ctx,
-			options,
-			view,
-			artifact,
-			plan,
-		);
-	} catch (error) {
-		notifyWriteFailure(ctx, error);
-		return undefined;
-	}
-	written.edits.push({
-		type: "compaction",
-		summary,
-		firstKeptEntryId: plan.firstKeptEntryId,
-		details: detailsOf(previous, ours, artifact, written.pages),
-		usage: artifact.usage?.usage,
-	});
-
-	// 宿主保存边界草稿时不发 session_compact，不能再把已提交的文件当成待写文件。
-	state.controller?.abortAll();
-	state.skips = 0;
-	clearStatus(ctx);
-	return { entries: written.edits };
+	const result = await commitArtifact(state, ctx, options, checked);
+	if (!result) return undefined;
+	// 宿主保存边界草稿时不发 session_compact。
+	discardPrewarm(state, ctx);
+	return {
+		entries: [...result.edits, { type: "compaction", ...result.compaction }],
+	};
 }

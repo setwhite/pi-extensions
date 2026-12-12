@@ -1,43 +1,38 @@
 import type {
 	ExtensionAPI,
 	ExtensionContext,
+	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "../config/index.ts";
 import { compact } from "./compact.ts";
-import { triggerPrewarm } from "./prewarm.ts";
+import { ownDetails } from "./details.ts";
+import { discardPrewarm, triggerPrewarm } from "./prewarm.ts";
 import { settle } from "./settle.ts";
-import { clearStatus } from "./status.ts";
+import { pageCount, setStatus } from "./status.ts";
 import { messageOf } from "./text.ts";
 import type { State, WiringOptions } from "./types.ts";
 
-export type { PreparedCompaction } from "../prewarm/index.ts";
+export type { PreparedCompaction } from "./types.ts";
 
 export function createWiring(
 	options: WiringOptions = {},
 ): (pi: ExtensionAPI) => void {
 	return (pi) => {
-		const state: State = {
-			reportedConfig: false,
-			skips: 0,
-		};
-		let escapeListener:
-			| { signal: AbortSignal; unsubscribe: () => void }
+		const state: State = { skips: 0 };
+		let settlement:
+			| { leafId: string | null; signal: AbortSignal; unsubscribe: () => void }
 			| undefined;
-		const stopListeningForEscape = (): void => {
-			escapeListener?.unsubscribe();
-			escapeListener = undefined;
+		const resetSettlement = (): void => {
+			settlement?.unsubscribe();
+			settlement = undefined;
 		};
 
 		pi.on("session_start", (_event, ctx) => {
-			stopListeningForEscape();
+			resetSettlement();
 			state.config = undefined;
-			state.configError = undefined;
-			state.reportedConfig = false;
 			ensureConfig(state, options, ctx);
-			state.controller?.abortAll();
-			state.controller = undefined;
+			discardPrewarm(state, ctx);
 			state.skips = 0;
-			clearStatus(ctx);
 		});
 
 		pi.on("turn_end", async (event, ctx) => {
@@ -45,9 +40,12 @@ export function createWiring(
 			await triggerPrewarm(state, ctx, event, options);
 		});
 
-		pi.on("agent_start", stopListeningForEscape);
+		pi.on("agent_start", (_event, ctx) => {
+			resetSettlement();
+			setStatus(ctx);
+		});
 		pi.on("agent_end", (_event, ctx) => {
-			stopListeningForEscape();
+			resetSettlement();
 			if (ctx.mode !== "tui" || state.config?.watermark.enabled !== true)
 				return;
 
@@ -57,13 +55,24 @@ export function createWiring(
 				if (isEscape(data)) controller.abort();
 				return undefined;
 			});
-			escapeListener = { signal: controller.signal, unsubscribe };
+			settlement = {
+				leafId: ctx.sessionManager.getLeafId(),
+				signal: controller.signal,
+				unsubscribe,
+			};
 		});
-		pi.on("agent_settled", stopListeningForEscape);
+		pi.on("agent_settled", (event, ctx) => {
+			const before = settlement?.leafId;
+			resetSettlement();
+			// 边界草稿没有 session_compact 回执，不能把原来的叶子误报成本轮成果。
+			if (event.aborted || before === undefined) return;
+			const leaf = ctx.sessionManager.getLeafEntry();
+			if (leaf?.id !== before) showArchive(ctx, leaf);
+		});
 
 		pi.on("agent_before_settle", async (event, ctx) => {
 			ensureConfig(state, options, ctx);
-			return settle(state, ctx, event, options, escapeListener?.signal);
+			return settle(state, ctx, event, options, settlement?.signal);
 		});
 
 		pi.on("session_before_compact", async (event, ctx) => {
@@ -71,16 +80,15 @@ export function createWiring(
 			return compact(state, ctx, event, options);
 		});
 
-		pi.on("session_compact", (_event, ctx) => {
-			state.controller?.abortAll();
+		pi.on("session_compact", (event, ctx) => {
+			discardPrewarm(state, ctx);
 			state.skips = 0;
-			clearStatus(ctx);
+			if (ctx.mode === "tui") showArchive(ctx, event.compactionEntry);
 		});
 
 		const abort = (ctx: ExtensionContext): void => {
-			stopListeningForEscape();
-			state.controller?.abortAll();
-			clearStatus(ctx);
+			resetSettlement();
+			discardPrewarm(state, ctx);
 		};
 		pi.on("session_before_switch", (_event, ctx) => abort(ctx));
 		pi.on("session_before_fork", (_event, ctx) => abort(ctx));
@@ -90,6 +98,16 @@ export function createWiring(
 }
 
 export default createWiring();
+
+function showArchive(
+	ctx: ExtensionContext,
+	entry: SessionEntry | undefined,
+): void {
+	if (entry?.type !== "compaction") return;
+	const details = ownDetails(entry.details);
+	if (Array.isArray(details?.pages))
+		setStatus(ctx, `Compacted · ${pageCount(details.pages.length)} total`);
+}
 
 function isEscape(data: string): boolean {
 	// Pi 已拆分按键序列；只认无修饰的 Esc 按下或重复，不认松开。
@@ -108,17 +126,14 @@ function ensureConfig(
 	options: WiringOptions,
 	ctx: ExtensionContext,
 ): void {
-	if (state.config !== undefined || state.configError !== undefined) return;
+	if (state.config !== undefined) return;
 	try {
 		state.config = loadConfig({
 			configPath: options.configPath,
 			env: options.env,
 		});
 	} catch (error) {
-		state.configError = messageOf(error);
-		if (!state.reportedConfig) {
-			ctx.ui.notify(state.configError, "error");
-			state.reportedConfig = true;
-		}
+		state.config = null;
+		ctx.ui.notify(messageOf(error), "error");
 	}
 }

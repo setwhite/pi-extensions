@@ -27,7 +27,7 @@ export async function streamDirectory(
 			);
 			assistant = await streamed.result();
 		} catch (error) {
-			if (signal.aborted) throw abortError();
+			if (signal.aborted || isAbort(error)) throw abortError();
 			failure = messageOf(error);
 		}
 		if (assistant !== undefined) {
@@ -99,11 +99,10 @@ export function abortError(): Error {
 
 export function isAbort(error: unknown): boolean {
 	return (
-		(typeof error === "object" &&
-			error !== null &&
-			"name" in error &&
-			error.name === "AbortError") ||
-		(error instanceof Error && /abort/i.test(error.message))
+		typeof error === "object" &&
+		error !== null &&
+		"name" in error &&
+		error.name === "AbortError"
 	);
 }
 

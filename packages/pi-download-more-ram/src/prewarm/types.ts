@@ -5,7 +5,11 @@ import type {
 	PageListEntry,
 	PageRef,
 } from "../directory/index.ts";
-import type { PagePlan, PageWriteTarget } from "../pages/index.ts";
+import type {
+	PagePlan,
+	PageWriteTarget,
+	PreparedPageFile,
+} from "../pages/index.ts";
 
 export type ModelRegistry = ExtensionContext["modelRegistry"];
 export type Stream = ModelRegistry["streamSimple"];
@@ -21,47 +25,42 @@ export type PrewarmCommit = {
 	/** 尚未落盘的页；Esc 打断等待时整批丢弃。 */
 	readonly pages: readonly PrewarmPage[];
 	readonly target: PageWriteTarget;
-	readonly index?: IndexFile;
+	/** 子段先写，入口最后写；替换入口不能丢掉仍被引用的待写子段。 */
+	readonly indexes?: readonly IndexFile[];
 };
 
-export type PreparedCompaction = {
-	/** 页清单覆盖到的全部页（含旧页）；详情合并时按路径去重。 */
+/** 完整目录。搬运后 groups 只包含仍在摘要内的组，可以为空。 */
+export type DirectorySnapshot = {
 	readonly pages: readonly PageRef[];
-	/** 新组；旧组由接线层从 details 里续上。 */
 	readonly groups: readonly DirectoryGroup[];
-	/** 预热已经拼好的最终摘要（含搬运指针）；缺省时接线层走旧行继承。 */
-	readonly summary?: string;
-	/** 最终留在目录里的组；搬运后只含未搬走的部分。 */
-	readonly detailsGroups?: readonly DirectoryGroup[];
-	/** 已落盘页覆盖到的分支条目序号（1 基）；压缩不得越过这里。 */
-	readonly coveredTo?: number;
+	readonly summary: string;
 	readonly indexRef?: string;
-	/** 模型成功后才提交；等待被打断时不落盘。 */
-	readonly commit?: PrewarmCommit;
-	readonly usage?: {
-		readonly provider: string;
-		readonly model: string;
-		readonly usage: Usage;
-		readonly note?: string;
-	};
 };
+
+export type CompactionInput = {
+	readonly directory: DirectorySnapshot;
+	readonly commit?: PrewarmCommit;
+	/** 本轮待提交的冷页覆盖到的最后一条原文序号（1 基）。 */
+	readonly coveredTo?: number;
+	readonly usage?: Usage;
+};
+
+/** 固定产物可省略写入与计费信息，真实预热必须提供。 */
+export type PrewarmResult = Required<CompactionInput>;
 
 export type PrewarmPage = {
-	readonly page: PagePlan;
-	readonly target: PageWriteTarget;
 	readonly entry: PageListEntry & PageRef;
-};
+} & (
+	| { readonly file: PreparedPageFile }
+	// 兼容 createWiring 注入尚未渲染的页计划。
+	| { readonly page: PagePlan; readonly target: PageWriteTarget }
+);
 
-export type PreviousDirectory = {
-	readonly pages: readonly PageRef[];
-	readonly pendingPages?: readonly PrewarmPage[];
-	readonly summary?: string;
+export type PreviousDirectory = DirectorySnapshot & {
 	readonly ours: boolean;
+	readonly pending?: PrewarmCommit;
 	/** 本扩展摘要继承的原生摘要；重建目录时仍保留。 */
 	readonly foreignSummary?: string;
-	readonly groups: readonly DirectoryGroup[];
-	readonly indexRef?: string;
-	readonly pendingIndex?: IndexFile;
 };
 
 export type PrewarmJob = {
@@ -78,14 +77,14 @@ export type PrewarmJob = {
 	readonly config: Config;
 };
 
+export type PrewarmOutcome =
+	| { readonly kind: "ready"; readonly artifact: PrewarmResult }
+	| { readonly kind: "failed"; readonly message: string }
+	| { readonly kind: "aborted" };
+
 export type PrewarmWait =
-	| { readonly kind: "ready"; readonly artifact: PreparedCompaction }
-	| {
-			readonly kind: "failed";
-			readonly message: string;
-	  }
+	| PrewarmOutcome
 	| { readonly kind: "timeout" }
-	| { readonly kind: "aborted" }
 	| { readonly kind: "none" };
 
 export type PrewarmStream = Stream;

@@ -108,7 +108,7 @@ interface Host {
 	ctx: ExtensionContext;
 	records: Parameters<ExtensionAPI["appendUsage"]>[0][];
 	notifications: { message: string; type?: string }[];
-	statuses: Map<string, string | undefined>;
+	readonly status: string | undefined;
 	fire(event: string, payload?: Record<string, unknown>): Promise<unknown[]>;
 }
 
@@ -120,7 +120,7 @@ function hostOf(
 	const handlers = new Map<string, Handler[]>();
 	const records: Host["records"] = [];
 	const notifications: Host["notifications"] = [];
-	const statuses: Host["statuses"] = new Map();
+	let status: string | undefined;
 	const api = {
 		on(event: string, handler: Handler) {
 			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
@@ -138,8 +138,9 @@ function hostOf(
 			notify(message: string, type?: string) {
 				notifications.push({ message, type });
 			},
+			onTerminalInput: () => () => {},
 			setStatus(key: string, text: string | undefined) {
-				statuses.set(key, text);
+				if (key === "pi-download-more-ram") status = text;
 			},
 		},
 		sessionManager: manager,
@@ -153,7 +154,9 @@ function hostOf(
 		ctx,
 		records,
 		notifications,
-		statuses,
+		get status() {
+			return status;
+		},
 		async fire(event, payload = {}) {
 			const results: unknown[] = [];
 			for (const handler of handlers.get(event) ?? []) {
@@ -821,9 +824,7 @@ function twoDirectoryAnswers(
 
 async function finishPrewarm(host: Host) {
 	await host.fire("turn_end", { context: { llmMessages: llmMessages() } });
-	await vi.waitFor(() =>
-		expect(host.statuses.get("pi-download-more-ram")).toBeUndefined(),
-	);
+	await vi.waitFor(() => expect(host.status).toMatch(/pages? ready$/));
 }
 
 async function twoReadyPrewarms(
@@ -861,7 +862,7 @@ async function twoReadyPrewarms(
 	await finishPrewarm(host);
 	expect(stream).toHaveBeenCalledTimes(2);
 	expect(existsSync(pagesDir)).toBe(false);
-	return { host, pagesDir, firstDir };
+	return { manager, host, pagesDir, firstDir };
 }
 
 async function settleCompaction(host: Host) {
@@ -945,19 +946,60 @@ describe("prewarm wiring", () => {
 		expect(compaction.firstKeptEntryId).toBe(ids[2]);
 		expect(compaction.summary).toContain("实现落地");
 		expect(compaction.summary).toContain("页文件怎么写");
-		const details = compaction.details as {
-			pages: { path: string }[];
-			kind: string;
-		};
-		expect(details.kind).toBe("pi-download-more-ram");
+		const details = compaction.details as { pages: { path: string }[] };
+		expect(details).toEqual({
+			kind: "pi-download-more-ram",
+			version: 1,
+			pages: expect.any(Array),
+			groups: expect.any(Array),
+		});
 		expect(details.pages).toHaveLength(1);
 		expect(existsSync(details.pages[0]?.path ?? "")).toBe(true);
 		expect(await readFile(details.pages[0]?.path ?? "", "utf8")).toContain(
 			"## t1  user",
 		);
-		expect(host.statuses.get("pi-download-more-ram")).toBeUndefined();
+		expect(host.status).toBeUndefined();
 		expect(compaction.usage).toEqual(USAGE);
 		expect(pagesDir).toContain("pages");
+	});
+
+	it("reports a failed page write and commits on the next prewarm", async () => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		prewarmEntries(manager);
+		const stream = twoDirectoryAnswers(
+			"p001 First topic",
+			"p001 Recovered topic",
+		);
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+		await finishPrewarm(host);
+
+		// 提交时目标目录是普通文件，mkdir 必然失败；不依赖权限位，跨平台。
+		await writeFile(pagesDir, "blocked", "utf8");
+		const result = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toEqual([undefined]);
+		expect(host.notifications).toMatchObject([
+			{
+				type: "error",
+				message: expect.stringContaining("failed to write a page"),
+			},
+		]);
+
+		await rm(pagesDir, { force: true });
+		await finishPrewarm(host);
+		const compaction = await settleCompaction(host);
+		const { pages } = compaction.details as {
+			pages: { number: number; path: string }[];
+		};
+		expect(pages.map((page) => basename(page.path))).toEqual([
+			expect.stringMatching(/^p001-/),
+		]);
+		expect(compaction.summary).toContain("Recovered topic");
+		expect(await readFile(pages[0]?.path ?? "", "utf8")).toContain(
+			"## t1  user",
+		);
 	});
 
 	it.each(["ENOTEMPTY", "EPERM"])(
@@ -966,11 +1008,12 @@ describe("prewarm wiring", () => {
 			const { manager, host, configPath, pagesDir } = await setup({
 				retentionDays: 7,
 			});
-			prewarmEntries(manager);
+			const [earlierLeaf] = prewarmEntries(manager);
+			if (!earlierLeaf) throw new Error("missing earlier leaf");
 			const emptyLeaf = join(
 				pagesDir,
 				manager.getSessionId().slice(0, 8),
-				"old-leaf",
+				earlierLeaf.slice(0, 8),
 			);
 			await mkdir(emptyLeaf, { recursive: true });
 			const removeDir = vi
@@ -1047,8 +1090,25 @@ describe("prewarm wiring", () => {
 		expect(files.filter((name) => name.endsWith(".md"))).toHaveLength(1);
 	});
 
+	it("reads the branch once when turn_end builds a prewarm", async () => {
+		const { manager, host, configPath } = await setup({ hotZone: 300 });
+		prewarmEntries(manager);
+		const stream = vi.fn(twoDirectoryAnswers());
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+		const getBranch = vi.spyOn(manager, "getBranch");
+
+		await finishPrewarm(host);
+
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(getBranch).toHaveBeenCalledTimes(1);
+		getBranch.mockRestore();
+	});
+
 	it("commits the pages retained across two completed prewarms", async () => {
 		const { host, firstDir } = await twoReadyPrewarms();
+		expect(host.status).toBe("RAM · 2 pages ready");
+		await host.fire("agent_start");
+		expect(host.status).toBeUndefined();
 
 		const compaction = await settleCompaction(host);
 
@@ -1087,6 +1147,59 @@ describe("prewarm wiring", () => {
 		const index = await readFile(indexPath, "utf8");
 		expect(index).toContain(firstHint);
 		expect(index).toContain(secondHint);
+	});
+
+	it("fails the commit when the index target is occupied and retries at the next number", async () => {
+		const stream = twoDirectoryAnswers(
+			"p001 one\np002 two",
+			"p003 three\np004 four",
+		);
+		const { manager, host, configPath, pagesDir } = await setup({
+			hotZone: 300,
+			minPageTokens: 1,
+			index: { budgetTokens: 20 },
+		});
+		prewarmEntries(manager);
+		const leaf = manager.getLeafId() ?? "";
+		const indexDir = join(
+			pagesDir,
+			manager.getSessionId().slice(0, 8),
+			leaf.slice(0, 8),
+		);
+		const indexPath = join(indexDir, "index-001.md");
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+		await finishPrewarm(host);
+		await mkdir(indexDir, { recursive: true });
+		await writeFile(indexPath, "foreign index", "utf8");
+
+		const first = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(first).toEqual([undefined]);
+		expect(host.notifications).toMatchObject([{ type: "error" }]);
+		expect(await readFile(indexPath, "utf8")).toBe("foreign index");
+		const kept = (await readdir(indexDir)).filter((name) =>
+			/^p\d+-/.test(name),
+		);
+		expect(kept.sort().map((name) => name.slice(0, 4))).toEqual([
+			"p001",
+			"p002",
+		]);
+
+		await finishPrewarm(host);
+		const compaction = await settleCompaction(host);
+
+		const { indexRef, pages } = compaction.details as {
+			indexRef: string;
+			pages: { number: number }[];
+		};
+		expect(basename(indexRef)).toBe("index-002.md");
+		expect(pages.map((page) => page.number)).toEqual([3, 4]);
+		const index = await readFile(indexRef, "utf8");
+		expect(index).toContain("three");
+		expect(index).toContain("four");
+		expect(await readFile(indexPath, "utf8")).toBe("foreign index");
 	});
 
 	it("moves pending index rows into the replacement index without writing the superseded file", async () => {
@@ -1204,6 +1317,17 @@ describe("prewarm wiring", () => {
 		);
 		expect(contents[0]).toContain("## t1  user");
 		expect(contents[1]).toContain("## t5  user");
+		expect(contents[0]).not.toContain("## t5  user");
+		expect(contents[1]).not.toContain("## t1  user");
+
+		const secondPage = contents[1] ?? "";
+		expect(secondPage).not.toContain(first.summary);
+		expect(pages[1]?.path).toContain("p002-t5-9-");
+		const indices = Array.from(
+			secondPage.matchAll(/^## t(\d+) {2}/gm),
+			(match) => Number(match[1]),
+		);
+		expect(indices).toEqual([5, 6, 8, 9]);
 
 		const tail = stream.mock.calls[1]?.[1].messages.at(-1);
 		expect(tail?.role === "user" ? tail.content : undefined).toContain(
@@ -1242,14 +1366,19 @@ describe("prewarm wiring", () => {
 		expect(existsSync(firstPage)).toBe(false);
 	});
 
-	it.each([undefined, 7])(
-		"cleans an old referenced page only with explicit retention (retentionDays=%s)",
-		async (retentionDays) => {
+	it.each([
+		{ retentionDays: undefined, fork: false },
+		{ retentionDays: 7, fork: false },
+		{ retentionDays: 7, fork: true },
+	])(
+		"preserves referenced pages and only expires orphans (retentionDays=$retentionDays, fork=$fork)",
+		async ({ retentionDays, fork }) => {
 			const { manager, host, configPath } = await setup({
 				hotZone: 300,
 				retentionDays,
 			});
-			prewarmEntries(manager);
+			const leaf = prewarmEntries(manager).at(-1);
+			if (!leaf) throw new Error("missing branch point");
 			createWiring({
 				configPath,
 				prewarm: { stream: twoDirectoryAnswers() },
@@ -1264,6 +1393,10 @@ describe("prewarm wiring", () => {
 			const expiredAt = new Date(Date.now() - 8 * 86_400_000);
 			await utimes(oldPage, expiredAt, expiredAt);
 			const { mtimeMs } = await stat(oldPage);
+			const orphan = join(dirname(oldPage), "p001-t8-9-abcdef12.md");
+			await writeFile(orphan, "uncommitted");
+			await utimes(orphan, expiredAt, expiredAt);
+			if (fork) manager.branch(leaf);
 
 			append(manager, [
 				{ kind: "user", tokens: 100 },
@@ -1274,17 +1407,72 @@ describe("prewarm wiring", () => {
 			await finishPrewarm(host);
 			const second = await settleCompaction(host);
 			expect(second.summary).toContain("Second topic");
-			expect(second.summary).toContain(oldPage.replaceAll("\\", "/"));
-			if (retentionDays === undefined) {
-				expect(await readFile(oldPage, "utf8")).toBe(original);
-				expect((await stat(oldPage)).mtimeMs).toBe(mtimeMs);
-			} else {
-				await expect(readFile(oldPage, "utf8")).rejects.toMatchObject({
-					code: "ENOENT",
-				});
-			}
+			const path = oldPage.replaceAll("\\", "/");
+			if (fork) expect(second.summary).not.toContain(path);
+			else expect(second.summary).toContain(path);
+			expect(await readFile(oldPage, "utf8")).toBe(original);
+			expect((await stat(oldPage)).mtimeMs).toBe(mtimeMs);
+			expect(existsSync(orphan)).toBe(retentionDays === undefined);
 		},
 	);
+
+	it("keeps a page referenced only by a context edit persisted before compaction", async () => {
+		const { manager, host, configPath } = await setup({ retentionDays: 7 });
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: "call-1" },
+			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		createWiring({
+			configPath,
+			prewarm: {
+				stream: twoDirectoryAnswers("p001 实现落地", "p003 继续实现"),
+			},
+		})(host.api);
+		await finishPrewarm(host);
+
+		const [first] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+		const edit = first?.entries?.find((entry) => entry.type === "context_edit");
+		if (edit?.type !== "context_edit" || edit.replacement === null) {
+			throw new Error("missing context edit");
+		}
+		const content = edit.replacement.content;
+		const pointer = Array.isArray(content) ? content[0] : undefined;
+		if (pointer?.type !== "text") throw new Error("missing pointer text");
+		const page = /read `([^`]+)`/.exec(pointer.text)?.[1];
+		if (page === undefined) throw new Error("missing page path");
+		expect(first?.entries).toContainEqual(
+			expect.objectContaining({ type: "compaction" }),
+		);
+		const original = await readFile(page, "utf8");
+
+		// 宿主只落盘 context_edit，compaction 前中断。
+		manager.appendContextEdit(edit.targetId, edit.replacement);
+		const expiredAt = new Date(Date.now() - 8 * 86_400_000);
+		await utimes(page, expiredAt, expiredAt);
+		const orphan = join(dirname(page), "p001-t8-9-abcdef12.md");
+		await writeFile(orphan, "uncommitted");
+		await utimes(orphan, expiredAt, expiredAt);
+
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		await finishPrewarm(host);
+		await settleCompaction(host);
+
+		expect(existsSync(orphan)).toBe(false);
+		expect(await readFile(page, "utf8")).toBe(original);
+	});
 
 	it("moves the directory into index-001.md at the boundary", async () => {
 		const { manager, configPath } = await setup({
@@ -1388,9 +1576,7 @@ describe("prewarm wiring", () => {
 			outcome: "completed",
 		});
 		await vi.waitFor(() =>
-			expect(host.statuses.get("pi-download-more-ram")).toBe(
-				"waiting for prewarm…",
-			),
+			expect(host.status).toBe("RAM · Waiting for archive…"),
 		);
 		abort.abort();
 
@@ -1410,6 +1596,47 @@ describe("prewarm wiring", () => {
 		await host.fire("session_shutdown", { reason: "quit" });
 	});
 
+	it("accepts a gap between the last cold message and the hot zone caused by compaction", async () => {
+		const { manager, host, configPath } = await setup({ hotZone: 300 });
+		prewarmEntries(manager);
+		createWiring({ configPath, prewarm: { stream: twoDirectoryAnswers() } })(
+			host.api,
+		);
+		await finishPrewarm(host);
+		await appendSettledCompaction(host, manager);
+
+		// t5、t6 进入冷区；t7 是上一次压缩记录，不需要归档。
+		const [firstHot] = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		await finishPrewarm(host);
+		const second = await settleCompaction(host);
+
+		expect(second.firstKeptEntryId).toBe(firstHot);
+		expect(second.details).toMatchObject({
+			pages: [
+				{ from: 1, to: 4 },
+				{ from: 5, to: 6 },
+			],
+		});
+	});
+
+	it("does not compact past a ready prewarm when new text moves into the cold zone", async () => {
+		const { manager, host, pagesDir } = await twoReadyPrewarms();
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+
+		const result = await host.fire("agent_before_settle", {
+			outcome: "completed",
+		});
+
+		expect(result).toEqual([undefined]);
+		expect(existsSync(pagesDir)).toBe(false);
+	});
+
 	it("writes nothing when Esc aborts before committing the second ready prewarm", async () => {
 		const abort = new AbortController();
 		const { host, pagesDir } = await twoReadyPrewarms({
@@ -1427,33 +1654,53 @@ describe("prewarm wiring", () => {
 		expect(host.records).toEqual([]);
 	});
 
-	it("lets native compaction through after maxSkips", async () => {
-		const { manager, configPath } = await setup();
-		prewarmEntries(manager);
-		const host = hostOf(manager, {
-			tokens: 1_500,
-			contextWindow: 2_000,
-			percent: 75,
-		});
-		createWiring({ configPath })(host.api);
+	it.each(["none", "switch", "tree", "fork"] as const)(
+		"keeps the native fallback skip budget after interruption: %s",
+		async (interruption) => {
+			const { manager, configPath } = await setup({ prewarm: { waitMs: 100 } });
+			prewarmEntries(manager);
+			const host = hostOf(
+				manager,
+				{
+					tokens: 1_500,
+					contextWindow: 2_000,
+					percent: 75,
+				},
+				{ stream: pendingAnswer as PrewarmStream },
+			);
+			createWiring({ configPath })(host.api);
+			if (interruption !== "none") {
+				await host.fire("turn_end", {
+					context: { llmMessages: llmMessages() },
+				});
+				const oldWait = host.fire("agent_before_settle", {
+					outcome: "completed",
+				});
+				expect(host.status).toContain("Waiting");
+				await host.fire(`session_before_${interruption}`, { reason: "new" });
+				if (interruption === "switch") await host.fire("session_start");
+				expect(await oldWait).toEqual([undefined]);
+				expect(host.notifications).toEqual([]);
+			}
 
-		const results: { cancel?: boolean }[] = [];
-		for (let index = 0; index < 4; index += 1) {
-			const [result] = (await host.fire("session_before_compact", {
-				reason: "threshold",
-				preparation: { tokensBefore: 1_500 },
-				signal: new AbortController().signal,
-			})) as [{ cancel?: boolean }];
-			results.push(result ?? {});
-		}
+			const results: { cancel?: boolean }[] = [];
+			for (let index = 0; index < 4; index += 1) {
+				const [result] = (await host.fire("session_before_compact", {
+					reason: "threshold",
+					preparation: { tokensBefore: 1_500 },
+					signal: new AbortController().signal,
+				})) as [{ cancel?: boolean }];
+				results.push(result ?? {});
+			}
 
-		expect(results.map((result) => result.cancel)).toEqual([
-			true,
-			true,
-			true,
-			undefined,
-		]);
-	});
+			expect(results.map((result) => result.cancel)).toEqual([
+				true,
+				true,
+				true,
+				undefined,
+			]);
+		},
+	);
 
 	it("discards a prewarm that resolves after Esc", async () => {
 		let release = (): void => undefined;
@@ -1486,15 +1733,15 @@ describe("prewarm wiring", () => {
 		});
 		const pending = host.fire("agent_before_settle", { outcome: "completed" });
 		await vi.waitFor(() =>
-			expect(host.statuses.get("pi-download-more-ram")).toBe(
-				"waiting for prewarm…",
-			),
+			expect(host.status).toBe("RAM · Waiting for archive…"),
 		);
 		abort.abort();
 
 		expect(await pending).toEqual([undefined]);
 		release();
 		await reply;
+		// 等取消后的迟到结果走完，确认不会补报失败。
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(existsSync(pagesDir)).toBe(false);
 		expect(host.notifications).toEqual([]);
 	});
@@ -1534,7 +1781,50 @@ describe("prewarm wiring", () => {
 		]);
 	});
 
-	it("clears the prewarm status when the background run finishes", async () => {
+	it.each(["warn", "silent"] as const)(
+		"reports a failed background prewarm once and writes nothing",
+		async (logLevel) => {
+			const { manager, configPath, pagesDir } = await setup({
+				prewarm: { retries: 0 },
+				logLevel,
+			});
+			prewarmEntries(manager);
+			const before = manager.getBranch().map((entry) => entry.id);
+			const stream = (() => {
+				throw new Error("model exploded");
+			}) as unknown as PrewarmStream;
+			const host = hostOf(
+				manager,
+				{ tokens: 1_500, contextWindow: 2_000, percent: 75 },
+				{ stream },
+			);
+			createWiring({ configPath })(host.api);
+
+			await host.fire("turn_end", { context: { llmMessages: llmMessages() } });
+			await vi.waitFor(() => expect(host.status).toBeUndefined());
+			const expected =
+				logLevel === "warn"
+					? [
+							{
+								type: "warning",
+								message: "pi-download-more-ram: prewarm failed: model exploded",
+							},
+						]
+					: [];
+			await vi.waitFor(() => expect(host.notifications).toEqual(expected));
+
+			const result = await host.fire("agent_before_settle", {
+				outcome: "completed",
+			});
+
+			expect(result).toEqual([undefined]);
+			expect(host.notifications).toEqual(expected);
+			expect(manager.getBranch().map((entry) => entry.id)).toEqual(before);
+			expect(existsSync(pagesDir)).toBe(false);
+		},
+	);
+
+	it("shows ready before a draft and reports the archive only after Pi saves it", async () => {
 		const { manager, configPath } = await setup();
 		prewarmEntries(manager);
 		let release = (): void => undefined;
@@ -1559,12 +1849,29 @@ describe("prewarm wiring", () => {
 			message: { role: "assistant" },
 			outcome: "completed",
 		});
-		expect(host.statuses.get("pi-download-more-ram")).toContain("prewarming");
+		expect(host.status).toBe("RAM · Preparing 1 page…");
 
 		release();
-		await vi.waitFor(() =>
-			expect(host.statuses.get("pi-download-more-ram")).toBeUndefined(),
+		await vi.waitFor(() => expect(host.status).toBe("RAM · 1 page ready"));
+		await host.fire("agent_end");
+		const draft = await settleCompaction(host);
+		expect(host.status).toBeUndefined();
+
+		manager.appendCompaction(
+			draft.summary,
+			draft.firstKeptEntryId,
+			1_500,
+			draft.details,
+			true,
 		);
+		await host.fire("agent_settled", { aborted: false });
+		expect(host.status).toBe("RAM · Compacted · 1 page total");
+		await host.fire("agent_start");
+		expect(host.status).toBeUndefined();
+		await host.fire("agent_end");
+		await host.fire("agent_settled", { aborted: false });
+		expect(host.status).toBeUndefined();
+		expect(host.notifications).toEqual([]);
 	});
 
 	it("drops the in-flight prewarm on branch switch", async () => {

@@ -1,14 +1,14 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
 import { messageOf } from "./text.ts";
-import { STATUS_KEY } from "./types.ts";
+import { KIND } from "./types.ts";
 
-export function setStatus(ctx: ExtensionContext, text: string): void {
-	ctx.ui.setStatus?.(STATUS_KEY, text);
+export function setStatus(ctx: ExtensionContext, text?: string): void {
+	ctx.ui.setStatus?.(KIND, text === undefined ? undefined : `RAM · ${text}`);
 }
 
-export function clearStatus(ctx: ExtensionContext): void {
-	ctx.ui.setStatus?.(STATUS_KEY, undefined);
+export function pageCount(count: number): string {
+	return `${count} ${count === 1 ? "page" : "pages"}`;
 }
 
 export function log(

@@ -55,8 +55,10 @@ export type PageFileMeta = {
 	readonly tools: readonly string[];
 };
 
-/** 页文件内容与目标路径；预热先拿路径给模型，成功后再落盘。 */
+/** 路径、内容与页号计数器绑定同一写入目标，连续预热时不跟随新叶节点。 */
 export type PreparedPageFile = {
+	readonly target: PageWriteTarget;
+	readonly number: number;
 	readonly path: string;
 	readonly content: string;
 };

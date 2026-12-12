@@ -1,80 +1,45 @@
-import type {
-	CompactionEntry,
-	SessionEntry,
-} from "@earendil-works/pi-coding-agent";
-import type { Config } from "../config/index.ts";
-import { inheritSummary } from "../directory/index.ts";
 import { estimateTokens } from "../pages/index.ts";
-import { type CompactionPlan, planCompaction } from "../plan/index.ts";
-import type { PreparedCompaction } from "../prewarm/index.ts";
-import { isOurs, latestCompaction } from "./details.ts";
+import { planCompaction } from "../plan/index.ts";
+import type { CompactionInput } from "../prewarm/index.ts";
 import { estimatePointerTokens } from "./offload.ts";
-import type { BranchView } from "./types.ts";
+import { type Snapshot, uncoveredEntries } from "./project.ts";
 
-export type Preflight =
-	| { readonly kind: "skip" }
-	| { readonly kind: "cancel" }
-	| {
-			readonly kind: "ready";
-			readonly previous: CompactionEntry | undefined;
-			readonly ours: boolean;
-			readonly summary: string;
-			readonly plan: CompactionPlan;
-	  };
+type Mode = "settle" | "manual" | "auto";
 
-export type PreflightInput = {
-	readonly config: Config;
-	readonly branch: readonly SessionEntry[];
-	readonly view: BranchView;
-	readonly artifact: PreparedCompaction;
-	readonly contextWindow: number;
-	readonly usageTokens: number | null;
-	readonly manual?: boolean;
-	readonly allowOffload?: boolean;
-};
-
-/**
- * 可用产物之后的准入判定：摘要继承、切点、切点存在性、覆盖上限。
- * skip 计一轮跳过，cancel 是没到线的正常放行，由调用方各自收尾。
- */
-export function preflight(input: PreflightInput): Preflight {
-	const { artifact, branch, config, view } = input;
-	const previous = latestCompaction(branch);
-	const ours = isOurs(previous);
-	const summary =
-		artifact.summary ??
-		inheritSummary(
-			previous === undefined ? undefined : { summary: previous.summary, ours },
-			artifact.groups,
-			config.prompt,
-		);
-	const samplePath = artifact.pages.at(-1)?.path;
+/** 两个入口共用准入和压缩内容；只有收尾事件能同时提交 context_edit。 */
+export function preflight(
+	snapshot: Snapshot,
+	artifact: CompactionInput,
+	mode: Mode,
+) {
+	const { config, entries, contextWindow, history } = snapshot;
+	const { summary, pages } = artifact.directory;
+	const samplePath = pages.at(-1)?.path;
 	const result = planCompaction({
 		config,
-		entries: view.entries,
-		contextWindow: input.contextWindow,
-		usageTokens: input.usageTokens,
+		entries,
+		contextWindow,
+		usageTokens: history,
 		summaryTokens: estimateTokens(summary),
-		...(samplePath === undefined || input.allowOffload === false
-			? {}
-			: { pointerTokens: estimatePointerTokens(config, samplePath) }),
-		...(input.manual === undefined ? {} : { manual: input.manual }),
-		...(input.allowOffload === undefined
-			? {}
-			: { allowOffload: input.allowOffload }),
+		pointerTokens:
+			mode === "settle" && samplePath !== undefined
+				? estimatePointerTokens(config, samplePath)
+				: undefined,
+		manual: mode === "manual",
+		allowOffload: mode === "settle",
 	});
-	if (result.kind !== "plan") {
-		return result.kind === "skip" ? { kind: "skip" } : { kind: "cancel" };
-	}
+	if (result.kind !== "plan") return result;
 	const { plan } = result;
-	// byId 与 entries 同源，firstKept 必存在；guard 只为类型收窄。
-	const firstKept = view.byId.get(plan.firstKeptEntryId);
 	if (
 		artifact.coveredTo !== undefined &&
-		firstKept !== undefined &&
-		firstKept.rawIndex > artifact.coveredTo
+		uncoveredEntries(snapshot, plan.cutIndex, artifact.coveredTo).length > 0
 	) {
-		return { kind: "skip" };
+		return { kind: "skip" } as const;
 	}
-	return { kind: "ready", previous, ours, summary, plan };
+	return {
+		kind: "ready" as const,
+		snapshot,
+		artifact,
+		plan,
+	};
 }

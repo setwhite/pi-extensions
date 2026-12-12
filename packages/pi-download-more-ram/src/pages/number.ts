@@ -1,6 +1,6 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { writeImmutable } from "./io.ts";
+import { replaceCounter, writeImmutable } from "./io.ts";
 import {
 	INDEX_FILE,
 	indexPathFor,
@@ -11,33 +11,50 @@ import {
 } from "./path.ts";
 import type { PageWriteTarget } from "./types.ts";
 
-/**
- * 下一个可用页号。页号跨压缩与分支递增：取页内计数器、本次产物与磁盘上全部页号的最大值。
- * 计数器从不清零，页文件被清理后也不会复用旧号。
- */
+// 只在删除页前更新。主计数器损坏时，已删页无法从文件名恢复。
+const CLEANUP_FLOOR = ".next-page-floor";
+
 export async function nextPageNumber(
 	target: Pick<PageWriteTarget, "dir" | "sessionId">,
 	used: readonly number[] = [],
 ): Promise<number> {
 	const directory = sessionDirectory(target);
-	const counter = await readNextPage(directory);
-	const numbers = await pageNumbersInSession(directory);
+	const [{ next }, numbers] = await Promise.all([
+		readCounters(directory),
+		pageNumbersInSession(directory),
+	]);
 	return Math.max(
-		1,
-		counter,
+		next,
 		...used.map((number) => number + 1),
 		...numbers.map((number) => number + 1),
 	);
 }
 
-async function readNextPage(directory: string): Promise<number> {
+async function readCounters(directory: string) {
+	const primary = await readCounter(directory, NEXT_PAGE_FILE);
+	let floor: number | undefined;
 	try {
-		const raw = await readFile(join(directory, NEXT_PAGE_FILE), "utf8");
-		const next = Number.parseInt(raw.trim(), 10);
-		return Number.isSafeInteger(next) && next > 0 ? next : 1;
-	} catch {
-		// 缺失、EACCES、EISDIR 与坏值同档：退回磁盘扫描，不让读计数器拖垮整轮压缩。
-		return 1;
+		floor = await readCounter(directory, CLEANUP_FLOOR);
+	} catch (error) {
+		// 清理记录损坏时，只有可用的主计数器能证明已删除页的编号上限。
+		if (primary === undefined) throw error;
+	}
+	return { primary, floor, next: Math.max(primary ?? 1, floor ?? 1) };
+}
+
+async function readCounter(
+	directory: string,
+	file: string,
+): Promise<number | undefined> {
+	try {
+		const raw = await readFile(join(directory, file), "utf8");
+		const next = Number(raw.trim());
+		if (Number.isSafeInteger(next) && next > 0) return next;
+		throw new Error(`invalid archive counter: ${file}`);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		if (file === NEXT_PAGE_FILE) return undefined;
+		throw error;
 	}
 }
 
@@ -47,14 +64,23 @@ export async function rememberNextPage(
 ): Promise<void> {
 	const directory = sessionDirectory(target);
 	await mkdir(directory, { recursive: true });
-	const current = await readNextPage(directory);
-	if (pageNumber + 1 > current) {
-		await writeFile(
-			join(directory, NEXT_PAGE_FILE),
-			String(pageNumber + 1),
-			"utf8",
-		);
+	const current = await readCounter(directory, NEXT_PAGE_FILE);
+	if (pageNumber + 1 > (current ?? 1)) {
+		await replaceCounter(join(directory, NEXT_PAGE_FILE), pageNumber + 1);
 	}
+}
+
+export async function rememberDeletedPages(
+	target: Pick<PageWriteTarget, "dir" | "sessionId">,
+	largest: number,
+): Promise<void> {
+	const directory = sessionDirectory(target);
+	const { primary, floor, next } = await readCounters(directory);
+	const required = Math.max(next, largest + 1);
+	if (primary !== required)
+		await replaceCounter(join(directory, NEXT_PAGE_FILE), required);
+	if (floor !== required)
+		await replaceCounter(join(directory, CLEANUP_FLOOR), required);
 }
 
 async function pageNumbersInSession(directory: string): Promise<number[]> {
@@ -108,7 +134,7 @@ export async function nextIndexNumber(
 	return Math.max(1, largest + 1, ...used.map((number) => number + 1));
 }
 
-/** 搬运行原样落盘；编号由 nextIndexNumber 保证不重复。 */
+/** 预热时选定的序号可能在提交前被占用，写入时仍须校验冲突。 */
 export async function writeIndexFile(
 	target: Pick<PageWriteTarget, "dir" | "sessionId" | "branchLeafId">,
 	number: number,

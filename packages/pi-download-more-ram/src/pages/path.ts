@@ -48,6 +48,10 @@ export function indexPathFor(
 
 const PAGE_NAME_ANYWHERE = new RegExp(PAGE_NAME, "g");
 
+export function* pageNamesIn(text: string): Iterable<string> {
+	for (const match of text.matchAll(PAGE_NAME_ANYWHERE)) yield match[0];
+}
+
 /** index 文件正文里出现过的页号，按出现顺序。 */
 export function pageNumbersIn(text: string): number[] {
 	return [...text.matchAll(PAGE_NAME_ANYWHERE)]

@@ -11,11 +11,11 @@ import {
 	writePage,
 } from "../pages/index.ts";
 import type { CompactionPlan } from "../plan/index.ts";
-import type { PreparedCompaction } from "../prewarm/index.ts";
 import { pageEntryOf } from "./page.ts";
 import { pageTarget } from "./paths.ts";
+import type { Snapshot } from "./project.ts";
 import { firstLine, slash } from "./text.ts";
-import type { BranchView, WiringOptions } from "./types.ts";
+import type { WiringOptions } from "./types.ts";
 
 export function estimatePointerTokens(
 	config: Config,
@@ -27,23 +27,24 @@ export function estimatePointerTokens(
 }
 
 export async function writeOffloadPages(
-	config: Config,
 	ctx: ExtensionContext,
 	options: WiringOptions,
-	view: BranchView,
-	artifact: PreparedCompaction,
+	snapshot: Snapshot,
+	archived: readonly PageRef[],
 	plan: CompactionPlan,
 ): Promise<{ pages: PageRef[]; edits: SessionBoundaryDraft[] }> {
 	if (plan.edits.length === 0) return { pages: [], edits: [] };
+	const { config, entries } = snapshot;
+	const byId = new Map(entries.map((entry) => [entry.id, entry]));
 	const target = pageTarget(config, ctx, options);
 	let next = await nextPageNumber(
 		target,
-		artifact.pages.map((page) => page.number),
+		archived.map((page) => page.number),
 	);
 	const pages: PageRef[] = [];
 	const edits: SessionBoundaryDraft[] = [];
 	for (const edit of plan.edits) {
-		const item = view.byId.get(edit.entryId);
+		const item = byId.get(edit.entryId);
 		if (item === undefined) {
 			throw new Error(`missing source entry for offload: ${edit.entryId}`);
 		}

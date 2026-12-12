@@ -5,10 +5,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Config, DEFAULTS } from "../../src/config/index.ts";
 import type { DirectoryGroup } from "../../src/directory/index.ts";
-import type { PagePlan, PageWriteTarget } from "../../src/pages/index.ts";
+import {
+	indexLinks,
+	type PagePlan,
+	type PageWriteTarget,
+} from "../../src/pages/index.ts";
 import {
 	commitPrewarm,
-	type PreparedCompaction,
+	type DirectorySnapshot,
 	PrewarmController,
 	type PrewarmJob,
 	type PrewarmStream,
@@ -71,6 +75,7 @@ function group(topic: string): DirectoryGroup {
 function jobOf(
 	directory: string,
 	previous: Omit<PrewarmJob["previous"], "pages">,
+	number = 1,
 ): PrewarmJob {
 	const target: PageWriteTarget = {
 		dir: join(directory, "pages"),
@@ -78,7 +83,7 @@ function jobOf(
 		branchLeafId: "leaf0001",
 	};
 	const plan: PagePlan = {
-		number: 1,
+		number,
 		from: 1,
 		to: 2,
 		task: "实现落地",
@@ -94,11 +99,14 @@ function jobOf(
 		bytes: 1,
 	};
 	const entry = {
-		number: 1,
+		number,
 		from: 1,
 		to: 2,
 		task: "实现落地",
-		path: join(target.dir, "p001-t1-2-abcd1234.md"),
+		path: join(
+			target.dir,
+			`p${String(number).padStart(3, "0")}-t1-2-abcd1234.md`,
+		),
 		anchors: ["开始写代码"],
 		tools: ["bash"],
 	};
@@ -114,13 +122,20 @@ function jobOf(
 	};
 }
 
-async function run(job: PrewarmJob): Promise<PreparedCompaction> {
+async function prepare(job: PrewarmJob) {
 	const controller = new PrewarmController({ stream: stream() });
-	controller.start(job);
-	const waited = await controller.wait(job.key, 500, undefined);
-	if (waited.kind !== "ready") throw new Error("prewarm failed");
-	await commitPrewarm(waited.artifact);
-	return waited.artifact;
+	const result = await controller.start(job);
+	if (result.kind !== "ready")
+		throw new Error(
+			result.kind === "failed" ? result.message : "prewarm aborted",
+		);
+	return result.artifact;
+}
+
+async function run(job: PrewarmJob): Promise<DirectorySnapshot> {
+	const artifact = await prepare(job);
+	await commitPrewarm(artifact.commit);
+	return artifact.directory;
 }
 
 describe("index files", () => {
@@ -141,20 +156,15 @@ describe("index files", () => {
 		expect(index).toContain("- 旧一");
 		expect(index).toContain("- 旧二");
 		expect(index).toContain("- 实现落地");
-		expect(artifact.detailsGroups).toEqual([]);
+		expect(artifact.groups).toEqual([]);
 	});
 
 	it("carries index-001.md forward into index-002.md", async () => {
 		const directory = await temporaryDir();
-		const first = await run(jobOf(directory, { ours: false, groups: [] }));
-		const second = await run(
-			jobOf(directory, {
-				summary: first.summary,
-				ours: true,
-				groups: first.detailsGroups ?? [],
-				...(first.indexRef === undefined ? {} : { indexRef: first.indexRef }),
-			}),
+		const first = await run(
+			jobOf(directory, { ours: false, summary: "", groups: [] }),
 		);
+		const second = await run(jobOf(directory, { ...first, ours: true }));
 
 		expect(second.indexRef).toContain("index-002.md");
 		expect(second.summary).toContain("index-002.md");
@@ -185,25 +195,191 @@ describe("index files", () => {
 		expect(after.startsWith(planted.trimEnd())).toBe(true);
 	});
 
-	it("does not start a move when the previous index file is missing", async () => {
+	it("seals a 49 KiB legacy index in place and routes to both segments", async () => {
 		const directory = await temporaryDir();
+		const leaf = join(directory, "pages", "session0", "leaf0001");
+		await mkdir(leaf, { recursive: true });
+		const legacyRef = join(leaf, "index-001.md");
+		const planted = [1, 2, 3]
+			.map(
+				(n) =>
+					`- 旧${n}\n  When checking ${"旧".repeat(5500)}, read \`/legacy/p00${n}-t1-2-abcd1234.md\``,
+			)
+			.join("\n");
+		expect(Buffer.byteLength(planted)).toBeGreaterThan(48 * 1024);
+		expect(Buffer.byteLength(planted)).toBeLessThan(50 * 1024);
+		await writeFile(legacyRef, planted);
 		const artifact = await run(
-			jobOf(directory, {
-				summary:
-					"## Pages\n- 更早的历史：旧 …\n  When checking 早期 1 组（p001-p001）, read `/missing/index-001.md`",
-				ours: true,
-				groups: [group("旧")],
-				indexRef: join(directory, "missing", "index-001.md"),
-			}),
+			jobOf(
+				directory,
+				{
+					summary: "## Pages\n- 更早的历史",
+					ours: true,
+					groups: [],
+					indexRef: legacyRef,
+				},
+				4,
+			),
 		);
 
-		expect(artifact.indexRef).toContain("missing");
-		expect(artifact.indexRef).toContain("index-001.md");
-		expect(artifact.summary).toContain("旧");
-		expect(
-			existsSync(
-				join(directory, "pages", "session0", "leaf0001", "index-001.md"),
-			),
-		).toBe(false);
+		const root = await readFile(artifact.indexRef ?? "", "utf8");
+		expect(root).toContain("p001-p003");
+		expect(root).toContain("p004-p004");
+		expect(root).not.toContain("/legacy/");
+		const paths = [...root.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+		expect(paths).toHaveLength(2);
+		expect(paths[0]).toBe(legacyRef.replaceAll("\\", "/"));
+		expect(await readFile(paths[0] ?? "", "utf8")).toBe(planted);
+		expect(await readFile(paths[1] ?? "", "utf8")).toContain("- 实现落地");
+		expect(artifact.summary).toContain("早期 4 组");
+		expect(artifact.summary).not.toContain("旧3");
 	});
+
+	it("rejects an indivisible oversized group before writing anything", async () => {
+		const directory = await temporaryDir();
+		const job = jobOf(directory, {
+			ours: true,
+			summary: "## Pages",
+			groups: [group("字".repeat(9000))],
+		});
+		await expect(prepare(job)).rejects.toThrow(
+			"archive index exceeds read limit",
+		);
+		expect(existsSync(job.target.dir)).toBe(false);
+	});
+
+	it("splits UTF-8 groups by bytes without truncating their pointers", async () => {
+		const directory = await temporaryDir();
+		const pointer = "字".repeat(8400);
+		const groups = [1, 2].map((n) => ({
+			from: n,
+			to: n,
+			topic: `group ${n}`,
+			pointers: [{ when: pointer, path: `/p00${n}-t1-2-abcd1234.md` }],
+		}));
+		const artifact = await run(
+			jobOf(directory, { ours: true, summary: "## Pages", groups }, 3),
+		);
+		const root = await readFile(artifact.indexRef ?? "", "utf8");
+		const links = indexLinks(root) ?? [];
+		expect(links).toHaveLength(2);
+		for (const [i, link] of links.entries()) {
+			const text = await readFile(link.path, "utf8");
+			expect(Buffer.byteLength(text)).toBeLessThanOrEqual(48 * 1024);
+			expect(text).toContain(
+				`When checking ${pointer}, read \`/p00${i + 1}-t1-2-abcd1234.md\``,
+			);
+		}
+	});
+
+	it("seals a pending flat index on overflow and reaches both batches from the new root", async () => {
+		const directory = await temporaryDir();
+		const job = jobOf(directory, { ours: false, summary: "", groups: [] });
+		// 每批能独立放进平铺索引，合并才会触发分段。
+		job.config.prompt.pointer = `${"字".repeat(8400)} {topic} \`{path}\``;
+		const first = await prepare(job);
+		const next = jobOf(
+			directory,
+			{ ...first.directory, ours: true, pending: first.commit },
+			2,
+		);
+		const second = await prepare({
+			...next,
+			config: job.config,
+			target: { ...next.target, branchLeafId: "leaf0002" },
+		});
+		expect(existsSync(job.target.dir)).toBe(false);
+		await commitPrewarm(second.commit);
+
+		const root = await readFile(second.directory.indexRef ?? "", "utf8");
+		const links = indexLinks(root) ?? [];
+		expect(links).toMatchObject([
+			{ from: 1, to: 1, path: first.directory.indexRef?.replaceAll("\\", "/") },
+			{ from: 2, to: 2 },
+		]);
+		for (const [i, link] of links.entries()) {
+			const body = await readFile(link.path, "utf8");
+			expect(indexLinks(body)).toBeUndefined();
+			expect(body).toContain(`p00${i + 1}-t1-2-abcd1234.md`);
+		}
+	});
+
+	it("retains pending children but not the superseded root across a navigation split", async () => {
+		const directory = await temporaryDir();
+		// 只触发行数上限。每组跨越半个文件，不能从组中间切开。
+		const groups = Array.from({ length: 8 }, (_, i) => ({
+			...group(`old-${i}`),
+			from: i + 1,
+			to: i + 1,
+			pointers: [
+				{
+					when: "x\n".repeat(950),
+					path: `/history/p00${i + 1}-t1-2-abcd1234.md`,
+				},
+			],
+		}));
+		const first = await prepare(
+			jobOf(directory, { ours: true, summary: "## Pages", groups }, 9),
+		);
+		const next = jobOf(
+			directory,
+			{
+				...first.directory,
+				ours: true,
+				pending: first.commit,
+			},
+			10,
+		);
+		const second = await prepare({
+			...next,
+			target: { ...next.target, branchLeafId: "leaf0002" },
+		});
+		expect(existsSync(next.target.dir)).toBe(false);
+		await commitPrewarm(second.commit);
+		expect(existsSync(first.directory.indexRef ?? "")).toBe(false);
+
+		const root = await readFile(second.directory.indexRef ?? "", "utf8");
+		const links = indexLinks(root);
+		expect(links).toMatchObject([
+			{ depth: 1, from: 1, to: 9 },
+			{ depth: 0, from: 10, to: 10 },
+		]);
+		const branch = await readFile(links?.[0]?.path ?? "", "utf8");
+		const children = indexLinks(branch) ?? [];
+		expect(children).toHaveLength(8);
+		for (const [i, child] of children.entries()) {
+			const text = await readFile(child.path, "utf8");
+			expect(text).toContain(`- old-${i}\n`);
+			expect(text).toContain(`/history/p00${i + 1}-t1-2-abcd1234.md`);
+			expect(text.split("\n").length).toBeLessThanOrEqual(2000);
+		}
+		expect(await readFile(links?.[1]?.path ?? "", "utf8")).toContain(
+			"- 实现落地",
+		);
+	});
+
+	it.each(["missing", "empty"])(
+		"does not start a move when the previous index file is %s",
+		async (state) => {
+			const directory = await temporaryDir();
+			const indexRef = join(directory, "index-001.md");
+			if (state === "empty") await writeFile(indexRef, "");
+			const artifact = await run(
+				jobOf(directory, {
+					summary: `## Pages\n- 更早的历史：旧 …\n  When checking 早期 1 组（p001-p001）, read \`${indexRef}\``,
+					ours: true,
+					groups: [group("旧")],
+					indexRef,
+				}),
+			);
+
+			expect(artifact.indexRef).toBe(indexRef);
+			expect(artifact.summary).toContain("旧");
+			expect(
+				existsSync(
+					join(directory, "pages", "session0", "leaf0001", "index-002.md"),
+				),
+			).toBe(false);
+		},
+	);
 });

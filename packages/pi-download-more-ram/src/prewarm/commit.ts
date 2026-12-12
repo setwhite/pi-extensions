@@ -1,16 +1,16 @@
-import { writeIndexFile, writePage } from "../pages/index.ts";
-import type { PreparedCompaction } from "./types.ts";
+import {
+	writeIndexFile,
+	writePage,
+	writePreparedPage,
+} from "../pages/index.ts";
+import type { PrewarmCommit } from "./types.ts";
 
-export async function commitPrewarm(
-	artifact: PreparedCompaction,
-): Promise<void> {
-	const pending = artifact.commit;
-	if (pending === undefined) return;
+export async function commitPrewarm(pending: PrewarmCommit): Promise<void> {
 	for (const planned of pending.pages) {
-		await writePage(planned.page, planned.target);
+		if ("file" in planned) await writePreparedPage(planned.file);
+		else await writePage(planned.page, planned.target);
 	}
-	const { index } = pending;
-	if (index !== undefined) {
+	for (const index of pending.indexes ?? []) {
 		await writeIndexFile(index.target, index.number, index.content);
 	}
 }

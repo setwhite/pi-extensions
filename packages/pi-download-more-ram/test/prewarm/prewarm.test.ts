@@ -7,9 +7,9 @@ import type { Config } from "../../src/config/index.ts";
 import { DEFAULTS } from "../../src/config/index.ts";
 import type { PagePlan, PageWriteTarget } from "../../src/pages/index.ts";
 import {
-	type PreparedCompaction,
 	PrewarmController,
 	type PrewarmJob,
+	type PrewarmResult,
 	type PrewarmStream,
 	type PrewarmWait,
 } from "../../src/prewarm/index.ts";
@@ -54,15 +54,27 @@ function assistant(
 }
 
 function streamOf(
-	answer: (call: number) => FakeAssistant,
+	answer: (call: number) => FakeAssistant | Promise<FakeAssistant>,
 ): PrewarmStream & { calls: number } {
 	let calls = 0;
 	const stream = (() => {
-		calls += 1;
-		return { result: async () => answer(calls) };
+		const call = ++calls;
+		return { result: async () => answer(call) };
 	}) as unknown as PrewarmStream & { calls: number };
 	Object.defineProperty(stream, "calls", { get: () => calls });
 	return stream;
+}
+
+function delayedFirstRequest() {
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const stream = streamOf(async (call) => {
+		if (call === 1) await gate;
+		return assistant("p001 实现落地");
+	});
+	return { controller: new PrewarmController({ stream }), release };
 }
 
 function config(patch: Partial<Config["index"]> = {}): Config {
@@ -130,7 +142,7 @@ function jobOf(
 		model: { id: "model" } as PrewarmJob["model"],
 		sessionId: target.sessionId,
 		pages: [{ page, target, entry }],
-		previous: { ours: false, groups: [], pages: [] },
+		previous: { ours: false, summary: "", groups: [], pages: [] },
 		target,
 		config: options.config ?? config(),
 	};
@@ -142,7 +154,7 @@ async function run(
 		stream?: PrewarmStream;
 		sleep?: (ms: number) => Promise<void>;
 	} = {},
-): Promise<{ artifact: PreparedCompaction | undefined; result: PrewarmWait }> {
+): Promise<{ artifact: PrewarmResult | undefined; result: PrewarmWait }> {
 	let sleeper = options.sleep;
 	if (sleeper !== undefined) {
 		const record = sleeper;
@@ -210,8 +222,33 @@ describe("prewarm request", () => {
 			stream: streamOf(() => assistant("")),
 		});
 
-		expect(artifact?.summary).toContain("When checking 实现落地, read");
-		expect(artifact?.summary).toContain("p001-t1-2-abcd1234.md");
+		expect(artifact?.directory.summary).toContain(
+			"When checking 实现落地, read",
+		);
+		expect(artifact?.directory.summary).toContain("p001-t1-2-abcd1234.md");
+	});
+
+	it("does not count an inherited hot tool page as cold coverage", async () => {
+		const job = jobOf(await temporaryDir());
+		const offload = {
+			number: 1,
+			from: 5,
+			to: 5,
+			task: "tool",
+			path: "tool.md",
+		};
+		const { artifact } = await run({
+			...job,
+			previous: { ours: true, summary: "", groups: [], pages: [offload] },
+			pages: job.pages.map(({ entry }) => ({
+				page: pagePlan(2),
+				entry: { ...entry, number: 2, path: "cold.md" },
+				target: job.target,
+			})),
+		});
+
+		expect(artifact?.directory.pages).toContainEqual(offload);
+		expect(artifact?.coveredTo).toBe(2);
 	});
 
 	it("does not send a second request for the same leaf", async () => {
@@ -228,6 +265,35 @@ describe("prewarm request", () => {
 });
 
 describe("prewarm retries", () => {
+	it("remembers a background failure until retry and keeps a ready result on refresh failure", async () => {
+		const job = jobOf(await temporaryDir());
+		const stream = streamOf((call) =>
+			call === 2
+				? assistant("p001 已就绪")
+				: assistant("", {
+						stopReason: "error",
+						errorMessage: "provider aborted connection",
+					}),
+		);
+		const controller = new PrewarmController({ stream });
+		const failure = await controller.start(job);
+		expect(failure).toEqual({
+			kind: "failed",
+			message: "provider aborted connection",
+		});
+		expect(await controller.wait(job.key, 0, undefined)).toEqual(failure);
+
+		const ready = await controller.start(job);
+		expect(ready.kind).toBe("ready");
+		expect(await controller.start(job)).toEqual(failure);
+		expect(await controller.wait(job.key, 0, undefined)).toEqual(ready);
+
+		const other = { ...job, key: "other-branch" };
+		expect(await controller.start(other)).toEqual(failure);
+		expect(await controller.wait(other.key, 0, undefined)).toEqual(failure);
+		expect(controller.readyFor(job.key)).toBeUndefined();
+	});
+
 	it("retries 429 with exponential backoff then gives up", async () => {
 		const directory = await temporaryDir();
 		const job = jobOf(directory, {
@@ -335,38 +401,66 @@ describe("prewarm abort and wait", () => {
 		expect(existsSync(join(directory, "pages"))).toBe(false);
 	});
 
-	it("waits for a slow request that finishes before the deadline", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory);
-		const controller = new PrewarmController({
-			stream: (() => ({
-				result: async () => {
-					await new Promise((resolve) => setTimeout(resolve, 10));
-					return assistant("p001 实现落地：页文件怎么写");
-				},
-			})) as unknown as PrewarmStream,
-		});
+	it("ignores a cancelled wait for another branch during a refresh", async () => {
+		const job = jobOf(await temporaryDir());
+		const stream = streamOf((call) =>
+			call === 1
+				? assistant("p001 已就绪")
+				: new Promise<FakeAssistant>(() => undefined),
+		);
+		const controller = new PrewarmController({ stream });
+		const ready = await controller.start(job);
+		expect(ready.kind).toBe("ready");
 		controller.start(job);
 
-		const result = await controller.wait(job.key, 500, undefined);
-
-		expect(result.kind).toBe("ready");
+		expect(await controller.wait("other", 0, AbortSignal.abort())).toEqual({
+			kind: "none",
+		});
+		expect(controller.hasInflight(job.key)).toBe(true);
+		expect(await controller.wait(job.key, 0, undefined)).toBe(ready);
+		controller.abortAll();
 	});
 
-	it("times out without resolving the request", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory);
+	it("releases a replaced branch's wait even when the provider ignores abort", async () => {
+		const job = jobOf(await temporaryDir());
 		const controller = new PrewarmController({
 			stream: (() => ({
 				result: () => new Promise(() => undefined),
 			})) as unknown as PrewarmStream,
 		});
 		controller.start(job);
+		const old = controller.wait(job.key, 50, undefined);
+		const next = { ...job, key: "next" };
+		controller.start(next);
 
-		const result = await controller.wait(job.key, 10, undefined);
-
-		expect(result).toEqual({ kind: "timeout" });
+		expect(await old).toEqual({ kind: "aborted" });
+		expect(controller.hasInflight(next.key)).toBe(true);
 		controller.abortAll();
+	});
+
+	it("waits for a slow request that finishes before the deadline", async () => {
+		const directory = await temporaryDir();
+		const job = jobOf(directory);
+		const { controller, release } = delayedFirstRequest();
+		controller.start(job);
+
+		const pending = controller.wait(job.key, 500, undefined);
+		release();
+		expect((await pending).kind).toBe("ready");
+	});
+
+	it("keeps the same request available after a wait timeout", async () => {
+		const job = jobOf(await temporaryDir());
+		const { controller, release } = delayedFirstRequest();
+		const running = controller.start(job);
+		expect(await controller.wait(job.key, 0, undefined)).toEqual({
+			kind: "timeout",
+		});
+		expect(controller.start(job)).toBe(running);
+		release();
+		const ready = await running;
+		expect(ready.kind).toBe("ready");
+		expect(await controller.wait(job.key, 0, undefined)).toEqual(ready);
 	});
 
 	it("leaves no files when a ready result races with an abort", async () => {
@@ -377,39 +471,32 @@ describe("prewarm abort and wait", () => {
 				result: async () => assistant("p001 实现落地：页文件怎么写"),
 			})) as unknown as PrewarmStream,
 		});
-		controller.start(job);
+		const running = controller.start(job);
 		const abort = new AbortController();
 		const pending = controller.wait(job.key, 5_000, abort.signal);
 		abort.abort();
 
-		await pending;
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(await pending).toEqual({ kind: "aborted" });
+		expect(await running).toEqual({ kind: "aborted" });
 
 		expect(existsSync(join(directory, "pages"))).toBe(false);
 	});
 
-	it("aborts the in-flight request when the wait signal aborts", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory);
-		const controller = new PrewarmController({
-			stream: (() => ({
-				result: async () => {
-					await new Promise((resolve) => setTimeout(resolve, 40));
-					return assistant("p001 实现落地：页文件怎么写");
-				},
-			})) as unknown as PrewarmStream,
-		});
-		controller.start(job);
+	it("does not replace a retry with a late response after Esc", async () => {
+		const job = jobOf(await temporaryDir());
+		const { controller, release } = delayedFirstRequest();
+		const old = controller.start(job);
 		const abort = new AbortController();
 		const pending = controller.wait(job.key, 5_000, abort.signal);
 		abort.abort();
 
 		expect(await pending).toEqual({ kind: "aborted" });
 		expect(controller.hasInflight(job.key)).toBe(false);
-		await new Promise((resolve) => setTimeout(resolve, 80));
-
-		expect(controller.readyFor(job.key)).toBeUndefined();
-		expect(existsSync(join(directory, "pages"))).toBe(false);
+		const retry = await controller.start(job);
+		if (retry.kind !== "ready") throw new Error("retry failed");
+		release();
+		expect(await old).toEqual({ kind: "aborted" });
+		expect(controller.readyFor(job.key)).toBe(retry.artifact);
 	});
 
 	it("honours an already aborted wait signal", async () => {

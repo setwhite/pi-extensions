@@ -5,29 +5,65 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
 import { estimateTokens } from "../pages/index.ts";
-import type { PlanEntry } from "../plan/index.ts";
+import { historyTokens, type PlanEntry } from "../plan/index.ts";
 import { log } from "./status.ts";
-import { firstLine, isRecord } from "./text.ts";
-import type { AgentMessage, BranchView, ViewEntry } from "./types.ts";
+import { isRecord } from "./text.ts";
+import type { AgentMessage, ViewEntry } from "./types.ts";
 
-export function projectBranch(ctx: ExtensionContext, config: Config) {
+/** 一次事件只取一次分支，规划切点与组装目录使用同一份投影。 */
+export function snapshot(ctx: ExtensionContext, config: Config) {
+	const usage = ctx.getContextUsage();
+	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
+	if (contextWindow === undefined || contextWindow <= 0) return undefined;
+
 	const branch = ctx.sessionManager.getBranch();
-	const view = project(branch, ctx.sessionManager.buildSessionProjection());
-	if (view.missingSources > 0) {
+	const { entries, missingSources } = project(
+		branch,
+		ctx.sessionManager.buildSessionProjection(),
+	);
+	if (missingSources > 0) {
 		log(
 			ctx,
 			config,
 			"debug",
-			`projection entries skipped for missing branch index: ${view.missingSources}`,
+			`projection entries skipped for missing branch index: ${missingSources}`,
 		);
 	}
-	return { branch, view };
+	const root = branch[0]?.id;
+	return {
+		config,
+		branch,
+		entries,
+		contextWindow,
+		history: historyTokens(entries, usage?.tokens ?? null),
+		key:
+			root === undefined
+				? undefined
+				: `${ctx.sessionManager.getSessionId()}:${root}`,
+	};
+}
+
+export type Snapshot = NonNullable<ReturnType<typeof snapshot>>;
+
+/** 切点按宿主投影取；压缩摘要是合成消息，不是需要换出的原文。 */
+export function uncoveredEntries(
+	{ branch, entries }: Snapshot,
+	cut: number,
+	coveredTo = 0,
+): ViewEntry[] {
+	return entries
+		.slice(0, cut)
+		.filter(
+			(entry) =>
+				entry.rawIndex >= coveredTo &&
+				branch[entry.rawIndex]?.type !== "compaction",
+		);
 }
 
 export function project(
 	branch: readonly SessionEntry[],
 	projection: SessionProjection,
-): BranchView {
+) {
 	const indices = new Map(branch.map((entry, index) => [entry.id, index]));
 	const commands = toolCommands(branch);
 	const edited = new Set<string>();
@@ -37,9 +73,7 @@ export function project(
 		}
 	}
 
-	const entries: PlanEntry[] = [];
-	const byId = new Map<string, ViewEntry>();
-	let task = "";
+	const entries: ViewEntry[] = [];
 	let missingSources = 0;
 	for (const projected of projection.entries) {
 		const source = projected.sourceEntry;
@@ -57,7 +91,6 @@ export function project(
 			(message) => message.role !== "system",
 		);
 		const kind = kindOf(source, role);
-		if (kind === "user") task = firstLine(text) || task;
 		const toolCallIds = projected.messages.flatMap((message) =>
 			toolCalls(message).map((call) => call.id),
 		);
@@ -65,27 +98,22 @@ export function project(
 			(message) => message.role === "toolResult",
 		);
 		const toolCallId = result?.toolCallId;
-		const view: ViewEntry = {
-			plan: {
-				id: source.id,
-				kind,
-				tokens: estimateTokens(text),
-				...(toolCallIds.length === 0 ? {} : { toolCallIds }),
-				...(toolCallId === undefined ? {} : { toolCallId }),
-				...(edited.has(source.id) ? { offloaded: true } : {}),
-			},
+		entries.push({
+			id: source.id,
+			kind,
+			tokens: estimateTokens(text),
+			...(toolCallIds.length === 0 ? {} : { toolCallIds }),
+			...(toolCallId === undefined ? {} : { toolCallId }),
+			...(edited.has(source.id) ? { offloaded: true } : {}),
 			rawIndex,
 			text,
 			...(result?.toolName === undefined ? {} : { toolName: result.toolName }),
 			...(toolCallId === undefined || !commands.has(toolCallId)
 				? {}
 				: { command: commands.get(toolCallId) }),
-			task,
-		};
-		entries.push(view.plan);
-		byId.set(view.plan.id, view);
+		});
 	}
-	return { entries, byId, missingSources };
+	return { entries, missingSources };
 }
 
 function kindOf(
@@ -139,7 +167,7 @@ function messageText(message: AgentMessage): string {
 	return "";
 }
 
-function contentText(content: unknown): string {
+export function contentText(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	return content

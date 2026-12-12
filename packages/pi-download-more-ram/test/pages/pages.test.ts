@@ -22,8 +22,11 @@ import {
 	type PageTurn,
 	pageNumbersIn,
 	planPages,
+	preparePageFile,
 	readPageListEntry,
+	renderNavigation,
 	writePage,
+	writePreparedPage,
 } from "../../src/pages/index.ts";
 
 vi.mock(import("node:fs/promises"), { spy: true });
@@ -237,6 +240,19 @@ describe("writePage", () => {
 		expect(parts[2]).toMatch(/^p001-t140-142-[0-9a-f]{8}\.md$/);
 	});
 
+	it("commits the exact preview without writing or reserving a number early", async () => {
+		const dir = await temporaryDir();
+		const target = { dir, sessionId: "session", branchLeafId: "leaf" };
+		const plan = onePage(turn(entry(1, "user", "预热快照")));
+		const file = await preparePageFile(plan, target);
+
+		expect(await readdir(dir)).toEqual([]);
+		expect(await writePreparedPage(file)).toBe(file.path);
+		expect(await readFile(file.path, "utf8")).toBe(file.content);
+		expect(await nextPageNumber(target, [])).toBe(2);
+		expect(await writePage(plan, target)).toBe(file.path);
+	});
+
 	it("skips the second write and keeps the mtime", async () => {
 		const directory = await temporaryDir();
 		const target = {
@@ -254,6 +270,17 @@ describe("writePage", () => {
 		expect(second).toBe(first);
 		expect(after.mtimeMs).toBe(before.mtimeMs);
 		expect(await readdir(join(directory, "s", "b"))).toEqual([basename(first)]);
+	});
+
+	it("rejects a conflicting page instead of silently accepting the old contents", async () => {
+		const dir = await temporaryDir();
+		const target = { dir, sessionId: "s", branchLeafId: "b" };
+		const plan = onePage(turn(entry(1, "user", "expected")));
+		const path = await writePage(plan, target);
+		await writeFile(path, "different");
+
+		await expect(writePage(plan, target)).rejects.toThrow();
+		expect(await readFile(path, "utf8")).toBe("different");
 	});
 
 	it("honors custom page templates", async () => {
@@ -479,6 +506,130 @@ describe("readPageListEntry", () => {
 });
 
 describe("cleanExpiredPages", () => {
+	it("keeps the high-water mark when cleaning a page left before the counter update", async () => {
+		const dir = await temporaryDir();
+		const target = { dir, sessionId: "s" };
+		const branch = join(dir, "s", "b");
+		await mkdir(branch, { recursive: true });
+		const orphan = join(branch, "p008-t1-1-abcdef12.md");
+		await writeFile(orphan, "partial commit");
+		await utimes(orphan, new Date(0), new Date(0));
+
+		expect(
+			await cleanExpiredPages(target, 7, { entryIds: ["b"], references: [] }),
+		).toBe(1);
+		expect(await nextPageNumber(target)).toBe(9);
+	});
+
+	it("does not reuse cleaned page numbers after counter corruption", async () => {
+		const dir = await temporaryDir();
+		const target = { dir, sessionId: "s", branchLeafId: "b" };
+		const plan = onePage(turn(entry(1, "user", "old")));
+		const path = await writePage({ ...plan, number: 19 }, target);
+		await utimes(path, new Date(0), new Date(0));
+		expect(
+			await cleanExpiredPages(target, 7, { entryIds: ["b"], references: [] }),
+		).toBe(1);
+
+		const counter = join(dir, "s", ".next-page");
+		await writeFile(counter, "corrupt");
+		expect(await nextPageNumber(target)).toBe(20);
+		await writeFile(counter, "2");
+		expect(await nextPageNumber(target)).toBe(20);
+	});
+
+	it("repairs a corrupt cleanup floor from the main counter before deleting", async () => {
+		const dir = await temporaryDir();
+		const target = { dir, sessionId: "s", branchLeafId: "b" };
+		const path = await writePage(
+			onePage(turn(entry(1, "user", "old"))),
+			target,
+		);
+		await utimes(path, new Date(0), new Date(0));
+		const counter = join(dir, "s", ".next-page");
+		await writeFile(counter, "20");
+		await writeFile(join(dir, "s", ".next-page-floor"), "invalid");
+
+		expect(await nextPageNumber(target)).toBe(20);
+		expect(
+			await cleanExpiredPages(target, 7, { entryIds: ["b"], references: [] }),
+		).toBe(1);
+		await rm(counter);
+		expect(await nextPageNumber(target)).toBe(20);
+	});
+
+	it("does not clean another session's leaf under the same eight-character prefix", async () => {
+		const dir = await temporaryDir();
+		const target = { dir, sessionId: "12345678-a", branchLeafId: "mine" };
+		const foreign = await writePage(onePage(turn(entry(1, "user", "other"))), {
+			dir,
+			sessionId: "12345678-b",
+			branchLeafId: "theirs",
+		});
+		await utimes(foreign, new Date(0), new Date(0));
+
+		expect(
+			await cleanExpiredPages(target, 7, {
+				entryIds: ["mine"],
+				references: [],
+			}),
+		).toBe(0);
+		expect(await readFile(foreign, "utf8")).toContain("other");
+	});
+
+	it("checks index-only references before deleting any expired pages", async () => {
+		const dir = await temporaryDir();
+		const target = { dir, sessionId: "s", branchLeafId: "b" };
+		const page = await writePage(
+			onePage(turn(entry(1, "user", "indexed"))),
+			target,
+		);
+		await utimes(page, new Date(0), new Date(0));
+		const orphan = join(dir, "s", "b", "p002-t5-6-12345678.md");
+		await writeFile(orphan, "unreferenced");
+		await utimes(orphan, new Date(0), new Date(0));
+		const index = join(dir, "s", "b", "index-001.md");
+		const options = { entryIds: ["b"], references: [index] };
+
+		await expect(cleanExpiredPages(target, 7, options)).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+		expect(await stat(orphan)).toBeDefined();
+		await writeFile(index, "");
+		await expect(cleanExpiredPages(target, 7, options)).rejects.toThrow(
+			"index-001.md",
+		);
+		expect(await stat(page)).toBeDefined();
+		expect(await stat(orphan)).toBeDefined();
+
+		const child = join(dir, "s", "b", "index-002.md");
+		const nav = renderNavigation([
+			{ path: child, from: 1, to: 1, depth: 0, count: 1, topic: "indexed" },
+		]);
+		await writeFile(index, nav);
+		await expect(cleanExpiredPages(target, 7, options)).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+		expect(await stat(orphan)).toBeDefined();
+
+		await writeFile(child, nav);
+		await expect(cleanExpiredPages(target, 7, options)).rejects.toThrow(
+			"invalid index depth",
+		);
+		expect(await stat(orphan)).toBeDefined();
+
+		await writeFile(child, `When checking history, read ${page}\n`);
+		await writeFile(index, nav.split("\n")[0] ?? "");
+		await expect(cleanExpiredPages(target, 7, options)).rejects.toThrow(
+			"invalid archive index",
+		);
+		expect(await stat(orphan)).toBeDefined();
+		await writeFile(index, nav);
+		expect(await cleanExpiredPages(target, 7, options)).toBe(1);
+		await expect(stat(orphan)).rejects.toMatchObject({ code: "ENOENT" });
+		expect(await readFile(page, "utf8")).toContain("indexed");
+	});
+
 	it("removes expired pages but keeps the page counter and fresh pages", async () => {
 		const directory = await temporaryDir();
 		const target = { dir: directory, sessionId: "s", branchLeafId: "b" };
@@ -498,7 +649,11 @@ describe("cleanExpiredPages", () => {
 		);
 
 		expect(
-			await cleanExpiredPages({ dir: directory, sessionId: "s" }, 7, now),
+			await cleanExpiredPages(target, 7, {
+				entryIds: ["b"],
+				references: [],
+				now,
+			}),
 		).toBe(1);
 		expect(await stat(oldPath).catch(() => undefined)).toBeUndefined();
 		expect(await stat(freshPath)).toBeDefined();

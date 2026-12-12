@@ -1,17 +1,26 @@
 export { cleanExpiredPages } from "./clean.ts";
 export {
 	pagePathFor,
+	preparePageFile,
 	readPageListEntry,
 	readTextFile,
 	renderTurn,
 	writePage,
+	writePreparedPage,
 } from "./file.ts";
+export { type IndexLink, indexLinks, renderNavigation } from "./navigation.ts";
 export {
 	nextIndexNumber,
 	nextPageNumber,
 	writeIndexFile,
 } from "./number.ts";
-export { indexNumberOf, indexPathFor, pad, pageNumbersIn } from "./path.ts";
+export {
+	indexNumberOf,
+	indexPathFor,
+	pad,
+	pageNamesIn,
+	pageNumbersIn,
+} from "./path.ts";
 export { estimateTokens, planPages } from "./plan.ts";
 export type {
 	PageEntry,

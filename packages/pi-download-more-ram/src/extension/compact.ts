@@ -4,11 +4,10 @@ import type {
 	SessionBeforeCompactResult,
 } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import { commitArtifact, usable } from "./artifact.ts";
-import { detailsOf } from "./details.ts";
+import { commitArtifact } from "./artifact.ts";
+import { fromPrepared } from "./details.ts";
 import { preflight } from "./preflight.ts";
-import { readyPrewarm } from "./prewarm.ts";
-import { projectBranch } from "./project.ts";
+import { snapshot } from "./project.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function compact(
@@ -19,50 +18,35 @@ export async function compact(
 ): Promise<SessionBeforeCompactResult | undefined> {
 	const config = state.config;
 	if (config?.watermark.enabled !== true) return undefined;
-	const takeover =
-		event.reason === "manual"
-			? config.compaction.takeoverManual
-			: config.compaction.takeoverAuto;
+	const manual = event.reason === "manual";
+	const takeover = manual
+		? config.compaction.takeoverManual
+		: config.compaction.takeoverAuto;
 	if (!takeover) return undefined;
 
-	const usage = ctx.getContextUsage();
-	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
-	if (contextWindow === undefined || contextWindow <= 0) return undefined;
-
-	const { branch, view } = projectBranch(ctx, config);
-	const artifact = options.prepared?.(ctx) ?? readyPrewarm(state, ctx, branch);
-	if (!usable(artifact)) return skipCompaction(state, config);
-	const checked = preflight({
-		config,
-		branch,
-		view,
-		artifact,
-		contextWindow,
-		usageTokens: usage?.tokens ?? null,
-		manual: event.reason === "manual",
-		allowOffload: false,
-	});
-	if (checked.kind === "cancel") return { cancel: true };
+	const current = snapshot(ctx, config);
+	if (!current) return undefined;
+	const artifact = options.prepared
+		? fromPrepared(current, options.prepared(ctx))
+		: current.key === undefined
+			? undefined
+			: state.controller?.readyFor(current.key);
+	if (!artifact) return skipCompaction(state, config);
+	const checked = preflight(current, artifact, manual ? "manual" : "auto");
 	if (checked.kind === "skip") return skipCompaction(state, config);
-	const { plan, previous, ours, summary } = checked;
+	if (checked.kind === "below" || event.signal.aborted) return { cancel: true };
 
-	if (event.signal.aborted) return { cancel: true };
-	if (!(await commitArtifact(state, ctx, config, artifact))) {
-		return { cancel: true };
-	}
-	state.skips = 0;
+	const result = await commitArtifact(state, ctx, options, checked);
+	if (!result) return { cancel: true };
 	return {
 		compaction: {
-			summary,
-			firstKeptEntryId: plan.firstKeptEntryId,
+			...result.compaction,
 			tokensBefore: event.preparation.tokensBefore,
-			details: detailsOf(previous, ours, artifact, []),
-			usage: artifact.usage?.usage,
 		},
 	};
 }
 
-export function skipCompaction(
+function skipCompaction(
 	state: State,
 	config: Config,
 ): SessionBeforeCompactResult | undefined {

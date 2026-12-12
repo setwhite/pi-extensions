@@ -16,7 +16,7 @@ import type {
 const UTF8 = new TextEncoder();
 const FINGERPRINT_CHARS = 8;
 
-/** 预热用的路径预览：不落盘，路径与 writePage 完全一致。 */
+/** 只预览路径；需要后续落盘时直接保留 preparePageFile 的结果。 */
 export async function pagePathFor(
 	page: PagePlan,
 	target: PageWriteTarget,
@@ -24,26 +24,36 @@ export async function pagePathFor(
 	return (await preparePageFile(page, target)).path;
 }
 
-/** 原件落盘：同路径二次写入直接跳过，绝不覆盖。返回页文件的绝对路径。 */
+/** 原件落盘：不覆盖同路径文件，内容冲突则拒绝提交。 */
 export async function writePage(
 	page: PagePlan,
 	target: PageWriteTarget,
 ): Promise<string> {
-	const prepared = await preparePageFile(page, target);
-	await mkdir(dirname(prepared.path), { recursive: true });
-	await writeImmutable(prepared.path, prepared.content);
-	await rememberNextPage(target, page.number);
-	return prepared.path;
+	return writePreparedPage(await preparePageFile(page, target));
 }
 
-async function preparePageFile(
+export async function writePreparedPage(
+	file: PreparedPageFile,
+): Promise<string> {
+	await mkdir(dirname(file.path), { recursive: true });
+	await writeImmutable(file.path, file.content);
+	await rememberNextPage(file.target, file.number);
+	return file.path;
+}
+
+export async function preparePageFile(
 	page: PagePlan,
 	target: PageWriteTarget,
 ): Promise<PreparedPageFile> {
 	const prompt = target.prompt ?? DEFAULTS.prompt;
 	const content = renderPage(page, prompt);
 	const fingerprint = await fingerprintOf(content);
-	return { path: pagePath(page, target, fingerprint), content };
+	return {
+		target,
+		number: page.number,
+		path: pagePath(page, target, fingerprint),
+		content,
+	};
 }
 
 /** 从页文件读回页号、轮次范围、任务行、user 首句与工具名；格式不符返回 undefined。 */
