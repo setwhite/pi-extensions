@@ -106,7 +106,8 @@ function jobOf(
 		pages: [{ page: plan, target, entry }],
 		previous: { ...previous, pages: [] },
 		target,
-		config: budget(25),
+		// 用最小预算触发索引搬运，不依赖系统临时目录的路径长度。
+		config: budget(1),
 	};
 }
 
