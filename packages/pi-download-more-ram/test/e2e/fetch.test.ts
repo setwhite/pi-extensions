@@ -229,7 +229,7 @@ describe("prewarm request over fetch", () => {
 		if (compaction?.type !== "compaction")
 			throw new Error("missing compaction");
 		expect(compaction.summary).toContain("端到端");
-		const pagePath = /read `([^`]+)`/.exec(compaction.summary ?? "")?.[1];
+		const pagePath = /^- `([^`]+)` 端到端/m.exec(compaction.summary ?? "")?.[1];
 		expect(pagePath).toBeDefined();
 		expect(await readFile(pagePath ?? "", "utf8")).toContain("## t1  user");
 	});

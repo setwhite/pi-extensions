@@ -13,7 +13,7 @@ import type {
 } from "../prewarm/index.ts";
 
 export const KIND = "pi-download-more-ram";
-export const VERSION = 1;
+export const VERSION = 2;
 
 export type AgentMessage = ProjectedSessionEntry["messages"][number];
 

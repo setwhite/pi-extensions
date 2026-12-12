@@ -13,8 +13,8 @@ export const DEFAULTS: Config = {
 	prewarm: { retries: 3, backoffMs: 2_000, waitMs: 180_000 },
 	compaction: { takeoverAuto: true, takeoverManual: true, maxSkips: 3 },
 	prompt: {
-		pagesHeader: "## Pages",
-		pointer: "When checking {topic}, read `{path}`",
+		pagesHeader: "## Pages\nRead original history on demand.",
+		pointer: "`{path}` {topic}",
 		pageHeading: "# {id}",
 		taskLine: "task: {task}",
 		archived: "When checking {about}, read `{path}`",

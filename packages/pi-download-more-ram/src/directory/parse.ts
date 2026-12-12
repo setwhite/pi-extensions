@@ -23,11 +23,6 @@ export function groupsForPages(
 		const hint =
 			hints.get(page.number) ??
 			truncate(firstLine(page.task) || "工具结果", maxPointerChars);
-		return {
-			from: page.number,
-			to: page.number,
-			topic: hint,
-			pointers: [{ when: hint, path: slash(page.path) }],
-		};
+		return { number: page.number, topic: hint, path: slash(page.path) };
 	});
 }

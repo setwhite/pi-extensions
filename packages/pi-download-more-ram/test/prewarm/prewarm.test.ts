@@ -208,9 +208,8 @@ describe("prewarm request", () => {
 		});
 
 		expect(artifact?.directory.summary).toContain(
-			"When checking 实现落地, read",
+			"p001-t1-2-abcd1234.md` 实现落地",
 		);
-		expect(artifact?.directory.summary).toContain("p001-t1-2-abcd1234.md");
 	});
 
 	it("does not count an inherited hot tool page as cold coverage", async () => {

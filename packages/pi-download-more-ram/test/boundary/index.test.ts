@@ -82,12 +82,11 @@ describe("prewarm wiring", () => {
 		expect(basename(indexRef)).toBe("index-002.md");
 		expect(compaction.summary).toContain(indexRef.replaceAll("\\", "/"));
 		const index = await readFile(indexRef, "utf8");
-		expect(index.split("\n").filter((line) => line.startsWith("- "))).toEqual([
-			"- First topic",
-			"- Second topic",
+		const { pages } = compaction.details as { pages: { path: string }[] };
+		expect(index.trimEnd().split("\n")).toEqual([
+			`- \`${pages[0]?.path.replaceAll("\\", "/")}\` First topic`,
+			`- \`${pages[1]?.path.replaceAll("\\", "/")}\` Second topic`,
 		]);
-		expect(index).toContain("When checking First topic, read");
-		expect(index).toContain("When checking Second topic, read");
 		const files = await readdir(pagesDir, { recursive: true });
 		expect(
 			files
@@ -135,13 +134,61 @@ describe("prewarm wiring", () => {
 			expect(basename(indexRef)).toBe("index-002.md");
 			expect(second.summary).toContain(indexRef.replaceAll("\\", "/"));
 			const index = await readFile(indexRef, "utf8");
-			expect(index.split("\n").filter((line) => line.startsWith("- "))).toEqual(
-				["- First topic", "- Second topic"],
-			);
+			expect(index.trimEnd().split("\n")).toEqual([
+				expect.stringMatching(/^- `.+\.md` First topic$/),
+				expect.stringMatching(/^- `.+\.md` Second topic$/),
+			]);
 			expect(second.summary.slice(0, nativeSummary.length)).toBe(nativeSummary);
 			expect(second.summary.split(nativeSummary)).toHaveLength(2);
 		},
 	);
+
+	it("reopens two batches using only each Base and the filenames in the summary", async () => {
+		const { manager, host, configPath } = await setup({
+			hotZone: 300,
+			minPageTokens: 1,
+			stream: twoDirectoryAnswers("p001 A\np002 B", "p003 C\np004 D"),
+		});
+		createWiring({ configPath })(host.api);
+		prewarmEntries(manager);
+		await finishPrewarm(host);
+		const first = await appendSettledCompaction(host, manager);
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		await finishPrewarm(host);
+		await appendSettledCompaction(host, manager);
+
+		const file = manager.getSessionFile();
+		if (!file) throw new Error("missing session file");
+		const latest = SessionManager.open(file).getLeafEntry();
+		if (latest?.type !== "compaction") throw new Error("missing compaction");
+		expect(latest.summary.startsWith(first.summary)).toBe(true);
+		const batches = latest.summary.split("Base: ").slice(1);
+		expect(batches).toHaveLength(2);
+		const paths: string[] = [];
+		for (const batch of batches) {
+			const [base, ...names] = [...batch.matchAll(/`([^`]+)`/g)].map(
+				(m) => m[1],
+			);
+			expect(names).toHaveLength(2);
+			for (const name of names) paths.push(`${base}${name}`);
+		}
+		const { pages } = latest.details as { pages: { path: string }[] };
+		expect(paths).toEqual(pages.map((page) => page.path.replaceAll("\\", "/")));
+		const files = await Promise.all(
+			paths.map((path) => readFile(path, "utf8")),
+		);
+		expect(files.map((text) => text.split("\n")[0])).toEqual([
+			"# p001",
+			"# p002",
+			"# p003",
+			"# p004",
+		]);
+	});
 
 	it("keeps every page reachable after reopening even if the model only describes an old page", async () => {
 		const { manager, host, configPath } = await setup({ hotZone: 300 });
@@ -179,7 +226,7 @@ describe("prewarm wiring", () => {
 		expect(pages.map((page) => page.number)).toEqual([1, 2]);
 		expect(latest.summary.startsWith(first.summary)).toBe(true);
 		const paths = Array.from(
-			latest.summary.matchAll(/read \x60([^\x60]+)\x60/g),
+			latest.summary.matchAll(/^- \x60([^\x60]+)\x60 /gm),
 			(match) => match[1],
 		);
 		expect(paths).toEqual(pages.map((page) => page.path.replaceAll("\\", "/")));
@@ -232,6 +279,6 @@ describe("prewarm wiring", () => {
 		const indexRef = (compaction.details as { indexRef?: string }).indexRef;
 		expect(indexRef).toContain("index-001.md");
 		const index = await readFile(indexRef ?? "", "utf8");
-		expect(index).toContain("- 实现落地");
+		expect(index).toContain(".md` 实现落地：页文件怎么写");
 	});
 });

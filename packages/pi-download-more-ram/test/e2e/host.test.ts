@@ -438,7 +438,7 @@ it("builds a missing directory once for manual compaction before the prewarm thr
 	expect(manager.getLeafEntry()).toMatchObject({
 		type: "compaction",
 		details: { kind: KIND },
-		summary: expect.stringContaining("- History"),
+		summary: expect.stringContaining(".md` History"),
 	});
 	expect(fetchModel).toHaveBeenCalledTimes(4);
 	expect(session.getSessionStats().tokens.total).toBe(15);
@@ -459,7 +459,7 @@ it("commits a ready manual compaction below the watermark without a model reques
 	).toEqual([
 		expect.objectContaining({
 			details: expect.objectContaining({ kind: KIND }),
-			summary: expect.stringContaining("- History"),
+			summary: expect.stringContaining(".md` History"),
 		}),
 	]);
 	expect(fetchModel).toHaveBeenCalledTimes(requests);

@@ -67,7 +67,7 @@ export function withTailInstruction<T>(
 	return [...messages, { role: "user", content: instruction, timestamp }];
 }
 
-/** 两行式：一行主题，若干行指针。组行不带页号与 token 数。 */
+/** 同一个目录只写一次回读说明。 */
 export function renderDirectory(
 	groups: readonly DirectoryGroup[],
 	prompts: DirectoryPrompts,
@@ -76,20 +76,43 @@ export function renderDirectory(
 	return body === "" ? "" : `${prompts.pagesHeader}\n${body}`;
 }
 
-/** 只渲染组行，不含 ## Pages；搬运文件与目录正文共用。 */
+function pointerLine(
+	prompts: DirectoryPrompts,
+	topic: string,
+	path: string,
+): string {
+	return prompts.pointer.replace(/\{topic\}|\{path\}/g, (key) =>
+		key === "{topic}" ? topic : slash(path),
+	);
+}
+
+function pageBase(group: DirectoryGroup | undefined): string {
+	if (!group || !("number" in group)) return "";
+	return group.path.slice(0, group.path.lastIndexOf("/") + 1);
+}
+
+/** 索引按单组调用，保持每行路径独立，不能依赖其他段的 Base。 */
 export function renderGroupLines(
 	groups: readonly DirectoryGroup[],
 	prompts: DirectoryPrompts,
 ): string {
 	const lines: string[] = [];
-	for (const group of groups) {
+	let base = "";
+	for (const [index, group] of groups.entries()) {
+		if ("number" in group) {
+			const dir = pageBase(group);
+			if (dir !== base) {
+				base = dir === pageBase(groups[index + 1]) ? dir : "";
+				if (base) lines.push(`Base: \`${base}\``);
+			}
+			const path = group.path.slice(base.length);
+			lines.push(`- ${pointerLine(prompts, group.topic, path)}`);
+			continue;
+		}
+		base = "";
 		lines.push(`- ${group.topic}`);
 		for (const pointer of group.pointers) {
-			lines.push(
-				`  ${prompts.pointer
-					.replaceAll("{topic}", pointer.when)
-					.replaceAll("{path}", slash(pointer.path))}`,
-			);
+			lines.push(`  ${pointerLine(prompts, pointer.when, pointer.path)}`);
 		}
 	}
 	return lines.join("\n");
@@ -104,14 +127,13 @@ export function inheritSummary(
 	groups: readonly DirectoryGroup[],
 	prompts: DirectoryPrompts,
 ): string {
-	const directory = renderDirectory(groups, prompts);
-	if (previous === undefined) return directory;
-	if (directory === "" || previous.summary === "") return directory;
+	if (!previous?.summary || groups.length === 0)
+		return renderDirectory(groups, prompts);
 	const separator = previous.summary.endsWith("\n") ? "" : "\n";
-	if (previous.ours) {
-		return `${previous.summary}${separator}${renderGroupLines(groups, prompts)}`;
-	}
-	return `${previous.summary}${separator}\n${directory}`;
+	const added = previous.ours
+		? renderGroupLines(groups, prompts)
+		: `\n${renderDirectory(groups, prompts)}`;
+	return `${previous.summary}${separator}${added}`;
 }
 
 export function directoryBudget(

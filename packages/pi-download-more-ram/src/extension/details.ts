@@ -62,7 +62,11 @@ function* directoryPaths(details: Record<string, unknown>): Iterable<string> {
 	}
 	if (Array.isArray(details.groups)) {
 		for (const group of details.groups) {
-			for (const pointer of group.pointers) yield pointer.path;
+			if ("number" in group) {
+				yield group.path;
+			} else {
+				for (const pointer of group.pointers) yield pointer.path;
+			}
 		}
 	}
 	if (typeof details.indexRef === "string") yield details.indexRef;

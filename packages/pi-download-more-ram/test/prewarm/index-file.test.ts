@@ -143,7 +143,7 @@ describe("index files", () => {
 		const index = await readFile(artifact.indexRef ?? "", "utf8");
 		expect(index).toContain("- 旧一");
 		expect(index).toContain("- 旧二");
-		expect(index).toContain("- 实现落地");
+		expect(index).toContain("p001-t1-2-abcd1234.md` 实现落地");
 		expect(artifact.groups).toEqual([]);
 	});
 
@@ -156,6 +156,7 @@ describe("index files", () => {
 
 		expect(second.indexRef).toContain("index-002.md");
 		expect(second.summary).toContain("index-002.md");
+		expect(second.summary).toContain("- 更早的历史：实现落地，");
 		const before = await readFile(first.indexRef ?? "", "utf8");
 		const after = await readFile(second.indexRef ?? "", "utf8");
 		expect(after.startsWith(before.trimEnd())).toBe(true);
@@ -256,7 +257,9 @@ describe("index files", () => {
 		expect(paths).toHaveLength(2);
 		expect(paths[0]).toBe(legacyRef.replaceAll("\\", "/"));
 		expect(await readFile(paths[0] ?? "", "utf8")).toBe(planted);
-		expect(await readFile(paths[1] ?? "", "utf8")).toContain("- 实现落地");
+		expect(await readFile(paths[1] ?? "", "utf8")).toContain(
+			"p004-t1-2-abcd1234.md` 实现落地",
+		);
 		expect(artifact.summary).toContain("早期 4 组");
 		expect(artifact.summary).not.toContain("旧3");
 	});
@@ -292,9 +295,7 @@ describe("index files", () => {
 		for (const [i, link] of links.entries()) {
 			const text = await readFile(link.path, "utf8");
 			expect(Buffer.byteLength(text)).toBeLessThanOrEqual(48 * 1024);
-			expect(text).toContain(
-				`When checking ${pointer}, read \`/p00${i + 1}-t1-2-abcd1234.md\``,
-			);
+			expect(text).toContain(`  \`/p00${i + 1}-t1-2-abcd1234.md\` ${pointer}`);
 		}
 	});
 
@@ -380,7 +381,7 @@ describe("index files", () => {
 			expect(text.split("\n").length).toBeLessThanOrEqual(2000);
 		}
 		expect(await readFile(links?.[1]?.path ?? "", "utf8")).toContain(
-			"- 实现落地",
+			"p010-t1-2-abcd1234.md` 实现落地",
 		);
 	});
 

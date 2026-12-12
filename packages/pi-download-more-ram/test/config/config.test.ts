@@ -51,8 +51,8 @@ describe("loadConfig", () => {
 				maxSkips: 3,
 			},
 			prompt: {
-				pagesHeader: "## Pages",
-				pointer: "When checking {topic}, read `{path}`",
+				pagesHeader: "## Pages\nRead original history on demand.",
+				pointer: "`{path}` {topic}",
 				pageHeading: "# {id}",
 				taskLine: "task: {task}",
 				archived: "When checking {about}, read `{path}`",

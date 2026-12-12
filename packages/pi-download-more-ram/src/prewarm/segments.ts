@@ -25,8 +25,12 @@ type Span = Pick<IndexLink, "from" | "to" | "count" | "topic">;
 
 export function overview(parts: readonly (Span | DirectoryGroup)[]): Span {
 	return {
-		from: Math.min(...parts.map((part) => part.from)),
-		to: Math.max(...parts.map((part) => part.to)),
+		from: Math.min(
+			...parts.map((part) => ("number" in part ? part.number : part.from)),
+		),
+		to: Math.max(
+			...parts.map((part) => ("number" in part ? part.number : part.to)),
+		),
 		count: parts.reduce((n, part) => n + ("count" in part ? part.count : 1), 0),
 		topic: parts[0]?.topic ?? "",
 	};
@@ -48,6 +52,8 @@ export function indexSource(path: string | undefined, content: string): Source {
 	if (links) return { links };
 	const numbers = pageNumbersIn(content);
 	const topics = content.split(/\r?\n/).filter((line) => line.startsWith("- "));
+	// 旧索引的首行只有主题，新索引在主题前放页路径。
+	const firstTopic = topics[0]?.slice(2).replace(/^`[^`]+\.md` /, "");
 	return {
 		flat: content,
 		links: [
@@ -57,7 +63,7 @@ export function indexSource(path: string | undefined, content: string): Source {
 				count: topics.length,
 				from: numbers.length ? Math.min(...numbers) : 0,
 				to: numbers.length ? Math.max(...numbers) : 0,
-				topic: sample(topics[0]?.slice(2) ?? ""),
+				topic: sample(firstTopic ?? ""),
 			},
 		],
 	};

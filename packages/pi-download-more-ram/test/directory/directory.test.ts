@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULTS } from "../../src/config/index.ts";
 import {
 	buildTailInstruction,
 	directoryBudget,
@@ -133,26 +134,9 @@ describe("groupsForPages", () => {
 		);
 
 		expect(groups).toEqual([
-			{
-				from: 1,
-				to: 1,
-				topic: "页文件怎么写",
-				pointers: [
-					{ when: "页文件怎么写", path: "/cold/p001-t1-2-abcd1234.md" },
-				],
-			},
-			{
-				from: 2,
-				to: 2,
-				topic: "配置校验怎么测",
-				pointers: [{ when: "配置校验怎么测", path: "C:/cold/p002.md" }],
-			},
-			{
-				from: 3,
-				to: 3,
-				topic: "task 3",
-				pointers: [{ when: "task 3", path: "/cold/p003-t1-2-abcd1234.md" }],
-			},
+			{ number: 1, topic: "页文件怎么写", path: "/cold/p001-t1-2-abcd1234.md" },
+			{ number: 2, topic: "配置校验怎么测", path: "C:/cold/p002.md" },
+			{ number: 3, topic: "task 3", path: "/cold/p003-t1-2-abcd1234.md" },
 		]);
 	});
 
@@ -174,6 +158,46 @@ describe("groupsForPages", () => {
 });
 
 describe("renderDirectory", () => {
+	it("shares only consecutive page directories, preserving order across branch changes", () => {
+		const groups = groupsForPages(
+			[
+				ref(1, "C:\\My Pages\\a\\p001.md"),
+				ref(2, "C:\\My Pages\\a\\p002.md"),
+				ref(3, "C:/My Pages/b/p003.md"),
+				ref(4, "/other/c/p004.md"),
+				ref(5, "/other/c/p005.md"),
+				ref(6, "C:/My Pages/a/p006.md"),
+			],
+			"",
+			60,
+		);
+		expect(renderDirectory(groups, DEFAULTS.prompt)).toBe(
+			[
+				"## Pages",
+				"Read original history on demand.",
+				"Base: `C:/My Pages/a/`",
+				"- `p001.md` task 1",
+				"- `p002.md` task 2",
+				"- `C:/My Pages/b/p003.md` task 3",
+				"Base: `/other/c/`",
+				"- `p004.md` task 4",
+				"- `p005.md` task 5",
+				"- `C:/My Pages/a/p006.md` task 6",
+			].join("\n"),
+		);
+	});
+
+	it("lists a single page once with its absolute path and one read instruction", () => {
+		const groups = groupsForPages([ref(1)], "p001 全仓文档死链检查", 60);
+		expect(renderDirectory(groups, DEFAULTS.prompt)).toBe(
+			[
+				"## Pages",
+				"Read original history on demand.",
+				"- `/cold/p001-t1-2-abcd1234.md` 全仓文档死链检查",
+			].join("\n"),
+		);
+	});
+
 	it("renders one topic line followed by its pointer lines", () => {
 		const text = renderDirectory(
 			[
@@ -223,6 +247,23 @@ describe("renderDirectory", () => {
 });
 
 describe("inheritSummary", () => {
+	it("appends flat page links to a v1 summary without rewriting the prefix", () => {
+		const summary =
+			"## Pages\n- 旧主题\n  When checking 旧, read `/old/p001.md`";
+		const groups = groupsForPages(
+			[ref(2, "/new/p002.md"), ref(3, "/new/p003.md")],
+			"p002 指针\np003 清理",
+			60,
+		);
+		expect(
+			inheritSummary({ summary, ours: true }, groups, DEFAULTS.prompt),
+		).toBe(
+			[summary, "Base: `/new/`", "- `p002.md` 指针", "- `p003.md` 清理"].join(
+				"\n",
+			),
+		);
+	});
+
 	it("appends new groups to an earlier summary from this extension", () => {
 		const previous = {
 			summary: "## Pages\n- 旧主题\n  When checking 旧, read `/cold/p001.md`",

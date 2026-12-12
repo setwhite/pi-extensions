@@ -25,13 +25,22 @@ export type DirectoryPointer = {
 	readonly path: string;
 };
 
-export type DirectoryGroup = {
+type PageLink = {
+	readonly number: number;
+	readonly topic: string;
+	readonly path: string;
+};
+
+/** 旧会话和索引入口允许用多个提示描述一个页范围。 */
+type RangeGroup = {
 	/** 组覆盖的页范围，起点与终点都必须在页清单里。 */
 	readonly from: number;
 	readonly to: number;
 	readonly topic: string;
 	readonly pointers: readonly DirectoryPointer[];
 };
+
+export type DirectoryGroup = PageLink | RangeGroup;
 
 export type DirectoryPrompts = {
 	readonly pagesHeader: string;

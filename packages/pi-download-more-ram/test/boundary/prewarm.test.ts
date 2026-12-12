@@ -69,11 +69,11 @@ describe("prewarm wiring", () => {
 		const path = page.path.replaceAll("\\", "/");
 		expect(details).toEqual({
 			kind: "pi-download-more-ram",
-			version: 1,
+			version: 2,
 			pages: [
 				expect.objectContaining({ number: 1, from: 1, to: 2, path: page.path }),
 			],
-			groups: [{ from: 1, to: 1, topic, pointers: [{ when: topic, path }] }],
+			groups: [{ number: 1, topic, path }],
 		});
 		expect(compaction.summary).toContain(topic);
 		expect(compaction.summary).toContain(path);

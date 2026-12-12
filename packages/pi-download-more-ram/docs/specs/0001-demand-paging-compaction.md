@@ -75,26 +75,25 @@ Use only the listed page numbers. No paths or explanations.
 
 ### 目录
 
-进上下文的只有目录。两行式：
+默认目录只写一次回读说明，每页一行：
 
 ```text
 ## Pages
-- 页文件怎么写
-  When checking 页文件怎么写, read `C:/.../p008-t139-158-2c9a.md`
-- 配置校验怎么测
-  When checking 配置校验怎么测, read `C:/.../p011-t175-191-6d31.md`
+Read original history on demand.
+Base: `C:/cold/branch/`
+- `p008-t139-158-2c9a1234.md` 页文件怎么写
+- `p009-t159-191-6d315678.md` 配置校验怎么测
 ```
 
-- 组行只有主题，不带页号、不带 token 数、不带轮次。
-- 指针行模板由 `prompt.pointer` 决定，默认 ``When checking {topic}, read `{path}` ``。路径一律绝对路径，正斜杠，反引号包裹。
-- 程序从写入计划给每个新归档页生成一个组和一个指针。模型只提供查找提示，不决定是否列入目录或使用哪个路径。
+- 本次连续新增的同目录多页共用一个绝对路径 Base。文件名相对最近的 Base，换目录重新声明。单页、索引入口和落盘索引正文直接用绝对路径。路径统一正斜杠。
+- 新页组只存页号、主题和绝对路径。模型只提供查找提示，不决定是否列入目录或使用哪个路径。旧版多指针组保持可读，搬运时保留全部主题、提示和路径。
 - 未搬运时，新摘要继承上一条本扩展 compaction 的 `summary` 原文，再追加新组。
 - 上一条不是本扩展写的（`details.kind` 不匹配）时，把旧摘要当普通段落原样放在新摘要开头。本扩展后续压缩和目录搬运都保留这段前缀，不把它当目录组。
-- 目录超 `index.budgetTokens` 时，预热把最旧的若干组收进待写文件 `index-<序号>.md`（至少补到 3 位），目录里换成一行：
+- 目录超 `index.budgetTokens` 时，预热把最旧的若干组收进待写文件 `index-<序号>.md`（至少补到 3 位），目录里改用索引入口：
 
 ```text
 - 更早的历史：<最早若干组的主题，逗号分隔> …
-  When checking 早期 N 组（p001-p252）, read `C:/.../index-001.md`
+  `C:/.../index-001.md` 早期 N 组（p001-p252）
 ```
 
 搬迁保留所有目录组。摘要的粗略主题由程序从最早的组或分段中取最多三个主题样例。若保留的原生摘要和索引指针本身已经超预算，不截断它们。
@@ -107,7 +106,7 @@ Use only the listed page numbers. No paths or explanations.
 一次 boundary 返回一个 draft 数组，顺序固定：
 
 1. N 条 `context_edit`：热区里超过 `hotZone.maxToolResultTokens` 的 `toolResult`，`replacement` 为一行 `prompt.archived` 渲染结果，默认 ``When checking {about}, read `{path}` ``。同一条内容只替换一次。
-2. 一条 `compaction`：`summary` 为新目录，`firstKeptEntryId` 为热区首条，`details` 为 `{ kind: "pi-download-more-ram", version: 1, pages, groups, indexRef }`，`usage` 为本次整理请求的真实用量。
+2. 一条 `compaction`：`summary` 为新目录，`firstKeptEntryId` 为热区首条，`details` 为 `{ kind: "pi-download-more-ram", version: 2, pages, groups, indexRef }`，`usage` 为本次整理请求的真实用量。
 
 接管已开启、产物就绪且通过准入时，`session_before_compact` 返回 `compaction`，不同时返回 `cancel: true`。手动压缩不要求先到水位线。
 
@@ -155,8 +154,8 @@ Use only the listed page numbers. No paths or explanations.
 | `compaction.takeoverAuto` | `true` | 接管自动压缩 |
 | `compaction.takeoverManual` | `true` | 接管 `/compact` |
 | `compaction.maxSkips` | `3` | 连续跳过上限 |
-| `prompt.pagesHeader` | `"## Pages"` | 目录头 |
-| `prompt.pointer` | ``"When checking {topic}, read `{path}`"`` | 指针模板 |
+| `prompt.pagesHeader` | `"## Pages\nRead original history on demand."` | 目录头 |
+| `prompt.pointer` | ``"`{path}` {topic}"`` | 指针模板 |
 | `prompt.pageHeading` | `"# {id}"` | 页头模板 |
 | `prompt.taskLine` | `"task: {task}"` | 任务行模板 |
 | `prompt.archived` | ``"When checking {about}, read `{path}`"`` | 卸载占位模板 |
@@ -172,9 +171,9 @@ Use only the listed page numbers. No paths or explanations.
 | AC4 | 页清单 | 只含新页。列页号、user 首句和工具名；无 user 的页续用任务原话 |
 | AC5 | 前缀逐字节一致 | 组装的 `messages` 前 K 条与输入深比较相等，末尾恰好多 1 条 `user` |
 | AC6 | 查找提示 | 合法提示用于对应新页。重复、越界、超长或缺失的提示不改变目录里的页集合 |
-| AC7 | 目录渲染 | 两行式；指针路径绝对且文件存在；组行不含页号与 token 数 |
+| AC7 | 目录渲染 | 默认一页一行，提示只出现一次。同目录多页共享 Base，单页为绝对路径。换目录、重开或搬运后每条指针都能还原原文路径 |
 | AC8 | 旧行逐字节继承 | 第二次压缩的 `summary` 以第一次的 `summary` 为前缀 |
-| AC9 | 目录搬运 | 目录超预算时生成 `index-001.md`，上下文换成一行指针，原行全部进文件 |
+| AC9 | 目录搬运 | 目录超预算时生成 `index-001.md`，上下文保留索引入口，搬走的主题和指针全部进文件，页路径写全 |
 | AC10 | 压缩写入 | 到线一次写 1 条 `compaction` 与 N 条 `context_edit`；`firstKeptEntryId` 为热区首条；`details.kind` 正确 |
 | AC11 | 热区卸载 | 超阈值的 `toolResult` 换成一行指针并写页；同一条不重复替换 |
 | AC12 | 预热失败与等待 | 429 重试 3 次退避后放弃；到线等待；超时跳过并提示一行 |

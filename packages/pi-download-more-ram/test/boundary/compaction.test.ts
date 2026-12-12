@@ -97,7 +97,7 @@ describe("agent_before_settle", () => {
 			firstKeptEntryId: ids[2],
 			details: {
 				kind: "pi-download-more-ram",
-				version: 1,
+				version: 2,
 			},
 		});
 		expect(compaction?.type).toBe("compaction");
