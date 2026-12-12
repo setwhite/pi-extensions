@@ -402,7 +402,12 @@ describe("prewarm abort and wait", () => {
 			kind: "none",
 		});
 		expect(controller.hasInflight(job.key)).toBe(true);
-		expect(await controller.wait(job.key, 0, undefined)).toBe(ready);
+		expect(controller.readyFor(job.key)).toBe(
+			ready.kind === "ready" ? ready.artifact : undefined,
+		);
+		expect(await controller.wait(job.key, 0, undefined)).toEqual({
+			kind: "timeout",
+		});
 		controller.abortAll();
 	});
 

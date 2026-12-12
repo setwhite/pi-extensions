@@ -81,8 +81,8 @@ export class PrewarmController {
 		signal: AbortSignal | undefined,
 	): Promise<PrewarmWait> {
 		const current = this.forKey(key);
-		if (!current?.pending || current.result)
-			return current?.result ?? { kind: "none" };
+		// 刷新期间保留的旧目录可能缺少刚移入冷区的原文，不能用它结束等待。
+		if (!current?.pending) return current?.result ?? { kind: "none" };
 		const { controller, promise } = current.pending;
 		const cancel = signal
 			? AbortSignal.any([signal, controller.signal])

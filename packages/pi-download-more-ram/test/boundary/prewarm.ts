@@ -20,18 +20,24 @@ export function prewarmEntries(manager: SessionManager): string[] {
 	]);
 }
 
-export function answer(text: string): ReturnType<PrewarmStream> {
+export function answer(
+	text: string,
+	gate?: Promise<void>,
+): ReturnType<PrewarmStream> {
 	return {
-		result: async () => ({
-			role: "assistant",
-			content: [{ type: "text", text }],
-			api: "anthropic-messages",
-			provider: "fake",
-			model: "model",
-			usage: USAGE,
-			stopReason: "stop",
-			timestamp: 1,
-		}),
+		result: async () => {
+			if (gate) await gate;
+			return {
+				role: "assistant",
+				content: [{ type: "text", text }],
+				api: "anthropic-messages",
+				provider: "fake",
+				model: "model",
+				usage: USAGE,
+				stopReason: "stop",
+				timestamp: 1,
+			};
+		},
 	} as unknown as ReturnType<PrewarmStream>;
 }
 

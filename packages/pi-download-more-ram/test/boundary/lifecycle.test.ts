@@ -202,6 +202,62 @@ describe("prewarm wiring", () => {
 		]);
 	});
 
+	it("times out without a second request if manual compaction is waiting for a prewarm", async () => {
+		const stream = vi.fn(pendingAnswer);
+		const { manager, host, configPath, pagesDir } = await setup({
+			stream,
+			prewarm: { waitMs: 10 },
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await startPrewarm(host);
+
+		const result = await host.fire("session_before_compact", {
+			reason: "manual",
+			signal: new AbortController().signal,
+			preparation: { tokensBefore: 1_500 },
+		});
+
+		expect(result).toEqual([{ cancel: true }]);
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(host.notifications).toEqual([
+			{
+				type: "warning",
+				message: "pi-download-more-ram: prewarm timed out; skipped compaction",
+			},
+		]);
+		expect(existsSync(pagesDir)).toBe(false);
+		await host.fire("session_shutdown", { reason: "quit" });
+	});
+
+	it.each(["cancel", "switch"])(
+		"does not commit a manual directory after %s",
+		async (action) => {
+			const abort = new AbortController();
+			const { manager, host, configPath, pagesDir } = await setup({
+				stream: pendingAnswer,
+			});
+			prewarmEntries(manager);
+			createWiring({ configPath })(host.api);
+
+			const pending = host.fire("session_before_compact", {
+				reason: "manual",
+				signal: abort.signal,
+				preparation: { tokensBefore: 1_500 },
+			});
+			await vi.waitFor(() =>
+				expect(host.status).toBe("RAM · Waiting for archive…"),
+			);
+			if (action === "cancel") abort.abort();
+			else await host.fire("session_before_switch", { reason: "new" });
+
+			expect(await pending).toEqual([{ cancel: true }]);
+			expect(host.status).toBeUndefined();
+			expect(host.notifications).toEqual([]);
+			expect(existsSync(pagesDir)).toBe(false);
+		},
+	);
+
 	it("drops the in-flight prewarm on branch switch", async () => {
 		const { manager, host, configPath } = await setup({
 			stream: pendingAnswer,

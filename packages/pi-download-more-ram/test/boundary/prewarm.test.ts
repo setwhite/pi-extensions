@@ -125,6 +125,48 @@ describe("prewarm wiring", () => {
 		expect(getBranch).toHaveBeenCalledTimes(1);
 	});
 
+	it("waits for the refresh covering newly cold messages at settlement", async () => {
+		let release = (): void => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const stream = vi
+			.fn<PrewarmStream>()
+			.mockReturnValueOnce(answer("p001 First topic"))
+			.mockReturnValueOnce(answer("p002 Second topic", gate));
+		const { manager, host, configPath, pagesDir } = await setup({
+			hotZone: 300,
+			stream,
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await finishPrewarm(host);
+		const [firstHot] = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		await startPrewarm(host);
+		await host.fire("agent_end");
+
+		const pending = settleCompaction(host);
+		const status = host.status;
+		const wroteEarly = existsSync(pagesDir);
+		release();
+		const draft = await pending;
+
+		expect(status).toBe("RAM · Waiting for archive… · Esc to skip");
+		expect(wroteEarly).toBe(false);
+		expect(draft.firstKeptEntryId).toBe(firstHot);
+		expect(draft.details).toMatchObject({
+			pages: [
+				{ from: 1, to: 4 },
+				{ from: 5, to: 6 },
+			],
+		});
+		expect(draft.summary).toContain("Second topic");
+		expect(stream).toHaveBeenCalledTimes(2);
+	});
+
 	it("commits the pages retained across two completed prewarms", async () => {
 		const { host, firstDir } = await twoReadyPrewarms();
 		expect(host.status).toBe("RAM · 2 pages ready");
@@ -202,6 +244,53 @@ describe("prewarm wiring", () => {
 		});
 	});
 
+	it("fills only missing pages when an in-flight prewarm falls behind manual compaction", async () => {
+		let release = (): void => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const stream = vi
+			.fn<PrewarmStream>()
+			.mockReturnValueOnce(answer("p001 First topic", gate))
+			.mockReturnValueOnce(answer("p002 Second topic"));
+		const { manager, host, configPath } = await setup({ hotZone: 300, stream });
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await startPrewarm(host);
+		const [firstHot] = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		const pending = host.fire("session_before_compact", {
+			reason: "manual",
+			preparation: { tokensBefore: 1_500 },
+			signal: new AbortController().signal,
+		});
+		release();
+
+		expect(await pending).toMatchObject([
+			{
+				compaction: {
+					firstKeptEntryId: firstHot,
+					details: {
+						pages: [
+							{ from: 1, to: 4 },
+							{ from: 5, to: 6 },
+						],
+					},
+				},
+			},
+		]);
+		expect(stream).toHaveBeenCalledTimes(2);
+		const messages = stream.mock.calls[1]?.[1].messages;
+		expect(messages?.at(-1)).toMatchObject({
+			content: expect.stringContaining("\np002  t5-6  "),
+		});
+		expect(messages?.at(-1)).not.toMatchObject({
+			content: expect.stringContaining("\np001  "),
+		});
+	});
+
 	it("does not compact past a ready prewarm when new text moves into the cold zone", async () => {
 		const { manager, host, pagesDir } = await twoReadyPrewarms();
 		append(manager, [
@@ -215,6 +304,13 @@ describe("prewarm wiring", () => {
 
 		expect(result).toEqual([undefined]);
 		expect(existsSync(pagesDir)).toBe(false);
+		expect(host.notifications).toEqual([
+			{
+				type: "warning",
+				message:
+					"pi-download-more-ram: archive does not cover all cold messages; skipped compaction",
+			},
+		]);
 	});
 
 	it.each(["warn", "silent"] as const)(
@@ -261,12 +357,7 @@ describe("prewarm wiring", () => {
 		const gate = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		const stream = (() => ({
-			result: async () => {
-				await gate;
-				return await answer("p001 实现落地：页文件怎么写").result();
-			},
-		})) as unknown as PrewarmStream;
+		const stream = () => answer("p001 实现落地：页文件怎么写", gate);
 		const { manager, host, configPath } = await setup({ stream });
 		prewarmEntries(manager);
 		createWiring({ configPath })(host.api);

@@ -28,13 +28,25 @@ export function preflight(
 		manual: mode === "manual",
 		allowOffload: mode === "settle",
 	});
-	if (result.kind !== "plan") return result;
+	if (result.kind === "below") return result;
+	if (result.kind === "skip") {
+		return {
+			kind: "skip",
+			message:
+				result.reason === "no-cut"
+					? "no safe cut point"
+					: "compacted history would still reach the watermark",
+		} as const;
+	}
 	const { plan } = result;
 	if (
 		artifact.coveredTo !== undefined &&
 		uncoveredEntries(snapshot, plan.cutIndex, artifact.coveredTo).length > 0
 	) {
-		return { kind: "skip" } as const;
+		return {
+			kind: "skip",
+			message: "archive does not cover all cold messages",
+		} as const;
 	}
 	return {
 		kind: "ready" as const,

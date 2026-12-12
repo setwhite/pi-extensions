@@ -53,7 +53,7 @@ task: 实现落地
 ### 复用前缀整理
 
 - 触发：`turn_end` 时估算 ≥ `生效水位线 - hotZone.tokens`，且当前没有在途整理。
-- 请求：`ctx.modelRegistry.streamSimple(model, { messages }, options)`，`messages` 必须是主会话当次 `llmMessages` 的原样拷贝。不传 `systemPrompt`、不传 `tools`、不插入任何标记、不改写任何消息。
+- 请求：`ctx.modelRegistry.streamSimple(model, { messages }, options)`，自动预热原样复用当次 `llmMessages`，手动补齐的消息来源见下文。不传 `systemPrompt`、不传 `tools`、不插入任何标记、不改写任何消息。
 - `options` 必带主会话同一个 `sessionId` 与 `signal`；不传 `cacheRetention`（默认 `short`），确保落进主会话的缓存桶。
 - 唯一允许的追加：在 `messages` 末尾追加一条 `user` 消息，内容是尾部指令。
 - 尾部指令格式：
@@ -113,7 +113,9 @@ Use only the listed page numbers. No paths or explanations.
 
 已采纳的预热用量只随 `compaction.usage` 写入，不为同一次请求另写 `usage` 条目。
 
-压缩本身零模型调用。预热产物已就绪时，从判断到落盘只有字符串拼装与磁盘写。
+自动压缩不发起模型请求。收尾和手动压缩都等待在途预热完成，再检查切点前原文是否已全部覆盖。不能用旧目录结束等待。
+
+仅手动 `/compact` 可在没有目录或目录仍缺页时补一次整理。请求沿用预热规则，取本次会话投影经 Pi `convertToLlm` 转换的消息，只为缺页生成提示。已有完整目录时不请求模型。等待在途预热和补齐共用 `prewarm.waitMs` 上限。超时、请求失败或被取消时不再启动补齐；切换会话后不得提交旧结果。
 
 ### 失败与打断
 
@@ -187,6 +189,7 @@ Use only the listed page numbers. No paths or explanations.
 | AC21 | 保护各分支引用的旧页 | 将引用页和无引用页的修改时间回拨 8 天。省略 `pages.retentionDays` 时都保留；设为 `7` 时只删除无引用页。切换分支后仍能从原路径读回原文，修改时间不变。若宿主只写入 `context_edit` 就中断，下一次清理也要保留其指向的页。 |
 | AC22 | 新页回读 | 第二次整理只返回旧页提示。连续压缩两次并重开后，最新目录仍给两页各一个指针，且两条指针都能读出各自的原文 |
 | AC23 | 索引分段 | 分别触发字节和行数上限。从一个入口按范围可找到新旧组。连续预热替换入口后，仍被引用的段全部提交。清理前检查所有子段，不能读全时不删除页面 |
+| AC24 | 预热刷新和手动补齐 | 旧目录不完整时收尾等待在途刷新，成功后提交全部页。手动压缩复用在途请求；目录缺失或仍缺页时只补一次。超时、取消或覆盖不足不得提交不完整目录。 |
 
 ## 不做的
 

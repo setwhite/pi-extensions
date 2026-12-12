@@ -17,10 +17,8 @@ export function snapshot(ctx: ExtensionContext, config: Config) {
 	if (contextWindow === undefined || contextWindow <= 0) return undefined;
 
 	const branch = ctx.sessionManager.getBranch();
-	const { entries, missingSources } = project(
-		branch,
-		ctx.sessionManager.buildSessionProjection(),
-	);
+	const projection = ctx.sessionManager.buildSessionProjection();
+	const { entries, missingSources } = project(branch, projection);
 	if (missingSources > 0) {
 		log(
 			ctx,
@@ -34,6 +32,7 @@ export function snapshot(ctx: ExtensionContext, config: Config) {
 		config,
 		branch,
 		entries,
+		messages: projection.messages,
 		contextWindow,
 		history: historyTokens(entries, usage?.tokens ?? null),
 		key:

@@ -400,6 +400,50 @@ it.each([
 	},
 );
 
+it("waits for a pending prewarm on manual compaction without a second request", async () => {
+	let release = (): void => undefined;
+	const prewarmGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { session, manager, fetchModel } = await startSession(
+		MANUAL_WATERMARK,
+		{
+			prewarmGate,
+			beforeRam: (pi) => {
+				pi.on("session_before_compact", () => {
+					setImmediate(release);
+				});
+			},
+		},
+	);
+	await fillHistory(session);
+	const requests = fetchModel.mock.calls.length;
+
+	await session.compact();
+
+	expect(manager.getLeafEntry()).toMatchObject({
+		type: "compaction",
+		details: { kind: KIND },
+	});
+	expect(fetchModel).toHaveBeenCalledTimes(requests);
+});
+
+it("builds a missing directory once for manual compaction before the prewarm threshold", async () => {
+	const { session, manager, fetchModel } = await startSession(2_000);
+	await fillHistory(session);
+	expect(fetchModel).toHaveBeenCalledTimes(3);
+
+	await session.compact();
+
+	expect(manager.getLeafEntry()).toMatchObject({
+		type: "compaction",
+		details: { kind: KIND },
+		summary: expect.stringContaining("- History"),
+	});
+	expect(fetchModel).toHaveBeenCalledTimes(4);
+	expect(session.getSessionStats().tokens.total).toBe(15);
+});
+
 it("commits a ready manual compaction below the watermark without a model request", async () => {
 	const { session, manager, fetchModel, waitForPrewarm, readStatus } =
 		await startSession(MANUAL_WATERMARK, { terminal: testTerminal() });

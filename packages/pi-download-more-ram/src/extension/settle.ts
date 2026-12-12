@@ -43,7 +43,7 @@ export async function settle(
 	} else if (!signal?.aborted && current.key !== undefined) {
 		const { controller } = state;
 		const { key } = current;
-		if (controller?.hasInflight(key) && !controller.readyFor(key))
+		if (controller?.hasInflight(key))
 			setStatus(
 				ctx,
 				escapeSignal
@@ -74,7 +74,10 @@ export async function settle(
 	}
 	const checked = preflight(current, artifact, "settle");
 	if (checked.kind !== "ready") {
-		if (checked.kind === "skip") state.skips += 1;
+		if (checked.kind === "skip") {
+			log(ctx, config, "warn", `${checked.message}; skipped compaction`);
+			state.skips += 1;
+		}
 		return undefined;
 	}
 	const result = await commitArtifact(state, ctx, options, checked);

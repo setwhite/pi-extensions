@@ -1,13 +1,14 @@
-import type {
-	ExtensionContext,
-	TurnEndEvent,
+import {
+	convertToLlm,
+	type ExtensionContext,
+	type TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import { coldCutIndex, effectiveWatermark } from "../plan/index.ts";
-import { PrewarmController } from "../prewarm/index.ts";
+import { PrewarmController, type PrewarmWait } from "../prewarm/index.ts";
 import { prewarmDirectory } from "./details.ts";
 import { planPrewarmPages } from "./page.ts";
 import { pageTarget } from "./paths.ts";
-import { snapshot, uncoveredEntries } from "./project.ts";
+import { type Snapshot, snapshot, uncoveredEntries } from "./project.ts";
 import { log, pageCount, setStatus } from "./status.ts";
 import { messageOf } from "./text.ts";
 import type { State, WiringOptions } from "./types.ts";
@@ -42,25 +43,68 @@ export async function triggerPrewarm(
 	const config = state.config;
 	const signal = ctx.signal;
 	const messages = event.context?.llmMessages;
-	const model = ctx.model;
 	if (
 		!config?.watermark.enabled ||
 		signal?.aborted ||
 		options.prepared ||
-		!model ||
 		!messages?.length
 	)
 		return;
 
 	const current = snapshot(ctx, config);
 	if (!current?.key) return;
-	const { key, entries, contextWindow, history, branch } = current;
+	const { contextWindow, history } = current;
 	if (
 		history <
 		effectiveWatermark(config, contextWindow) - config.hotZone.tokens
 	)
 		return;
 
+	await startPrewarm(state, ctx, options, current, signal, messages);
+}
+
+export async function manualPrewarm(
+	state: State,
+	ctx: ExtensionContext,
+	options: WiringOptions,
+	current: Snapshot,
+	signal: AbortSignal,
+): Promise<PrewarmWait> {
+	const { key, config } = current;
+	if (!key) return { kind: "none" };
+	const controller = ensureController(state, ctx, options);
+	const deadline = performance.now() + config.prewarm.waitMs;
+	const wait = async (): Promise<PrewarmWait> => {
+		if (controller.hasInflight(key)) setStatus(ctx, "Waiting for archive…");
+		const remaining = Math.max(0, deadline - performance.now());
+		const result = await controller.wait(key, remaining, signal);
+		if (state.controller !== controller) return { kind: "aborted" };
+		setStatus(ctx);
+		return result;
+	};
+
+	if (controller.hasInflight(key)) {
+		const pending = await wait();
+		if (pending.kind !== "ready") return pending;
+	}
+	// 在途请求可能始于更早的 turn。沿用它的待写页，只为缺口再整理一次。
+	await startPrewarm(state, ctx, options, current, signal);
+	if (state.controller !== controller || signal.aborted)
+		return { kind: "aborted" };
+	return wait();
+}
+
+async function startPrewarm(
+	state: State,
+	ctx: ExtensionContext,
+	options: WiringOptions,
+	current: Snapshot,
+	signal: AbortSignal | undefined,
+	turnMessages?: TurnEndEvent["context"]["llmMessages"],
+): Promise<void> {
+	const { key, entries, branch, config } = current;
+	const model = ctx.model;
+	if (!key || !model || signal?.aborted) return;
 	const cut = coldCutIndex(entries, config.hotZone.tokens);
 	if (cut === undefined) return;
 	const controller = ensureController(state, ctx, options);
@@ -69,6 +113,8 @@ export async function triggerPrewarm(
 		const base = controller.readyFor(key);
 		const cold = uncoveredEntries(current, cut, base?.coveredTo);
 		if (cold.length === 0) return;
+		const messages = turnMessages ?? convertToLlm(current.messages);
+		if (!messages.length) return;
 		cold.sort((a, b) => a.rawIndex - b.rawIndex);
 
 		const previous = prewarmDirectory(branch, base);

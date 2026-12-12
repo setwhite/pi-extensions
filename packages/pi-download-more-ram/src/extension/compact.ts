@@ -3,11 +3,13 @@ import type {
 	SessionBeforeCompactEvent,
 	SessionBeforeCompactResult,
 } from "@earendil-works/pi-coding-agent";
-import type { Config } from "../config/index.ts";
+import type { CompactionInput } from "../prewarm/index.ts";
 import { commitArtifact } from "./artifact.ts";
 import { fromPrepared } from "./details.ts";
 import { preflight } from "./preflight.ts";
+import { manualPrewarm } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
+import { log } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function compact(
@@ -24,16 +26,38 @@ export async function compact(
 		: config.compaction.takeoverAuto;
 	if (!takeover) return undefined;
 
+	const skip = (reason?: string) => {
+		if (state.skips >= config.compaction.maxSkips) return undefined;
+		state.skips += 1;
+		if (reason) log(ctx, config, "warn", `${reason}; skipped compaction`);
+		return { cancel: true };
+	};
+
 	const current = snapshot(ctx, config);
 	if (!current) return undefined;
-	const artifact = options.prepared
-		? fromPrepared(current, options.prepared(ctx))
-		: current.key === undefined
-			? undefined
-			: state.controller?.readyFor(current.key);
-	if (!artifact) return skipCompaction(state, config);
+	if (event.signal.aborted) return { cancel: true };
+	let artifact: CompactionInput | undefined;
+	if (options.prepared) {
+		artifact = fromPrepared(current, options.prepared(ctx));
+	} else if (manual) {
+		const result = await manualPrewarm(
+			state,
+			ctx,
+			options,
+			current,
+			event.signal,
+		);
+		if (event.signal.aborted || result.kind === "aborted")
+			return { cancel: true };
+		if (result.kind === "timeout") return skip("prewarm timed out");
+		if (result.kind === "none") return skip("no messages to archive");
+		if (result.kind === "ready") artifact = result.artifact;
+	} else if (current.key) {
+		artifact = state.controller?.readyFor(current.key);
+	}
+	if (!artifact) return skip();
 	const checked = preflight(current, artifact, manual ? "manual" : "auto");
-	if (checked.kind === "skip") return skipCompaction(state, config);
+	if (checked.kind === "skip") return skip(checked.message);
 	if (checked.kind === "below" || event.signal.aborted) return { cancel: true };
 
 	const result = await commitArtifact(state, ctx, options, checked);
@@ -44,13 +68,4 @@ export async function compact(
 			tokensBefore: event.preparation.tokensBefore,
 		},
 	};
-}
-
-function skipCompaction(
-	state: State,
-	config: Config,
-): SessionBeforeCompactResult | undefined {
-	if (state.skips >= config.compaction.maxSkips) return undefined;
-	state.skips += 1;
-	return { cancel: true };
 }
