@@ -11,7 +11,7 @@ const state = prereqs();
 
 interface ProcessInfo {
 	process_info: {
-		foreground_processes: Array<{ argv?: string[]; argv0?: string }>;
+		foreground_processes: Array<{ argv?: string[] }>;
 	};
 }
 
@@ -63,13 +63,19 @@ describe.skipIf(!state.ok)(
 			const info = (await env.call("pane.process_info", {
 				pane_id: spawned.paneId,
 			})) as ProcessInfo;
-			const child = info.process_info.foreground_processes.find((process) =>
-				/(^|[\\/])pi(\.exe|cmd)?$/.test(process.argv0 ?? ""),
+			// 托管安装的进程名可能是 node。用本轮唯一的会话文件定位子进程。
+			const processes = info.process_info.foreground_processes;
+			const child = processes.find(({ argv }) =>
+				argv?.includes(spawned.sessionFile),
 			);
-			expect(child).toBeDefined();
+			expect(
+				child,
+				"no foreground process for this child session",
+			).toBeDefined();
 			const argv = child?.argv ?? [];
-			expect(argv).toContain("--session");
-			expect(argv).toContain(spawned.sessionFile);
+			const sessionAt = argv.indexOf("--session");
+			expect(sessionAt).toBeGreaterThanOrEqual(0);
+			expect(argv[sessionAt + 1]).toBe(spawned.sessionFile);
 			const excludeAt = argv.indexOf("--exclude-tools");
 			expect(excludeAt).toBeGreaterThanOrEqual(0);
 			expect(argv[excludeAt + 1]).toBe("ask");

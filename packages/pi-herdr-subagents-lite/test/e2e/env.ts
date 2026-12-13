@@ -2,7 +2,7 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PI_BIN, REAL_AGENT_DIR, REPO } from "./prereq.ts";
+import { isPiLauncher, PI_BIN, REAL_AGENT_DIR, REPO } from "./prereq.ts";
 import { run } from "./process.ts";
 
 const README =
@@ -102,9 +102,16 @@ export async function installExtension(
 	env: NodeJS.ProcessEnv,
 	cwd: string,
 ): Promise<void> {
-	await run(PI_BIN as string, ["install", REPO, "--no-approve"], {
-		env,
-		cwd,
-		timeout: 120_000,
-	});
+	if (!PI_BIN) throw new Error("pi not found");
+	const args = ["install", REPO, "--no-approve"];
+	const launcher = isPiLauncher(PI_BIN);
+	await run(
+		launcher ? process.execPath : PI_BIN,
+		launcher ? [PI_BIN, ...args] : args,
+		{
+			env,
+			cwd,
+			timeout: 120_000,
+		},
+	);
 }

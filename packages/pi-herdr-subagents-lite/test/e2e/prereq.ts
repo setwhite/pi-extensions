@@ -1,6 +1,6 @@
 // 真机 e2e 的前置条件：缺 herdr、pi 或模型 auth 时整组跳过。
 import { existsSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
@@ -16,6 +16,11 @@ export interface Prereq {
 	reason?: string;
 }
 
+/** Windows 的托管安装通过 Node 执行启动器，execFile 不能直接启动 pi.cmd。 */
+export function isPiLauncher(path: string): boolean {
+	return process.platform === "win32" && basename(path) === "pi-launcher.js";
+}
+
 function runnable(path: string): boolean {
 	if (!existsSync(path)) {
 		return false;
@@ -23,7 +28,7 @@ function runnable(path: string): boolean {
 	if (process.platform !== "win32") {
 		return true;
 	}
-	return /\.(exe|cmd|bat)$/i.test(path);
+	return /\.exe$/i.test(path) || isPiLauncher(path);
 }
 
 function findBin(names: string[]): string | undefined {
@@ -43,7 +48,9 @@ function findBin(names: string[]): string | undefined {
 
 export const HERDR_BIN =
 	process.env.HERDR_BIN ?? findBin(["herdr.exe", "herdr"]);
-export const PI_BIN = process.env.PI_BIN ?? findBin(["pi.exe", "pi"]);
+export const PI_BIN =
+	process.env.PI_BIN ??
+	findBin(process.platform === "win32" ? ["pi.exe", "pi-launcher.js"] : ["pi"]);
 
 export function prereqs(): Prereq {
 	if (HERDR_BIN === undefined) {
