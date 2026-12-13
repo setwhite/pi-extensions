@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { AgentBeforeSettleEventResult } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createWiring } from "../../src/index.ts";
@@ -45,7 +45,7 @@ describe("prewarm wiring", () => {
 	});
 
 	it("waits at the boundary and commits the prewarmed directory", async () => {
-		const topic = "实现落地：页文件怎么写";
+		const topic = "uuuu";
 		const { manager, host, configPath, pagesDir } = await setup({
 			stream: () => answer(`p001 ${topic}`),
 		});
@@ -67,7 +67,7 @@ describe("prewarm wiring", () => {
 		const page = details.pages[0];
 		if (!page) throw new Error("missing archived page");
 		const path = page.path.replaceAll("\\", "/");
-		expect(details).toEqual({
+		expect(details).toMatchObject({
 			kind: "pi-download-more-ram",
 			version: 2,
 			pages: [
@@ -79,7 +79,6 @@ describe("prewarm wiring", () => {
 		expect(compaction.summary).toContain(path);
 		expect(path.startsWith(`${pagesDir.replaceAll("\\", "/")}/`)).toBe(true);
 		expect(await readFile(path, "utf8")).toContain("## t1  user");
-		expect(host.status).toBeUndefined();
 		expect(compaction.usage).toEqual(USAGE);
 	});
 
@@ -132,8 +131,8 @@ describe("prewarm wiring", () => {
 		});
 		const stream = vi
 			.fn<PrewarmStream>()
-			.mockReturnValueOnce(answer("p001 First topic"))
-			.mockReturnValueOnce(answer("p002 Second topic", gate));
+			.mockReturnValueOnce(answer("p001 uuuu"))
+			.mockReturnValueOnce(answer("p001 xxxx", gate));
 		const { manager, host, configPath, pagesDir } = await setup({
 			hotZone: 300,
 			stream,
@@ -149,29 +148,29 @@ describe("prewarm wiring", () => {
 		await host.fire("agent_end");
 
 		const pending = settleCompaction(host);
-		const status = host.status;
+		const waiting = host.progress.at(-1);
 		const wroteEarly = existsSync(pagesDir);
 		release();
 		const draft = await pending;
 
-		expect(status).toBe("RAM · Waiting for archive… · Esc to skip");
+		expect(waiting).toBe("RAM · Waiting for archive… · Esc to skip");
 		expect(wroteEarly).toBe(false);
 		expect(draft.firstKeptEntryId).toBe(firstHot);
-		expect(draft.details).toMatchObject({
-			pages: [
-				{ from: 1, to: 4 },
-				{ from: 5, to: 6 },
-			],
-		});
-		expect(draft.summary).toContain("Second topic");
+		expect(draft.details).toMatchObject({ pages: [{ from: 1, to: 6 }] });
+		expect(draft.summary).toContain(".md` xxxx");
+		expect(draft.summary).not.toContain("t1-4-");
 		expect(stream).toHaveBeenCalledTimes(2);
 	});
 
 	it("commits the pages retained across two completed prewarms", async () => {
 		const { host, firstDir } = await twoReadyPrewarms();
-		expect(host.status).toBe("RAM · 2 pages ready");
+		expect(host.progress).toEqual([
+			"RAM · Preparing 1 page…",
+			"RAM · 1 page ready · Preparing 1 page…",
+		]);
 		await host.fire("agent_start");
-		expect(host.status).toBeUndefined();
+		await startPrewarm(host);
+		expect(host.progress.at(-1)).toBe("RAM · 2 pages ready");
 
 		const compaction = await settleCompaction(host);
 
@@ -179,9 +178,13 @@ describe("prewarm wiring", () => {
 			pages: { number: number; path: string }[];
 		};
 		expect(pages.map((page) => page.number)).toEqual([1, 2]);
-		expect(dirname(pages[0]?.path ?? "")).toBe(firstDir);
+		expect(compaction.summary).toContain(
+			`Base: \`${firstDir.replaceAll("\\", "/")}/\``,
+		);
+		expect(compaction.summary).toContain("p001–p002");
 		for (const { path } of pages) {
-			expect(compaction.summary).toContain(path.replaceAll("\\", "/"));
+			expect(dirname(path)).toBe(firstDir);
+			expect(compaction.summary).toContain(basename(path));
 		}
 		const [first, second] = await Promise.all(
 			pages.map(({ path }) => readFile(path, "utf8")),
@@ -214,7 +217,7 @@ describe("prewarm wiring", () => {
 		await finishPrewarm(host);
 		const second = await settleCompaction(host);
 
-		expect(second.summary).toContain("Second topic");
+		expect(second.summary).toContain(".md` xxxx");
 		expect(existsSync(firstPage)).toBe(false);
 	});
 
@@ -251,9 +254,13 @@ describe("prewarm wiring", () => {
 		});
 		const stream = vi
 			.fn<PrewarmStream>()
-			.mockReturnValueOnce(answer("p001 First topic", gate))
-			.mockReturnValueOnce(answer("p002 Second topic"));
-		const { manager, host, configPath } = await setup({ hotZone: 300, stream });
+			.mockReturnValueOnce(answer("p001 uuuu", gate))
+			.mockReturnValueOnce(answer("p002 xxxx"));
+		const { manager, host, configPath } = await setup({
+			hotZone: 300,
+			minPageTokens: 400,
+			stream,
+		});
 		prewarmEntries(manager);
 		createWiring({ configPath })(host.api);
 		await startPrewarm(host);
@@ -329,7 +336,6 @@ describe("prewarm wiring", () => {
 			createWiring({ configPath })(host.api);
 
 			await startPrewarm(host);
-			await vi.waitFor(() => expect(host.status).toBeUndefined());
 			const expected =
 				logLevel === "warn"
 					? [
@@ -352,6 +358,22 @@ describe("prewarm wiring", () => {
 		},
 	);
 
+	it("does not carry a queued ready notice into a new session", async () => {
+		const { manager, host, configPath } = await setup({
+			stream: twoDirectoryAnswers(),
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await finishPrewarm(host);
+
+		await host.fire("session_start");
+		await startPrewarm(host);
+		expect(host.progress).toEqual([
+			"RAM · Preparing 1 page…",
+			"RAM · Preparing 1 page…",
+		]);
+	});
+
 	it("shows ready before a draft and reports the archive only after Pi saves it", async () => {
 		let release = (): void => undefined;
 		const gate = new Promise<void>((resolve) => {
@@ -363,13 +385,21 @@ describe("prewarm wiring", () => {
 		createWiring({ configPath })(host.api);
 
 		await startPrewarm(host);
-		expect(host.status).toBe("RAM · Preparing 1 page…");
+		await startPrewarm(host);
+		expect(host.progress).toEqual(["RAM · Preparing 1 page…"]);
 
 		release();
-		await vi.waitFor(() => expect(host.status).toBe("RAM · 1 page ready"));
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(host.progress).toHaveLength(1);
+		await startPrewarm(host);
+		await startPrewarm(host);
+		expect(host.progress).toEqual([
+			"RAM · Preparing 1 page…",
+			"RAM · 1 page ready",
+		]);
 		await host.fire("agent_end");
 		const draft = await settleCompaction(host);
-		expect(host.status).toBeUndefined();
+		expect(host.progress).toHaveLength(2);
 
 		manager.appendCompaction(
 			draft.summary,
@@ -379,12 +409,11 @@ describe("prewarm wiring", () => {
 			true,
 		);
 		await host.fire("agent_settled", { aborted: false });
-		expect(host.status).toBe("RAM · Compacted · 1 page total");
+		expect(host.progress.at(-1)).toBe("RAM · Compacted · 1 page total");
 		await host.fire("agent_start");
-		expect(host.status).toBeUndefined();
 		await host.fire("agent_end");
 		await host.fire("agent_settled", { aborted: false });
-		expect(host.status).toBeUndefined();
+		expect(host.progress).toHaveLength(3);
 		expect(host.notifications).toEqual([]);
 	});
 });

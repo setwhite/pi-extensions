@@ -30,10 +30,7 @@ describe("prewarm wiring", () => {
 	it("reports a failed page write and commits on the next prewarm", async () => {
 		const { manager, host, configPath, pagesDir } = await setup();
 		prewarmEntries(manager);
-		const stream = twoDirectoryAnswers(
-			"p001 First topic",
-			"p001 Recovered topic",
-		);
+		const stream = twoDirectoryAnswers("p001 First topic", "p001 xxxx");
 		createWiring({ configPath, prewarm: { stream } })(host.api);
 		await finishPrewarm(host);
 
@@ -60,7 +57,7 @@ describe("prewarm wiring", () => {
 		expect(pages.map((page) => basename(page.path))).toEqual([
 			expect.stringMatching(/^p001-/),
 		]);
-		expect(compaction.summary).toContain("Recovered topic");
+		expect(compaction.summary).toContain(".md` xxxx");
 		expect(await readFile(pages[0]?.path ?? "", "utf8")).toContain(
 			"## t1  user",
 		);
@@ -155,7 +152,7 @@ describe("prewarm wiring", () => {
 			]);
 			await finishPrewarm(host);
 			const second = await settleCompaction(host);
-			expect(second.summary).toContain("Second topic");
+			expect(second.summary).toContain(".md` xxxx");
 			const path = oldPage.replaceAll("\\", "/");
 			if (fork) expect(second.summary).not.toContain(path);
 			else expect(second.summary).toContain(path);

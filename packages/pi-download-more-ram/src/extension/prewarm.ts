@@ -9,14 +9,14 @@ import { prewarmDirectory } from "./details.ts";
 import { planPrewarmPages } from "./page.ts";
 import { pageTarget } from "./paths.ts";
 import { type Snapshot, snapshot, uncoveredEntries } from "./project.ts";
-import { log, pageCount, setStatus } from "./status.ts";
+import { log, notifyProgress, pageCount } from "./status.ts";
 import { messageOf } from "./text.ts";
 import type { State, WiringOptions } from "./types.ts";
 
-export function discardPrewarm(state: State, ctx: ExtensionContext): void {
+export function discardPrewarm(state: State): void {
 	state.controller?.abortAll();
 	state.controller = undefined;
-	setStatus(ctx);
+	state.readyNotice = undefined;
 }
 
 function ensureController(
@@ -60,7 +60,22 @@ export async function triggerPrewarm(
 	)
 		return;
 
-	await startPrewarm(state, ctx, options, current, signal, messages);
+	const preparing = await startPrewarm(
+		state,
+		ctx,
+		options,
+		current,
+		signal,
+		messages,
+	);
+	if (signal?.aborted) return;
+	const progress: string[] = [];
+	if (state.readyNotice !== undefined) {
+		progress.push(`${pageCount(state.readyNotice)} ready`);
+		state.readyNotice = undefined;
+	}
+	if (preparing) progress.push(`Preparing ${pageCount(preparing)}…`);
+	if (progress.length) notifyProgress(ctx, progress.join(" · "));
 }
 
 export async function manualPrewarm(
@@ -74,12 +89,15 @@ export async function manualPrewarm(
 	if (!key) return { kind: "none" };
 	const controller = ensureController(state, ctx, options);
 	const deadline = performance.now() + config.prewarm.waitMs;
+	let notified = false;
 	const wait = async (): Promise<PrewarmWait> => {
-		if (controller.hasInflight(key)) setStatus(ctx, "Waiting for archive…");
+		if (!notified && controller.hasInflight(key)) {
+			notifyProgress(ctx, "Waiting for archive…");
+			notified = true;
+		}
 		const remaining = Math.max(0, deadline - performance.now());
 		const result = await controller.wait(key, remaining, signal);
 		if (state.controller !== controller) return { kind: "aborted" };
-		setStatus(ctx);
 		return result;
 	};
 
@@ -101,7 +119,7 @@ async function startPrewarm(
 	current: Snapshot,
 	signal: AbortSignal | undefined,
 	turnMessages?: TurnEndEvent["context"]["llmMessages"],
-): Promise<void> {
+): Promise<number | undefined> {
 	const { key, entries, branch, config } = current;
 	const model = ctx.model;
 	if (!key || !model || signal?.aborted) return;
@@ -117,9 +135,22 @@ async function startPrewarm(
 		if (!messages.length) return;
 		cold.sort((a, b) => a.rawIndex - b.rawIndex);
 
-		const previous = prewarmDirectory(branch, base);
-		const target = pageTarget(config, ctx, options);
-		const pages = await planPrewarmPages(cold, previous.pages, target, config);
+		const target = base?.commit.target ?? pageTarget(config, ctx, options);
+		const latest = prewarmDirectory(branch, base);
+		const { pages: fresh, replaced } = await planPrewarmPages(
+			cold,
+			latest.pages,
+			target,
+			config,
+			base?.commit.pages,
+		);
+		// 未搬运的待写页一起渲染，整批共享 Base 与任务分组。已搬运时只有尾页变化才需重建索引。
+		const rebuild = base && (replaced || !base.commit.indexes);
+		const previous = rebuild
+			? { ...prewarmDirectory(branch, undefined), memory: latest.memory }
+			: latest;
+		const retained = rebuild ? base.commit.pages : [];
+		const pages = [...(replaced ? retained.slice(0, -1) : retained), ...fresh];
 		if (!pages.length || signal?.aborted || state.controller !== controller)
 			return;
 		const running = controller.start({
@@ -132,21 +163,17 @@ async function startPrewarm(
 			target,
 			config,
 		});
-		setStatus(ctx, `Preparing ${pageCount(pages.length)}…`);
 		void running.then((result) => {
-			if (state.controller !== controller) return;
-			const ready = controller.readyFor(key);
-			setStatus(
-				ctx,
-				ready && ctx.mode === "tui" && !signal?.aborted
-					? `${pageCount(ready.commit.pages.length)} ready`
-					: undefined,
-			);
+			if (state.controller !== controller || signal?.aborted) return;
+			if (result.kind === "ready" && turnMessages) {
+				state.readyNotice = result.artifact.commit.pages.length;
+			}
 			// 在此处统一报告，收尾可能尚未开始等待，也可能已超时。
-			if (result.kind === "failed" && !signal?.aborted) {
+			if (result.kind === "failed") {
 				log(ctx, config, "warn", `prewarm failed: ${result.message}`);
 			}
 		});
+		return fresh.length;
 	} catch (error) {
 		log(ctx, config, "warn", `prewarm setup failed: ${messageOf(error)}`);
 	}

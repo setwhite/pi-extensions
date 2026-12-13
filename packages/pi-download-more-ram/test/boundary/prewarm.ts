@@ -6,7 +6,10 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { expect, vi } from "vitest";
 import { createWiring } from "../../src/index.ts";
-import type { PrewarmStream } from "../../src/prewarm/index.ts";
+import {
+	PrewarmController,
+	type PrewarmStream,
+} from "../../src/prewarm/index.ts";
 import { append, type Host, setup, USAGE } from "./host.ts";
 
 export function prewarmEntries(manager: SessionManager): string[] {
@@ -60,16 +63,21 @@ export function startPrewarm(host: Host) {
 }
 
 export function twoDirectoryAnswers(
-	first = "p001 First topic",
-	second = "p002 Second topic",
+	first = "p001 uuuu",
+	second = "p002 xxxx",
 ): PrewarmStream {
 	const hints = [first, second];
 	return () => answer(hints.shift() ?? "");
 }
 
 export async function finishPrewarm(host: Host) {
-	await startPrewarm(host);
-	await vi.waitFor(() => expect(host.status).toMatch(/pages? ready$/));
+	const start = vi.spyOn(PrewarmController.prototype, "start");
+	try {
+		await startPrewarm(host);
+		expect(await start.mock.results[0]?.value).toMatchObject({ kind: "ready" });
+	} finally {
+		start.mockRestore();
+	}
 }
 
 export async function twoReadyPrewarms(
@@ -85,7 +93,7 @@ export async function twoReadyPrewarms(
 		...(options.budgetTokens === undefined
 			? {}
 			: { index: { budgetTokens: options.budgetTokens } }),
-		minPageTokens: options.minPageTokens,
+		minPageTokens: options.minPageTokens ?? 400,
 		signal: options.signal,
 	});
 	prewarmEntries(manager);

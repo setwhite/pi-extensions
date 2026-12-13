@@ -22,9 +22,17 @@ export function ownDetails(details: unknown) {
 function previousDirectory(branch: readonly SessionEntry[]): PreviousDirectory {
 	const latest = branch.findLast((entry) => entry.type === "compaction");
 	const details = ownDetails(latest?.details);
+	const memory =
+		typeof details?.memory === "string" ? details.memory : undefined;
+	const summary = latest?.summary ?? "";
+	const offset = memory ? memoryOffset(branch, summary) : 0;
 	return {
 		ours: details !== undefined,
-		summary: latest?.summary ?? "",
+		summary:
+			memory && summary.startsWith(`${memory}\n\n`, offset)
+				? summary.slice(0, offset) + summary.slice(offset + memory.length + 2)
+				: summary,
+		memory,
 		pages: Array.isArray(details?.pages) ? (details.pages as PageRef[]) : [],
 		groups: Array.isArray(details?.groups)
 			? (details.groups as DirectoryGroup[])
@@ -110,8 +118,27 @@ export function fromPrepared(
 	};
 }
 
+/** 原生摘要原样留在最前面，工作记忆与不可变的目录分开。 */
+export function summaryOf(
+	branch: readonly SessionEntry[],
+	directory: DirectorySnapshot,
+): string {
+	const { memory, summary } = directory;
+	if (!memory) return summary;
+	const offset = memoryOffset(branch, summary);
+	return `${summary.slice(0, offset)}${memory}\n\n${summary.slice(offset)}`;
+}
+
+function memoryOffset(
+	branch: readonly SessionEntry[],
+	summary: string,
+): number {
+	const foreign = retainedForeignSummary(branch, summary);
+	return foreign ? foreign.length + (foreign.endsWith("\n") ? 0 : 1) : 0;
+}
+
 export function detailsOf(
-	{ pages, groups, indexRef }: DirectorySnapshot,
+	{ pages, groups, indexRef, memory }: DirectorySnapshot,
 	written: readonly PageRef[],
 ) {
 	return {
@@ -120,6 +147,7 @@ export function detailsOf(
 		pages: uniquePages([...pages, ...written]),
 		groups,
 		...(indexRef === undefined ? {} : { indexRef }),
+		...(memory ? { memory } : {}),
 	};
 }
 

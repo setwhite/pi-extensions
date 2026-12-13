@@ -3,7 +3,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Config } from "../../src/config/index.ts";
 import { DEFAULTS } from "../../src/config/index.ts";
-import type { PagePlan, PageWriteTarget } from "../../src/pages/index.ts";
+import {
+	estimateTokens,
+	type PagePlan,
+	type PageWriteTarget,
+} from "../../src/pages/index.ts";
 import {
 	PrewarmController,
 	type PrewarmJob,
@@ -170,6 +174,43 @@ async function run(
 }
 
 describe("prewarm request", () => {
+	it("limits handoff size and keeps early constraints and the next action", async () => {
+		const directory = await temporaryDir();
+		const job = jobOf(directory, { config: config({ memoryTokens: 160 }) });
+		const { artifact } = await run(job, {
+			stream: streamOf(() =>
+				assistant(
+					[
+						"goal: Verify recovery",
+						"constraints: Never publish",
+						"decisions: Separate file and index",
+						`progress: ${"已验证".repeat(300)}`,
+						"next: Reopen the session",
+						"p001 Windows E2E",
+						"unknown: injected",
+					].join("\n"),
+				),
+			),
+		});
+		const memory = artifact?.directory.memory ?? "";
+		expect(estimateTokens(memory)).toBeLessThanOrEqual(160);
+		expect(memory).toContain("constraints: Never publish");
+		expect(memory).toContain("next: Reopen the session");
+		expect(memory).not.toContain("injected");
+		expect(artifact?.directory.summary).not.toContain("Windows E2E");
+	});
+
+	it("can disable memory without disabling the page directory", async () => {
+		const job = jobOf(await temporaryDir(), {
+			config: config({ memoryTokens: 0 }),
+		});
+		const { artifact } = await run(job, {
+			stream: streamOf(() => assistant("goal: Unrequested\np001 pnpm test")),
+		});
+		expect(artifact?.directory.memory).toBeUndefined();
+		expect(artifact?.directory.summary).toContain(".md` pnpm test");
+	});
+
 	it("keeps main messages byte-identical and appends exactly one user", async () => {
 		const directory = await temporaryDir();
 		const job = jobOf(directory);
@@ -208,7 +249,7 @@ describe("prewarm request", () => {
 		});
 
 		expect(artifact?.directory.summary).toContain(
-			"p001-t1-2-abcd1234.md` 实现落地",
+			"p001-t1-2-abcd1234.md` 开始写代码",
 		);
 	});
 

@@ -8,7 +8,7 @@ import { compact } from "./compact.ts";
 import { ownDetails } from "./details.ts";
 import { discardPrewarm, triggerPrewarm } from "./prewarm.ts";
 import { settle } from "./settle.ts";
-import { pageCount, setStatus } from "./status.ts";
+import { notifyProgress, pageCount } from "./status.ts";
 import { messageOf } from "./text.ts";
 import type { State, WiringOptions } from "./types.ts";
 
@@ -31,7 +31,7 @@ export function createWiring(
 			resetSettlement();
 			state.config = undefined;
 			ensureConfig(state, options, ctx);
-			discardPrewarm(state, ctx);
+			discardPrewarm(state);
 			state.skips = 0;
 		});
 
@@ -40,10 +40,7 @@ export function createWiring(
 			await triggerPrewarm(state, ctx, event, options);
 		});
 
-		pi.on("agent_start", (_event, ctx) => {
-			resetSettlement();
-			setStatus(ctx);
-		});
+		pi.on("agent_start", resetSettlement);
 		pi.on("agent_end", (_event, ctx) => {
 			resetSettlement();
 			if (ctx.mode !== "tui" || state.config?.watermark.enabled !== true)
@@ -81,19 +78,19 @@ export function createWiring(
 		});
 
 		pi.on("session_compact", (event, ctx) => {
-			discardPrewarm(state, ctx);
+			discardPrewarm(state);
 			state.skips = 0;
-			if (ctx.mode === "tui") showArchive(ctx, event.compactionEntry);
+			showArchive(ctx, event.compactionEntry);
 		});
 
-		const abort = (ctx: ExtensionContext): void => {
+		const abort = (): void => {
 			resetSettlement();
-			discardPrewarm(state, ctx);
+			discardPrewarm(state);
 		};
-		pi.on("session_before_switch", (_event, ctx) => abort(ctx));
-		pi.on("session_before_fork", (_event, ctx) => abort(ctx));
-		pi.on("session_before_tree", (_event, ctx) => abort(ctx));
-		pi.on("session_shutdown", (_event, ctx) => abort(ctx));
+		pi.on("session_before_switch", abort);
+		pi.on("session_before_fork", abort);
+		pi.on("session_before_tree", abort);
+		pi.on("session_shutdown", abort);
 	};
 }
 
@@ -106,7 +103,7 @@ function showArchive(
 	if (entry?.type !== "compaction") return;
 	const details = ownDetails(entry.details);
 	if (Array.isArray(details?.pages))
-		setStatus(ctx, `Compacted · ${pageCount(details.pages.length)} total`);
+		notifyProgress(ctx, `Compacted · ${pageCount(details.pages.length)} total`);
 }
 
 function isEscape(data: string): boolean {

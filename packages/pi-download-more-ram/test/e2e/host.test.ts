@@ -17,6 +17,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createWiring } from "../../src/index.ts";
+import { PrewarmController } from "../../src/prewarm/index.ts";
 
 const KIND = "pi-download-more-ram";
 const BASE_URL = "https://fixture.invalid/v1";
@@ -33,7 +34,9 @@ function stubModelEndpoint(prewarmGate?: Promise<void>) {
 		}
 		const prewarm = init.body.includes("Output one line per page:");
 		if (prewarm && prewarmGate !== undefined) await prewarmGate;
-		const content = prewarm ? "p001 History" : "x".repeat(400);
+		const content = prewarm
+			? "p001 History\ngoal: Summarize history\nprogress: Verified the archive"
+			: "History".padEnd(400, "x");
 		const chunk = {
 			id: "chatcmpl-test",
 			object: "chat.completion.chunk",
@@ -123,14 +126,14 @@ async function startSession(
 		}),
 	);
 	const fetchModel = stubModelEndpoint(options.prewarmGate);
+	const start = vi.spyOn(PrewarmController.prototype, "start");
+	onTestFinished(() => start.mockRestore());
+	const notify = vi.fn<ExtensionUIContext["notify"]>();
 	const status = vi.fn<ExtensionUIContext["setStatus"]>();
-	let readStatus = () => status.mock.lastCall?.[1];
-	const observeTuiStatus: ExtensionFactory = (pi) => {
+	const observeTuiProgress: ExtensionFactory = (pi) => {
 		pi.on("session_start", (_event, ctx) => {
-			ctx.ui.setFooter((_tui, _theme, footer) => {
-				readStatus = () => footer.getExtensionStatuses().get(KIND);
-				return { render: () => [], invalidate() {} };
-			});
+			ctx.ui.notify = notify.mockImplementation(ctx.ui.notify);
+			ctx.ui.setStatus = status.mockImplementation(ctx.ui.setStatus);
 		});
 	};
 	const modelRuntime = await ModelRuntime.create({
@@ -165,7 +168,7 @@ async function startSession(
 		agentDir: cwd,
 		settingsManager,
 		extensionFactories: [
-			...(options.terminal === undefined ? [] : [observeTuiStatus]),
+			...(options.terminal === undefined ? [] : [observeTuiProgress]),
 			...(options.beforeRam === undefined ? [] : [options.beforeRam]),
 			createWiring({ configPath }),
 		],
@@ -188,7 +191,7 @@ async function startSession(
 	}));
 	const ui: Pick<ExtensionUIContext, "setStatus" | "notify"> = {
 		setStatus: status,
-		notify() {},
+		notify,
 	};
 	if (options.terminal === undefined) {
 		await session.bindExtensions({ uiContext: ui as ExtensionUIContext });
@@ -216,19 +219,20 @@ async function startSession(
 		});
 		await interactive.init();
 	}
-	const waitForPrewarm = () =>
-		vi.waitFor(
-			() => {
-				if (options.terminal === undefined) {
-					expect(status).toHaveBeenCalledWith(KIND, expect.any(String));
-					expect(readStatus()).toBeUndefined();
-				} else {
-					expect(readStatus()).toMatch(/pages? ready$/);
-				}
-			},
-			{ timeout: 5_000 },
-		);
-	return { session, manager, pagesDir, fetchModel, readStatus, waitForPrewarm };
+	const waitForPrewarm = async () => {
+		expect(await start.mock.results.at(-1)?.value).toMatchObject({
+			kind: "ready",
+		});
+	};
+	return {
+		session,
+		manager,
+		pagesDir,
+		fetchModel,
+		notify,
+		status,
+		waitForPrewarm,
+	};
 }
 
 async function fillHistory(session: AgentSession, turns = "abc") {
@@ -277,13 +281,17 @@ it("skips watermark compaction on terminal Esc without moving the wait before se
 			});
 		},
 	});
-	const { session, fetchModel, readStatus } = fixture;
+	const { session, fetchModel, notify, status } = fixture;
 	await fillHistory(session, "ab");
 	const prompt = fillHistory(session, "c");
 
 	try {
 		await vi.waitFor(() => {
-			expect(readStatus()).toBe("RAM · Waiting for archive… · Esc to skip");
+			expect(notify).toHaveBeenCalledWith(
+				"RAM · Waiting for archive… · Esc to skip",
+				"info",
+			);
+			expect(status).not.toHaveBeenCalled();
 			expect(fetchModel).toHaveBeenCalledTimes(4);
 		});
 		const settlementsWhenWaiting = settlements;
@@ -350,13 +358,13 @@ it.each([
 				});
 			},
 		});
-		const { session, readStatus, fetchModel, waitForPrewarm } = fixture;
+		const { session, notify, status, fetchModel, waitForPrewarm } = fixture;
 
 		try {
 			await fillHistory(session, "ab");
 			await vi.waitFor(() => {
 				expect(fetchModel).toHaveBeenCalledTimes(3);
-				expect(readStatus()).toBe("RAM · Preparing 1 page…");
+				expect(notify).toHaveBeenCalledWith("RAM · Preparing 1 page…", "info");
 			});
 		} finally {
 			release();
@@ -386,9 +394,12 @@ it.each([
 				? { pagesPresent: false, entries: [], tokens: 0 }
 				: { pagesPresent: true, entries: ["compaction"], tokens: 15 },
 		);
-		expect(readStatus()).toBe(
-			skip ? undefined : "RAM · Compacted · 1 page total",
-		);
+		expect(status).not.toHaveBeenCalled();
+		expect(
+			notify.mock.calls.filter(([message]) =>
+				message.startsWith("RAM · Compacted"),
+			),
+		).toEqual(skip ? [] : [["RAM · Compacted · 1 page total", "info"]]);
 		if (skip) {
 			await fillHistory(session, "d");
 			expect(compactionEffects(fixture)).toEqual({
@@ -445,7 +456,7 @@ it("builds a missing directory once for manual compaction before the prewarm thr
 });
 
 it("commits a ready manual compaction below the watermark without a model request", async () => {
-	const { session, manager, fetchModel, waitForPrewarm, readStatus } =
+	const { session, manager, fetchModel, waitForPrewarm, notify, status } =
 		await startSession(MANUAL_WATERMARK, { terminal: testTerminal() });
 	await fillHistory(session);
 	await waitForPrewarm();
@@ -463,22 +474,24 @@ it("commits a ready manual compaction below the watermark without a model reques
 		}),
 	]);
 	expect(fetchModel).toHaveBeenCalledTimes(requests);
-	expect(readStatus()).toBe("RAM · Compacted · 1 page total");
+	expect(notify).toHaveBeenCalledWith("RAM · Compacted · 1 page total", "info");
+	expect(status).not.toHaveBeenCalled();
 });
 
 it.each(["settlement", "manual"])(
 	"counts prewarm usage once after %s compaction",
 	async (mode) => {
 		const manual = mode === "manual";
-		const { session, manager, waitForPrewarm } = await startSession(
-			manual ? MANUAL_WATERMARK : 600,
-		);
+		const { session, manager, waitForPrewarm, notify, status } =
+			await startSession(manual ? MANUAL_WATERMARK : 600);
 		await fillHistory(session);
 		if (manual) {
 			await waitForPrewarm();
 			await session.compact();
 		}
 
+		expect(notify).not.toHaveBeenCalled();
+		expect(status).not.toHaveBeenCalled();
 		expect(session.getSessionStats().tokens).toMatchObject({
 			input: 10,
 			output: 5,

@@ -1,10 +1,9 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
 import { messageOf } from "./text.ts";
-import { KIND } from "./types.ts";
 
-export function setStatus(ctx: ExtensionContext, text?: string): void {
-	ctx.ui.setStatus?.(KIND, text === undefined ? undefined : `RAM · ${text}`);
+export function notifyProgress(ctx: ExtensionContext, text: string): void {
+	if (ctx.mode === "tui") ctx.ui.notify(`RAM · ${text}`, "info");
 }
 
 export function pageCount(count: number): string {

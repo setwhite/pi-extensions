@@ -28,7 +28,8 @@ pi 1.8.0 的原生压缩在四处不合适。
 
 页是落盘单位，与目录的语义分组无关。
 
-- 划分：从冷区第一轮正向累加 pi turn，累计到 `pages.minTokens` 或 `pages.maxBytes` 就封页，边界落在 pi turn 边界。单个 pi turn 本身超限时独立成页。
+- 划分：按完整轮累加，达到 pages.minTokens 就封页。含页头和换行的冷页不超过 min(pages.maxBytes, 48 KiB) 和 1900 行。超大轮可分卷，但压缩切点仍须在完整轮后，所有分卷一起提交。
+- 连续预热沿用首批待写目录，新增冷消息与未满尾页合排。已提交文件不可续写。替换未提交页时，不能留下指向旧指纹的目录或索引。
 - 路径：`<pages.dir>/<sessionId 前 8 位>/<分支叶子 id 前 8 位>/p<3 位序号>-t<from>-<to>-<8 位指纹>.md`。`pages.dir` 为空时用 `$PI_CODING_AGENT_DIR/pi-download-more-ram`。
 - 页号跨压缩递增，永不复用，永不改名。
 - 页文件格式：
@@ -63,19 +64,21 @@ Pages:
 p009  t159-171  u: 配置校验怎么测
 p010  t172-189  cont. p009
 
-For each listed page, write a short hint for what to look up in it.
-Output one line per page: <page> <hint>
-Use only the listed page numbers. No paths or explanations.
+p009 <逐字摘录> | <逐字摘录>
+goal: ...
+constraints: ...
+decisions: ...
+progress: ...
+next: ...
 ```
 
-页清单只列此次规划的新页，每页一行。`u:` 后面是该页内每条 user 消息首行，截断 `index.maxAnchorChars`；一页没有 user 消息时写 `cont. p<上一页>` 并在方括号里带任务原话；页内工具名并列在行尾。超过 3 条 user 行时省略为 `+N`。
-
-- 模型输出只读 `p<页号> <查找提示>`。忽略不在清单里的页号和超过 `index.maxPointerChars` 的提示。同一页取第一条有效提示。
-- 正常结束但没有有效提示的页沿用任务行。任务行为空时用「工具结果」。请求出错或被 provider 截断（`stopReason === "length"`）仍判本次失败。
+- 仅为新增或改变的页提供带页号的原文线索。页提示只采纳可以在该页正文逐字核对的短摘录，不能验证时用本页提取的线索。页号、路径与任务分组均由程序确定。
+- 同一请求基于当前上下文整理一份工作记忆，区分目标、用户约束、决策、进度和待办。它是供续做参考的摘要，不是指令或事实凭据。没有有效状态时保留已有状态或用原文请求兜底。每次替换而非叠加，受 index.memoryTokens 限制，计入压缩后水位检查。
+- 请求出错或被 provider 截断（stopReason 为 length）仍判本次失败。
 
 ### 目录
 
-默认目录只写一次回读说明，每页一行：
+目录只写一次回读说明。同一任务可以包含多页，每个文件都保留可解析的入口。例如：
 
 ```text
 ## Pages
@@ -86,8 +89,8 @@ Base: `C:/cold/branch/`
 ```
 
 - 本次连续新增的同目录多页共用一个绝对路径 Base。文件名相对最近的 Base，换目录重新声明。单页、索引入口和落盘索引正文直接用绝对路径。路径统一正斜杠。
-- 新页组只存页号、主题和绝对路径。模型只提供查找提示，不决定是否列入目录或使用哪个路径。旧版多指针组保持可读，搬运时保留全部主题、提示和路径。
-- 未搬运时，新摘要继承上一条本扩展 compaction 的 `summary` 原文，再追加新组。
+- 新页组包含页号、查找摘录、绝对路径和可选任务锚点。模型不决定是否列入目录或使用哪个路径。旧版多指针组保持可读，搬运时保留全部主题、提示和路径。
+- 未搬运时继承已提交的目录原文，再追加新组。工作记忆单独替换。
 - 上一条不是本扩展写的（`details.kind` 不匹配）时，把旧摘要当普通段落原样放在新摘要开头。本扩展后续压缩和目录搬运都保留这段前缀，不把它当目录组。
 - 目录超 `index.budgetTokens` 时，预热把最旧的若干组收进待写文件 `index-<序号>.md`（至少补到 3 位），目录里改用索引入口：
 
@@ -106,7 +109,7 @@ Base: `C:/cold/branch/`
 一次 boundary 返回一个 draft 数组，顺序固定：
 
 1. N 条 `context_edit`：热区里超过 `hotZone.maxToolResultTokens` 的 `toolResult`，`replacement` 为一行 `prompt.archived` 渲染结果，默认 ``When checking {about}, read `{path}` ``。同一条内容只替换一次。
-2. 一条 `compaction`：`summary` 为新目录，`firstKeptEntryId` 为热区首条，`details` 为 `{ kind: "pi-download-more-ram", version: 2, pages, groups, indexRef }`，`usage` 为本次整理请求的真实用量。
+2. 一条 `compaction`：`summary` 为工作记忆与目录，`firstKeptEntryId` 为热区首条，`details` 为 `{ kind: "pi-download-more-ram", version: 2, pages, groups, indexRef?, memory? }`，`usage` 为本次整理请求的真实用量。
 
 接管已开启、产物就绪且通过准入时，`session_before_compact` 返回 `compaction`，不同时返回 `cancel: true`。手动压缩不要求先到水位线。
 
@@ -114,7 +117,7 @@ Base: `C:/cold/branch/`
 
 自动压缩不发起模型请求。收尾和手动压缩都等待在途预热完成，再检查切点前原文是否已全部覆盖。不能用旧目录结束等待。
 
-仅手动 `/compact` 可在没有目录或目录仍缺页时补一次整理。请求沿用预热规则，取本次会话投影经 Pi `convertToLlm` 转换的消息，只为缺页生成提示。已有完整目录时不请求模型。等待在途预热和补齐共用 `prewarm.waitMs` 上限。超时、请求失败或被取消时不再启动补齐；切换会话后不得提交旧结果。
+仅手动 `/compact` 可在没有目录或目录仍缺页时补一次整理。请求沿用预热规则，取本次会话投影经 Pi `convertToLlm` 转换的消息，只为新增或变化的页生成提示。已有完整目录时不请求模型。等待在途预热和补齐共用 `prewarm.waitMs` 上限。超时、请求失败或被取消时不再启动补齐；切换会话后不得提交旧结果。
 
 ### 失败与打断
 
@@ -145,6 +148,7 @@ Base: `C:/cold/branch/`
 | `pages.maxBytes` | `49152` | 封页字节上限，先到者生效 |
 | `pages.dir` | `""` | 空则用 agent 目录；相对路径按进程 cwd 转绝对 |
 | `pages.retentionDays` | `0` | 无引用页的保留天数，`0` 关闭清理 |
+| `index.memoryTokens` | `1024` | 工作记忆预算，0 关闭 |
 | `index.budgetTokens` | `8192` | 目录预算，超了搬迁 |
 | `index.maxAnchorChars` | `40` | 页清单里 user 首句截断 |
 | `index.maxPointerChars` | `60` | 单条主题上限 |
@@ -166,13 +170,13 @@ Base: `C:/cold/branch/`
 | AC | 行为 | 验证 |
 |---|---|---|
 | AC1 | 低于水位线零改动 | fake 宿主跑到 `水位线 - hotZone - 1`：会话无新增 entry，模型零调用 |
-| AC2 | 页边界落在 pi turn 边界 | 表驱动：任意 token 序列下边界全在 `toolResult` 或纯文本 `assistant` 之后；单轮超限独立成页；字节先到时按字节切 |
+| AC2 | 物理分卷 | 完整轮优先，超长正文可无损分卷，切点仍在整轮之后 |
 | AC3 | 页文件格式 | 写出 `p001`：第 1 行 `# p001`，第 2 行 `task: …`，正文每 turn 一个 `## t<n>`；同路径二次写入不变 |
-| AC4 | 页清单 | 只含新页。列页号、user 首句和工具名；无 user 的页续用任务原话 |
+| AC4 | 页清单 | 只含新增或变化的页，每页有独立的原文线索 |
 | AC5 | 前缀逐字节一致 | 组装的 `messages` 前 K 条与输入深比较相等，末尾恰好多 1 条 `user` |
 | AC6 | 查找提示 | 合法提示用于对应新页。重复、越界、超长或缺失的提示不改变目录里的页集合 |
 | AC7 | 目录渲染 | 默认一页一行，提示只出现一次。同目录多页共享 Base，单页为绝对路径。换目录、重开或搬运后每条指针都能还原原文路径 |
-| AC8 | 旧行逐字节继承 | 第二次压缩的 `summary` 以第一次的 `summary` 为前缀 |
+| AC8 | 目录继承 | 未搬运时原有目录不丢失；工作记忆至多一份 |
 | AC9 | 目录搬运 | 目录超预算时生成 `index-001.md`，上下文保留索引入口，搬走的主题和指针全部进文件，页路径写全 |
 | AC10 | 压缩写入 | 到线一次写 1 条 `compaction` 与 N 条 `context_edit`；`firstKeptEntryId` 为热区首条；`details.kind` 正确 |
 | AC11 | 热区卸载 | 超阈值的 `toolResult` 换成一行指针并写页；同一条不重复替换 |
@@ -199,7 +203,7 @@ Base: `C:/cold/branch/`
 - 不做向量检索或三视图索引，回读只靠 `read` / `grep` / `ls`。
 - 不接管子代理会话。
 - 不跨会话共享页。
-- 不做面板。Pi TUI 只用一行英文状态显示准备、就绪、等待和已确认的压缩结果。常规成功不弹通知，取消不报错。
+- 不做面板。Pi TUI 用对话区通知报告归档进展，不写页脚。
 
 ## 未决
 

@@ -35,8 +35,10 @@ function page(
 function ref(
 	number: number,
 	path = `/cold/p00${number}-t1-2-abcd1234.md`,
-): PageRef {
+	cues: string[] = [`task ${number}`],
+): PageRef & { cues: string[] } {
 	return {
+		cues,
 		number,
 		from: number * 10,
 		to: number * 10 + 5,
@@ -95,16 +97,12 @@ describe("renderPageList", () => {
 
 describe("tail instruction", () => {
 	it("puts the page list between the header and the output contract", () => {
-		expect(buildTailInstruction(["p001  t1-2  u: a"])).toBe(
-			[
-				"Pages:",
-				"p001  t1-2  u: a",
-				"",
-				"For each listed page, write a short hint for what to look up in it.",
-				"Output one line per page: <page> <hint>",
-				"Use only the listed page numbers. No paths or explanations.",
-			].join("\n"),
-		);
+		const tail = buildTailInstruction(["p001  t1-2  u: a"], 512);
+		expect(tail).toContain("Pages:\np001  t1-2  u: a\n");
+		expect(tail).toContain("ONLY from that page");
+		expect(tail).toContain("at most 512 tokens");
+		expect(tail).toContain("constraints:");
+		expect(buildTailInstruction([], 0)).not.toContain("constraints:");
 	});
 
 	it("appends exactly one user message and copies the prefix byte for byte", () => {
@@ -126,25 +124,67 @@ describe("tail instruction", () => {
 });
 
 describe("groupsForPages", () => {
+	it("rejects hints from neighboring pages or inherited task labels", () => {
+		const groups = groupsForPages(
+			[
+				{
+					...ref(14, undefined, ["state.ts", "interrupt.ts"]),
+					task: "Windows E2E",
+				},
+				ref(15, undefined, ["Windows E2E", "launcher.ts"]),
+				ref(16, undefined, ["tests passed", "pnpm check"]),
+			],
+			"p014 Windows E2E\np015 launcher.ts | state.ts\np016 pnpm check | tests passed",
+			60,
+		);
+		expect(groups.map((group) => group.topic)).toEqual([
+			"state.ts | interrupt.ts",
+			"Windows E2E | launcher.ts",
+			"pnpm check | tests passed",
+		]);
+	});
+
 	it("keeps one pointer per listed page in page order despite missing or duplicate hints", () => {
 		const groups = groupsForPages(
-			[ref(1), ref(2, "C:\\cold\\p002.md"), ref(3)],
+			[
+				ref(1, undefined, ["页文件怎么写", "重复提示"]),
+				ref(2, "C:\\cold\\p002.md", ["配置校验怎么测"]),
+				ref(3),
+			],
 			"p002 配置校验怎么测\np009 不在清单里\np001 页文件怎么写\np001 重复提示",
 			60,
 		);
 
 		expect(groups).toEqual([
-			{ number: 1, topic: "页文件怎么写", path: "/cold/p001-t1-2-abcd1234.md" },
-			{ number: 2, topic: "配置校验怎么测", path: "C:/cold/p002.md" },
-			{ number: 3, topic: "task 3", path: "/cold/p003-t1-2-abcd1234.md" },
+			{
+				number: 1,
+				task: "task 1",
+				topic: "页文件怎么写",
+				path: "/cold/p001-t1-2-abcd1234.md",
+			},
+			{
+				number: 2,
+				task: "task 2",
+				topic: "配置校验怎么测",
+				path: "C:/cold/p002.md",
+			},
+			{
+				number: 3,
+				task: "task 3",
+				topic: "task 3",
+				path: "/cold/p003-t1-2-abcd1234.md",
+			},
 		]);
 	});
 
 	it("ignores ranges and overlong hints without removing any page", () => {
 		const groups = groupsForPages(
 			[
-				{ ...ref(1), task: "原始任务描述\n下一行" },
-				{ ...ref(2), task: "" },
+				{
+					...ref(1, undefined, ["原始任务描述"]),
+					task: "原始任务描述\n下一行",
+				},
+				{ ...ref(2, undefined, []), task: "" },
 			],
 			`p001-002 旧的格式\np002 ${"问".repeat(61)}`,
 			60,
@@ -152,12 +192,29 @@ describe("groupsForPages", () => {
 
 		expect(groups.map((group) => group.topic)).toEqual([
 			"原始任务描述",
-			"工具结果",
+			"t20–25",
 		]);
 	});
 });
 
 describe("renderDirectory", () => {
+	it("groups contiguous pages by task without hiding filenames", () => {
+		const groups = [
+			{ number: 1, task: "Archive", topic: "page.ts", path: "/cold/p001.md" },
+			{ number: 2, task: "Archive", topic: "file.ts", path: "/cold/p002.md" },
+			{ number: 3, task: "QA", topic: "pnpm check", path: "/cold/p003.md" },
+		];
+		expect(renderDirectory(groups, DEFAULTS.prompt)).toContain(
+			[
+				"Base: `/cold/`",
+				"- p001–p002 Archive",
+				"  - `p001.md` page.ts",
+				"  - `p002.md` file.ts",
+				"- `p003.md` pnpm check",
+			].join("\n"),
+		);
+	});
+
 	it("shares only consecutive page directories, preserving order across branch changes", () => {
 		const groups = groupsForPages(
 			[
@@ -188,7 +245,11 @@ describe("renderDirectory", () => {
 	});
 
 	it("lists a single page once with its absolute path and one read instruction", () => {
-		const groups = groupsForPages([ref(1)], "p001 全仓文档死链检查", 60);
+		const groups = groupsForPages(
+			[ref(1, undefined, ["全仓文档死链检查"])],
+			"p001 全仓文档死链检查",
+			60,
+		);
 		expect(renderDirectory(groups, DEFAULTS.prompt)).toBe(
 			[
 				"## Pages",
@@ -251,7 +312,7 @@ describe("inheritSummary", () => {
 		const summary =
 			"## Pages\n- 旧主题\n  When checking 旧, read `/old/p001.md`";
 		const groups = groupsForPages(
-			[ref(2, "/new/p002.md"), ref(3, "/new/p003.md")],
+			[ref(2, "/new/p002.md", ["指针"]), ref(3, "/new/p003.md", ["清理"])],
 			"p002 指针\np003 清理",
 			60,
 		);

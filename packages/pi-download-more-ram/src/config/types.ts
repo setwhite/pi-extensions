@@ -10,6 +10,7 @@ export type Config = {
 		retentionDays: number;
 	};
 	index: {
+		memoryTokens: number;
 		budgetTokens: number;
 		maxAnchorChars: number;
 		maxPointerChars: number;

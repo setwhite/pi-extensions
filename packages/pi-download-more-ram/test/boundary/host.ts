@@ -94,7 +94,7 @@ export interface Host {
 	api: ExtensionAPI;
 	records: Parameters<ExtensionAPI["appendUsage"]>[0][];
 	notifications: { message: string; type?: string }[];
-	readonly status: string | undefined;
+	progress: string[];
 	fire(event: string, payload?: Record<string, unknown>): Promise<unknown[]>;
 }
 
@@ -118,7 +118,7 @@ export function hostOf(
 	const handlers = new Map<string, Handler[]>();
 	const records: Host["records"] = [];
 	const notifications: Host["notifications"] = [];
-	let status: string | undefined;
+	const progress: string[] = [];
 	const api = {
 		on(event: string, handler: Handler) {
 			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
@@ -134,11 +134,13 @@ export function hostOf(
 		cwd: "/work",
 		ui: {
 			notify(message: string, type?: string) {
-				notifications.push({ message, type });
+				if (type === "info" && message.startsWith("RAM · "))
+					progress.push(message);
+				else notifications.push({ message, type });
 			},
 			onTerminalInput: () => () => {},
-			setStatus(key: string, text: string | undefined) {
-				if (key === "pi-download-more-ram") status = text;
+			setStatus() {
+				throw new Error("RAM must not write to the footer");
 			},
 		},
 		sessionManager: manager,
@@ -151,9 +153,7 @@ export function hostOf(
 		api,
 		records,
 		notifications,
-		get status() {
-			return status;
-		},
+		progress,
 		async fire(event, payload = {}) {
 			const results: unknown[] = [];
 			for (const handler of handlers.get(event) ?? []) {

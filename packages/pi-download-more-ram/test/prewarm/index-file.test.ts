@@ -78,7 +78,7 @@ function jobOf(
 		turns: [
 			{
 				entries: [
-					{ index: 1, role: "user", content: "开始写代码" },
+					{ index: 1, role: "user", content: "实现落地" },
 					{ index: 2, role: "bash", content: "ok" },
 				],
 			},
@@ -95,7 +95,7 @@ function jobOf(
 			target.dir,
 			`p${String(number).padStart(3, "0")}-t1-2-abcd1234.md`,
 		),
-		anchors: ["开始写代码"],
+		anchors: ["实现落地"],
 		tools: ["bash"],
 	};
 	return {

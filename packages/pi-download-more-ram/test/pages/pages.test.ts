@@ -10,6 +10,7 @@ import {
 import { basename, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+import { DEFAULTS } from "../../src/config/index.ts";
 import {
 	cleanExpiredPages,
 	indexNumberOf,
@@ -53,6 +54,64 @@ function onePage(...turns: PageTurn[]): PagePlan {
 }
 
 describe("planPages", () => {
+	it("counts headings and separators before adding a complete turn", async () => {
+		const turns = [
+			turn(entry(1, "user", "start")),
+			turn(entry(2, "assistant", "a".repeat(85))),
+		];
+		const full = await preparePageFile(onePage(...turns), {
+			dir: "/cold",
+			sessionId: "s",
+			branchLeafId: "a",
+		});
+		const pages = planPages(
+			turns,
+			{ minTokens: 16_384, maxBytes: Buffer.byteLength(full.content) - 1 },
+			DEFAULTS.prompt,
+		);
+		expect(pages.map((page) => page.from)).toEqual([1, 2]);
+		expect(pages[1]?.task).toBe("start");
+	});
+
+	it.each(["文😀".repeat(18_000), "out\n".repeat(5_000)])(
+		"keeps every code point within Pi byte and line limits",
+		async (text) => {
+			const target = { dir: "/cold", sessionId: "s", branchLeafId: "a" };
+			const pages = planPages(
+				[
+					turn(
+						entry(1, "assistant", "tool call"),
+						entry(2, "bash", text, { tool: "pnpm test" }),
+					),
+				],
+				{ minTokens: 16_384, maxBytes: 100_000 },
+				DEFAULTS.prompt,
+			);
+			expect(pages.length).toBeGreaterThan(2);
+			const parts = pages.flatMap((p) =>
+				p.turns.flatMap((t) => t.entries.filter((e) => e.index === 2)),
+			);
+			expect(parts.map((p) => p.part)).toEqual(parts.map((_, i) => i + 1));
+			expect(parts.map((p) => p.content).join("")).toBe(text);
+			for (const page of pages) {
+				const { content } = await preparePageFile(page, target);
+				expect(Buffer.byteLength(content)).toBeLessThanOrEqual(49_152);
+				expect(content.split("\n").length).toBeLessThanOrEqual(1900);
+				expect(content).not.toContain("�");
+			}
+		},
+	);
+
+	it("rejects a cold page when even its header cannot fit", () => {
+		expect(() =>
+			planPages(
+				[turn(entry(1, "user", "hello"))],
+				{ minTokens: 1, maxBytes: 1 },
+				DEFAULTS.prompt,
+			),
+		).toThrow("too small");
+	});
+
 	it("seals a page after the turn that reaches minTokens", () => {
 		const turns = [
 			turn(entry(1, "user", "x".repeat(400))),

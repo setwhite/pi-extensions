@@ -12,6 +12,8 @@ import {
 	streamDirectory,
 	textOf,
 } from "./attempt.ts";
+import { pageEvidence } from "./evidence.ts";
+import { workingMemory } from "./memory.ts";
 import type {
 	PrewarmJob,
 	PrewarmOptions,
@@ -142,9 +144,19 @@ export class PrewarmController {
 	): Promise<PrewarmResult> {
 		if (!job.pages.length)
 			throw new Error("prewarm requires at least one new page");
+		const { maxAnchorChars, maxPointerChars, memoryTokens } = job.config.index;
 		const fresh = job.pages.map(({ entry }) => entry);
+		const sources = job.pages.map(({ entry, page, hint }) => ({
+			...entry,
+			hint,
+			cues: hint ? [] : pageEvidence(page, maxPointerChars),
+		}));
 		const instruction = buildTailInstruction(
-			renderPageList(fresh, job.config.index.maxAnchorChars),
+			renderPageList(
+				sources.filter((page) => !page.hint),
+				maxAnchorChars,
+			),
+			memoryTokens,
 		);
 		const messages = withTailInstruction(
 			job.messages,
@@ -158,21 +170,31 @@ export class PrewarmController {
 			signal,
 			this.options.sleep ?? abortableSleep,
 		);
-		const groups = groupsForPages(
-			fresh,
-			textOf(assistant),
-			job.config.index.maxPointerChars,
+		const text = textOf(assistant);
+		const groups = groupsForPages(sources, text, maxPointerChars);
+		const memory = workingMemory(
+			text,
+			memoryTokens,
+			job.previous.memory,
+			fresh.findLast((page) => page.anchors.length)?.anchors.at(-1),
 		);
 		const { indexes, ...directory } = await assemble(job, groups);
 
 		// 旧清单里还有单独卸载的热区工具页，不能用它推断冷区已覆盖到哪里。
-		const pending = [...(job.previous.pending?.pages ?? []), ...job.pages];
+		const pending = [
+			...(job.previous.pending?.pages ?? []),
+			...job.pages.map((page, i) => ({ ...page, hint: groups[i]?.topic })),
+		];
 		const coveredTo = pending.reduce(
 			(max, { entry }) => Math.max(max, entry.to),
 			0,
 		);
 		return {
-			directory: { ...directory, pages: [...job.previous.pages, ...fresh] },
+			directory: {
+				...directory,
+				memory,
+				pages: [...job.previous.pages, ...fresh],
+			},
 			commit: { pages: pending, target: job.target, indexes },
 			coveredTo,
 			usage: assistant.usage,

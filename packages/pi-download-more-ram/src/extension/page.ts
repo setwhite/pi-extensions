@@ -19,22 +19,41 @@ export async function planPrewarmPages(
 	previous: readonly PageRef[],
 	target: PageWriteTarget,
 	config: Config,
-): Promise<PrewarmPage[]> {
-	const firstPage = await nextPageNumber(
-		target,
-		previous.map((page) => page.number),
+	pending: readonly PrewarmPage[] = [],
+) {
+	const tail = pending.at(-1);
+	const reopen = tail && tail.page.tokens < config.pages.minTokens;
+	const turns = pageTurns(cold);
+	if (reopen) turns.unshift(...tail.page.turns);
+	const firstPage = reopen
+		? tail.page.number
+		: await nextPageNumber(
+				target,
+				previous.map((page) => page.number),
+			);
+	const plans = planPages(
+		turns,
+		{
+			minTokens: config.pages.minTokens,
+			maxBytes: config.pages.maxBytes,
+			firstPage,
+		},
+		config.prompt,
+		(reopen ? pending.at(-2) : tail)?.page.task,
 	);
-	const plans = planPages(pageTurns(cold), {
-		minTokens: config.pages.minTokens,
-		maxBytes: config.pages.maxBytes,
-		firstPage,
-	});
 	const pages: PrewarmPage[] = [];
 	for (const page of plans) {
 		const file = await preparePageFile(page, target);
-		pages.push({ file, entry: { ...pageListOfPlan(page), path: file.path } });
+		if (reopen && file.path === tail.entry.path) continue;
+		pages.push({
+			page,
+			file,
+			entry: { ...pageListOfPlan(page), path: file.path },
+		});
 	}
-	return pages;
+	// 一旦尾页指纹改变，旧索引也可能已包含该路径。用已提交目录和待写页重建，不能只改末行。
+	const replaced = reopen && pages[0]?.entry.number === tail.page.number;
+	return { pages, replaced };
 }
 
 /** 会话条目进页的唯一映射：工具结果用工具名，其余用条目种类。 */
@@ -66,7 +85,7 @@ function pageListOfPlan(plan: PagePlan): PageListEntry {
 		to: plan.to,
 		task: plan.task,
 		anchors: entries
-			.filter((entry) => entry.role === "user")
+			.filter((entry) => entry.role === "user" && (entry.part ?? 1) === 1)
 			.map((entry) => firstLine(entry.content)),
 		tools: entries
 			.filter((entry) => entry.role !== "user" && entry.role !== "assistant")

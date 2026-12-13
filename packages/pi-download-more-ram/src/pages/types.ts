@@ -6,6 +6,8 @@ export type PageEntry = {
 	/** 标题第二个字段：工具调用摘要，例如 bash 的 command。 */
 	readonly tool?: string;
 	readonly exitCode?: number;
+	/** 超大条目跨文件时的分卷号。 */
+	readonly part?: number;
 	/** 原样进页的正文。 */
 	readonly content: string;
 };

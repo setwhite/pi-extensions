@@ -35,7 +35,12 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 	pages.unknown(["minTokens", "maxBytes", "dir", "retentionDays"]);
 
 	const index = root.group("index");
-	index.unknown(["budgetTokens", "maxAnchorChars", "maxPointerChars"]);
+	index.unknown([
+		"memoryTokens",
+		"budgetTokens",
+		"maxAnchorChars",
+		"maxPointerChars",
+	]);
 
 	const prewarm = root.group("prewarm");
 	prewarm.unknown(["retries", "backoffMs", "waitMs"]);
@@ -84,6 +89,11 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 			),
 		},
 		index: {
+			memoryTokens: index.integer(
+				"memoryTokens",
+				DEFAULTS.index.memoryTokens,
+				0,
+			),
 			budgetTokens: index.integer(
 				"budgetTokens",
 				DEFAULTS.index.budgetTokens,

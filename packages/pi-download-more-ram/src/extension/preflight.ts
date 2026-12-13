@@ -1,6 +1,7 @@
 import { estimateTokens } from "../pages/index.ts";
 import { planCompaction } from "../plan/index.ts";
 import type { CompactionInput } from "../prewarm/index.ts";
+import { summaryOf } from "./details.ts";
 import { estimatePointerTokens } from "./offload.ts";
 import { type Snapshot, uncoveredEntries } from "./project.ts";
 
@@ -13,7 +14,8 @@ export function preflight(
 	mode: Mode,
 ) {
 	const { config, entries, contextWindow, history } = snapshot;
-	const { summary, pages } = artifact.directory;
+	const { pages } = artifact.directory;
+	const summary = summaryOf(snapshot.branch, artifact.directory);
 	const samplePath = pages.at(-1)?.path;
 	const result = planCompaction({
 		config,
@@ -52,6 +54,7 @@ export function preflight(
 		kind: "ready" as const,
 		snapshot,
 		artifact,
+		summary,
 		plan,
 	};
 }

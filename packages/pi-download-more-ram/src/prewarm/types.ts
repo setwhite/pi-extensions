@@ -34,6 +34,8 @@ export type DirectorySnapshot = {
 	readonly pages: readonly PageRef[];
 	readonly groups: readonly DirectoryGroup[];
 	readonly summary: string;
+	/** 与历史目录分开维护，压缩时只插入最新一份。 */
+	readonly memory?: string;
 	readonly indexRef?: string;
 };
 
@@ -50,10 +52,13 @@ export type PrewarmResult = Required<CompactionInput>;
 
 export type PrewarmPage = {
 	readonly entry: PageListEntry & PageRef;
+	readonly page: PagePlan;
+	/** 仅复用未改变的待写页的已核对提示。 */
+	readonly hint?: string;
 } & (
 	| { readonly file: PreparedPageFile }
 	// 兼容 createWiring 注入尚未渲染的页计划。
-	| { readonly page: PagePlan; readonly target: PageWriteTarget }
+	| { readonly target: PageWriteTarget }
 );
 
 export type PreviousDirectory = DirectorySnapshot & {

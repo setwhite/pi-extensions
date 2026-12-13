@@ -97,11 +97,19 @@ export async function readTextFile(path: string): Promise<string | undefined> {
 	return readText(path);
 }
 
+export function pageHeader(
+	number: number,
+	task: string,
+	prompt: PagePrompts,
+): string {
+	const heading = prompt.pageHeading.replaceAll("{id}", `p${pad(number)}`);
+	const taskLine = prompt.taskLine.replaceAll("{task}", () => task);
+	return `${heading}\n${taskLine}\n\n`;
+}
+
 function renderPage(page: PagePlan, prompt: PagePrompts): string {
-	const heading = prompt.pageHeading.replaceAll("{id}", `p${pad(page.number)}`);
-	const task = prompt.taskLine.replaceAll("{task}", page.task);
 	const body = page.turns.map(renderTurn).join("\n\n");
-	return `${heading}\n${task}\n\n${body}\n`;
+	return `${pageHeader(page.number, page.task, prompt)}${body}\n`;
 }
 
 /** 每个条目一个 ## t<n> 标题；标题里没有的字段不写。 */
@@ -109,6 +117,7 @@ export function renderTurn(turn: PageTurn): string {
 	const blocks: string[] = [];
 	for (const entry of turn.entries) {
 		const heading = [`## t${entry.index}`, entry.role];
+		if (entry.part) heading.push(`part=${entry.part}`);
 		if (entry.tool !== undefined && entry.tool !== "") heading.push(entry.tool);
 		if (entry.exitCode !== undefined) heading.push(`exit=${entry.exitCode}`);
 		const line = heading.join("  ");

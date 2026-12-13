@@ -88,7 +88,9 @@ describe("prewarm request over fetch", () => {
 			response.end(
 				JSON.stringify({
 					role: "assistant",
-					content: [{ type: "text", text: "p001 端到端：页文件怎么写" }],
+					content: [
+						{ type: "text", text: "p001 uuuu\ngoal: 确认页文件可回读" },
+					],
 					api: "anthropic-messages",
 					provider: "fake",
 					model: "model",
@@ -180,7 +182,7 @@ describe("prewarm request over fetch", () => {
 			mode: "tui",
 			hasUI: false,
 			cwd: "/work",
-			ui: { notify() {}, setStatus() {} },
+			ui: { notify() {} },
 			sessionManager: manager,
 			model: { contextWindow: 2_000 },
 			modelRegistry: { streamSimple: fetchStream(url) },
@@ -228,8 +230,8 @@ describe("prewarm request over fetch", () => {
 		);
 		if (compaction?.type !== "compaction")
 			throw new Error("missing compaction");
-		expect(compaction.summary).toContain("端到端");
-		const pagePath = /^- `([^`]+)` 端到端/m.exec(compaction.summary ?? "")?.[1];
+		expect(compaction.summary).toContain("goal: 确认页文件可回读");
+		const pagePath = /^- `([^`]+)` uuuu/m.exec(compaction.summary ?? "")?.[1];
 		expect(pagePath).toBeDefined();
 		expect(await readFile(pagePath ?? "", "utf8")).toContain("## t1  user");
 	});

@@ -40,6 +40,7 @@ describe("loadConfig", () => {
 				retentionDays: 0,
 			},
 			index: {
+				memoryTokens: 1_024,
 				budgetTokens: 8_192,
 				maxAnchorChars: 40,
 				maxPointerChars: 60,

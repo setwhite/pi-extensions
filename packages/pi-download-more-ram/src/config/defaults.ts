@@ -9,7 +9,12 @@ export const DEFAULTS: Config = {
 		dir: "",
 		retentionDays: 0,
 	},
-	index: { budgetTokens: 8_192, maxAnchorChars: 40, maxPointerChars: 60 },
+	index: {
+		memoryTokens: 1_024,
+		budgetTokens: 8_192,
+		maxAnchorChars: 40,
+		maxPointerChars: 60,
+	},
 	prewarm: { retries: 3, backoffMs: 2_000, waitMs: 180_000 },
 	compaction: { takeoverAuto: true, takeoverManual: true, maxSkips: 3 },
 	prompt: {

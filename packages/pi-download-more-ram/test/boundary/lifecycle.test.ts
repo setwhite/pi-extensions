@@ -61,7 +61,7 @@ describe("prewarm wiring", () => {
 			outcome: "completed",
 		});
 		await vi.waitFor(() =>
-			expect(host.status).toBe("RAM · Waiting for archive…"),
+			expect(host.progress.at(-1)).toBe("RAM · Waiting for archive…"),
 		);
 		abort.abort();
 
@@ -112,7 +112,7 @@ describe("prewarm wiring", () => {
 				const oldWait = host.fire("agent_before_settle", {
 					outcome: "completed",
 				});
-				expect(host.status).toContain("Waiting");
+				expect(host.progress.at(-1)).toContain("Waiting");
 				await host.fire(`session_before_${interruption}`, { reason: "new" });
 				if (interruption === "switch") await host.fire("session_start");
 				expect(await oldWait).toEqual([undefined]);
@@ -159,7 +159,7 @@ describe("prewarm wiring", () => {
 		await startPrewarm(host);
 		const pending = host.fire("agent_before_settle", { outcome: "completed" });
 		await vi.waitFor(() =>
-			expect(host.status).toBe("RAM · Waiting for archive…"),
+			expect(host.progress.at(-1)).toBe("RAM · Waiting for archive…"),
 		);
 		abort.abort();
 
@@ -246,13 +246,13 @@ describe("prewarm wiring", () => {
 				preparation: { tokensBefore: 1_500 },
 			});
 			await vi.waitFor(() =>
-				expect(host.status).toBe("RAM · Waiting for archive…"),
+				expect(host.progress.at(-1)).toBe("RAM · Waiting for archive…"),
 			);
 			if (action === "cancel") abort.abort();
 			else await host.fire("session_before_switch", { reason: "new" });
 
 			expect(await pending).toEqual([{ cancel: true }]);
-			expect(host.status).toBeUndefined();
+			expect(host.progress).toEqual(["RAM · Waiting for archive…"]);
 			expect(host.notifications).toEqual([]);
 			expect(existsSync(pagesDir)).toBe(false);
 		},
@@ -272,6 +272,7 @@ describe("prewarm wiring", () => {
 		});
 
 		expect(result).toEqual([undefined]);
+		expect(host.progress).toEqual(["RAM · Preparing 1 page…"]);
 		expect(host.notifications[0]?.message).toContain("no prewarmed");
 		await host.fire("session_shutdown", { reason: "quit" });
 	});

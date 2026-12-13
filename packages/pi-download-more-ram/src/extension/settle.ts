@@ -10,7 +10,7 @@ import { fromPrepared } from "./details.ts";
 import { preflight } from "./preflight.ts";
 import { discardPrewarm } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
-import { log, setStatus } from "./status.ts";
+import { log, notifyProgress } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function settle(
@@ -44,7 +44,7 @@ export async function settle(
 		const { controller } = state;
 		const { key } = current;
 		if (controller?.hasInflight(key))
-			setStatus(
+			notifyProgress(
 				ctx,
 				escapeSignal
 					? "Waiting for archive… · Esc to skip"
@@ -54,13 +54,12 @@ export async function settle(
 		waited = controller
 			? await controller.wait(key, config.prewarm.waitMs, signal)
 			: { kind: "none" };
-		// 切换会话后，本次等待不能更新新会话的状态行或跳过次数。
+		// 切换会话后，本次等待不能更新新会话的跳过次数。
 		if (controller !== state.controller) return undefined;
-		setStatus(ctx);
 		if (waited.kind === "ready") artifact = waited.artifact;
 	}
 	if (signal?.aborted) {
-		discardPrewarm(state, ctx);
+		discardPrewarm(state);
 		state.skips += 1;
 		return undefined;
 	}
@@ -83,7 +82,7 @@ export async function settle(
 	const result = await commitArtifact(state, ctx, options, checked);
 	if (!result) return undefined;
 	// 宿主保存边界草稿时不发 session_compact。
-	discardPrewarm(state, ctx);
+	discardPrewarm(state);
 	return {
 		entries: [...result.edits, { type: "compaction", ...result.compaction }],
 	};

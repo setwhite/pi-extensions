@@ -37,7 +37,7 @@ export async function commitArtifact(
 		return {
 			edits,
 			compaction: {
-				summary: directory.summary,
+				summary: ready.summary,
 				firstKeptEntryId: plan.firstKeptEntryId,
 				details,
 				usage,
@@ -45,7 +45,7 @@ export async function commitArtifact(
 		};
 	} catch (error) {
 		// 可能已写入部分页；不可用同一份产物重试排他写。
-		discardPrewarm(state, ctx);
+		discardPrewarm(state);
 		notifyWriteFailure(ctx, error);
 		return undefined;
 	}

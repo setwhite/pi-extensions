@@ -7,7 +7,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { createWiring } from "../../src/index.ts";
 import type { PrewarmStream } from "../../src/prewarm/index.ts";
-import { append, setup } from "./host.ts";
+import { append, hostOf, setup } from "./host.ts";
 import {
 	answer,
 	appendSettledCompaction,
@@ -20,10 +20,77 @@ import {
 } from "./prewarm.ts";
 
 describe("prewarm wiring", () => {
+	it("replaces an indexed pending tail without retaining its obsolete path", async () => {
+		const { host, pagesDir } = await twoReadyPrewarms({
+			budgetTokens: 20,
+			minPageTokens: 16_384,
+		});
+		const draft = await settleCompaction(host);
+		const { pages, indexRef } = draft.details as {
+			pages: { path: string }[];
+			indexRef: string;
+		};
+		expect(pages).toHaveLength(1);
+		const path = pages[0]?.path ?? "";
+		expect(path).toContain("p001-t1-6-");
+		const index = await readFile(indexRef, "utf8");
+		expect(index).toContain(path.replaceAll("\\", "/"));
+		expect(index).not.toContain("t1-4-");
+		const entries = (await readFile(path, "utf8")).match(/^## t\d+/gm);
+		expect(entries).toEqual([
+			"## t1",
+			"## t2",
+			"## t3",
+			"## t4",
+			"## t5",
+			"## t6",
+		]);
+		expect(
+			(await readdir(pagesDir, { recursive: true })).filter((name) =>
+				name.endsWith(".md"),
+			),
+		).toHaveLength(2);
+	});
+
+	it("replaces the handoff after reopen but keeps every committed directory entry", async () => {
+		const { manager, host, configPath } = await setup({ hotZone: 300 });
+		prewarmEntries(manager);
+		createWiring({
+			configPath,
+			prewarm: {
+				stream: () => answer("goal: First task\nnext: First step\np001 uuuu"),
+			},
+		})(host.api);
+		await finishPrewarm(host);
+		const first = await appendSettledCompaction(host, manager);
+		expect(first.summary).toContain("next: First step");
+		const file = manager.getSessionFile();
+		if (!file) throw new Error("missing session");
+		const reopened = SessionManager.open(file);
+		append(reopened, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		const nextHost = hostOf(reopened, {
+			stream: () =>
+				answer("goal: Second task\nprogress: First step done\np002 xxxx"),
+		});
+		createWiring({ configPath })(nextHost.api);
+		await finishPrewarm(nextHost);
+		const next = await settleCompaction(nextHost);
+		expect(next.summary.match(/^## Working state/gm)).toHaveLength(1);
+		expect(next.summary).toContain("goal: Second task");
+		expect(next.summary).not.toContain("goal: First task");
+		expect(next.summary).toContain(".md` uuuu");
+		expect(next.summary).toContain(".md` xxxx");
+	});
+
 	it("fails the commit when the index target is occupied and retries at the next number", async () => {
 		const stream = twoDirectoryAnswers(
 			"p001 one\np002 two",
-			"p003 three\np004 four",
+			"p003 uuuu\np004 xxxx",
 		);
 		const { manager, host, configPath, pagesDir } = await setup({
 			hotZone: 300,
@@ -68,8 +135,8 @@ describe("prewarm wiring", () => {
 		expect(basename(indexRef)).toBe("index-002.md");
 		expect(pages.map((page) => page.number)).toEqual([3, 4]);
 		const index = await readFile(indexRef, "utf8");
-		expect(index).toContain("three");
-		expect(index).toContain("four");
+		expect(index).toContain(".md` uuuu");
+		expect(index).toContain(".md` xxxx");
 		expect(await readFile(indexPath, "utf8")).toBe("foreign index");
 	});
 
@@ -84,8 +151,8 @@ describe("prewarm wiring", () => {
 		const index = await readFile(indexRef, "utf8");
 		const { pages } = compaction.details as { pages: { path: string }[] };
 		expect(index.trimEnd().split("\n")).toEqual([
-			`- \`${pages[0]?.path.replaceAll("\\", "/")}\` First topic`,
-			`- \`${pages[1]?.path.replaceAll("\\", "/")}\` Second topic`,
+			`- \`${pages[0]?.path.replaceAll("\\", "/")}\` uuuu`,
+			`- \`${pages[1]?.path.replaceAll("\\", "/")}\` xxxx`,
 		]);
 		const files = await readdir(pagesDir, { recursive: true });
 		expect(
@@ -100,6 +167,7 @@ describe("prewarm wiring", () => {
 		async (state) => {
 			const { manager, host, configPath } = await setup({
 				hotZone: 300,
+				minPageTokens: 600,
 				index: { budgetTokens: 20 },
 			});
 			const nativeSummary = "Native compaction summary\n\n- Keep this finding.";
@@ -135,8 +203,8 @@ describe("prewarm wiring", () => {
 			expect(second.summary).toContain(indexRef.replaceAll("\\", "/"));
 			const index = await readFile(indexRef, "utf8");
 			expect(index.trimEnd().split("\n")).toEqual([
-				expect.stringMatching(/^- `.+\.md` First topic$/),
-				expect.stringMatching(/^- `.+\.md` Second topic$/),
+				expect.stringMatching(/^- `.+\.md` uuuu$/),
+				expect.stringMatching(/^- `.+\.md` xxxx$/),
 			]);
 			expect(second.summary.slice(0, nativeSummary.length)).toBe(nativeSummary);
 			expect(second.summary.split(nativeSummary)).toHaveLength(2);
@@ -224,7 +292,9 @@ describe("prewarm wiring", () => {
 			pages: { number: number; path: string }[];
 		};
 		expect(pages.map((page) => page.number)).toEqual([1, 2]);
-		expect(latest.summary.startsWith(first.summary)).toBe(true);
+		expect(latest.summary).toContain(
+			first.summary.slice(first.summary.indexOf("## Pages")),
+		);
 		const paths = Array.from(
 			latest.summary.matchAll(/^- \x60([^\x60]+)\x60 /gm),
 			(match) => match[1],
@@ -259,7 +329,7 @@ describe("prewarm wiring", () => {
 	it("moves the directory into index-001.md at the boundary", async () => {
 		const { manager, host, configPath } = await setup({
 			index: { budgetTokens: 20 },
-			stream: () => answer("p001 实现落地：页文件怎么写"),
+			stream: () => answer("p001 xxxx"),
 		});
 		prewarmEntries(manager);
 		createWiring({ configPath })(host.api);
@@ -279,6 +349,6 @@ describe("prewarm wiring", () => {
 		const indexRef = (compaction.details as { indexRef?: string }).indexRef;
 		expect(indexRef).toContain("index-001.md");
 		const index = await readFile(indexRef ?? "", "utf8");
-		expect(index).toContain(".md` 实现落地：页文件怎么写");
+		expect(index).toContain(".md` xxxx");
 	});
 });

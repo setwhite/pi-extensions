@@ -53,6 +53,8 @@ export type State = {
 	/** undefined 尚未加载，null 表示本会话已报告配置错误。 */
 	config?: Config | null;
 	controller?: PrewarmController;
+	/** 后台完成的页数留到下一个 turn_end 提示。 */
+	readyNotice?: number;
 	skips: number;
 };
 
