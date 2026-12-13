@@ -3,12 +3,12 @@ import { errorText } from "./errors.ts";
 import { promptWhenReady } from "./pane.ts";
 import { reopenAndSubmit } from "./reopen.ts";
 import {
-	clearInterrupt,
 	persist,
 	type RunRecord,
 	type RunState,
 	superseded,
 	targetOf,
+	transition,
 	wakeWatch,
 } from "./state.ts";
 
@@ -19,7 +19,7 @@ export async function armInterrupt(
 	message: string,
 ): Promise<void> {
 	record.pendingSteer = message;
-	record.status = "interrupting";
+	transition(record, "interrupting");
 	record.interruptDeadline ??= state.now() + state.interruptGraceMs;
 	wakeWatch(record);
 	const generation = record.generation;
@@ -60,13 +60,15 @@ export async function submitPending(
 		return;
 	}
 	// 先校验所有权，再递增代次：先加一就等于撞平接管进程的代次，校验会失效。
-	if (await superseded(state, record)) {
+	if (
+		(await superseded(state, record)) ||
+		record.status !== "interrupting" ||
+		state.stopped
+	) {
 		return;
 	}
 	const message = record.pendingSteer;
-	record.pendingSteer = undefined;
-	clearInterrupt(record);
-	record.status = "running";
+	transition(record, "running");
 	record.generation += 1;
 	// 代次先落盘：别的等待进程据此让位，接管权跟着投递一起交接。
 	if (!(await persist(state, record))) {
@@ -76,7 +78,7 @@ export async function submitPending(
 	// 等就绪期间 stop / 重开 / 新 steer 都可能抢先：每拍都要能退出，不能空等 30 秒预算。
 	const stale = (): boolean =>
 		record.generation !== generation ||
-		record.status === "cancelled" ||
+		record.status !== "running" ||
 		state.stopped;
 	// 被打断的半截回合也会写 result.json；先吃掉它的 seq，下一条消息的结算才不会被旧内容冒充。
 	const interruptedTurn = await readChildResult(record.runDir);
@@ -100,11 +102,7 @@ export async function submitPending(
 			return;
 		}
 	} catch (error) {
-		if (
-			record.generation !== generation ||
-			record.status !== "running" ||
-			record.pendingSteer !== undefined
-		) {
+		if (stale() || record.pendingSteer !== undefined) {
 			return; // stop 或新的 steer 抢先：交给对应的那条路径，别为旧消息重开 pane。
 		}
 		await reopenAndSubmit(

@@ -1,4 +1,4 @@
-import type { RunRecord, RunState } from "./state.ts";
+import { type RunRecord, type RunState, transition } from "./state.ts";
 import { reclaimWorktree } from "./worktree.ts";
 
 /** 建 worktree 后，在该 workspace 里另开一个带 env 的 pane，关掉原来的空 shell。 */
@@ -25,7 +25,7 @@ export async function rollback(
 	state: RunState,
 	record: RunRecord,
 ): Promise<void> {
-	record.status = "cancelled";
+	transition(record, "cancelled");
 	// 同 stop：删 worktree 必须排在关 pane 之前，否则 workspace 先被 herdr 收掉。
 	await reclaimWorktree(state, record);
 	state.runs.delete(record.id);

@@ -27,6 +27,7 @@ export type TurnEndHandler = (
 		type: "turn_end";
 		outcome: "completed" | "aborted" | "error";
 		message: unknown;
+		entries?: readonly unknown[];
 		toolResults?: ReadonlyArray<{ toolName?: string }>;
 	},
 	ctx: SessionContext,
@@ -46,7 +47,7 @@ export interface AgentMessage {
 
 /** turn_end 边界返回：一条 custom_message，并强制下一轮 provider 请求。 */
 export interface TurnEndResult {
-	entries: Array<{ type: "custom_message" } & AgentMessage>;
+	entries: [...unknown[], { type: "custom_message" } & AgentMessage];
 	continue: true;
 }
 

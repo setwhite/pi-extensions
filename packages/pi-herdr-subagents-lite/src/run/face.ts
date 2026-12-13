@@ -1,7 +1,19 @@
 import type { Spawned } from "./spawn.ts";
-import type { RunRecord, RunView } from "./state.ts";
+import type { RunRecord } from "./state.ts";
 import type { SteerResult } from "./steer.ts";
 import type { StopResult } from "./stop.ts";
+
+/** 控制面按需读取的运行视图；投影到模型面由 face.ts 决定。 */
+export interface RunView {
+	id: string;
+	runKey: string;
+	status: RunRecord["status"];
+	cwd: string;
+	paneId?: string;
+	sessionFile: string;
+	runDir: string;
+	worktree?: string;
+}
 
 /** 记录到控制面视图的唯一投影：要露字段先改这里。 */
 export function viewOf(record: RunRecord): RunView {

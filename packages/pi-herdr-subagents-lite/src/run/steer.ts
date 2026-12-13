@@ -2,13 +2,13 @@ import { clearChildQuestions } from "../protocol/index.ts";
 import { errorText, ToolError } from "./errors.ts";
 import { armInterrupt } from "./interrupt.ts";
 import { closePaneOf, ensurePane, promptWhenReady } from "./pane.ts";
-import type { RunStatus } from "./rules.ts";
+import { isActive, type RunStatus } from "./rules.ts";
 import {
-	clearInterrupt,
 	persist,
 	type RunState,
 	slottedCount,
 	targetOf,
+	transition,
 } from "./state.ts";
 import { watch } from "./watch.ts";
 
@@ -25,6 +25,12 @@ export async function steer(
 	const record = state.runs.get(id);
 	if (record === undefined) {
 		throw new ToolError("unknown_id", `no run named "${id}" in this session`);
+	}
+	// done 在落盘和关 pane 前已可见。续跑不能复用旧 pane 或被旧 watcher 挡掉。
+	const closing = state.watchers.get(record);
+	if (closing && !isActive(record.status) && record.status !== "cancelled") {
+		await closing;
+		if (state.stopped) throw new ToolError("cancelled", "session has ended");
 	}
 	if (record.status === "starting") {
 		throw new ToolError(
@@ -57,10 +63,8 @@ export async function steer(
 			`${state.maxConcurrent} runs are already active; stop one first`,
 		);
 	}
-	// 续跑要清待答、开 pane、等就绪、投递：第一个 await 之前就占槽并记下代次。
-	record.status = "starting";
-	record.pendingSteer = undefined;
-	clearInterrupt(record);
+	// 上次结算收尾后，槽位检查和占用之间不能 await。
+	transition(record, "starting");
 	record.generation += 1;
 	const generation = record.generation;
 	const stale = (): boolean =>
@@ -69,7 +73,7 @@ export async function steer(
 		await closePaneOf(state, record);
 		if (record.status === "starting") {
 			// 还停在本轮占槽态说明没人接手（取消走的是 cancelled）：不能留着冒充「还在起」。
-			record.status = "cancelled";
+			transition(record, "cancelled");
 		}
 		return { id, status: record.status };
 	};
@@ -79,7 +83,7 @@ export async function steer(
 		if (stale()) {
 			return await abandon();
 		}
-		await ensurePane(state, record);
+		await ensurePane(state, record, stale);
 		if (stale()) {
 			return await abandon();
 		}
@@ -91,10 +95,10 @@ export async function steer(
 		if (stale()) {
 			return await abandon();
 		}
-		record.status = "failed";
+		transition(record, "failed");
 		throw new ToolError("steer_failed", errorText(error));
 	}
-	record.status = "running";
+	transition(record, "running");
 	await persist(state, record);
 	watch(state, record);
 	return { id, status: "running" };

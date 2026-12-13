@@ -1,10 +1,10 @@
 import { errorText, ToolError } from "./errors.ts";
 import { closePaneOf } from "./pane.ts";
 import {
-	clearInterrupt,
 	persist,
 	type RunRecord,
 	type RunState,
+	transition,
 	type WorktreeCleanup,
 	wakeWatch,
 } from "./state.ts";
@@ -45,6 +45,12 @@ function keptVerdict(record: RunRecord): WorktreeCleanup {
 	return record.worktreeCleanup === "failed" ? "failed" : "kept";
 }
 
+function cancel(record: RunRecord): void {
+	transition(record, "cancelled");
+	record.generation += 1;
+	wakeWatch(record);
+}
+
 export async function stop(
 	state: RunState,
 	id: string,
@@ -56,11 +62,7 @@ export async function stop(
 	}
 	const remove = removing(record, options.removeWorktree === true);
 	if (record.status !== "cancelled") {
-		record.status = "cancelled";
-		record.pendingSteer = undefined;
-		record.generation += 1;
-		clearInterrupt(record);
-		wakeWatch(record);
+		cancel(record);
 		await persist(state, record);
 	}
 	// 关闭失败时保留 pane 句柄，重复 stop 继续重试。删 worktree 时先保留 pane。
@@ -85,10 +87,7 @@ export async function closeChildren(
 			continue;
 		}
 		record.paneId = undefined;
-		record.status = "cancelled";
-		record.generation += 1;
-		clearInterrupt(record);
-		wakeWatch(record);
+		cancel(record);
 		try {
 			await state.client.closePane(paneId);
 		} catch (error) {

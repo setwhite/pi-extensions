@@ -9,24 +9,33 @@ const ERROR_HINT: Record<string, string> = {
 
 export const RESULT_CUSTOM_TYPE = "subagent_result";
 
-export function renderEnvelope(envelope: Envelope): string {
+export function renderEnvelope(envelope: Envelope, current = true): string {
 	const stalled = envelope.notice === "stalled" ? " (stalled)" : "";
 	const lines = [`[subagent ${envelope.id}] ${envelope.status}${stalled}`];
-	if (envelope.notice === "stalled") {
+	if (!current) {
+		lines.push(
+			"historical result only: this run is no longer managed. Do not steer or stop it, even if the id is reused.",
+		);
+	} else if (envelope.notice === "stalled") {
 		const seconds = Math.round((envelope.silentMs ?? 0) / 1000);
 		lines.push(
 			`no new output for ${seconds}s; the pane is still open. Steer, inspect, or stop it.`,
 		);
 	}
 	if (envelope.errorKind !== undefined) {
-		const hint = ERROR_HINT[envelope.errorKind] ?? "";
+		const hint = current ? (ERROR_HINT[envelope.errorKind] ?? "") : "";
 		lines.push(
 			hint === ""
 				? `error: ${envelope.errorKind}`
 				: `error: ${envelope.errorKind} (${hint})`,
 		);
 	}
-	if (envelope.summary !== undefined) {
+	if (
+		envelope.summary !== undefined &&
+		(current ||
+			envelope.status !== "needs_input" ||
+			envelope.questions !== undefined)
+	) {
 		lines.push(envelope.summary);
 	}
 	for (const question of envelope.questions ?? []) {
@@ -55,11 +64,16 @@ export function renderEnvelope(envelope: Envelope): string {
 }
 
 /** 忙时注入与空闲时 sendMessage 共用同一条消息：字段只在这里拼一次。 */
-export function buildResultMessage(entries: OutboxEntry[]): AgentMessage {
+export function buildResultMessage(
+	entries: OutboxEntry[],
+	isCurrent?: (envelope: Envelope) => boolean,
+): AgentMessage {
 	return {
 		customType: RESULT_CUSTOM_TYPE,
 		content: entries
-			.map((entry) => renderEnvelope(entry.envelope))
+			.map((entry) =>
+				renderEnvelope(entry.envelope, isCurrent?.(entry.envelope)),
+			)
 			.join("\n\n"),
 		display: true,
 		details: undefined,

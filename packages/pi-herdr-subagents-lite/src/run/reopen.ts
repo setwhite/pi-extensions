@@ -2,12 +2,12 @@ import { errorText } from "./errors.ts";
 import { closePaneOf, ensurePane, promptWhenReady } from "./pane.ts";
 import { failRun } from "./settle.ts";
 import {
-	clearInterrupt,
 	persist,
 	type RunRecord,
 	type RunState,
 	superseded,
 	targetOf,
+	transition,
 } from "./state.ts";
 
 /** 原地投递失败或打断超时：关旧 pane、按原 session 重开，再投一次；仍失败才判 failed。 */
@@ -18,14 +18,18 @@ export async function reopenAndSubmit(
 	reason: string,
 ): Promise<void> {
 	// 先校验，再递增代次和动 pane：撞平代次后再查就查不出接管了。
-	if (await superseded(state, record)) {
+	if (
+		(await superseded(state, record)) ||
+		state.stopped ||
+		record.status === "cancelled"
+	) {
 		return;
 	}
 	state.onProblem(`${record.id}: ${reason}`);
 	if (record.pendingSteer === message) {
 		record.pendingSteer = undefined;
 	}
-	clearInterrupt(record);
+	record.interruptDeadline = undefined;
 	record.generation += 1;
 	const generation = record.generation;
 	const stale = (): boolean =>
@@ -33,6 +37,7 @@ export async function reopenAndSubmit(
 		record.status === "cancelled" ||
 		state.stopped;
 	await closePaneOf(state, record);
+	if (stale()) return;
 	try {
 		await ensurePane(state, record, stale);
 		if (record.generation !== generation) {
@@ -47,12 +52,12 @@ export async function reopenAndSubmit(
 		}
 		if (record.pendingSteer !== undefined) {
 			// 重开期间又来了 steer：watch 等下一次 idle 投递最新一条。
-			record.status = "interrupting";
+			transition(record, "interrupting");
 			record.interruptDeadline = state.now() + state.interruptGraceMs;
 			await persist(state, record);
 			return;
 		}
-		record.status = "running";
+		transition(record, "running");
 		if (message !== undefined) {
 			await promptWhenReady(state, targetOf(record), message, stale);
 		}

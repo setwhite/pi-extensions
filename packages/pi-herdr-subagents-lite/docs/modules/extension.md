@@ -9,7 +9,7 @@
 - 空闲时 `flush` 调 `sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })`。`busy` 由 `agent_start` 置真，`agent_settled` 与 `session_start` 置假。
 - outbox 每条带 `sessionId`。`flush` 只投本会话，确认本次读到的条目。读盘后新来的结算继续留盘。去重身份是 `sessionId + runKey + seq + status`；卡死提醒不推进 `seq`，身份再追加窗口时间。
 - `drain` 与 `flush` 共用同一条串行链与 `buildResultMessage`；同一批不会被消费两次，消息字段只拼一次。
-- 投递成功才清本会话条目；读写失败保留，下一次 `turn_end` / `agent_settled` / `session_start` 重试。
-- 退出时停止投递，等待已经排队的写入完成。重启后补投不再等待上一次的合并窗口。
+- `turn_end` 保留其他扩展先前提交的条目，再追加结算。批量确认部分失败时仍返回完整消息并报错；同一实例再次读到未清条目时只确认，不重发。
+- 退出时停止投递，等待已经排队的写入完成。重启后补投不再等待上一次的合并窗口。投递时只查已打开的运行表，用 id 和 runKey 区分当前任务与历史记录，补投不会为此创建 Socket 客户端。
 - 本层不加工信封字段；白名单裁剪在 `run/face.ts`。`worktreeCleanup` 是 `stop` 的同步结果，不走 outbox。
 - 零 UI、零每轮上下文注入；收尾直接调 `closeChildren`。

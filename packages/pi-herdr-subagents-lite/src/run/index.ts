@@ -1,6 +1,6 @@
 import type { Envelope } from "../protocol/index.ts";
 import { discardBatch } from "./batch.ts";
-import { viewOf } from "./face.ts";
+import { type RunView, viewOf } from "./face.ts";
 import { isActive } from "./rules.ts";
 import { type Spawned, spawn } from "./spawn.ts";
 import {
@@ -8,7 +8,6 @@ import {
 	type RunDeps,
 	type RunRecord,
 	type RunState,
-	type RunView,
 	wakeWatch,
 } from "./state.ts";
 import { type SteerResult, steer } from "./steer.ts";
@@ -49,7 +48,7 @@ export function createRunService(deps: RunServiceDeps): RunService {
 		...deps,
 		emptyResultGraceMs: deps.emptyResultGraceMs ?? 30_000,
 		runs: new Map<string, RunRecord>(),
-		watchers: new Set<Promise<void>>(),
+		watchers: new Map(),
 		stopped: false,
 		onBatch: undefined,
 		pending: [] as Envelope[],
@@ -118,7 +117,13 @@ export function createRunService(deps: RunServiceDeps): RunService {
 export type { ChildQuestion, Envelope } from "../protocol/index.ts";
 export type { ChildCommand, ChildLaunch, ChildLaunchInput } from "./child.ts";
 export { errorText, ToolError } from "./errors.ts";
-export { spawnFace, steerFace, stopFace, viewFace } from "./face.ts";
+export {
+	type RunView,
+	spawnFace,
+	steerFace,
+	stopFace,
+	viewFace,
+} from "./face.ts";
 export { pruneAgedDirs } from "./prune.ts";
 export { buildEnvelope } from "./result.ts";
 export { ID_PATTERN, isActive, type RunStatus } from "./rules.ts";
@@ -126,7 +131,6 @@ export type { Spawned } from "./spawn.ts";
 export type {
 	EnvelopeHandler,
 	RunRecord,
-	RunView,
 	RunWorktree,
 	WorktreeCleanup,
 } from "./state.ts";

@@ -85,6 +85,7 @@ export function deliveryEnv(
 		policy: () => POLICY,
 		sessionId: () => sessionId,
 		isBusy: () => busy,
+		onAckError: (error) => fake.ctx.ui.notify(String(error), "error"),
 	});
 	return {
 		...fake,

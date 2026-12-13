@@ -1,10 +1,10 @@
 import type { HerdrClient } from "../herdr/index.ts";
-import type { EnvelopeHandler, RunService } from "../run/index.ts";
+import type { Envelope, RunService } from "../run/index.ts";
 import type { MainDeps } from "./main.ts";
 
 export function createSessionRuns(
 	deps: MainDeps,
-	onBatch: EnvelopeHandler,
+	stageSettlement: (envelope: Envelope) => Promise<void>,
 	onProblem: (message: string) => void,
 ) {
 	let active = true;
@@ -47,8 +47,8 @@ export function createSessionRuns(
 				? {}
 				: { workspaceId: deps.workspaceId }),
 			onProblem,
+			stageSettlement,
 		});
-		service.onBatch(onBatch);
 		runtime = { client, service };
 		return service;
 	}
@@ -61,6 +61,14 @@ export function createSessionRuns(
 				throw error;
 			});
 			return opening;
+		},
+		owns(envelope: Envelope): boolean {
+			const current = runtime?.service.inspect(envelope.id)[0];
+			return (
+				current !== undefined &&
+				current.runKey === envelope.runKey &&
+				current.status !== "cancelled"
+			);
 		},
 		shutdown() {
 			active = false;

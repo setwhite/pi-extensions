@@ -5,7 +5,7 @@ import { promptWhenReady } from "./pane.ts";
 import { buildRecord } from "./record.ts";
 import { checkStart, type RunStatus } from "./rules.ts";
 import { startAgentWhenReady } from "./start.ts";
-import { persist, type RunState, slottedCount } from "./state.ts";
+import { persist, type RunState, slottedCount, transition } from "./state.ts";
 import { promptText, resolveCwd } from "./task.ts";
 import { watch } from "./watch.ts";
 
@@ -61,8 +61,11 @@ export async function spawn(
 	const stopped = (): boolean => record.status === "cancelled" || state.stopped;
 
 	try {
-		await ensureDir(record.runDir);
-		await ensureDir(sessionDirOf(state.sessionsDir, record.runKey));
+		await Promise.all([
+			ensureDir(record.runDir),
+			ensureDir(sessionDirOf(state.sessionsDir, record.runKey)),
+		]);
+		if (stopped()) throw new SpawnStopped();
 		if (input.worktree === true) {
 			await prepareWorktree(state, record);
 		} else {
@@ -97,7 +100,7 @@ export async function spawn(
 		if (stopped()) {
 			throw new SpawnStopped();
 		}
-		record.status = "running";
+		transition(record, "running");
 		// 盘上先有 running，别的进程才可能接手；watch 之前必须写完。
 		await persist(state, record);
 		watch(state, record);

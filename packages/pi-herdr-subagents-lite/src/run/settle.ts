@@ -1,5 +1,6 @@
-import type { ChildResult, ErrorKind } from "../protocol/index.ts";
+import type { ChildResult, Envelope, ErrorKind } from "../protocol/index.ts";
 import { enqueue } from "./batch.ts";
+import { errorText } from "./errors.ts";
 import { closePaneOf } from "./pane.ts";
 import {
 	buildEnvelope,
@@ -8,14 +9,34 @@ import {
 } from "./result.ts";
 import type { RunStatus } from "./rules.ts";
 import {
-	clearInterrupt,
 	persist,
 	type RunRecord,
 	type RunState,
 	superseded,
+	transition,
 } from "./state.ts";
 
 export type SettleStatus = Extract<RunStatus, "done" | "needs_input">;
+
+/** Pi 当场登记写入，避免收尾漏等。CLI 关 pane 后保存最终句柄，再唤醒等待者。 */
+async function publish(
+	state: RunState,
+	record: RunRecord,
+	envelope: Envelope,
+): Promise<void> {
+	if (state.stopped) return;
+	if (state.isSuperseded && (await superseded(state, record))) return;
+	if (state.stageSettlement) await state.stageSettlement(envelope);
+	if (
+		envelope.status === "done" &&
+		record.status === "done" &&
+		!state.stopped
+	) {
+		await closePaneOf(state, record);
+	}
+	if (!(await persist(state, record))) return;
+	if (state.onBatch) enqueue(state, envelope);
+}
 
 export async function settleRun(
 	state: RunState,
@@ -23,22 +44,9 @@ export async function settleRun(
 	status: SettleStatus,
 	result: ChildResult,
 ): Promise<void> {
-	record.status = status;
-	clearInterrupt(record);
-	// 先按当前状态拍下信封：关 pane 是异步的，期间 steer 可能已把状态改成 running。
+	transition(record, status);
 	const envelope = buildEnvelope(record, result, state.summaryMaxChars);
-	// 读结果到关 pane 之间可能已被接管：别替新进程关 pane、写盘、发假信封。
-	if (await superseded(state, record)) {
-		return;
-	}
-	if (status === "done") {
-		await closePaneOf(state, record);
-	}
-	// CLI 配置了 run.json 写入回调，先保存终态再发信封；Pi 侧结算由 outbox 保存。
-	if (!(await persist(state, record))) {
-		return;
-	}
-	enqueue(state, envelope);
+	await publish(state, record, envelope);
 }
 
 export async function failRun(
@@ -50,23 +58,25 @@ export async function failRun(
 	if (record.status === "cancelled") {
 		return;
 	}
-	record.status = "failed";
-	clearInterrupt(record);
+	transition(record, "failed");
 	state.onProblem(`${record.id}: ${message}`);
-	const envelope = buildErrorEnvelope(record, message, errorKind);
-	if (!(await persist(state, record))) {
-		return;
-	}
-	enqueue(state, envelope);
+	await publish(state, record, buildErrorEnvelope(record, message, errorKind));
 }
 
 /** 达到 stallWarnMs 的软提醒：不动状态、不关 pane，子代理稍后完成仍正常结算。 */
-export function stallRun(
+export async function stallRun(
 	state: RunState,
 	record: RunRecord,
 	silentMs: number,
-): void {
-	enqueue(state, buildStallEnvelope(record, silentMs));
+): Promise<void> {
+	if (state.stopped) return;
+	const envelope = buildStallEnvelope(record, silentMs);
+	if (state.stageSettlement) {
+		// 提醒写失败也不能终止运行中的 watcher。
+		await state.stageSettlement(envelope).catch((error: unknown) => {
+			state.onProblem(`${record.id}: ${errorText(error)}`);
+		});
+	} else enqueue(state, envelope);
 }
 
 /** 子 pane 卡在审批或提问界面：不盲发按键，直接上报，等人去那个 pane 处理。 */
@@ -74,13 +84,9 @@ export async function blockedRun(
 	state: RunState,
 	record: RunRecord,
 ): Promise<void> {
-	record.status = "needs_input";
-	clearInterrupt(record);
+	transition(record, "needs_input");
 	const envelope = buildEnvelope(record, undefined, state.summaryMaxChars);
 	envelope.summary =
 		"the child is blocked in its pane; answer it there, then steer it again";
-	if (!(await persist(state, record))) {
-		return;
-	}
-	enqueue(state, envelope);
+	await publish(state, record, envelope);
 }

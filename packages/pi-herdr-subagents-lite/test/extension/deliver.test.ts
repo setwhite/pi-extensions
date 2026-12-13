@@ -168,6 +168,23 @@ describe("createDelivery", () => {
 		expect(await harnessed.outbox.read(POLICY)).toEqual([]);
 	});
 
+	it("returns the whole turn proposal even when only part of the batch is acknowledged", async () => {
+		const env = deliveryEnv({ busy: true });
+		await env.delivery.stage([alpha, beta]);
+		const acknowledge = env.outbox.acknowledge;
+		env.outbox.acknowledge = async (keys) => {
+			await acknowledge(keys.slice(0, 1));
+			throw new Error("ack failed");
+		};
+		const message = await env.delivery.drain();
+		expect(message?.content).toContain("[subagent alpha] done");
+		expect(message?.content).toContain("[subagent beta] needs_input");
+		expect(env.notifications[0]?.message).toContain("ack failed");
+		env.outbox.acknowledge = acknowledge;
+		expect(await env.delivery.drain()).toBeUndefined();
+		expect(await env.outbox.read(POLICY)).toEqual([]);
+	});
+
 	it("never sends the same settlement twice when clearing the outbox fails", async () => {
 		const harnessed = deliveryEnv({ busy: true });
 		await harnessed.delivery.stage([alpha]);

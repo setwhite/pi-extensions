@@ -4,7 +4,7 @@ Each subagent runs as a separate pi process in its own herdr tab; results arrive
 
 English | [简体中文](README.zh-CN.md)
 
-![pi-herdr-subagents-lite: a subagent spawns into its own herdr tab and the tool returns at once](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-herdr-subagents-lite/assets/cover.png)
+![pi-herdr-subagents-lite: a subagent spawns into its own herdr tab and reports its result asynchronously](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-herdr-subagents-lite/assets/cover.png)
 
 ## Contents
 
@@ -49,13 +49,13 @@ Start pi inside a herdr pane and let the model call the tool:
 {"action":"spawn","id":"alpha","objective":"Read README.md and answer with its first heading."}
 ```
 
-The call returns at once with:
+Once the child accepts the prompt, the call returns:
 
 ```json
 {"id":"alpha","status":"running"}
 ```
 
-A new herdr tab opens and the child starts working. Do not wait for it in the same turn: a `[subagent alpha] done` message arrives later, with the summary, the absolute path of the full answer and the `runKey`.
+A new herdr tab opens and the child starts working. Do not wait for it in the same turn: a `[subagent alpha] done` message arrives later, with the summary, the absolute path of the full answer.
 
 ## Why
 
@@ -66,7 +66,7 @@ A new herdr tab opens and the child starts working. Do not wait for it in the sa
 ## Features
 
 - A human can take over the pane at any time.
-- `spawn` returns at once. Settlements are saved immediately so they can be replayed after a restart. Settlements inside `aggregateWindowMs` merge into one message. After the window closes, the next `turn_end` injects it if the main session is busy; otherwise it goes directly to pi.
+- `spawn` waits for startup and prompt submission, not task completion. Results go to the outbox before a completed pane closes. Settlements inside `aggregateWindowMs` merge into one message. After the window closes, the next `turn_end` injects it if the main session is busy; otherwise it goes directly to pi.
 - Every turn with a non-empty answer is written to `output-<seq>.md`, one file per turn. The settlement carries that path plus an inline summary cut at `summaryMaxChars`.
 - A silent child is not a hang. `stallWarnMs` is the native timeout of the `agent.wait` long request: when it fires you get one `stalled` notice with the current status and how long the child has been silent. Each silent window warns once; `steer` resets the clock.
 - A child that hits HTTP 429, a rate limit or a quota, or that aborts its turn, settles as `failed` with `errorKind` (`rate_limited`, `aborted` or `error`). The pane stays for takeover, and nothing retries on its own.
@@ -80,7 +80,7 @@ Start `pi` in a herdr pane, then let the model call the tool:
 {"action":"spawn","id":"alpha","objective":"Read README.md and answer with its first heading."}
 ```
 
-The call returns at once with `{"id":"alpha","status":"running"}`. Later a `[subagent alpha] done` message arrives. Do not wait for it in the same turn.
+After prompt submission the call returns `{"id":"alpha","status":"running"}`. Later a `[subagent alpha] done` message arrives. Do not wait for it in the same turn.
 
 ```json
 {"action":"steer","id":"alpha","message":"Also check the Windows branch."}
@@ -115,7 +115,13 @@ One tool, named `subagent` by default (`toolName` renames it). Every call takes 
 
 Error codes: `invalid_id`, `duplicate_id`, `unknown_id`, `max_concurrent`, `not_ready`, `cancelled`, `spawn_failed`, `steer_failed`, `not_in_herdr`.
 
-It talks to herdr's local socket, not CLI subprocesses. The only polling is startup readiness: `agent.get` every 100ms until `interactive_ready`, capped at 30s. There is zero UI rendering and zero per-turn context injection, so the main session's prefix cache stays intact.
+It talks to herdr's local socket, not CLI subprocesses. For startup readiness it checks `agent.get` every 100ms until `interactive_ready`, capped at 30s. There is zero UI rendering and zero per-turn context injection, so the main session's prefix cache stays intact.
+
+### Recovery
+
+Reloading or resuming a parent session replays its pending notifications, not its runs. Messages marked `historical` are for reference only. A previous `needs_input` is not a live question. Do not use `steer` or `stop` on the old id: it may now refer to a different run.
+
+Use `inspect` for current runs. If work is unfinished, check any remaining pane, output and worktree before starting a new run. Results not yet staged in the outbox are not recovered automatically.
 
 ### Files
 

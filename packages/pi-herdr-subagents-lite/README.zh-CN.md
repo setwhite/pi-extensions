@@ -4,7 +4,7 @@
 
 [English](README.md) | 简体中文
 
-![pi-herdr-subagents-lite：子代理开进自己的 herdr 标签页，工具调用立刻返回](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-herdr-subagents-lite/assets/cover.png)
+![pi-herdr-subagents-lite：子代理开进自己的 herdr 标签页，任务结果异步送达](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-herdr-subagents-lite/assets/cover.png)
 
 ## 目录
 
@@ -49,13 +49,13 @@ User packages:
 {"action":"spawn","id":"alpha","objective":"Read README.md and answer with its first heading."}
 ```
 
-调用立刻返回：
+子进程就绪、任务发出后，调用返回：
 
 ```json
 {"id":"alpha","status":"running"}
 ```
 
-新的 herdr 标签页打开，子进程开始干活。别在同一轮里等它：稍后会回来一条 `[subagent alpha] done` 消息，带摘要、完整回答的绝对路径和 `runKey`。
+新的 herdr 标签页打开，子进程开始干活。别在同一轮里等它：稍后会回来一条 `[subagent alpha] done` 消息，带摘要和完整回答的绝对路径。
 
 ## 为什么
 
@@ -66,7 +66,7 @@ User packages:
 ## 功能
 
 - 任何时候人都能接管 pane。
-- `spawn` 立刻返回。结算一到就落盘，重启后可以补投。落在 `aggregateWindowMs` 内的多条结算合并成一条；窗口关闭后，主会话忙时由下一次 `turn_end` 注入，闲时直接交给 pi。
+- `spawn` 等待子进程就绪并发出任务，不等任务完成。正常完成时，先把结果写入发件箱，再关闭 pane。落在 `aggregateWindowMs` 内的多条结算合并成一条；窗口关闭后，主会话忙时由下一次 `turn_end` 注入，闲时直接交给 pi。
 - 每轮非空回答写一个 `output-<seq>.md`，一轮一个文件。结算信封带这个路径，外加按 `summaryMaxChars` 截断的内联摘要。
 - 子代理沉默不等于卡死。`stallWarnMs` 是 `agent.wait` 长请求的原生超时：到点给一条 `stalled` 提醒，说明当前状态和沉默时长。每个沉默窗口只提醒一次，`steer` 重置计时。
 - 撞上 HTTP 429、限流或配额，或自己中止回合的子代理，以 `failed` 结算并带 `errorKind`（`rate_limited`、`aborted` 或 `error`）。pane 留着等人接管，不会自动换模型或重试。
@@ -80,7 +80,7 @@ User packages:
 {"action":"spawn","id":"alpha","objective":"Read README.md and answer with its first heading."}
 ```
 
-调用立刻返回 `{"id":"alpha","status":"running"}`。稍后到一条 `[subagent alpha] done` 消息，别在同一轮里等它。
+任务发出后返回 `{"id":"alpha","status":"running"}`。稍后到一条 `[subagent alpha] done` 消息，别在同一轮里等它。
 
 ```json
 {"action":"steer","id":"alpha","message":"Also check the Windows branch."}
@@ -115,7 +115,13 @@ User packages:
 
 错误码：`invalid_id`、`duplicate_id`、`unknown_id`、`max_concurrent`、`not_ready`、`cancelled`、`spawn_failed`、`steer_failed`、`not_in_herdr`。
 
-它走 herdr 的本地 socket，不起 CLI 子进程。唯一的轮询是启动就绪：每 100ms 一次 `agent.get`，直到 `interactive_ready`，最多 30s。零 UI 渲染、零逐轮上下文注入，主会话的前缀缓存不受打扰。
+它走 herdr 的本地 socket，不起 CLI 子进程。启动时检查就绪状态：每 100ms 一次 `agent.get`，直到 `interactive_ready`，最多 30s。零 UI 渲染、零逐轮上下文注入，主会话的前缀缓存不受打扰。
+
+### 恢复
+
+重载或恢复父会话时，只补投该会话待送达的通知，不接管旧任务。标有 `historical` 的消息只供参考。旧的 `needs_input` 不需要回复。不要用原 ID 调用 `steer` 或 `stop`，它可能已经指向另一个任务。
+
+用 `inspect` 查看当前任务。要继续未完成的工作，先检查留存的 pane、输出和 worktree，再决定是否新建任务。尚未写入发件箱的结果不会自动补投。
 
 ### 文件位置
 

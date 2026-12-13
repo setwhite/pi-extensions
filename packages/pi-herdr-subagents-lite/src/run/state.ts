@@ -5,9 +5,7 @@ import type {
 	WorktreeCleanup,
 } from "../protocol/index.ts";
 import type { ChildLaunch } from "./child.ts";
-import { occupiesSlot } from "./rules.ts";
-
-export type { WorktreeCleanup };
+import { canTransition, occupiesSlot } from "./rules.ts";
 
 export interface RunWorktree {
 	workspaceId: string;
@@ -46,18 +44,6 @@ export interface RunRecord {
 	generation: number;
 }
 
-/** 控制面按需读取的运行视图；投影到模型面由 face.ts 决定。 */
-export interface RunView {
-	id: string;
-	runKey: string;
-	status: RunStatus;
-	cwd: string;
-	paneId?: string;
-	sessionFile: string;
-	runDir: string;
-	worktree?: string;
-}
-
 export type EnvelopeHandler = (envelopes: Envelope[]) => void;
 
 export interface RunDeps {
@@ -77,6 +63,8 @@ export interface RunDeps {
 	/** 调用方所在的 herdr workspace；不在 herdr 里时为空，交给 herdr 自己挑。 */
 	workspaceId?: string;
 	onProblem: (message: string) => void;
+	/** 结算先交给持久化入口，成功后才能清理 pane。 */
+	stageSettlement?: (envelope: Envelope) => Promise<void>;
 	/** 兜底清磁盘 checkout：workspace 已被 herdr 收掉时用它，实现见 run/worktree.ts。 */
 	removeWorktreeDir?: (cwd: string, path: string) => Promise<void>;
 	/** 状态迁移后的同步回调：CLI 用它把 record 落成 run.json。 */
@@ -89,7 +77,7 @@ export interface RunDeps {
 	delay: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-/** 合并投递窗口只碰这几个字段：batch.ts 的窄依赖，也方便单测直接构造。 */
+export type { WorktreeCleanup };
 export interface BatchState {
 	aggregateWindowMs: number;
 	stopped: boolean;
@@ -100,7 +88,7 @@ export interface BatchState {
 
 export interface RunState extends RunDeps, BatchState {
 	runs: Map<string, RunRecord>;
-	watchers: Set<Promise<void>>;
+	watchers: Map<RunRecord, Promise<void>>;
 }
 
 export function slottedCount(runs: Iterable<RunRecord>): number {
@@ -144,7 +132,17 @@ export async function persist(
 	return true;
 }
 
-/** 离开 interrupting 时清掉截止时刻：兜底只由 watch 单循环执行。 */
-export function clearInterrupt(record: RunRecord): void {
-	record.interruptDeadline = undefined;
+/** 状态图约束所有写入；离开打断态就不再持有旧消息和截止时间。 */
+export function transition(record: RunRecord, status: RunStatus): void {
+	if (record.status === status) return;
+	if (!canTransition(record.status, status)) {
+		throw new Error(
+			`${record.id}: invalid transition ${record.status} -> ${status}`,
+		);
+	}
+	record.status = status;
+	if (status !== "interrupting") {
+		record.interruptDeadline = undefined;
+		record.pendingSteer = undefined;
+	}
 }

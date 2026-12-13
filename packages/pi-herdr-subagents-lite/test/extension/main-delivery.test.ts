@@ -62,6 +62,89 @@ describe("main delivery", () => {
 		expect(outboxEntries(env.outboxFile)).toEqual([]);
 	});
 
+	it("saves the result before closing a pane even if shutdown interrupts cleanup", async () => {
+		const env = mainEnv({ aggregateWindowMs: 10_000 });
+		await env.fire("session_start", { type: "session_start", reason: "new" });
+		await (env.tools[0] as unknown as Executable).execute("call", {
+			action: "spawn",
+			id: "alpha",
+			objective: "review",
+		});
+		const release = env.fake.holdNext("closePane");
+		try {
+			const key = readdirSync(env.runsDir)[0] ?? "";
+			await writeFile(
+				join(env.runsDir, key, "result.json"),
+				JSON.stringify({ seq: 1, state: "turn_end", text: "saved" }),
+			);
+			env.fake.resolveWait("idle");
+			await waitFor(() => env.fake.calls.includes("closePane"));
+			await env.fire("session_shutdown", {
+				type: "session_shutdown",
+				reason: "quit",
+			});
+			expect(outboxEntries(env.outboxFile)).toHaveLength(1);
+		} finally {
+			release();
+		}
+		await env.fire("session_start", {
+			type: "session_start",
+			reason: "resume",
+		});
+		expect(env.messages[0]?.message.content).toContain("saved");
+	});
+
+	it("reports an outbox write failure and leaves the completed pane available", async () => {
+		const env = mainEnv({ aggregateWindowMs: 0 });
+		await env.fire("session_start", { type: "session_start", reason: "new" });
+		await (env.tools[0] as unknown as Executable).execute("call", {
+			action: "spawn",
+			id: "alpha",
+			objective: "review",
+		});
+		await writeFile(`${env.outboxFile}.d`, "not a directory");
+		const key = readdirSync(env.runsDir)[0] ?? "";
+		await writeFile(
+			join(env.runsDir, key, "result.json"),
+			JSON.stringify({ seq: 1, state: "turn_end", text: "saved" }),
+		);
+		env.fake.resolveWait("idle");
+		await waitFor(() => env.notifications.length > 0);
+		expect(env.notifications[0]?.message).toContain("alpha");
+		expect(env.messages).toEqual([]);
+		expect(env.fake.closedPanes).toEqual([]);
+		await env.fire("session_shutdown", {
+			type: "session_shutdown",
+			reason: "quit",
+		});
+	});
+
+	it("replays old questions and stalls as history without live instructions", async () => {
+		const env = mainEnv();
+		await createOutbox(env.outboxFile).add(
+			MAIN_SESSION_ID,
+			[
+				{
+					...alpha,
+					status: "needs_input",
+					questions: [{ question: "which branch?" }],
+				},
+				{ ...alpha, status: "running", notice: "stalled", silentMs: 30_000 },
+			],
+			POLICY,
+		);
+		await env.fire("session_start", {
+			type: "session_start",
+			reason: "reload",
+		});
+		const text = env.messages[0]?.message.content;
+		expect(text).toContain("historical");
+		expect(text).toContain("which branch?");
+		expect(text).not.toContain("Steer, inspect, or stop");
+		expect(text).not.toContain("pane is still open");
+		expect(env.fake.calls).toEqual([]);
+	});
+
 	it("replays a settlement after quitting during the notification window", async () => {
 		const env = mainEnv({ aggregateWindowMs: 10_000 });
 		await env.fire("session_start", { type: "session_start", reason: "new" });

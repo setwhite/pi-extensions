@@ -52,7 +52,11 @@ export async function step(
 			const warnings = (progress.stallWarnings ?? 0) + 1;
 			const elapsed = silentSince === undefined ? 0 : now - silentSince;
 			silentSince ??= now;
-			stallRun(state, record, stalledMs(state.stallWarnMs, warnings, elapsed));
+			await stallRun(
+				state,
+				record,
+				stalledMs(state.stallWarnMs, warnings, elapsed),
+			);
 			return { silentSince, stallWarnings: warnings };
 		}
 		return { silentSince };

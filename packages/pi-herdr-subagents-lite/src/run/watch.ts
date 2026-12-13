@@ -1,4 +1,5 @@
 import { type AgentStatus, HerdrError } from "../herdr/index.ts";
+import { errorText } from "./errors.ts";
 import { isActive } from "./rules.ts";
 import {
 	type RunRecord,
@@ -76,21 +77,15 @@ async function waitTurn(
 	}
 }
 
-/** 同一个 record 同时只跑一个 watcher：重入直接忽略。 */
-const running = new WeakSet<RunRecord>();
-
+/** 同一个 record 只跑一个 watcher；续跑须等上次清理完毕。 */
 export function watch(state: RunState, record: RunRecord): void {
-	if (running.has(record)) {
-		return;
-	}
-	running.add(record);
-	const task = loop(state, record);
-	state.watchers.add(task);
-	const done = (): void => {
-		running.delete(record);
-		state.watchers.delete(task);
-	};
-	task.then(done, done);
+	if (state.watchers.has(record)) return;
+	const task = loop(state, record)
+		.catch((error: unknown) =>
+			state.onProblem(`${record.id}: ${errorText(error)}`),
+		)
+		.finally(() => state.watchers.delete(record));
+	state.watchers.set(record, task);
 }
 
 async function loop(state: RunState, record: RunRecord): Promise<void> {
@@ -106,8 +101,13 @@ async function loop(state: RunState, record: RunRecord): Promise<void> {
 			continue;
 		}
 		// 每个回合动作（stall / 重开 / 投递 / 结算 / 失败）之前都先确认所有权。
-		if (await superseded(state, record)) {
-			return;
+		if (await superseded(state, record)) return;
+		if (
+			state.stopped ||
+			record.generation !== generation ||
+			!isActive(record.status)
+		) {
+			continue;
 		}
 		const next = await step(state, record, outcome, progress, generation);
 		if (next === undefined) {

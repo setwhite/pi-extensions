@@ -173,13 +173,18 @@ export function createOutbox(path: string, io?: AtomicIo): OutboxStore {
 		if (keys.length === 0) return;
 		await mkdir(dir, { recursive: true });
 		const oldKeys = new Set((await legacy()).map((entry) => entry.key));
-		for (const key of keys) {
-			const stem = fileStem(key);
-			const marker = join(dir, `${stem}.ack`);
-			// 先落凭证，再删新条目。旧数组保持只读，凭证留下以免重启后补投旧条目。
-			await writeAtomic(marker, "", io);
-			await rm(join(dir, `${stem}.json`), { force: true });
-			if (!oldKeys.has(key)) await rm(marker, { force: true });
+		// 不同 key 没有共享文件。即使有一条失败也要等其余操作结束，再释放投递锁。
+		const results = await Promise.allSettled(
+			[...new Set(keys)].map(async (key) => {
+				const stem = fileStem(key);
+				const marker = join(dir, `${stem}.ack`);
+				await writeAtomic(marker, "", io);
+				await rm(join(dir, `${stem}.json`), { force: true });
+				if (!oldKeys.has(key)) await rm(marker, { force: true });
+			}),
+		);
+		for (const result of results) {
+			if (result.status === "rejected") throw result.reason;
 		}
 	}
 

@@ -26,6 +26,27 @@ async function settledRun(options: RunOptions = {}) {
 }
 
 describe("steer race", () => {
+	it("waits for the previous pane to close before restarting its watcher", async () => {
+		const { service, fake, batches } = setupRun();
+		const { runDir } = await service.spawn({ id: "alpha", objective: "x" });
+		const release = fake.holdNext("closePane");
+		await writeResult(runDir, { seq: 1, state: "turn_end", text: "first" });
+		fake.resolveWait("idle");
+		await vi.waitFor(() => expect(fake.calls).toContain("closePane"));
+		const reviving = service.steer("alpha", "more");
+		try {
+			expect(service.inspect("alpha")[0]?.status).toBe("done");
+		} finally {
+			release();
+		}
+		await reviving;
+		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
+		await writeResult(runDir, { seq: 2, state: "turn_end", text: "second" });
+		fake.resolveWait("idle");
+		await vi.waitFor(() => expect(batches).toHaveLength(2));
+		service.shutdown();
+	});
+
 	it("rejects a second steer while the first one is still reviving the run", async () => {
 		const { service, fake, batches } = await settledRun();
 

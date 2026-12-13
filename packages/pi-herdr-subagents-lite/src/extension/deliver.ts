@@ -19,6 +19,8 @@ export interface DeliveryDeps {
 	sessionId(): string;
 	/** 主代理忙或合并窗口未关闭时，只落盘，不交给宿主。 */
 	isBusy(): boolean;
+	isCurrent?(envelope: Envelope): boolean;
+	onAckError(error: unknown): void;
 }
 
 export interface Delivery {
@@ -45,9 +47,9 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 		return next;
 	}
 
-	async function pending(): Promise<OutboxEntry[]> {
+	async function pending(snapshot?: OutboxEntry[]): Promise<OutboxEntry[]> {
 		const sessionId = deps.sessionId();
-		const entries = await deps.outbox.read(deps.policy());
+		const entries = snapshot ?? (await deps.outbox.read(deps.policy()));
 		// 别的会话的条目原样留在盘上：投进本会话就是别人的通知，清掉就是让它们永远收不到。
 		return entries.filter((entry) => entry.sessionId === sessionId);
 	}
@@ -56,18 +58,18 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 		return deps.outbox.acknowledge(entries.map((entry) => entry.key));
 	}
 
-	async function deliverOnce(): Promise<void> {
+	async function deliverOnce(snapshot?: OutboxEntry[]): Promise<void> {
 		if (deps.isBusy()) {
 			return;
 		}
-		const mine = await pending();
+		const mine = await pending(snapshot);
 		// 读盘是异步的：这期间宿主可能已经开始新回合，那就留在 outbox 等下一次 settle。
 		if (deps.isBusy() || mine.length === 0) {
 			return;
 		}
 		const fresh = mine.filter((entry) => !delivered.has(entry.key));
 		if (fresh.length > 0) {
-			deps.pi.sendMessage(buildResultMessage(fresh), {
+			deps.pi.sendMessage(buildResultMessage(fresh, deps.isCurrent), {
 				triggerTurn: true,
 				deliverAs: "followUp",
 			});
@@ -87,8 +89,9 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 			}
 			return undefined;
 		}
-		const message = buildResultMessage(fresh);
-		await acknowledge(mine);
+		const message = buildResultMessage(fresh, deps.isCurrent);
+		// 部分文件可能已清除，不能再丢掉整批消息。剩下的条目下次只确认，不重发。
+		await acknowledge(mine).catch(deps.onAckError);
 		for (const entry of fresh) {
 			delivered.add(entry.key);
 		}
@@ -103,12 +106,16 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 			const sessionId = deps.sessionId();
 			const deferred = deps.isBusy();
 			return serialize(async () => {
-				await deps.outbox.add(sessionId, envelopes, deps.policy());
-				if (!deferred) await deliverOnce();
+				const snapshot = await deps.outbox.add(
+					sessionId,
+					envelopes,
+					deps.policy(),
+				);
+				if (!deferred) await deliverOnce(snapshot);
 			});
 		},
 		flush() {
-			return serialize(deliverOnce);
+			return serialize(() => deliverOnce());
 		},
 		async waitForWrites() {
 			await chain;
@@ -123,6 +130,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 export async function turnEndResult(
 	delivery: Delivery,
 	outcome: "completed" | "aborted" | "error",
+	entries: readonly unknown[] = [],
 ): Promise<TurnEndResult | undefined> {
 	if (outcome === "aborted") {
 		return undefined;
@@ -132,7 +140,7 @@ export async function turnEndResult(
 		return undefined;
 	}
 	return {
-		entries: [{ type: "custom_message", ...message }],
+		entries: [...entries, { type: "custom_message", ...message }],
 		continue: true,
 	};
 }

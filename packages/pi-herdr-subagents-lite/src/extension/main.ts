@@ -1,6 +1,10 @@
 import type { Config } from "../config/index.ts";
 import type { HerdrClient } from "../herdr/index.ts";
-import { createOutbox, OUTBOX_MAX_ENTRIES } from "../protocol/index.ts";
+import {
+	createOutbox,
+	errorText,
+	OUTBOX_MAX_ENTRIES,
+} from "../protocol/index.ts";
 import type { ChildLaunch } from "../run/index.ts";
 import { createSubagentTool } from "../tool/index.ts";
 import { createDelivery, turnEndResult } from "./deliver.ts";
@@ -34,6 +38,7 @@ export function registerMain(
 	const notifications = createNotificationWindow(config.aggregateWindowMs);
 	// 只投这个会话的条目。
 	let sessionId = "";
+	let report: (message: string) => void;
 
 	const delivery = createDelivery({
 		pi,
@@ -45,6 +50,9 @@ export function registerMain(
 		}),
 		sessionId: () => sessionId,
 		isBusy: () => busy || notifications.active,
+		isCurrent: (envelope) => runs?.owns(envelope) === true,
+		onAckError: (error) =>
+			report(`subagent acknowledgement failed: ${errorText(error)}`),
 	});
 
 	pi.on("agent_start", () => {
@@ -53,7 +61,9 @@ export function registerMain(
 
 	// 忙时 turn_end 直接插进当前工具循环；空闲与边界兜底仍走 sendMessage。
 	pi.on("turn_end", (event) =>
-		notifications.active ? undefined : turnEndResult(delivery, event.outcome),
+		notifications.active
+			? undefined
+			: turnEndResult(delivery, event.outcome, event.entries),
 	);
 
 	pi.on("agent_settled", async () => {
@@ -73,7 +83,7 @@ export function registerMain(
 		if (!config.enabled) {
 			return;
 		}
-		const report = (message: string) => ctx.ui.notify(message, "error");
+		report = (message) => ctx.ui.notify(message, "error");
 		runs = createSessionRuns(
 			deps,
 			notifications.handler(delivery, report),

@@ -43,7 +43,7 @@
 - Functional Core, Imperative Shell（重写 `src/run/`）
   - 判定逻辑做成零 IO 纯函数: 集中处理 `id` 格式与唯一性校验、状态合法转换、并发槽位检查与结果信封截断装配。
   - 流程编排保持直白可读: 单一内存状态表 `Map<string, RunRecord>` 由 `run` 模块独占修改，`spawn`、`steer`、`stop` 用直接的 `async/await` 调用注入的 `HerdrClient` seam，不引入多余的 Effect 解释器抽象。新人可在 30 秒内看清数据从哪来、谁能改它。
-  - 不做跨会话状态持久化与认领: 父会话 `/reload` 或 `--resume` 后始终从空内存表起步，按 `closeChildrenOn` 清理旧子 pane，消除跨会话状态漂移。唯一的磁盘状态是待投递结算的 outbox，它是投递暂存而非 run 状态表（[DEC-0077](../decisions/0077-outbox-before-delivery.md)）。
+  - 不做跨会话状态持久化与认领: 父会话 `/reload` 或 `--resume` 后始终从空内存表起步，按 `closeChildrenOn` 清理旧子 pane，消除跨会话状态漂移。outbox 只暂存待投递结算，不恢复运行表。投递时若当前表没有相同 `id` 与 `runKey` 的未取消记录，消息标记为 `historical`，只供参考，不指示模型操作旧任务（[DEC-0077](../decisions/0077-outbox-before-delivery.md)）。
 - 子侧极简结构化落盘与零竞态时序
   - 不使用 `agent.read` 抓取终端滚动行，也不拦截工具轨迹猜测改动文件清单（真实改动由主代理按需用 `git status` 核验）。
   - 时序保证: `herdr` 的 Pi 集成（`herdr-agent-state.ts`）监听 `agent_end` 后上报 `idle`，而 `pi` 的 `turn_end` 严格先于 `agent_end` 同步触发。子侧入口在 `turn_end` 与 `request_input` 时同步原子写入 `<runsDir>/<runKey>/result.json`（带单调递增 `seq`；非空回复一律落盘 `output-<seq>.md` 并在信封带绝对路径，内联摘要仍按 `summaryMaxChars` 截断；回合为错误或中止时写 `errorKind` 与精简原因），父侧收到 Socket `idle` 事件时 `result.json` 必然已落盘完成，并以 `seq` 校验防止读到旧回合数据。
@@ -126,7 +126,7 @@ export interface RequestInputParameters {
   - 状态集合: `starting`、`running`、`interrupting`、`needs_input`、`done`、`failed`、`cancelled`。
   - 槽位规则: 仅 `starting`、`running` 与 `interrupting` 占用 `maxConcurrent` 槽位。对 `needs_input`、`done` 或 `failed` 调用 `steer` 续跑时重新检查槽位，满则显式返回 `max_concurrent`，不做隐藏排队。
   - Pane 自动清理策略:
-    - 正常 `done` 后默认自动调用 `pane.close` 关闭子 pane 保持侧边栏整洁，同时保留 `session.jsonl`；后续对该 `id` 调用 `steer` 时按原 `--session` 重开 pane 续跑。
+    - 正常 `done` 后 Pi 先把结算写入 outbox，再调用 `pane.close` 关闭子 pane 保持侧边栏整洁，同时保留 `session.jsonl`；后续对该 `id` 调用 `steer` 时按原 `--session` 重开 pane 续跑。
     - `needs_input` 与 `failed` 保留 pane，方便人类一眼查看或直接切过去接管。
   - 运行中 `steer` 策略:
     - 避开 `herdr` `agent.prompt` 不追踪单回合的限制，对处于 `running` 的子代理调用 `steer` 时先进入 `interrupting`，等 Socket 收到 `idle` 事件后再提交新的 `agent.prompt`。
@@ -152,8 +152,8 @@ export interface RequestInputParameters {
   - 主代理能凭全局语境拍板则直接 `steer` 回复；必须人类确认则合并成一次 `ask` 调用（题干前标 `[id]` 来源），由现有 `pi-ask-question-lite` 渲染表单并触发 `herdr:blocked`，人类一次答完后主代理分别 `steer` 分发续跑。
 - Non-Intrusive Delivery
   - 每条结算先独立落盘（条目带 `sessionId` + `runKey` + `seq` + `status` 身份、`createdAt`、保留期与条数上限），再按 `aggregateWindowMs` 合并通知并按忙闲投递：忙时由 `turn_end` 把本会话待投递信封合并成一条 `custom_message` 注入当前循环，空闲时合并成一条 `subagent_result` 交给 `sendMessage`。
-  - outbox 是所有 pi 会话共用的一份文件：`sessionId` 取自 `session_start` 的 `ctx.sessionManager.getSessionId()`，flush 只投、只清本会话的条目，别的会话的条目原样留在盘上。
-  - 空闲由 `busy` 标志判定：`agent_start` 置真，`agent_settled` 与 `session_start` 置假并 flush。忙时 `turn_end` 调 `drain` 取走本会话条目，返回一条 `custom_message` 与 `continue: true`；`outcome: "aborted"` 的回合不注入。空闲时 `sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })` 才调用。`drain` 与 `flush` 共用串行链和消息构造，成功返回后立即清本会话条目；读写失败保留条目等下一次入口重试。一条结算只交给宿主一次，没有「入队 + 之后重投」的双路径（[DEC-0077](../decisions/0077-outbox-before-delivery.md)、[DEC-0084](../decisions/0084-turn-end-injection.md)）。
+  - outbox 按结算分文件，所有 pi 会话共用目录：`sessionId` 取自 `session_start` 的 `ctx.sessionManager.getSessionId()`，flush 只投、只清本会话的条目，别的会话的条目原样留在盘上。
+  - 空闲由 `busy` 标志判定：`agent_start` 置真，`agent_settled` 与 `session_start` 置假并 flush。忙时 `turn_end` 调 `drain` 取走本会话条目，在已有 `entries` 后追加一条 `custom_message` 并返回 `continue: true`；`outcome: "aborted"` 的回合不注入。空闲时 `sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })` 才调用。`drain` 与 `flush` 共用串行链和消息构造，只确认本次读到的条目。忙时确认部分失败仍返回整批消息并报告错误，同一实例后续只补确认。确认与宿主写入会话不是同一事务，不保证崩溃时恰好一次（[DEC-0077](../decisions/0077-outbox-before-delivery.md)、[DEC-0084](../decisions/0084-turn-end-injection.md)）。
 
 ## 6. 失败模式与边界契约（Failure Modes）
 
@@ -162,7 +162,7 @@ export interface RequestInputParameters {
 - 意外 `agent_blocked` 处理: 若子 pane 因外部原因进入 `herdr` `blocked` 状态，`agent.prompt` 返回 `agent_blocked` 时禁止盲发键盘输入，立即向上汇报异常等待人工介入。
 - `worktree` 失败回滚: `worktree.create` 成功但随后的 `agent.start` 失败时，立即调用 `worktree.remove` 清理孤儿 worktree；任务中途 `stop` 或 `failed` 时保留 worktree 供排查或人工接管。
 - 并发与幂等竞争: 按 `id` 串行化状态迁移；对已关闭或已取消的任务重复 `stop` 幂等返回成功；在 `interrupting` 期间收到多次 `steer`，仅保留最新一条消息在进入 `idle` 后投递。
-- 会话收尾清理: 父进程触发 `session_shutdown` 且原因命中 `closeChildrenOn` 时，批量调用 `pane.close` 清理所有仍在运行的子 pane；收尾前先摘掉投递口、取消合并窗口并丢弃 pending，不向已关闭的会话再写。已进 outbox 的结算不在收尾里投，留给下一次 `session_start` 补投。
+- 会话收尾清理: 父进程触发 `session_shutdown` 且原因命中 `closeChildrenOn` 时，批量调用 `pane.close` 清理所有仍在运行的子 pane；收尾先停止通知、取消合并窗口，等待已登记的写入结束。已进 outbox 的结算不在收尾里投，留给下一次 `session_start` 补投。
 - 异常退出兜底: 子 pane 意外关闭时在途 `agent.wait` 回 `agent_not_running` / `agent_not_found`，父侧归为 `failed` 并释放槽位，不依赖超时定时器。
 - 长等取消: stop、closeChildren 与会话收尾唤醒 watcher 后，在途 `agent.wait` 立即 abort 并销毁 socket，不把旧长等挂到超时。
 - 子侧结构化错误: 回合 `outcome` 为 `aborted` / `error` 时，`result.json` 写 `state: "error"` 与 `errorKind`（`rate_limited` / `aborted` / `error`）加精简 `errorMessage`；父侧据此结算 `failed`、保留 pane、把分类与原因透传给主代理。不做自动切模型或自动重试（[DEC-0080](../decisions/0080-structured-child-error.md)）。
