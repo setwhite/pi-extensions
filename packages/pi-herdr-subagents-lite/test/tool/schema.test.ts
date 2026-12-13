@@ -31,7 +31,16 @@ describe("tool schema", () => {
 			properties: {
 				action: { enum: ["spawn", "steer", "inspect", "stop"] },
 				id: { type: "string" },
-				objective: { type: "string" },
+				objective: {
+					type: "string",
+					description:
+						"State the goal, constraints, and expected deliverable. Ask for concise findings and supporting evidence.",
+				},
+				context: {
+					type: "string",
+					description:
+						"Pass only relevant background. Prefer file paths over pasted content.",
+				},
 				message: { type: "string" },
 			},
 			required: ["action"],
@@ -40,8 +49,10 @@ describe("tool schema", () => {
 
 	it("describes only the fields whose name is not enough", () => {
 		expect(described().sort()).toEqual([
+			"context",
 			"message",
 			"model",
+			"objective",
 			"removeWorktree",
 			"skills",
 			"thinking",
@@ -80,7 +91,7 @@ describe("tool text", () => {
 
 	it("says how results come back", () => {
 		expect(text.description).toBe(
-			"Run pi subagents in herdr panes. Results arrive as messages.",
+			"Run subagents in isolated contexts. Results arrive as messages.",
 		);
 	});
 
@@ -96,20 +107,20 @@ describe("tool text", () => {
 	});
 
 	it("tells the parent to stop after a spawn", () => {
-		expect(text.promptGuidelines[0]).toBe(
+		expect(text.promptGuidelines[1]).toBe(
 			"subagent: After spawn, do not wait or poll.",
 		);
 	});
 
 	it("tells the parent when to split off work", () => {
-		expect(text.promptGuidelines[1]).toBe(
-			"subagent: Delegate long, noisy, or parallel work. Keep quick checks local.",
+		expect(text.promptGuidelines[0]).toBe(
+			"subagent: Delegate context-heavy exploration, long-running tasks, and independent work that can run in parallel. Keep small, focused checks local.",
 		);
 	});
 
 	it("tells the parent how to answer needs_input", () => {
 		expect(text.promptGuidelines.join("\n")).toMatch(
-			/on needs_input, reply with steer/i,
+			/on needs_input, reply with steer only for live questions/i,
 		);
 	});
 });

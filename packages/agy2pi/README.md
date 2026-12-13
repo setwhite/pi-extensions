@@ -152,7 +152,7 @@ runKey: 1796463455247-r1msspcy-alpha
 full text: <agent-dir>/pi-herdr-subagents-lite/runs/1796463455247-r1msspcy-alpha/output-2.md
 ```
 
-The status line is one of `starting`, `running`, `interrupting`, `needs_input`, `done`, `failed`, `cancelled`. Below it come `runKey:`, then whichever fields exist: `error: <kind>`, with a parenthetical hint for `rate_limited` and `aborted`; the inline summary; one `? <question>` line per pending question, `worktree: <path>`, `full text: <path>`, and `(summary truncated; the full text is in the file above)`.
+The status line is one of `starting`, `running`, `interrupting`, `needs_input`, `done`, `failed`, `cancelled`. Below it come `runKey:`, then whichever fields exist: `error: <kind>`, with a parenthetical hint for `rate_limited` and `aborted`; the inline summary; one `? <question>` line per pending question, `worktree: <path>`, `full text: <path>`, and `(summary truncated; read the full text only if needed)`.
 
 Two single lines can replace the settlement while the CLI blocks:
 

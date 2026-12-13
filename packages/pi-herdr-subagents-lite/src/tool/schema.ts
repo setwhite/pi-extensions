@@ -38,12 +38,10 @@ export type SubagentParameters =
 	| StopParameters;
 
 const ID = { type: "string", pattern: "^[a-z][a-z0-9_-]{0,31}$" } as const;
-const strings = {
-	type: "array",
-	items: { type: "string", minLength: 1 },
-} as const;
+const nonEmptyString = { type: "string", minLength: 1 } as const;
+const strings = { type: "array", items: nonEmptyString } as const;
 
-/** 只写模型猜不到或容易猜反的字段；id/objective/context/cwd 看名字就够。 */
+/** 只写模型猜不到或容易猜反的字段；id/cwd 看名字就够。 */
 const actionSchema = {
 	type: "object",
 	oneOf: [
@@ -53,9 +51,17 @@ const actionSchema = {
 			properties: {
 				action: { type: "string", const: "spawn" },
 				id: ID,
-				objective: { type: "string", minLength: 1 },
-				context: { type: "string" },
-				cwd: { type: "string", minLength: 1 },
+				objective: {
+					...nonEmptyString,
+					description:
+						"State the goal, constraints, and expected deliverable. Ask for concise findings and supporting evidence.",
+				},
+				context: {
+					type: "string",
+					description:
+						"Pass only relevant background. Prefer file paths over pasted content.",
+				},
+				cwd: nonEmptyString,
 				worktree: {
 					type: "boolean",
 					description: "Create a separate Git worktree. Omit to run in cwd.",
@@ -69,14 +75,12 @@ const actionSchema = {
 					description: "Extra skill paths.",
 				},
 				model: {
-					type: "string",
-					minLength: 1,
+					...nonEmptyString,
 					description:
 						"Omit unless the user named a model; the child then uses the default from pi settings.",
 				},
 				thinking: {
-					type: "string",
-					minLength: 1,
+					...nonEmptyString,
 					description:
 						"Omit unless the user asked for a level; the child then uses the default from pi settings.",
 				},
@@ -90,8 +94,7 @@ const actionSchema = {
 				action: { type: "string", const: "steer" },
 				id: ID,
 				message: {
-					type: "string",
-					minLength: 1,
+					...nonEmptyString,
 					description: "Interrupts a running child first.",
 				},
 			},

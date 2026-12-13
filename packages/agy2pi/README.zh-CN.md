@@ -152,7 +152,7 @@ runKey: 1796463455247-r1msspcy-alpha
 full text: <agent-dir>/pi-herdr-subagents-lite/runs/1796463455247-r1msspcy-alpha/output-2.md
 ```
 
-状态行取 `starting`、`running`、`interrupting`、`needs_input`、`done`、`failed`、`cancelled` 之一。下面是 `runKey:`，再下面按存在与否给出：`error: <kind>`（`rate_limited` 与 `aborted` 带括号提示）、内联摘要、每个待答问题一行 `? <question>`、`worktree: <path>`、`full text: <path>`，以及 `(summary truncated; the full text is in the file above)`。
+状态行取 `starting`、`running`、`interrupting`、`needs_input`、`done`、`failed`、`cancelled` 之一。下面是 `runKey:`，再下面按存在与否给出：`error: <kind>`（`rate_limited` 与 `aborted` 带括号提示）、内联摘要、每个待答问题一行 `? <question>`、`worktree: <path>`、`full text: <path>`，以及 `(summary truncated; read the full text only if needed)`。
 
 CLI 阻塞期间，可能用两行单行输出替代结算：
 

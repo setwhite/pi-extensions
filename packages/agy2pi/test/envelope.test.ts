@@ -30,7 +30,7 @@ describe("envelope line order", () => {
 			"? Drop the flag? (src/cli/flags.ts) [yes | no]",
 			"worktree: /tmp/wt",
 			"full text: /tmp/out.md",
-			"(summary truncated; the full text is in the file above)",
+			"(summary truncated; read the full text only if needed)",
 		]);
 	});
 

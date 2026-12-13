@@ -161,14 +161,14 @@ User packages:
   "guidance": {
     // Fixed tool id, not the configured toolName.
     "subagent": {
-      "description": "Run pi subagents in herdr panes. Results arrive as messages.",
+      "description": "Run subagents in isolated contexts. Results arrive as messages.",
       "promptSnippet": "",
       "promptGuidelines": [
+        "tool-name: Delegate context-heavy exploration, long-running tasks, and independent work that can run in parallel. Keep small, focused checks local.",
         "tool-name: After spawn, do not wait or poll.",
-        "tool-name: Delegate long, noisy, or parallel work. Keep quick checks local.",
-        "tool-name: On needs_input, reply with steer. Ask the user first if it is their decision."
+        "tool-name: On needs_input, reply with steer only for live questions. Ask the user first if it is their decision."
       ],
-      "spawnNote": "Do not duplicate; do other work or end the turn."
+      "spawnNote": "Do not repeat the delegated work. Do other work or end the turn."
     },
     "request_input": {
       "description": "Send questions to the parent agent. Answers arrive as messages.",
@@ -185,7 +185,7 @@ User packages:
 
 改完跑 `/reload` 或重启 pi。
 
-`guidance` 按字段替换内置英文提示词。省略的字段保留默认值。`""` 清空文本，`[]` 清空规则，默认指引里的 `tool-name` 会替换成配置里的工具名。键是固定 id `subagent` 与 `request_input`，改工具名不会改这两个键。
+`guidance` 可覆盖工具说明、摘要、指引和 `subagent.spawnNote`，不能改写参数描述或结果回投消息。省略的字段保留默认值。`""` 清空文本，`[]` 清空规则，默认指引里的 `tool-name` 会替换成配置里的工具名。键是固定 id `subagent` 与 `request_input`，改工具名不会改这两个键。
 
 `closeChildrenOn` 列出哪些收尾原因要关子 pane。父会话以列出的原因（`new`、`resume`、`fork`、`quit`、`reload`）结束时，它的子 pane 关闭；其他原因只停投递与观察，pane 继续跑。默认 `["quit", "reload"]`。
 

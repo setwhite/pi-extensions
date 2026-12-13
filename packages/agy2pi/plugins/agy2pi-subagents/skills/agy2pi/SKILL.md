@@ -23,10 +23,10 @@ agy2pi stop <runKey|id> [--remove-worktree]
 
 - Pass multi-line text with `--*-file` or stdin, never in argv.
 - Pass `--model` or `--thinking` only when the user named one.
-- Hand down paths. Put the upstream `full text` and `worktree` into `--context`, never the text.
+- Pass only relevant background in `--context`. Prefer file paths over pasted content. For handoffs, pass the upstream `full text` and `worktree` paths, never the output.
 - Keep the worktree until the branch is merged or dropped. `stop` keeps it unless you pass `--remove-worktree`.
 
-Task sheet:
+Task sheet for `--objective`. Ask for concise findings and supporting evidence, not intermediate output.
 
 ```text
 Goal:

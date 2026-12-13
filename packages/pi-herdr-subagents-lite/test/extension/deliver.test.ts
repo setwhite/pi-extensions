@@ -42,7 +42,7 @@ describe("createDelivery", () => {
 		]);
 
 		expect(messages[0]?.message.content).toContain(
-			"full text: /runs/alpha/output.md",
+			"full text: /runs/alpha/output.md\n(summary truncated; read the full text only if needed)",
 		);
 	});
 

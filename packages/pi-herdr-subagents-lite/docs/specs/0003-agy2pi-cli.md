@@ -140,7 +140,7 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
     ? <question> (<context>) [opt1 | opt2]
     worktree: <worktreePath>
     full text: <outputPath>
-    (summary truncated; the full text is in the file above)
+    (summary truncated; read the full text only if needed)
     ```
     注：`error`、`summary`、`? ...`、`worktree`、`full text`、截断提示均为按需行，缺省不打印。
   - 卡死软提醒（stdout，单行即时 flush，进程继续阻塞等待）：
@@ -180,14 +180,14 @@ AGY 无法像 pi 一样加载进程内常驻扩展，也不支持 MCP 异步唤�
   }
   ```
 - `rules/AGENTS.md`（保持简短，常驻上下文 20 行以内）：
-  - 分工口径：读改代码、跑测试、worktree 并行开发优先使用 `agy2pi` skill 委派给 pi 子代理；轻度只读探索可留给 AGY 内置 `research`。
+  - 分工口径：通过 `agy2pi` skill 委派占用大量上下文的探索、耗时任务和可并行的独立工作。范围明确的小检查留在本地。
   - 异步纪律：调用 `agy2pi spawn` / `steer` / `wait` 必须通过 `run_command` 挂后台运行（`WaitMsBeforeAsync: 500`），禁止手动轮询或重复执行已派发任务。
 - `skills/agy2pi/SKILL.md`：
   - 完整命令速查与参数说明（含长文本用 `--objective-file` / `--message-file` 或 stdin 规避转义问题）。
   - 默认不传 `--model` 和 `--thinking`（沿用 pi 本机默认配置），仅在用户明确要求时指定。
   - 后台等待规范：`run_command` 设 `WaitMsBeforeAsync: 500`，不设 `NotificationTimeoutSeconds`；派发后结束本轮或继续无关工作，等系统退出通知自动唤醒。取结果用 `agy2pi wait <runKey>`，不教 `--no-wait`。
   - 「值看摘要，传靠指针」纪律：不把子代理大段输出粘进对话；需要下游子代理接力时，只把上游信封里的 `full text` 路径和 `worktree` 路径传进 `--context`。
-  - 子代理任务单模板：目标、允许修改的文件范围、必须跑通的验收命令、期望交付内容。
+  - 子代理任务单模板：目标、允许修改的文件范围、必须跑通的验收命令、期望交付内容。要求简明结论和关键证据，不回传中间输出。
   - 结果处理口径：
     - `needs_input`：主代理能拍板直接 `agy2pi steer <runKey>`，需人决断则问用户后再 `steer`。
     - `failed` 且输出行 `error: rate_limited`：结算块的 error 行已带 `do not retry blindly`，SKILL 只写「report to the user」，照旧不重复禁令。

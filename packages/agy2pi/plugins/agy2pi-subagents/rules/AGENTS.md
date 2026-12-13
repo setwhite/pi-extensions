@@ -1,6 +1,6 @@
 # pi subagents
 
-- Delegate long, noisy, or parallel work through the `agy2pi` skill. Keep quick checks local.
+- Use the `agy2pi` skill to delegate context-heavy exploration, long-running tasks, and independent work that can run in parallel. Keep small, focused checks local.
 - One task per child. Open another only for parallel work, independent review, or a context that has grown too long.
 - Run `agy2pi spawn`, `steer` and `wait` through `run_command` with `WaitMsBeforeAsync: 500`. Do not set `NotificationTimeoutSeconds`.
 - After dispatch, end the turn or do unrelated work. The exit notification wakes you. Do not sleep, poll with `inspect`, or dispatch twice.

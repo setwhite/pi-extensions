@@ -67,6 +67,13 @@ describe("plugin prompt text", () => {
 		expect(RULES).not.toContain("NotificationTimeoutSeconds: ");
 	});
 
+	it("delegates context-heavy work without passing raw output back and forth", () => {
+		expect(RULES).toContain("delegate context-heavy exploration");
+		expect(RULES).toContain("Keep small, focused checks local.");
+		expect(SKILL).toContain("file paths");
+		expect(SKILL).toContain("concise findings and supporting evidence");
+	});
+
 	it("writes both files in English", () => {
 		expect(CJK.test(RULES)).toBe(false);
 		expect(CJK.test(SKILL)).toBe(false);

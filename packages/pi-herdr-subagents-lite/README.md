@@ -161,14 +161,14 @@ One global file: `<agent-dir>/pi-herdr-subagents-lite/config.json`. `<agent-dir>
   "guidance": {
     // Fixed tool id, not the configured toolName.
     "subagent": {
-      "description": "Run pi subagents in herdr panes. Results arrive as messages.",
+      "description": "Run subagents in isolated contexts. Results arrive as messages.",
       "promptSnippet": "",
       "promptGuidelines": [
+        "tool-name: Delegate context-heavy exploration, long-running tasks, and independent work that can run in parallel. Keep small, focused checks local.",
         "tool-name: After spawn, do not wait or poll.",
-        "tool-name: Delegate long, noisy, or parallel work. Keep quick checks local.",
-        "tool-name: On needs_input, reply with steer. Ask the user first if it is their decision."
+        "tool-name: On needs_input, reply with steer only for live questions. Ask the user first if it is their decision."
       ],
-      "spawnNote": "Do not duplicate; do other work or end the turn."
+      "spawnNote": "Do not repeat the delegated work. Do other work or end the turn."
     },
     "request_input": {
       "description": "Send questions to the parent agent. Answers arrive as messages.",
@@ -185,7 +185,7 @@ Strict JSON, read once at load. An unknown key, a wrong type or an out-of-range 
 
 Run `/reload` or restart pi after editing the config.
 
-`guidance` replaces the built-in English prompt text per field. Omitted fields keep the default. `""` clears a text field, `[]` clears the rules, and `tool-name` inside a default guideline is replaced by the configured tool name. Keys are the fixed ids `subagent` and `request_input`; renaming the tool does not rename them.
+`guidance` overrides the tool descriptions, snippets, guidelines, and `subagent.spawnNote`, not parameter descriptions or result messages. Omitted fields keep the default. `""` clears a text field, `[]` clears the rules, and `tool-name` inside a default guideline is replaced by the configured tool name. Keys are the fixed ids `subagent` and `request_input`; renaming the tool does not rename them.
 
 `closeChildrenOn` lists the shutdown reasons that close child panes. When the parent session ends with a listed reason (`new`, `resume`, `fork`, `quit`, `reload`), its child panes close. Any other reason leaves the panes running and only stops delivery and watching. Default `["quit", "reload"]`.
 

@@ -1,15 +1,16 @@
 import type { Config } from "../config/index.ts";
 
 const DEFAULT_DESCRIPTION =
-	"Run pi subagents in herdr panes. Results arrive as messages.";
+	"Run subagents in isolated contexts. Results arrive as messages.";
 
 const DEFAULT_GUIDELINES = [
+	"tool-name: Delegate context-heavy exploration, long-running tasks, and independent work that can run in parallel. Keep small, focused checks local.",
 	"tool-name: After spawn, do not wait or poll.",
-	"tool-name: Delegate long, noisy, or parallel work. Keep quick checks local.",
-	"tool-name: On needs_input, reply with steer. Ask the user first if it is their decision.",
+	"tool-name: On needs_input, reply with steer only for live questions. Ask the user first if it is their decision.",
 ];
 
-const DEFAULT_SPAWN_NOTE = "Do not duplicate; do other work or end the turn.";
+const DEFAULT_SPAWN_NOTE =
+	"Do not repeat the delegated work. Do other work or end the turn.";
 
 /** tool-name 占位符在注册时换成实际工具名，改名后规则跟着改。 */
 export function toolText(config: Config) {

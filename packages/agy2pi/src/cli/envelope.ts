@@ -61,7 +61,7 @@ export function renderEnvelope(envelope: Envelope): string {
 		lines.push(`full text: ${envelope.paths.output}`);
 	}
 	if (envelope.truncated === true) {
-		lines.push("(summary truncated; the full text is in the file above)");
+		lines.push("(summary truncated; read the full text only if needed)");
 	}
 	return lines.join("\n");
 }

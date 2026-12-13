@@ -59,7 +59,9 @@ describe("subagent tool", () => {
 			id: "alpha",
 			status: "running",
 		});
-		expect(note).toBe("Do not duplicate; do other work or end the turn.");
+		expect(note).toBe(
+			"Do not repeat the delegated work. Do other work or end the turn.",
+		);
 	});
 
 	it("prints no blank line when the spawn note is cleared", async () => {
