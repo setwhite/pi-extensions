@@ -3,18 +3,21 @@ import type {
 	SessionBoundaryDraft,
 } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import type { PageRef } from "../directory/index.ts";
 import {
 	estimateTokens,
-	nextPageNumber,
-	planPages,
-	writePage,
+	type PreparedToolFile,
+	writePreparedToolFile,
 } from "../pages/index.ts";
-import type { CompactionPlan } from "../plan/index.ts";
-import { pageEntryOf } from "./page.ts";
+import type { OffloadEdit } from "../plan/index.ts";
 import { pageTarget } from "./paths.ts";
 import type { Snapshot } from "./project.ts";
-import { firstLine, slash } from "./text.ts";
+import {
+	archivedLine,
+	buildAssistantInputEdit,
+	outputAbout,
+	prepareInputFile,
+	prepareOutputFile,
+} from "./tools.ts";
 import type { WiringOptions } from "./types.ts";
 
 export function estimatePointerTokens(
@@ -26,48 +29,50 @@ export function estimatePointerTokens(
 	);
 }
 
-export async function writeOffloadPages(
+/**
+ * 把大工具输入与输出写到独立目录 tools/<toolName>/<hash8>.md（不占用冷页页号），
+ * 并生成对应的 context_edit 替换条目。一级冷区换出与二级热区卸载共用此逻辑。
+ */
+export async function writeToolOffloads(
 	ctx: ExtensionContext,
 	options: WiringOptions,
 	snapshot: Snapshot,
-	archived: readonly PageRef[],
-	plan: CompactionPlan,
-): Promise<{ pages: PageRef[]; edits: SessionBoundaryDraft[] }> {
-	if (plan.edits.length === 0) return { pages: [], edits: [] };
+	planned: readonly OffloadEdit[],
+	hints?: Readonly<Record<string, string>>,
+): Promise<{ toolFiles: string[]; edits: SessionBoundaryDraft[] }> {
+	if (planned.length === 0) return { toolFiles: [], edits: [] };
 	const { config, entries } = snapshot;
 	const byId = new Map(entries.map((entry) => [entry.id, entry]));
 	const target = pageTarget(config, ctx, options);
-	let next = await nextPageNumber(
-		target,
-		archived.map((page) => page.number),
-	);
-	const pages: PageRef[] = [];
+	const toolFiles: string[] = [];
 	const edits: SessionBoundaryDraft[] = [];
-	for (const edit of plan.edits) {
+
+	for (const edit of planned) {
 		const item = byId.get(edit.entryId);
 		if (item === undefined) {
 			throw new Error(`missing source entry for offload: ${edit.entryId}`);
 		}
-		const [page] = planPages([{ entries: [pageEntryOf(item)] }], {
-			minTokens: 1,
-			maxBytes: Number.MAX_SAFE_INTEGER,
-			firstPage: next,
-		});
-		if (page === undefined) {
-			throw new Error(`could not plan offload page for: ${edit.entryId}`);
+		if (edit.direction === "input") {
+			const inputs = (item.oversizedInputs ?? []).filter(
+				(input) => !input.signed,
+			);
+			if (inputs.length === 0) continue;
+			const filesByCallId = new Map<string, PreparedToolFile>();
+			for (const input of inputs) {
+				const file = await prepareInputFile(input, target);
+				await writePreparedToolFile(file);
+				filesByCallId.set(input.id, file);
+				toolFiles.push(file.relPath);
+			}
+			const draft = buildAssistantInputEdit(item, filesByCallId, hints, config);
+			if (draft) edits.push(draft);
+			continue;
 		}
-		const path = await writePage(page, target);
-		pages.push({
-			number: page.number,
-			from: page.from,
-			to: page.to,
-			task: page.task,
-			path,
-		});
-		const about =
-			item.command === undefined
-				? `${item.toolName ?? "tool"} output`
-				: firstLine(item.command);
+
+		const file = await prepareOutputFile(item, target);
+		await writePreparedToolFile(file);
+		toolFiles.push(file.relPath);
+		const about = outputAbout(item, hints?.[item.id]);
 		edits.push({
 			type: "context_edit",
 			targetId: edit.entryId,
@@ -75,18 +80,11 @@ export async function writeOffloadPages(
 				content: [
 					{
 						type: "text",
-						text: archivedLine(config.prompt.archived, about, path),
+						text: archivedLine(config.prompt.archived, about, file.path),
 					},
 				],
 			},
 		});
-		next = page.number + 1;
 	}
-	return { pages, edits };
-}
-
-function archivedLine(template: string, about: string, path: string): string {
-	return template
-		.replaceAll("{about}", about)
-		.replaceAll("{path}", slash(path));
+	return { toolFiles: [...new Set(toolFiles)], edits };
 }

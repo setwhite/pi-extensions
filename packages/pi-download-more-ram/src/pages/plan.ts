@@ -32,14 +32,18 @@ export function planPages(
 	let bytes = 0;
 	let task: string | undefined;
 	let breaks = 0;
+	const maxTokens = limits.maxTokens ?? Number.MAX_SAFE_INTEGER;
 	const maxBytes = Math.min(MAX_READ_BYTES, limits.maxBytes);
+	const maxLines = Math.min(MAX_READ_LINES, limits.maxLines ?? MAX_READ_LINES);
+	const byUserTurn = limits.splitByUserTurn === true;
+	const sealTokens = byUserTurn ? maxTokens : limits.minTokens;
 	const room = (label: string) => {
 		const header = prompt
 			? pageHeader(firstPage + pages.length, label, prompt)
 			: "";
 		return {
 			bytes: maxBytes - Buffer.byteLength(header) - 1,
-			breaks: MAX_READ_LINES - lineBreaks(header) - 2,
+			breaks: maxLines - lineBreaks(header) - 2,
 		};
 	};
 
@@ -73,11 +77,20 @@ export function planPages(
 		const size = Buffer.byteLength(body);
 		const lines = lineBreaks(body);
 		const nextTask = latestUserLine(turn) ?? task ?? previousTask;
-		if (
+		const startsUser = turn.entries[0]?.role === "user";
+		if (byUserTurn) {
+			if (current.length && startsUser && tokens >= limits.minTokens) seal();
+			if (
+				current.length &&
+				(tokens + turnTokens > maxTokens || bytes + size + 2 > limits.maxBytes)
+			)
+				seal();
+		} else if (
 			current.length &&
 			(turnTokens >= limits.minTokens || size >= limits.maxBytes)
-		)
+		) {
 			seal();
+		}
 		if (prompt) {
 			let free = room(nextTask);
 			if (
@@ -103,7 +116,7 @@ export function planPages(
 		bytes += size + separator;
 		breaks += lines + separator;
 		task = nextTask;
-		if (tokens >= limits.minTokens || bytes >= limits.maxBytes) seal();
+		if (tokens >= sealTokens || bytes >= limits.maxBytes) seal();
 	}
 
 	function split(entry: PageEntry, label: string): void {
@@ -142,7 +155,7 @@ export function planPages(
 			tokens = estimateTokens(body);
 			start = end;
 			part++;
-			if (start < entry.content.length || tokens >= limits.minTokens) seal();
+			if (start < entry.content.length || tokens >= sealTokens) seal();
 		}
 		if (!entry.content)
 			throw new Error("archive page limit too small for entry header");

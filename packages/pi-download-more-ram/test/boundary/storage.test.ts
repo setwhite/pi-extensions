@@ -203,7 +203,7 @@ describe("prewarm wiring", () => {
 		manager.appendContextEdit(edit.targetId, edit.replacement);
 		const expiredAt = new Date(Date.now() - 8 * 86_400_000);
 		await utimes(page, expiredAt, expiredAt);
-		const orphan = join(dirname(page), "p001-t8-9-abcdef12.md");
+		const orphan = join(dirname(page), "abcdef12.md");
 		await writeFile(orphan, "uncommitted");
 		await utimes(orphan, expiredAt, expiredAt);
 

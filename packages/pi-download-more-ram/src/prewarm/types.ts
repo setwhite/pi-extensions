@@ -4,11 +4,13 @@ import type {
 	DirectoryGroup,
 	PageListEntry,
 	PageRef,
+	ToolListEntry,
 } from "../directory/index.ts";
 import type {
 	PagePlan,
 	PageWriteTarget,
 	PreparedPageFile,
+	PreparedToolFile,
 } from "../pages/index.ts";
 
 export type ModelRegistry = ExtensionContext["modelRegistry"];
@@ -21,10 +23,19 @@ export type AssistantMessage = Awaited<
 >;
 export type Usage = AssistantMessage["usage"];
 
+export type PrewarmToolItem = {
+	/** 唯一键：output 用 entryId，input 用 entryId:toolCallId。 */
+	readonly key: string;
+	readonly listEntry: ToolListEntry;
+	readonly file: PreparedToolFile;
+};
+
 export type PrewarmCommit = {
 	/** 尚未落盘的页；Esc 打断等待时整批丢弃。 */
 	readonly pages: readonly PrewarmPage[];
 	readonly target: PageWriteTarget;
+	/** 冷页引用的独立工具文件；先于冷页幂等落盘。 */
+	readonly tools?: readonly PreparedToolFile[];
 	/** 子段先写，入口最后写；替换入口不能丢掉仍被引用的待写子段。 */
 	readonly indexes?: readonly IndexFile[];
 };
@@ -37,6 +48,8 @@ export type DirectorySnapshot = {
 	/** 与历史目录分开维护，压缩时只插入最新一份。 */
 	readonly memory?: string;
 	readonly indexRef?: string;
+	/** 存活冷页与卸载项引用的独立工具相对路径（tools/<tool>/<hash8>.md），供 GC 零扫盘保护。 */
+	readonly toolFiles?: readonly string[];
 };
 
 export type CompactionInput = {
@@ -45,10 +58,14 @@ export type CompactionInput = {
 	/** 本轮待提交的冷页覆盖到的最后一条原文序号（1 基）。 */
 	readonly coveredTo?: number;
 	readonly usage?: Usage;
+	/** 预热模型为大工具生成的语义回读提示（key -> hint）。 */
+	readonly toolHints?: Readonly<Record<string, string>>;
 };
 
 /** 固定产物可省略写入与计费信息，真实预热必须提供。 */
-export type PrewarmResult = Required<CompactionInput>;
+export type PrewarmResult = Required<Omit<CompactionInput, "toolHints">> & {
+	readonly toolHints?: Readonly<Record<string, string>>;
+};
 
 export type PrewarmPage = {
 	readonly entry: PageListEntry & PageRef;
@@ -66,6 +83,7 @@ export type PreviousDirectory = DirectorySnapshot & {
 	readonly pending?: PrewarmCommit;
 	/** 本扩展摘要继承的原生摘要；重建目录时仍保留。 */
 	readonly foreignSummary?: string;
+	readonly toolHints?: Readonly<Record<string, string>>;
 };
 
 export type PrewarmJob = {
@@ -76,6 +94,12 @@ export type PrewarmJob = {
 	readonly sessionId: string;
 	/** 本次新规划的页。只让模型为这些页写提示。 */
 	readonly pages: readonly PrewarmPage[];
+	/** 本次需要顺手写语义提示的大工具（含热区，防滑入冷区时补算）。 */
+	readonly tools?: readonly PrewarmToolItem[];
+	/** 本次新冷页正文引用到的待写工具文件。 */
+	readonly coldToolFiles?: readonly PreparedToolFile[];
+	/** 本次新冷页正文复用到的已存在工具相对路径（如先前一级卸载）。 */
+	readonly referencedToolKeys?: readonly string[];
 	readonly previous: PreviousDirectory;
 	/** 当前分支目录；新建 index 写在这里。 */
 	readonly target: PageWriteTarget;

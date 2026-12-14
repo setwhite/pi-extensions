@@ -379,7 +379,7 @@ describe("prewarm retries", () => {
 		const job = jobOf(directory, {
 			config: {
 				...config(),
-				prewarm: { retries: 3, backoffMs: 10, waitMs: 100 },
+				prewarm: { leadTokens: 0, retries: 3, backoffMs: 10, waitMs: 100 },
 			},
 		});
 		const delays: number[] = [];

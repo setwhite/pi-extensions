@@ -3,7 +3,7 @@ import type {
 	ExtensionContext,
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import { loadConfig } from "../config/index.ts";
+import { type Config, loadConfig } from "../config/index.ts";
 import { compact } from "./compact.ts";
 import { ownDetails } from "./details.ts";
 import { discardPrewarm, triggerPrewarm } from "./prewarm.ts";
@@ -30,6 +30,8 @@ export function createWiring(
 		pi.on("session_start", (_event, ctx) => {
 			resetSettlement();
 			state.config = undefined;
+			state.projectionCache = undefined;
+			state.settleNotice = undefined;
 			ensureConfig(state, options, ctx);
 			discardPrewarm(state);
 			state.skips = 0;
@@ -60,11 +62,15 @@ export function createWiring(
 		});
 		pi.on("agent_settled", (event, ctx) => {
 			const before = settlement?.leafId;
+			const notice = state.settleNotice;
+			state.settleNotice = undefined;
 			resetSettlement();
 			// 边界草稿没有 session_compact 回执，不能把原来的叶子误报成本轮成果。
 			if (event.aborted || before === undefined) return;
 			const leaf = ctx.sessionManager.getLeafEntry();
-			if (leaf?.id !== before) showArchive(ctx, leaf);
+			if (leaf?.id === before) return;
+			if (leaf?.type === "compaction") showArchive(ctx, leaf, state.config);
+			else if (notice) notifyProgress(ctx, notice, state.config);
 		});
 
 		pi.on("agent_before_settle", async (event, ctx) => {
@@ -78,12 +84,16 @@ export function createWiring(
 		});
 
 		pi.on("session_compact", (event, ctx) => {
+			state.projectionCache = undefined;
+			state.settleNotice = undefined;
 			discardPrewarm(state);
 			state.skips = 0;
-			showArchive(ctx, event.compactionEntry);
+			showArchive(ctx, event.compactionEntry, state.config);
 		});
 
 		const abort = (): void => {
+			state.projectionCache = undefined;
+			state.settleNotice = undefined;
 			resetSettlement();
 			discardPrewarm(state);
 		};
@@ -99,11 +109,17 @@ export default createWiring();
 function showArchive(
 	ctx: ExtensionContext,
 	entry: SessionEntry | undefined,
+	config?: Config | null,
 ): void {
 	if (entry?.type !== "compaction") return;
 	const details = ownDetails(entry.details);
-	if (Array.isArray(details?.pages))
-		notifyProgress(ctx, `Compacted · ${pageCount(details.pages.length)} total`);
+	if (Array.isArray(details?.pages)) {
+		notifyProgress(
+			ctx,
+			`Compacted · ${pageCount(details.pages.length)} total`,
+			config,
+		);
+	}
 }
 
 function isEscape(data: string): boolean {

@@ -48,6 +48,21 @@ export type DirectoryPrompts = {
 	readonly pointer: string;
 };
 
+export type ToolListEntry = {
+	/** 预热清单短编号，例如 o1、o2。 */
+	readonly id: string;
+	readonly toolName: string;
+	readonly direction: "input" | "output";
+	readonly target?: string;
+	readonly lines: number;
+	readonly bounds?: readonly string[];
+};
+
+export type TailInstructionOptions = {
+	readonly toolLines?: readonly string[];
+	readonly previousConstraints?: readonly string[];
+};
+
 export type TailUserMessage = {
 	role: "user";
 	content: string;

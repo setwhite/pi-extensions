@@ -2,8 +2,11 @@ import {
 	buildTailInstruction,
 	groupsForPages,
 	renderPageList,
+	renderToolList,
+	toolHintsFor,
 	withTailInstruction,
 } from "../directory/index.ts";
+import type { PreparedToolFile } from "../pages/index.ts";
 import { assemble } from "./assemble.ts";
 import {
 	abortableSleep,
@@ -13,7 +16,7 @@ import {
 	textOf,
 } from "./attempt.ts";
 import { pageBounds } from "./evidence.ts";
-import { workingMemory } from "./memory.ts";
+import { constraintsOf, workingMemory } from "./memory.ts";
 import type {
 	PrewarmJob,
 	PrewarmOptions,
@@ -35,6 +38,14 @@ type BranchState = { readonly key: string } & (
 	  }
 	| { readonly pending?: never; readonly result: PrewarmOutcome }
 );
+
+function uniqueToolFiles(
+	files: readonly PreparedToolFile[],
+): PreparedToolFile[] {
+	const byKey = new Map<string, PreparedToolFile>();
+	for (const file of files) byKey.set(file.relPath, file);
+	return [...byKey.values()];
+}
 
 export class PrewarmController {
 	private readonly options: PrewarmOptions;
@@ -142,15 +153,24 @@ export class PrewarmController {
 		job: PrewarmJob,
 		signal: AbortSignal,
 	): Promise<PrewarmResult> {
-		if (!job.pages.length)
+		const tools = job.tools ?? [];
+		if (!job.pages.length && !tools.length)
 			throw new Error("prewarm requires at least one new page");
-		const { maxAnchorChars, maxPointerChars, memoryTokens } = job.config.index;
+		const { maxAnchorChars, maxPointerChars, memoryTokens, carryConstraints } =
+			job.config.index;
 		const fresh = job.pages.map(({ entry }) => entry);
 		const sources = job.pages.map(({ entry, page, hint }) => ({
 			...entry,
 			hint,
 			bounds: hint ? undefined : pageBounds(page, maxAnchorChars),
 		}));
+		const existingHints = job.previous.toolHints ?? {};
+		const unhintedTools = tools.filter(
+			(item) => existingHints[item.key] === undefined,
+		);
+		const previousConstraints = carryConstraints
+			? constraintsOf(job.previous.memory)
+			: [];
 		const instruction = buildTailInstruction(
 			renderPageList(
 				sources.filter((page) => !page.hint),
@@ -158,6 +178,13 @@ export class PrewarmController {
 			),
 			memoryTokens,
 			maxPointerChars,
+			{
+				toolLines: renderToolList(
+					unhintedTools.map((item) => item.listEntry),
+					maxAnchorChars,
+				),
+				previousConstraints,
+			},
 		);
 		const messages = withTailInstruction(
 			job.messages,
@@ -173,6 +200,16 @@ export class PrewarmController {
 		);
 		const text = textOf(assistant);
 		const groups = groupsForPages(sources, text, maxPointerChars);
+		const parsedToolHints = toolHintsFor(
+			unhintedTools.map((item) => item.listEntry.id),
+			text,
+			maxPointerChars,
+		);
+		const toolHints: Record<string, string> = { ...existingHints };
+		for (const item of unhintedTools) {
+			const hint = parsedToolHints.get(item.listEntry.id);
+			if (hint) toolHints[item.key] = hint;
+		}
 		const memory = workingMemory(
 			text,
 			memoryTokens,
@@ -186,6 +223,17 @@ export class PrewarmController {
 			...(job.previous.pending?.pages ?? []),
 			...job.pages.map((page, i) => ({ ...page, hint: groups[i]?.topic })),
 		];
+		const pendingTools = uniqueToolFiles([
+			...(job.previous.pending?.tools ?? []),
+			...(job.coldToolFiles ?? []),
+		]);
+		const toolFiles = [
+			...new Set([
+				...(job.previous.toolFiles ?? []),
+				...pendingTools.map((tool) => tool.relPath),
+				...(job.referencedToolKeys ?? []),
+			]),
+		];
 		const coveredTo = pending.reduce(
 			(max, { entry }) => Math.max(max, entry.to),
 			0,
@@ -195,10 +243,17 @@ export class PrewarmController {
 				...directory,
 				memory,
 				pages: [...job.previous.pages, ...fresh],
+				...(toolFiles.length > 0 ? { toolFiles } : {}),
 			},
-			commit: { pages: pending, target: job.target, indexes },
+			commit: {
+				pages: pending,
+				target: job.target,
+				...(pendingTools.length > 0 ? { tools: pendingTools } : {}),
+				indexes,
+			},
 			coveredTo,
 			usage: assistant.usage,
+			...(Object.keys(toolHints).length > 0 ? { toolHints } : {}),
 		};
 	}
 }

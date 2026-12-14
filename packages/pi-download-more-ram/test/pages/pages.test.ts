@@ -22,10 +22,13 @@ import {
 	pageNumbersIn,
 	planPages,
 	preparePageFile,
+	prepareToolFile,
 	readPageListEntry,
 	renderNavigation,
+	toolRelPathsIn,
 	writePage,
 	writePreparedPage,
+	writePreparedToolFile,
 } from "../../src/pages/index.ts";
 import { temporaryDir } from "../temporary-dir.ts";
 
@@ -706,5 +709,79 @@ describe("cleanExpiredPages", () => {
 			"3",
 		);
 		expect(await nextPageNumber({ dir: directory, sessionId: "s" })).toBe(3);
+	});
+
+	it("seals pages preferentially at user-turn boundaries when splitByUserTurn is enabled", () => {
+		const turns = [
+			turn(entry(1, "user", "task A"), entry(2, "assistant", "a".repeat(200))),
+			turn(entry(3, "assistant", "b".repeat(200))),
+			turn(entry(4, "user", "task B"), entry(5, "assistant", "c".repeat(200))),
+		];
+		const pages = planPages(turns, {
+			minTokens: 80,
+			maxTokens: 500,
+			maxBytes: 49_152,
+			splitByUserTurn: true,
+		});
+		expect(pages).toHaveLength(2);
+		expect(pages[0]?.from).toBe(1);
+		expect(pages[0]?.to).toBe(3);
+		expect(pages[1]?.from).toBe(4);
+		expect(pages[1]?.to).toBe(5);
+	});
+
+	it("stores tool files under tools/<toolName>/<hash8>.md idempotently and cleans expired unreferenced ones", async () => {
+		const directory = await temporaryDir();
+		const target = { dir: directory, sessionId: "session01" };
+		const kept = await prepareToolFile(
+			{
+				toolName: "bash",
+				direction: "output",
+				target: "pnpm test",
+				content: "line1\nline2",
+			},
+			target,
+		);
+		const orphan = await prepareToolFile(
+			{
+				toolName: "write",
+				direction: "input",
+				target: "src/a.ts",
+				field: "content",
+				content: "export const a = 1;",
+			},
+			target,
+		);
+		const keptPath = await writePreparedToolFile(kept);
+		// 幂等再写一次直接跳过。
+		expect(await writePreparedToolFile(kept)).toBe(keptPath);
+		const orphanPath = await writePreparedToolFile(orphan);
+		expect(keptPath.replaceAll("\\", "/")).toMatch(
+			/\/session0\/tools\/bash\/[0-9a-f]{8}\.md$/,
+		);
+		expect(await nextPageNumber(target)).toBe(1);
+
+		const now = Date.now();
+		const old = new Date(now - 8 * 86_400_000);
+		await utimes(keptPath, old, old);
+		await utimes(orphanPath, old, old);
+
+		const removed = await cleanExpiredPages(target, 7, {
+			entryIds: [],
+			references: [kept.relPath],
+			now,
+		});
+		expect(removed).toBe(1);
+		expect(await stat(keptPath)).toBeDefined();
+		expect(await stat(orphanPath).catch(() => undefined)).toBeUndefined();
+		// Windows JSON.stringify 转义后的双反斜杠路径同样可被 GC 提取。
+		expect([
+			...toolRelPathsIn(
+				JSON.stringify({
+					content:
+						"When checking x, read `C:\\tmp\\s\\tools\\write\\deadbeef.md`",
+				}),
+			),
+		]).toEqual(["tools/write/deadbeef.md"]);
 	});
 });

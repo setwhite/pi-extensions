@@ -23,12 +23,24 @@ export const USAGE = {
 
 type Spec =
 	| { kind: "user"; tokens: number }
-	| { kind: "assistant"; tokens: number; toolCall?: string | readonly string[] }
+	| {
+			kind: "assistant";
+			tokens: number;
+			thinking?: string;
+			thinkingSignature?: string;
+			toolCall?: string | readonly string[];
+			toolCallInput?: {
+				id: string;
+				name: string;
+				arguments: Record<string, unknown>;
+			};
+	  }
 	| {
 			kind: "tool";
 			tokens: number;
 			toolCallId: string;
 			toolName?: string;
+			fill?: string;
 	  };
 
 function user(text: string): Message {
@@ -37,8 +49,25 @@ function user(text: string): Message {
 
 function assistant(spec: Extract<Spec, { kind: "assistant" }>): Message {
 	const content: unknown[] = [];
+	if (spec.thinking !== undefined) {
+		content.push({
+			type: "thinking",
+			thinking: spec.thinking,
+			...(spec.thinkingSignature
+				? { thinkingSignature: spec.thinkingSignature }
+				: {}),
+		});
+	}
 	if (spec.tokens > 0)
 		content.push({ type: "text", text: "x".repeat(spec.tokens * 4) });
+	if (spec.toolCallInput) {
+		content.push({
+			type: "toolCall",
+			id: spec.toolCallInput.id,
+			name: spec.toolCallInput.name,
+			arguments: spec.toolCallInput.arguments,
+		});
+	}
 	const calls =
 		typeof spec.toolCall === "string" ? [spec.toolCall] : (spec.toolCall ?? []);
 	for (const id of calls) {
@@ -49,6 +78,7 @@ function assistant(spec: Extract<Spec, { kind: "assistant" }>): Message {
 			arguments: { command: "pnpm test" },
 		});
 	}
+	const hasTools = calls.length > 0 || spec.toolCallInput !== undefined;
 	return {
 		role: "assistant",
 		content,
@@ -56,7 +86,7 @@ function assistant(spec: Extract<Spec, { kind: "assistant" }>): Message {
 		provider: "fake",
 		model: "model",
 		usage: USAGE,
-		stopReason: calls.length === 0 ? "stop" : "toolUse",
+		stopReason: hasTools ? "toolUse" : "stop",
 		timestamp: 1,
 	} as Message;
 }
@@ -66,7 +96,9 @@ function toolResult(spec: Extract<Spec, { kind: "tool" }>): Message {
 		role: "toolResult",
 		toolCallId: spec.toolCallId,
 		toolName: spec.toolName ?? "bash",
-		content: [{ type: "text", text: "y".repeat(spec.tokens * 4) }],
+		content: [
+			{ type: "text", text: (spec.fill ?? "y").repeat(spec.tokens * 4) },
+		],
 		isError: false,
 		timestamp: 1,
 	} as Message;
@@ -171,8 +203,15 @@ export async function setup(
 		minPageTokens?: number;
 		pageDirParts?: readonly string[];
 		retentionDays?: number;
-		prewarm?: { retries?: number; backoffMs?: number; waitMs?: number };
+		prewarm?: {
+			leadTokens?: number;
+			retries?: number;
+			backoffMs?: number;
+			waitMs?: number;
+		};
 		index?: { budgetTokens?: number };
+		tools?: Record<string, unknown>;
+		ui?: { notices?: boolean };
 	} = {},
 ): Promise<{
 	manager: SessionManager;
@@ -198,6 +237,8 @@ export async function setup(
 			compaction: { maxSkips: 3 },
 			...(options.prewarm === undefined ? {} : { prewarm: options.prewarm }),
 			...(options.index === undefined ? {} : { index: options.index }),
+			...(options.tools === undefined ? {} : { tools: options.tools }),
+			...(options.ui === undefined ? {} : { ui: options.ui }),
 			log: { level: options.logLevel ?? "warn" },
 		}),
 		"utf8",

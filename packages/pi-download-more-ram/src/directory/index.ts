@@ -1,4 +1,4 @@
-export { groupsForPages } from "./parse.ts";
+export { groupsForPages, toolHintsFor } from "./parse.ts";
 export {
 	buildTailInstruction,
 	directoryBudget,
@@ -6,6 +6,7 @@ export {
 	renderDirectory,
 	renderGroupLines,
 	renderPageList,
+	renderToolList,
 	withTailInstruction,
 } from "./render.ts";
 export type {
@@ -14,5 +15,7 @@ export type {
 	DirectoryPrompts,
 	PageListEntry,
 	PageRef,
+	TailInstructionOptions,
 	TailUserMessage,
+	ToolListEntry,
 } from "./types.ts";

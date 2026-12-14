@@ -9,6 +9,8 @@ import {
 	type PageRef,
 	renderDirectory,
 	renderPageList,
+	renderToolList,
+	toolHintsFor,
 	withTailInstruction,
 } from "../../src/directory/index.ts";
 
@@ -94,6 +96,36 @@ describe("renderPageList", () => {
 });
 
 describe("tail instruction", () => {
+	it("renders tool list and parses oN tool hints with previous constraints carried forward", () => {
+		const toolLines = renderToolList(
+			[
+				{
+					id: "o1",
+					toolName: "bash",
+					direction: "output",
+					target: "pnpm test",
+					lines: 120,
+					bounds: ["RUN", "FAIL"],
+				},
+			],
+			40,
+		);
+		expect(toolLines[0]).toContain("o1  bash(output, 120L)  pnpm test");
+		const tail = buildTailInstruction(["p001  t1-2  u: a"], 512, 60, {
+			toolLines,
+			previousConstraints: ["Never push to remote"],
+		});
+		expect(tail).toContain("Tools:\no1");
+		expect(tail).toContain("Never push to remote");
+		const parsed = toolHintsFor(
+			["o1", "o2"],
+			"o1 测试失败堆栈：auth.test.ts 报 401\no9 无关",
+			60,
+		);
+		expect(parsed.get("o1")).toBe("测试失败堆栈：auth.test.ts 报 401");
+		expect(parsed.get("o2")).toBeUndefined();
+	});
+
 	it("puts the page list between the header and the output contract", () => {
 		const tail = buildTailInstruction(["p001  t1-2  u: a"], 512, 48);
 		expect(tail).toContain("Pages:\np001  t1-2  u: a\n");

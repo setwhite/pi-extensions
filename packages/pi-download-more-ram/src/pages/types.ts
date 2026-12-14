@@ -19,7 +19,12 @@ export type PageTurn = {
 
 export type PageLimits = {
 	readonly minTokens: number;
+	/** 按用户轮封页时的单页上限；未传时不额外限制。 */
+	readonly maxTokens?: number;
 	readonly maxBytes: number;
+	readonly maxLines?: number;
+	/** 超过 minTokens 后优先在下一个 user 消息边界封页。 */
+	readonly splitByUserTurn?: boolean;
 	/** 本次划分的起始页号，默认 1。跨压缩递增由调用方给。 */
 	readonly firstPage?: number;
 };

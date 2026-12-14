@@ -1,9 +1,9 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import { cleanExpiredPages } from "../pages/index.ts";
-import { commitPrewarm, type PrewarmCommit } from "../prewarm/index.ts";
+import { cleanExpiredPages, type PageWriteTarget } from "../pages/index.ts";
+import { commitPrewarm } from "../prewarm/index.ts";
 import { detailsOf, referencedPaths } from "./details.ts";
-import { writeOffloadPages } from "./offload.ts";
+import { writeToolOffloads } from "./offload.ts";
 import type { preflight } from "./preflight.ts";
 import { discardPrewarm } from "./prewarm.ts";
 import { log, notifyWriteFailure } from "./status.ts";
@@ -19,19 +19,19 @@ export async function commitArtifact(
 	ready: Ready,
 ) {
 	const { artifact, plan, snapshot } = ready;
-	const { directory, commit, usage } = artifact;
+	const { directory, commit, usage, toolHints } = artifact;
 	try {
 		if (commit) await commitPrewarm(commit);
-		const { edits, pages } = await writeOffloadPages(
+		const { edits, toolFiles } = await writeToolOffloads(
 			ctx,
 			options,
 			snapshot,
-			directory.pages,
-			plan,
+			plan.edits,
+			toolHints,
 		);
-		const details = detailsOf(directory, pages);
+		const details = detailsOf(directory, [], toolFiles);
 		if (commit && snapshot.config.pages.retentionDays > 0) {
-			await cleanup(ctx, snapshot.config, commit, details);
+			await cleanupExpired(ctx, snapshot.config, commit.target, details);
 		}
 		state.skips = 0;
 		return {
@@ -51,17 +51,18 @@ export async function commitArtifact(
 	}
 }
 
-async function cleanup(
+export async function cleanupExpired(
 	ctx: ExtensionContext,
 	config: Config,
-	commit: PrewarmCommit,
-	details: ReturnType<typeof detailsOf>,
+	target: Pick<PageWriteTarget, "dir" | "sessionId">,
+	details?: ReturnType<typeof detailsOf>,
+	extraToolFiles: readonly string[] = [],
 ) {
 	try {
 		const entries = ctx.sessionManager.getEntries();
-		await cleanExpiredPages(commit.target, config.pages.retentionDays, {
+		await cleanExpiredPages(target, config.pages.retentionDays, {
 			entryIds: entries.map((entry) => entry.id),
-			references: referencedPaths(entries, details),
+			references: referencedPaths(entries, details, extraToolFiles),
 		});
 	} catch (error) {
 		log(ctx, config, "warn", `page cleanup failed: ${messageOf(error)}`);

@@ -3,6 +3,18 @@ import { estimateTokens } from "../pages/index.ts";
 const PRIORITY = ["constraints", "next", "goal", "decisions", "progress"];
 const HEADER = "## Working state (summary; newer messages take precedence)";
 
+/** 提取上一轮工作记忆中的 constraints 条目，供预热提醒模型保留。 */
+export function constraintsOf(memory: string | undefined): string[] {
+	if (!memory) return [];
+	const items: string[] = [];
+	for (const line of memory.split(/\r?\n/)) {
+		const match = /^-\s*constraints:\s*(.+)$/i.exec(line.trim());
+		const value = match?.[1]?.trim();
+		if (value) items.push(value);
+	}
+	return items;
+}
+
 export function workingMemory(
 	text: string,
 	budget: number,

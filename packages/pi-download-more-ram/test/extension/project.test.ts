@@ -3,6 +3,7 @@ import type {
 	SessionProjection,
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
+import { DEFAULTS } from "../../src/config/index.ts";
 import { project } from "../../src/extension/project.ts";
 import type { AgentMessage } from "../../src/extension/types.ts";
 
@@ -41,5 +42,62 @@ describe("project", () => {
 		);
 
 		expect(view.entries.map((entry) => entry.id)).toEqual(["kept"]);
+	});
+
+	it("strips thinking blocks from pageText while preserving context text and detects oversized toolCall inputs", () => {
+		const cfg = structuredClone(DEFAULTS);
+		cfg.tools.maxInputTokens = 100;
+		const assistantMsg = {
+			role: "assistant",
+			content: [
+				{ type: "thinking", thinking: "internal scratchpad" },
+				{ type: "text", text: "Writing file now." },
+				{
+					type: "toolCall",
+					id: "call-1",
+					name: "write",
+					arguments: { path: "src/app.ts", content: "x".repeat(800) },
+				},
+				{
+					type: "toolCall",
+					id: "call-signed",
+					name: "write",
+					thoughtSignature: "sig-xyz",
+					arguments: { path: "src/signed.ts", content: "y".repeat(800) },
+				},
+			],
+			timestamp: 1,
+		} as unknown as AgentMessage;
+		const src = {
+			id: "a1",
+			type: "message",
+			message: assistantMsg,
+			timestamp: 1,
+		} as unknown as SessionEntry;
+		const view = project(
+			[src],
+			{
+				entries: [{ sourceEntry: src, messages: [assistantMsg] }],
+			} as unknown as SessionProjection,
+			cfg,
+		);
+		const item = view.entries[0];
+		expect(item?.text).toContain("internal scratchpad");
+		expect(item?.pageText).not.toContain("internal scratchpad");
+		expect(item?.pageText).toContain("Writing file now.");
+		expect(item?.oversizedInputs).toHaveLength(2);
+		expect(item?.oversizedInputs?.[0]).toMatchObject({
+			id: "call-1",
+			name: "write",
+			target: "src/app.ts",
+			field: "content",
+			signed: false,
+		});
+		expect(item?.oversizedInputs?.[1]).toMatchObject({
+			id: "call-signed",
+			signed: true,
+		});
+		// 只有未签名的 call-1 计入可改写输入 token。
+		expect(item?.inputOffloadTokens).toBe(item?.oversizedInputs?.[0]?.tokens);
 	});
 });

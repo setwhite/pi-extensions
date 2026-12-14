@@ -33,7 +33,7 @@ export async function compact(
 		return { cancel: true };
 	};
 
-	const current = snapshot(ctx, config);
+	const current = snapshot(ctx, config, state);
 	if (!current) return undefined;
 	if (event.signal.aborted) return { cancel: true };
 	let artifact: CompactionInput | undefined;

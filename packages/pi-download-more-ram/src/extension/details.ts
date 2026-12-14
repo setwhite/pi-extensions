@@ -4,7 +4,7 @@ import {
 	inheritSummary,
 	type PageRef,
 } from "../directory/index.ts";
-import { pageNamesIn } from "../pages/index.ts";
+import { pageNamesIn, toolRelPathsIn } from "../pages/index.ts";
 import type {
 	CompactionInput,
 	DirectorySnapshot,
@@ -39,19 +39,30 @@ function previousDirectory(branch: readonly SessionEntry[]): PreviousDirectory {
 			: [],
 		indexRef:
 			typeof details?.indexRef === "string" ? details.indexRef : undefined,
+		...(Array.isArray(details?.toolFiles)
+			? {
+					toolFiles: details.toolFiles.filter(
+						(item): item is string => typeof item === "string",
+					),
+				}
+			: {}),
 	};
 }
 
-/** 清理时不能只看当前分支。刚生成的草稿还不在宿主会话中。 */
+/** 清理时不能只看当前分支。刚生成的草稿或一级换出清单还不在宿主会话中。 */
 export function* referencedPaths(
 	entries: readonly SessionEntry[],
-	draft: ReturnType<typeof detailsOf>,
+	draft?: ReturnType<typeof detailsOf>,
+	extraToolFiles: readonly string[] = [],
 ): Iterable<string> {
-	yield* directoryPaths(draft);
+	if (draft) yield* directoryPaths(draft);
+	for (const key of extraToolFiles) yield key;
 	for (const entry of entries) {
-		// 宿主先持久化替换指针，再追加压缩记录。中断时可能只有前者。
+		// 宿主先持久化替换指针，再追加压缩记录。中断或一级换出时只有前者。
 		if (entry.type === "context_edit" && entry.replacement !== null) {
-			yield* pageNamesIn(contentText(entry.replacement.content));
+			const text = contentText(entry.replacement.content);
+			yield* pageNamesIn(text);
+			yield* toolRelPathsIn(text);
 		}
 		if (entry.type !== "compaction") continue;
 		const details = ownDetails(entry.details);
@@ -78,6 +89,11 @@ function* directoryPaths(details: Record<string, unknown>): Iterable<string> {
 		}
 	}
 	if (typeof details.indexRef === "string") yield details.indexRef;
+	if (Array.isArray(details.toolFiles)) {
+		for (const item of details.toolFiles) {
+			if (typeof item === "string") yield item;
+		}
+	}
 }
 
 /** 宿主只存已提交的目录；连续预热时，上一份待写产物比它更新。 */
@@ -86,7 +102,12 @@ export function prewarmDirectory(
 	base: PrewarmResult | undefined,
 ): PreviousDirectory {
 	const previous = base
-		? { ...base.directory, ours: true, pending: base.commit }
+		? {
+				...base.directory,
+				ours: true,
+				pending: base.commit,
+				toolHints: base.toolHints,
+			}
 		: previousDirectory(branch);
 	return {
 		...previous,
@@ -138,9 +159,11 @@ function memoryOffset(
 }
 
 export function detailsOf(
-	{ pages, groups, indexRef, memory }: DirectorySnapshot,
+	{ pages, groups, indexRef, memory, toolFiles }: DirectorySnapshot,
 	written: readonly PageRef[],
+	extraToolFiles: readonly string[] = [],
 ) {
+	const allTools = [...new Set([...(toolFiles ?? []), ...extraToolFiles])];
 	return {
 		kind: KIND,
 		version: VERSION,
@@ -148,6 +171,7 @@ export function detailsOf(
 		groups,
 		...(indexRef === undefined ? {} : { indexRef }),
 		...(memory ? { memory } : {}),
+		...(allTools.length > 0 ? { toolFiles: allTools } : {}),
 	};
 }
 

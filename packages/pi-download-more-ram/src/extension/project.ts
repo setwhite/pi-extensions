@@ -3,23 +3,45 @@ import type {
 	SessionEntry,
 	SessionProjection,
 } from "@earendil-works/pi-coding-agent";
-import type { Config } from "../config/index.ts";
+import { type Config, DEFAULTS } from "../config/index.ts";
 import { estimateTokens } from "../pages/index.ts";
 import { historyTokens, type PlanEntry } from "../plan/index.ts";
 import { log } from "./status.ts";
 import { isRecord } from "./text.ts";
-import type { AgentMessage, ViewEntry } from "./types.ts";
+import { extractOversizedInputs, extractToolTarget } from "./tools.ts";
+import type { AgentMessage, State, ViewEntry } from "./types.ts";
 
-/** 一次事件只取一次分支，规划切点与组装目录使用同一份投影。 */
-export function snapshot(ctx: ExtensionContext, config: Config) {
+/** 一次事件只取一次分支，按叶子缓存投影，避免单轮内反复全量扫描。 */
+export function snapshot(ctx: ExtensionContext, config: Config, state?: State) {
 	const usage = ctx.getContextUsage();
 	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
 	if (contextWindow === undefined || contextWindow <= 0) return undefined;
 
 	const branch = ctx.sessionManager.getBranch();
 	const projection = ctx.sessionManager.buildSessionProjection();
-	const { entries, missingSources } = project(branch, projection);
-	if (missingSources > 0) {
+	const root = branch[0]?.id;
+	const leaf = branch.at(-1)?.id;
+	const cached = state?.projectionCache;
+	const hit =
+		cached !== undefined &&
+		cached.rootId === root &&
+		cached.leafId === leaf &&
+		cached.length === branch.length &&
+		cached.config === config;
+	const { entries, missingSources } = hit
+		? cached
+		: project(branch, projection, config);
+	if (state && !hit) {
+		state.projectionCache = {
+			rootId: root,
+			leafId: leaf,
+			length: branch.length,
+			config,
+			entries,
+			missingSources,
+		};
+	}
+	if (!hit && missingSources > 0) {
 		log(
 			ctx,
 			config,
@@ -27,7 +49,6 @@ export function snapshot(ctx: ExtensionContext, config: Config) {
 			`projection entries skipped for missing branch index: ${missingSources}`,
 		);
 	}
-	const root = branch[0]?.id;
 	return {
 		config,
 		branch,
@@ -62,9 +83,11 @@ export function uncoveredEntries(
 export function project(
 	branch: readonly SessionEntry[],
 	projection: SessionProjection,
+	config: Config = DEFAULTS,
 ) {
 	const indices = new Map(branch.map((entry, index) => [entry.id, index]));
-	const commands = toolCommands(branch);
+	const { commands, targets } = toolMeta(branch);
+	const excludedTools = new Set(config.tools.excludeTools);
 	const edited = new Set<string>();
 	for (const entry of branch) {
 		if (entry.type === "context_edit" && entry.replacement !== null) {
@@ -72,6 +95,7 @@ export function project(
 		}
 	}
 
+	const includePageThinking = !config.pages.stripThinking;
 	const entries: ViewEntry[] = [];
 	let missingSources = 0;
 	for (const projected of projection.entries) {
@@ -83,9 +107,15 @@ export function project(
 			continue;
 		}
 		const text = projected.messages
-			.map(messageText)
+			.map((message) => messageText(message, true))
 			.filter((part) => part !== "")
 			.join("\n\n");
+		const pageText = includePageThinking
+			? text
+			: projected.messages
+					.map((message) => messageText(message, false))
+					.filter((part) => part !== "")
+					.join("\n\n");
 		const role = projected.messages.find(
 			(message) => message.role !== "system",
 		);
@@ -97,6 +127,20 @@ export function project(
 			(message) => message.role === "toolResult",
 		);
 		const toolCallId = result?.toolCallId;
+		const assistantMessage =
+			kind === "assistant"
+				? projected.messages.find((message) => message.role === "assistant")
+				: undefined;
+		const oversizedInputs =
+			assistantMessage && !edited.has(source.id)
+				? extractOversizedInputs(assistantMessage, config)
+				: [];
+		const editableInputTokens = oversizedInputs
+			.filter((item) => !item.signed)
+			.reduce((sum, item) => sum + item.tokens, 0);
+		const toolName = result?.toolName;
+		const toolTarget =
+			toolCallId === undefined ? undefined : targets.get(toolCallId);
 		entries.push({
 			id: source.id,
 			kind,
@@ -104,12 +148,25 @@ export function project(
 			...(toolCallIds.length === 0 ? {} : { toolCallIds }),
 			...(toolCallId === undefined ? {} : { toolCallId }),
 			...(edited.has(source.id) ? { offloaded: true } : {}),
+			...(editableInputTokens > 0
+				? { inputOffloadTokens: editableInputTokens }
+				: {}),
+			...(toolName !== undefined && excludedTools.has(toolName)
+				? { toolExcluded: true }
+				: {}),
 			rawIndex,
 			text,
-			...(result?.toolName === undefined ? {} : { toolName: result.toolName }),
+			pageText,
+			...(toolName === undefined ? {} : { toolName }),
 			...(toolCallId === undefined || !commands.has(toolCallId)
 				? {}
 				: { command: commands.get(toolCallId) }),
+			...(toolTarget === undefined ? {} : { toolTarget }),
+			...(result?.isError ? { isError: true } : {}),
+			...(assistantMessage && Array.isArray(assistantMessage.content)
+				? { assistantContent: assistantMessage.content }
+				: {}),
+			...(oversizedInputs.length > 0 ? { oversizedInputs } : {}),
 		});
 	}
 	return { entries, missingSources };
@@ -138,20 +195,28 @@ function toolCalls(message: AgentMessage) {
 		: [];
 }
 
-function toolCommands(branch: readonly SessionEntry[]): Map<string, string> {
+function toolMeta(branch: readonly SessionEntry[]): {
+	commands: Map<string, string>;
+	targets: Map<string, string>;
+} {
 	const commands = new Map<string, string>();
+	const targets = new Map<string, string>();
 	for (const entry of branch) {
 		if (entry.type !== "message") continue;
 		for (const block of toolCalls(entry.message)) {
-			const command = block.arguments?.command;
+			if (!isRecord(block.arguments)) continue;
+			const command = block.arguments.command;
 			if (typeof command === "string") commands.set(block.id, command);
+			const target = extractToolTarget(block.arguments);
+			if (target !== undefined) targets.set(block.id, target);
 		}
 	}
-	return commands;
+	return { commands, targets };
 }
 
-function messageText(message: AgentMessage): string {
-	if ("content" in message) return contentText(message.content);
+function messageText(message: AgentMessage, includeThinking: boolean): string {
+	if ("content" in message)
+		return contentText(message.content, includeThinking);
 	if (message.role === "bashExecution") {
 		return [`$ ${message.command}`, message.output]
 			.filter((part) => part !== "")
@@ -166,18 +231,23 @@ function messageText(message: AgentMessage): string {
 	return "";
 }
 
-export function contentText(content: unknown): string {
+export function contentText(content: unknown, includeThinking = true): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	return content
-		.map(blockText)
+		.map((block) => blockText(block, includeThinking))
 		.filter((part) => part !== "")
 		.join("\n");
 }
 
-function blockText(block: unknown): string {
+function blockText(block: unknown, includeThinking: boolean): string {
 	if (!isRecord(block)) return "";
-	if (block.type === "text" || block.type === "thinking") {
+	if (block.type === "text") {
+		return typeof block.text === "string" ? block.text : "";
+	}
+	if (block.type === "thinking") {
+		if (!includeThinking) return "";
+		if (typeof block.thinking === "string") return block.thinking;
 		return typeof block.text === "string" ? block.text : "";
 	}
 	if (block.type === "toolCall") {

@@ -32,20 +32,42 @@ describe("loadConfig", () => {
 	it("falls back to the documented defaults when the file is missing", () => {
 		expect(loadConfig({ configPath: configPath() })).toEqual({
 			watermark: { tokens: 131_072, reserveTokens: 16_384, enabled: true },
-			hotZone: { tokens: 32_768, maxToolResultTokens: 8_192 },
+			hotZone: { tokens: 16_384, maxToolResultTokens: 4_096 },
+			tools: {
+				enabled: true,
+				maxOutputTokens: 4_096,
+				maxInputTokens: 4_096,
+				hotZoneTokens: 16_384,
+				minSavingsTokens: 65_536,
+				targetTokens: 65_536,
+				minSavingsRatio: 0,
+				targetRatio: 0,
+				editInputs: true,
+				excludeTools: [],
+			},
 			pages: {
-				minTokens: 16_384,
+				minTokens: 4_096,
+				maxTokens: 16_384,
 				maxBytes: 49_152,
+				maxLines: 1_900,
+				splitByUserTurn: true,
+				stripThinking: true,
 				dir: "",
 				retentionDays: 0,
 			},
 			index: {
 				memoryTokens: 1_024,
+				carryConstraints: true,
 				budgetTokens: 8_192,
 				maxAnchorChars: 40,
 				maxPointerChars: 60,
 			},
-			prewarm: { retries: 3, backoffMs: 2_000, waitMs: 180_000 },
+			prewarm: {
+				leadTokens: 32_768,
+				retries: 3,
+				backoffMs: 2_000,
+				waitMs: 180_000,
+			},
 			compaction: {
 				takeoverAuto: true,
 				takeoverManual: true,
@@ -57,7 +79,9 @@ describe("loadConfig", () => {
 				pageHeading: "# {id}",
 				taskLine: "task: {task}",
 				archived: "When checking {about}, read `{path}`",
+				toolInputArchived: "When checking {about}, read `{path}`",
 			},
+			ui: { notices: true },
 			log: { level: "warn" },
 		});
 	});
@@ -81,8 +105,12 @@ describe("loadConfig", () => {
 			enabled: true,
 		});
 		expect(config.pages).toEqual({
-			minTokens: 16_384,
+			minTokens: 4_096,
+			maxTokens: 16_384,
 			maxBytes: 49_152,
+			maxLines: 1_900,
+			splitByUserTurn: true,
+			stripThinking: true,
 			dir: pagesDir,
 			retentionDays: 7,
 		});
@@ -201,6 +229,46 @@ describe("loadConfig", () => {
 			// 坏配置照抛，文件内容才是这里要看的。
 		}
 		expect(readFileSync(path, "utf8")).toBe(before);
+	});
+
+	it("validates tools, pages maxTokens, ratios, excludeTools, and ui options", () => {
+		const config = loadConfig({
+			configPath: configPath(
+				JSON.stringify({
+					tools: {
+						maxOutputTokens: 8_192,
+						maxInputTokens: 16_384,
+						minSavingsTokens: 65_536,
+						targetTokens: 65_536,
+						minSavingsRatio: 0.5,
+						targetRatio: 0.5,
+						excludeTools: ["read"],
+					},
+					pages: {
+						minTokens: 8_192,
+						maxTokens: 16_384,
+						splitByUserTurn: false,
+					},
+					ui: { notices: false },
+				}),
+			),
+		});
+		expect(config.tools.maxOutputTokens).toBe(8_192);
+		expect(config.tools.excludeTools).toEqual(["read"]);
+		expect(config.pages.splitByUserTurn).toBe(false);
+		expect(config.ui.notices).toBe(false);
+
+		expect(
+			invalidMessage(
+				'{ "tools": { "minSavingsRatio": 1.5, "excludeTools": [""] } }',
+			),
+		).toContain("tools.minSavingsRatio: expected a number between 0 and 1");
+		expect(invalidMessage('{ "tools": { "excludeTools": [""] } }')).toContain(
+			"tools.excludeTools: expected an array of non-empty strings",
+		);
+		expect(
+			invalidMessage('{ "pages": { "minTokens": 8192, "maxTokens": 4096 } }'),
+		).toContain("pages.maxTokens: expected an integer >= 8192");
 	});
 
 	it("returns a fresh copy of the defaults, not the shared constant", () => {

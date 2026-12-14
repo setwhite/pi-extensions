@@ -2,6 +2,7 @@ import { chars, firstLine, slash, truncate } from "./text.ts";
 import type { DirectoryGroup, PageRef } from "./types.ts";
 
 const HINT = /^p(\d+)\s+(\S.*)$/;
+const TOOL_HINT = /^(o\d+)\s+(\S.*)$/;
 
 export function groupsForPages(
 	pages: readonly (PageRef & { hint?: string })[],
@@ -40,4 +41,37 @@ export function groupsForPages(
 			path: slash(page.path),
 		};
 	});
+}
+
+/** 解析预热模型返回的大工具回读提示（o1 ...），超长时优先取完整分句。 */
+export function toolHintsFor(
+	ids: readonly string[],
+	text: string,
+	maxPointerChars: number,
+): Map<string, string> {
+	const wanted = new Set(ids);
+	const hints = new Map<string, string>();
+	const shortened = new Map<string, string>();
+	for (const line of text.split(/\r?\n/)) {
+		const match = TOOL_HINT.exec(line.trim());
+		if (match === null) continue;
+		const id = match[1] ?? "";
+		if (!wanted.has(id) || hints.has(id)) continue;
+		const hint = match[2] ?? "";
+		if (chars(hint) <= maxPointerChars) {
+			hints.set(id, hint);
+		} else if (!shortened.has(id)) {
+			const prefix = truncate(hint, maxPointerChars + 1);
+			const clause = /^(.+)(?:[，；。！？;]|[,.](?=\s))/u
+				.exec(prefix)?.[1]
+				?.trim();
+			if (clause) shortened.set(id, clause);
+		}
+	}
+	const result = new Map<string, string>();
+	for (const id of ids) {
+		const value = hints.get(id) ?? shortened.get(id);
+		if (value) result.set(id, value);
+	}
+	return result;
 }

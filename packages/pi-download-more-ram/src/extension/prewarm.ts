@@ -9,8 +9,9 @@ import { prewarmDirectory } from "./details.ts";
 import { planPrewarmPages } from "./page.ts";
 import { pageTarget } from "./paths.ts";
 import { type Snapshot, snapshot, uncoveredEntries } from "./project.ts";
-import { log, notifyProgress, pageCount } from "./status.ts";
+import { log, notifyProgress, pageCount, toolCount } from "./status.ts";
 import { messageOf } from "./text.ts";
+import { collectPrewarmTools } from "./tools.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export function discardPrewarm(state: State): void {
@@ -51,14 +52,16 @@ export async function triggerPrewarm(
 	)
 		return;
 
-	const current = snapshot(ctx, config);
+	const current = snapshot(ctx, config, state);
 	if (!current?.key) return;
 	const { contextWindow, history } = current;
-	if (
-		history <
-		effectiveWatermark(config, contextWindow) - config.hotZone.tokens
-	)
-		return;
+	const watermark = effectiveWatermark(config, contextWindow);
+	const rawLead =
+		config.prewarm.leadTokens > 0
+			? config.prewarm.leadTokens
+			: config.hotZone.tokens;
+	const lead = Math.min(rawLead, Math.floor(watermark / 2));
+	if (history < watermark - lead) return;
 
 	const preparing = await startPrewarm(
 		state,
@@ -71,11 +74,22 @@ export async function triggerPrewarm(
 	if (signal?.aborted) return;
 	const progress: string[] = [];
 	if (state.readyNotice !== undefined) {
-		progress.push(`${pageCount(state.readyNotice)} ready`);
+		const { pages, tools } = state.readyNotice;
+		progress.push(
+			pages > 0 ? `${pageCount(pages)} ready` : `${toolCount(tools)} ready`,
+		);
 		state.readyNotice = undefined;
 	}
-	if (preparing) progress.push(`Preparing ${pageCount(preparing)}…`);
-	if (progress.length) notifyProgress(ctx, progress.join(" · "));
+	if (preparing) {
+		const label =
+			preparing.pages > 0 && preparing.tools > 0
+				? `${pageCount(preparing.pages)}, ${toolCount(preparing.tools)}`
+				: preparing.pages > 0
+					? pageCount(preparing.pages)
+					: toolCount(preparing.tools);
+		progress.push(`Preparing ${label}…`);
+	}
+	if (progress.length) notifyProgress(ctx, progress.join(" · "), config);
 }
 
 export async function manualPrewarm(
@@ -92,7 +106,7 @@ export async function manualPrewarm(
 	let notified = false;
 	const wait = async (): Promise<PrewarmWait> => {
 		if (!notified && controller.hasInflight(key)) {
-			notifyProgress(ctx, "Waiting for archive…");
+			notifyProgress(ctx, "Waiting for archive…", config);
 			notified = true;
 		}
 		const remaining = Math.max(0, deadline - performance.now());
@@ -119,7 +133,7 @@ async function startPrewarm(
 	current: Snapshot,
 	signal: AbortSignal | undefined,
 	turnMessages?: TurnEndEvent["context"]["llmMessages"],
-): Promise<number | undefined> {
+): Promise<{ pages: number; tools: number } | undefined> {
 	const { key, entries, branch, config } = current;
 	const model = ctx.model;
 	if (!key || !model || signal?.aborted) return;
@@ -137,21 +151,38 @@ async function startPrewarm(
 
 		const target = base?.commit.target ?? pageTarget(config, ctx, options);
 		const latest = prewarmDirectory(branch, base);
-		const { pages: fresh, replaced } = await planPrewarmPages(
+		const {
+			pages: fresh,
+			replaced,
+			coldToolFiles,
+			referencedToolKeys,
+		} = await planPrewarmPages(
 			cold,
 			latest.pages,
 			target,
 			config,
 			base?.commit.pages,
 		);
+		const tools = await collectPrewarmTools(entries, target, config);
+		const newToolCount = tools.filter(
+			(item) => latest.toolHints?.[item.key] === undefined,
+		).length;
 		// 未搬运的待写页一起渲染，整批共享 Base。已搬运时只有尾页变化才需重建索引。
 		const rebuild = base && (replaced || !base.commit.indexes);
 		const previous = rebuild
-			? { ...prewarmDirectory(branch, undefined), memory: latest.memory }
+			? {
+					...prewarmDirectory(branch, undefined),
+					memory: latest.memory,
+					toolHints: latest.toolHints,
+				}
 			: latest;
 		const retained = rebuild ? base.commit.pages : [];
 		const pages = [...(replaced ? retained.slice(0, -1) : retained), ...fresh];
-		if (!pages.length || signal?.aborted || state.controller !== controller)
+		if (
+			(!pages.length && !tools.length) ||
+			signal?.aborted ||
+			state.controller !== controller
+		)
 			return;
 		const running = controller.start({
 			key,
@@ -159,6 +190,9 @@ async function startPrewarm(
 			model,
 			sessionId: target.sessionId,
 			pages,
+			tools,
+			coldToolFiles,
+			referencedToolKeys,
 			previous,
 			target,
 			config,
@@ -166,14 +200,17 @@ async function startPrewarm(
 		void running.then((result) => {
 			if (state.controller !== controller || signal?.aborted) return;
 			if (result.kind === "ready" && turnMessages) {
-				state.readyNotice = result.artifact.commit.pages.length;
+				state.readyNotice = {
+					pages: result.artifact.commit.pages.length,
+					tools: Object.keys(result.artifact.toolHints ?? {}).length,
+				};
 			}
 			// 在此处统一报告，收尾可能尚未开始等待，也可能已超时。
 			if (result.kind === "failed") {
 				log(ctx, config, "warn", `prewarm failed: ${result.message}`);
 			}
 		});
-		return fresh.length;
+		return { pages: fresh.length, tools: newToolCount };
 	} catch (error) {
 		log(ctx, config, "warn", `prewarm setup failed: ${messageOf(error)}`);
 	}

@@ -20,8 +20,21 @@ export {
 	pad,
 	pageNamesIn,
 	pageNumbersIn,
+	safeToolName,
+	toolDirectory,
+	toolPath,
+	toolRelPath,
+	toolRelPathOf,
+	toolRelPathsIn,
 } from "./path.ts";
 export { estimateTokens, planPages } from "./plan.ts";
+export {
+	type PreparedToolFile,
+	prepareToolFile,
+	type ToolDirection,
+	type ToolFileSpec,
+	writePreparedToolFile,
+} from "./tool.ts";
 export type {
 	PageEntry,
 	PageFileMeta,

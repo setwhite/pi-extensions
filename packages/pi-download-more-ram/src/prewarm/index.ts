@@ -11,6 +11,7 @@ export type {
 	PrewarmPage,
 	PrewarmResult,
 	PrewarmStream,
+	PrewarmToolItem,
 	PrewarmWait,
 	Usage,
 } from "./types.ts";

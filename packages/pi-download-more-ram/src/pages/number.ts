@@ -8,6 +8,7 @@ import {
 	PAGE_FILE,
 	segment,
 	sessionDirectory,
+	TOOLS_DIR,
 } from "./path.ts";
 import type { PageWriteTarget } from "./types.ts";
 
@@ -105,7 +106,7 @@ export async function leafNames(directory: string): Promise<string[]> {
 	try {
 		const entries = await readdir(directory, { withFileTypes: true });
 		return entries
-			.filter((entry) => entry.isDirectory())
+			.filter((entry) => entry.isDirectory() && entry.name !== TOOLS_DIR)
 			.map((entry) => entry.name);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];

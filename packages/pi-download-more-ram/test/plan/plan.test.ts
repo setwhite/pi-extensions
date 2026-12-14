@@ -7,6 +7,7 @@ import {
 	historyTokens,
 	type PlanEntry,
 	planCompaction,
+	planToolOffload,
 	reachedWatermark,
 	selectOffloads,
 } from "../../src/plan/index.ts";
@@ -312,5 +313,79 @@ describe("planCompaction", () => {
 		expect(
 			planOf({ entries, usageTokens: 100, summaryTokens: 10, manual: true }),
 		).toMatchObject({ kind: "plan" });
+	});
+});
+
+describe("planToolOffload (Level 1)", () => {
+	it("triggers Level 1 when cold tool inputs and outputs meet both savings and target thresholds", () => {
+		const cfg = structuredClone(DEFAULTS);
+		const entries = [
+			entry("e0", "user", 2_000),
+			entry("e1", "assistant", 36_000, {
+				toolCallIds: ["c1"],
+				inputOffloadTokens: 35_000,
+			}),
+			entry("e2", "toolResult", 40_000, { toolCallId: "c1" }),
+			entry("e3", "assistant", 4_000),
+			entry("e4", "user", 2_000),
+			entry("e5", "assistant", 10_000),
+		];
+		const plan = planToolOffload({
+			config: cfg,
+			entries,
+			contextWindow: 200_000,
+			usageTokens: 132_000,
+			pointerTokens: 64,
+		});
+		expect(plan).toBeDefined();
+		expect(plan?.edits).toEqual([
+			{ entryId: "e1", tokens: 35_000, direction: "input" },
+			{ entryId: "e2", tokens: 40_000, direction: "output" },
+		]);
+		expect(plan?.freedTokens).toBe(74_872);
+		expect(plan?.afterTokens).toBe(132_000 - 74_872);
+	});
+
+	it("skips Level 1 when savings are below minSavingsTokens (jumping straight to Level 2)", () => {
+		const cfg = structuredClone(DEFAULTS);
+		const entries = [
+			entry("e0", "user", 2_000),
+			entry("e1", "assistant", 1_000, { toolCallIds: ["c1"] }),
+			entry("e2", "toolResult", 12_000, { toolCallId: "c1" }),
+			entry("e3", "assistant", 4_000),
+			entry("e4", "user", 2_000),
+			entry("e5", "assistant", 10_000),
+		];
+		expect(
+			planToolOffload({
+				config: cfg,
+				entries,
+				contextWindow: 200_000,
+				usageTokens: 132_000,
+			}),
+		).toBeUndefined();
+	});
+
+	it("scales thresholds on smaller windows and honors explicit ratio overrides", () => {
+		const cfg = structuredClone(DEFAULTS);
+		cfg.tools.minSavingsRatio = 0.5;
+		cfg.tools.targetRatio = 0.5;
+		const entries = [
+			entry("e0", "user", 1_000),
+			entry("e1", "assistant", 1_000, { toolCallIds: ["c1"] }),
+			entry("e2", "toolResult", 26_000, { toolCallId: "c1" }),
+			entry("e3", "user", 1_000),
+			entry("e4", "assistant", 10_000),
+		];
+		// contextWindow 64K - reserve 16K = 48K watermark -> 50% = 24K savings / <= 24K after.
+		const plan = planToolOffload({
+			config: cfg,
+			entries,
+			contextWindow: 65_536,
+			usageTokens: 49_152,
+			pointerTokens: 64,
+		});
+		expect(plan?.edits).toHaveLength(1);
+		expect(plan?.afterTokens).toBeLessThanOrEqual(24_576);
 	});
 });
