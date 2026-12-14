@@ -1,0 +1,124 @@
+# pi-download-more-ram
+
+Pi extension that pages oversized tool calls and cold session history to local files for on-demand reading.
+
+English | [简体中文](README.zh-CN.md)
+
+**Contents**
+
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Why](#why)
+- [Features](#features)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Docs](#docs)
+- [Development](#development)
+- [License](#license)
+
+## Install
+
+```bash
+pi install ./packages/pi-download-more-ram           # local checkout
+pi -e ./packages/pi-download-more-ram/src/index.ts   # this process only
+```
+
+Requires Node `>= 22.19` and pi. Remove with `pi remove <source>`.
+
+Check the install with `pi list`:
+
+```text
+User packages:
+  ../../Desktop/pi-extensions/packages/pi-download-more-ram
+    /path/to/pi-extensions/packages/pi-download-more-ram
+```
+
+## Quick start
+
+Start pi normally and keep working; the extension stays silent until context approaches the watermark (default `131072` tokens).
+
+Near the watermark, background prewarm reports progress in the chat notice area and acts automatically at turn settlement:
+
+```text
+RAM · Preparing 2 pages, 3 tools…
+RAM · 2 pages ready
+RAM · Offloaded 3 tools · freed 72K
+```
+
+Run `/compact` at any time to archive cold history into local pages immediately.
+
+## Why
+
+- Long coding sessions bloat quickly with large file reads, test logs, and big write payloads.
+- Lossy summaries discard exact commands, line numbers, and decisions that you need again later.
+- Re-sending a huge context window on every turn wastes prompt cache headroom and degrades focus.
+
+## Features
+
+- Adds zero tools and zero system-prompt text, intervening only once context reaches the watermark.
+- Applies two-tier degradation at the watermark: first offloads cold oversized tool inputs and outputs via `context_edit` when it frees at least half the window, preserving verbatim dialogue.
+- Falls back to demand-paging compaction when dialogue itself is heavy, writing clean cold pages (thinking stripped, big tools extracted) split preferentially at user-turn boundaries.
+- Stores offloaded tool files by content hash under `<session8>/tools/<toolName>/<hash8>.md` so identical payloads deduplicate and survive `/tree` branch switches.
+- Prewarms page pointers, working memory, and tool hints in the background by reusing the live message prefix cache.
+- Protects every live page and tool file across branches and `context_edit` entries when retention cleanup is enabled.
+
+## Usage
+
+The extension registers no custom tools and changes no prompt below the watermark.
+
+| Action | Behavior |
+| --- | --- |
+| Automatic settlement | At the watermark, runs Level-1 cold tool offload if it meets `tools.minSavingsTokens` and `tools.targetTokens`; otherwise commits prewarmed cold pages and a compact directory. |
+| `/compact` | Takes over manual compaction, waits for or fills missing cold pages, and writes the working-memory summary plus directory. |
+| `Esc` during wait | Skips waiting at settlement with zero disk writes; after `compaction.maxSkips` skips, lets native compaction run. |
+
+### Local files
+
+Files are stored under `<agent-dir>/pi-download-more-ram/` (or `pages.dir` when configured):
+
+- `<session8>/<leaf8>/p001-t1-12-<hash8>.md` — immutable cold dialogue pages, one page number sequence per session.
+- `<session8>/<leaf8>/index-001.md` — overflow directory segments when the in-context directory exceeds `index.budgetTokens`.
+- `<session8>/tools/<toolName>/<hash8>.md` — content-addressed original inputs and outputs of oversized tool calls.
+
+## Configuration
+
+One global file: `<agent-dir>/pi-download-more-ram/config.json` (`<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`). Reloaded on every `session_start`; a missing file uses all defaults.
+
+```json
+{
+  "watermark": { "tokens": 131072, "reserveTokens": 16384 },
+  "hotZone": { "tokens": 16384, "maxToolResultTokens": 4096 },
+  "tools": {
+    "maxOutputTokens": 4096,
+    "maxInputTokens": 4096,
+    "minSavingsTokens": 65536,
+    "targetTokens": 65536
+  },
+  "pages": { "minTokens": 4096, "maxTokens": 16384, "retentionDays": 0 },
+  "ui": { "notices": true }
+}
+```
+
+Strict JSON: unknown keys, wrong types, or out-of-range values fail fast at load with every error listed. See [defaults.ts](src/config/defaults.ts) for every default value and [docs/modules/config.md](docs/modules/config.md) for validation rules.
+
+## Docs
+
+| Document | Content |
+| --- | --- |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Module boundaries, dependency direction, and invariants |
+| [GLOSSARY](docs/GLOSSARY.md) | Canonical domain terms |
+| [Modules](docs/modules/) | Module notes that code alone cannot tell |
+| [Decisions](docs/decisions/) | Architecture decision records |
+| [Spec 0001](docs/specs/0001-demand-paging-compaction.md) | Initial demand-paging compaction contract |
+| [Research](docs/research/) | Runtime measurements and prior art |
+
+## Development
+
+```bash
+pnpm --filter pi-download-more-ram check     # lint + import graph + tsc + unit tests
+pnpm --filter pi-download-more-ram test:e2e  # real-host e2e tests
+```
+
+## License
+
+MIT License, Copyright (c) 2026 setwhite. See [LICENSE](LICENSE).
