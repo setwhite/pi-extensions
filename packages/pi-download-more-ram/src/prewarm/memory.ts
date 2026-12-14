@@ -1,6 +1,6 @@
 import { estimateTokens } from "../pages/index.ts";
 
-const FIELDS = ["goal", "constraints", "decisions", "progress", "next"];
+const PRIORITY = ["constraints", "next", "goal", "decisions", "progress"];
 const HEADER = "## Working state (summary; newer messages take precedence)";
 
 export function workingMemory(
@@ -10,46 +10,30 @@ export function workingMemory(
 	request: string | undefined,
 ): string | undefined {
 	if (!budget) return;
-	const values = new Map<string, string>();
+	const facts = new Map<string, Set<string>>();
 	for (const line of text.split(/\r?\n/)) {
 		const match = /^([a-z]+):\s*(.+)$/i.exec(line.trim());
 		const key = match?.[1]?.toLowerCase();
 		const value = match?.[2]?.trim();
-		if (key && FIELDS.includes(key) && value && !values.has(key))
-			values.set(key, value);
+		if (!key || !PRIORITY.includes(key) || !value) continue;
+		const values = facts.get(key) ?? new Set<string>();
+		values.add(value);
+		facts.set(key, values);
 	}
-	if (!values.size) {
+	if (!facts.size) {
 		if (previous && estimateTokens(previous) <= budget) return previous;
 		if (!request) return;
-		values.set("request excerpt", request);
+		const fallback = `${HEADER}\n- request excerpt: ${request}`;
+		return estimateTokens(fallback) <= budget ? fallback : undefined;
 	}
-	const lines = [HEADER];
-	const fields = [...FIELDS, "request excerpt"].filter((key) =>
-		values.has(key),
-	);
-	const available = budget - estimateTokens(HEADER);
-	if (available <= 0) return;
-	const share = Math.floor(available / fields.length);
-	for (const key of fields) {
-		const prefix = `- ${key}: `;
-		const value = values.get(key) ?? "";
-		const limit = share - estimateTokens(`\n${prefix}`);
-		if (limit < 2) continue;
-		if (estimateTokens(value) <= limit) {
-			lines.push(prefix + value);
-			continue;
+
+	// 共用预算，按完整事实取舍。截断否定或条件可能反转一条约束的含义。
+	let memory = HEADER;
+	for (const key of PRIORITY) {
+		for (const fact of facts.get(key) ?? []) {
+			const candidate = `${memory}\n- ${key}: ${fact}`;
+			if (estimateTokens(candidate) <= budget) memory = candidate;
 		}
-		// 每条独立限额，避免很长的进度说明挤掉用户约束和下一步。
-		const points = Array.from(value);
-		let low = 0;
-		let high = points.length;
-		while (low < high) {
-			const mid = Math.ceil((low + high) / 2);
-			if (estimateTokens(`${points.slice(0, mid).join("")}…`) <= limit)
-				low = mid;
-			else high = mid - 1;
-		}
-		lines.push(`${prefix}${points.slice(0, low).join("")}…`);
 	}
-	return lines.length > 1 ? lines.join("\n") : undefined;
+	return memory === HEADER ? undefined : memory;
 }

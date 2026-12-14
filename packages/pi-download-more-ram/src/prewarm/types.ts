@@ -53,7 +53,7 @@ export type PrewarmResult = Required<CompactionInput>;
 export type PrewarmPage = {
 	readonly entry: PageListEntry & PageRef;
 	readonly page: PagePlan;
-	/** 仅复用未改变的待写页的已核对提示。 */
+	/** 只复用未改变的待写页的回读提示。 */
 	readonly hint?: string;
 } & (
 	| { readonly file: PreparedPageFile }

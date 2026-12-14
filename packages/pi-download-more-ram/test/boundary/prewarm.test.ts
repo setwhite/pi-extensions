@@ -181,7 +181,9 @@ describe("prewarm wiring", () => {
 		expect(compaction.summary).toContain(
 			`Base: \`${firstDir.replaceAll("\\", "/")}/\``,
 		);
-		expect(compaction.summary).toContain("p001–p002");
+		expect(compaction.summary).not.toContain("p001–p002");
+		expect(compaction.summary).toContain(".md` uuuu");
+		expect(compaction.summary).toContain(".md` xxxx");
 		for (const { path } of pages) {
 			expect(dirname(path)).toBe(firstDir);
 			expect(compaction.summary).toContain(basename(path));

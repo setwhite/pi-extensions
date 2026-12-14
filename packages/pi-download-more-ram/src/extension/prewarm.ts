@@ -144,7 +144,7 @@ async function startPrewarm(
 			config,
 			base?.commit.pages,
 		);
-		// 未搬运的待写页一起渲染，整批共享 Base 与任务分组。已搬运时只有尾页变化才需重建索引。
+		// 未搬运的待写页一起渲染，整批共享 Base。已搬运时只有尾页变化才需重建索引。
 		const rebuild = base && (replaced || !base.commit.indexes);
 		const previous = rebuild
 			? { ...prewarmDirectory(branch, undefined), memory: latest.memory }

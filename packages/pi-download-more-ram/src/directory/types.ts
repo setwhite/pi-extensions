@@ -6,7 +6,7 @@ export type PageListEntry = {
 	/** 页内每条 user 消息的首行；渲染时按 maxAnchorChars 截断。 */
 	readonly anchors: readonly string[];
 	readonly tools: readonly string[];
-	readonly cues?: readonly string[];
+	readonly bounds?: readonly string[];
 };
 
 export type PageRef = {
@@ -27,7 +27,6 @@ export type DirectoryPointer = {
 };
 
 type PageLink = {
-	readonly task?: string;
 	readonly number: number;
 	readonly topic: string;
 	readonly path: string;

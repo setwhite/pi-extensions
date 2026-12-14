@@ -12,7 +12,7 @@ import {
 	streamDirectory,
 	textOf,
 } from "./attempt.ts";
-import { pageEvidence } from "./evidence.ts";
+import { pageBounds } from "./evidence.ts";
 import { workingMemory } from "./memory.ts";
 import type {
 	PrewarmJob,
@@ -149,7 +149,7 @@ export class PrewarmController {
 		const sources = job.pages.map(({ entry, page, hint }) => ({
 			...entry,
 			hint,
-			cues: hint ? [] : pageEvidence(page, maxPointerChars),
+			bounds: hint ? undefined : pageBounds(page, maxAnchorChars),
 		}));
 		const instruction = buildTailInstruction(
 			renderPageList(
@@ -157,6 +157,7 @@ export class PrewarmController {
 				maxAnchorChars,
 			),
 			memoryTokens,
+			maxPointerChars,
 		);
 		const messages = withTailInstruction(
 			job.messages,

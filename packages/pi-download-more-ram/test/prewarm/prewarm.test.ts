@@ -186,7 +186,7 @@ describe("prewarm request", () => {
 						"decisions: Separate file and index",
 						`progress: ${"已验证".repeat(300)}`,
 						"next: Reopen the session",
-						"p001 Windows E2E",
+						"p001 确认 pnpm test 的运行结果",
 						"unknown: injected",
 					].join("\n"),
 				),
@@ -197,7 +197,61 @@ describe("prewarm request", () => {
 		expect(memory).toContain("constraints: Never publish");
 		expect(memory).toContain("next: Reopen the session");
 		expect(memory).not.toContain("injected");
-		expect(artifact?.directory.summary).not.toContain("Windows E2E");
+		expect(memory).not.toContain("已验证");
+		expect(artifact?.directory.summary).toContain("确认 pnpm test 的运行结果");
+	});
+
+	it("shares the handoff budget and keeps separate facts intact across repeated labels", async () => {
+		const job = jobOf(await temporaryDir(), {
+			config: config({ memoryTokens: 128 }),
+		});
+		const progress =
+			"已复现：删除旧版本会一并删除新版镜像，导致检索结果中的引用失效。";
+		const { artifact } = await run(job, {
+			stream: streamOf(() =>
+				assistant(
+					[
+						"goal: 核对镜像",
+						"constraints: 只读",
+						`progress: ${progress}`,
+						`progress: ${"冗余".repeat(150)}`,
+						"progress: 空解析尚未验证",
+						"next: 查删除逻辑",
+					].join("\n"),
+				),
+			),
+		});
+		const memory = artifact?.directory.memory ?? "";
+		expect(estimateTokens(memory)).toBeLessThanOrEqual(128);
+		expect(memory).toContain(progress);
+		expect(memory).toContain("空解析尚未验证");
+		expect(memory).not.toContain("冗余");
+		expect(memory).toContain("next: 查删除逻辑");
+	});
+
+	it("prioritizes active limits and the next action when whole facts compete", async () => {
+		const job = jobOf(await temporaryDir(), {
+			config: config({ memoryTokens: 64 }),
+		});
+		const { artifact } = await run(job, {
+			stream: streamOf(() =>
+				assistant(
+					[
+						`progress: ${"旧".repeat(34)}`,
+						"constraints: 不改代码",
+						"constraints: 不改代码",
+						"constraints: 不发布",
+						"next: 校验文档",
+					].join("\n"),
+				),
+			),
+		});
+		const memory = artifact?.directory.memory ?? "";
+		expect(estimateTokens(memory)).toBeLessThanOrEqual(64);
+		expect(memory.match(/不改代码/g)).toHaveLength(1);
+		expect(memory).toContain("不发布");
+		expect(memory).toContain("校验文档");
+		expect(memory).not.toContain("旧");
 	});
 
 	it("can disable memory without disabling the page directory", async () => {
@@ -213,7 +267,7 @@ describe("prewarm request", () => {
 
 	it("keeps main messages byte-identical and appends exactly one user", async () => {
 		const directory = await temporaryDir();
-		const job = jobOf(directory);
+		const job = jobOf(directory, { config: config({ maxAnchorChars: 3 }) });
 		let seenContext: unknown;
 		let seenOptions: unknown;
 		const stream = ((_model: unknown, context: unknown, options: unknown) => {
@@ -234,6 +288,7 @@ describe("prewarm request", () => {
 		expect(context.messages[1]?.role).toBe("user");
 		expect(context.messages[1]?.content).toContain("Pages:");
 		expect(context.messages[1]?.content).toContain("p001");
+		expect(context.messages[1]?.content).toContain('bounds: ["开始写","ok"]');
 		expect(seenOptions).toMatchObject({
 			sessionId: "session0001",
 		});
