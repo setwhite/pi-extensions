@@ -40,6 +40,10 @@ export const DEFAULTS: Config = {
 	},
 	compaction: { takeoverAuto: true, takeoverManual: true, maxSkips: 3 },
 	prompt: {
+		prewarm:
+			"Use bounds to locate each item. Report only what it shows.\nName the subject and key findings. Focus on decisions, failures, measurements and blockers.",
+		memory:
+			"Use the full conversation. Newer messages take precedence. Keep plans separate from results.",
 		pagesHeader: "## Pages\nRead original history on demand.",
 		pointer: "`{path}` {topic}",
 		pageHeading: "# {id}",

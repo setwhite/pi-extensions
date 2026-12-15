@@ -112,10 +112,14 @@ describe("tail instruction", () => {
 		);
 		expect(toolLines[0]).toContain("o1  bash(output, 120L)  pnpm test");
 		const tail = buildTailInstruction(["p001  t1-2  u: a"], 512, 60, {
+			prompt: DEFAULTS.prompt,
 			toolLines,
 			previousConstraints: ["Never push to remote"],
 		});
 		expect(tail).toContain("Tools:\no1");
+		expect(tail).toContain(DEFAULTS.prompt.prewarm);
+		expect(tail).toContain(DEFAULTS.prompt.memory);
+		expect(tail.match(/<id>/g)).toHaveLength(1);
 		expect(tail).toContain("Never push to remote");
 		const parsed = toolHintsFor(
 			["o1", "o2"],
@@ -127,13 +131,33 @@ describe("tail instruction", () => {
 	});
 
 	it("puts the page list between the header and the output contract", () => {
-		const tail = buildTailInstruction(["p001  t1-2  u: a"], 512, 48);
+		const tail = buildTailInstruction(["p001  t1-2  u: a"], 512, 48, {
+			prompt: { prewarm: "Prioritize failures.", memory: "Keep blockers." },
+		});
+		expect(tail).toContain("Prioritize failures.");
+		expect(tail).toContain("Keep blockers.");
+		expect(tail).not.toContain(DEFAULTS.prompt.prewarm);
+		expect(tail).not.toContain(DEFAULTS.prompt.memory);
+		expect(tail).not.toContain("Tools:");
 		expect(tail).toContain("Pages:\np001  t1-2  u: a\n");
 		expect(tail).toContain("48 characters");
 		expect(tail).toContain("when to reopen");
 		expect(tail).toContain("at most 512 tokens");
 		expect(tail).toContain("constraints:");
-		expect(buildTailInstruction([], 0, 60)).not.toContain("constraints:");
+	});
+
+	it("omits memory and past constraints for a tools-only request with memory off", () => {
+		const tail = buildTailInstruction([], 0, 60, {
+			prompt: DEFAULTS.prompt,
+			toolLines: ["o1  bash(output, 120L)"],
+			previousConstraints: ["Never push"],
+		});
+		expect(tail).toContain("Tools:\no1");
+		expect(tail).not.toContain("Pages:");
+		expect(tail).toContain(DEFAULTS.prompt.prewarm);
+		expect(tail).not.toContain(DEFAULTS.prompt.memory);
+		expect(tail).not.toContain("constraints:");
+		expect(tail).not.toContain("Never push");
 	});
 
 	it("appends exactly one user message and copies the prefix byte for byte", () => {

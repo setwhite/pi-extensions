@@ -101,6 +101,19 @@ One global file: `<agent-dir>/pi-download-more-ram/config.json` (`<agent-dir>` d
 
 Strict JSON: unknown keys, wrong types, or out-of-range values fail fast at load with every error listed. See [defaults.ts](src/config/defaults.ts) for every default value and [docs/modules/config.md](docs/modules/config.md) for validation rules.
 
+Override the guidance for page and tool hints or for working memory in the same config file:
+
+```json
+{
+  "prompt": {
+    "prewarm": "Focus on failed tests and their causes.",
+    "memory": "Keep unresolved questions and verified fixes."
+  }
+}
+```
+
+Both fields take plain text, not templates. The extension adds the lists, output format and length limits. Set `index.memoryTokens` to `0` to disable working memory.
+
 ## Docs
 
 | Document | Content |

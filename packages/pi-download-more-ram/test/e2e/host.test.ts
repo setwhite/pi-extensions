@@ -23,6 +23,7 @@ const KIND = "pi-download-more-ram";
 const BASE_URL = "https://fixture.invalid/v1";
 const MODEL = "host-test";
 const MANUAL_WATERMARK = 700;
+const PREWARM_PROMPT = "Focus on host test results.";
 
 function stubModelEndpoint(prewarmGate?: Promise<void>) {
 	const fetchModel = vi.fn<typeof fetch>(async (input, init) => {
@@ -32,7 +33,7 @@ function stubModelEndpoint(prewarmGate?: Promise<void>) {
 		) {
 			throw new Error(`Unexpected model request: ${String(input)}`);
 		}
-		const prewarm = init.body.includes("Output one line per page:");
+		const prewarm = init.body.includes(PREWARM_PROMPT);
 		if (prewarm && prewarmGate !== undefined) await prewarmGate;
 		const content = prewarm
 			? "p001 History\ngoal: Summarize history\nprogress: Verified the archive"
@@ -123,6 +124,7 @@ async function startSession(
 			hotZone: { tokens: options.hotZone ?? 150 },
 			pages: { dir: pagesDir, retentionDays: 0 },
 			prewarm: { waitMs: 5_000, retries: 0 },
+			prompt: { prewarm: PREWARM_PROMPT },
 		}),
 	);
 	const fetchModel = stubModelEndpoint(options.prewarmGate);

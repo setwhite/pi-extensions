@@ -44,6 +44,8 @@ export type Config = {
 		maxSkips: number;
 	};
 	prompt: {
+		prewarm: string;
+		memory: string;
 		pagesHeader: string;
 		pointer: string;
 		pageHeading: string;

@@ -74,6 +74,8 @@ describe("loadConfig", () => {
 				maxSkips: 3,
 			},
 			prompt: {
+				prewarm: expect.stringContaining("bounds"),
+				memory: expect.stringContaining("Newer messages"),
 				pagesHeader: "## Pages\nRead original history on demand.",
 				pointer: "`{path}` {topic}",
 				pageHeading: "# {id}",
@@ -94,7 +96,11 @@ describe("loadConfig", () => {
 					watermark: { tokens: 64_000 },
 					pages: { dir: pagesDir, retentionDays: 7 },
 					log: { level: "debug" },
-					prompt: { pointer: "Check {topic} at {path}" },
+					prompt: {
+						prewarm: "Focus on errors.",
+						memory: "Keep open questions.",
+						pointer: "Check {topic} at {path}",
+					},
 				}),
 			),
 		});
@@ -115,6 +121,8 @@ describe("loadConfig", () => {
 			retentionDays: 7,
 		});
 		expect(config.log.level).toBe("debug");
+		expect(config.prompt.prewarm).toBe("Focus on errors.");
+		expect(config.prompt.memory).toBe("Keep open questions.");
 		expect(config.prompt.pointer).toBe("Check {topic} at {path}");
 		expect(config.prompt.pageHeading).toBe("# {id}");
 	});
@@ -181,6 +189,12 @@ describe("loadConfig", () => {
 		expect(invalidMessage('{ "log": { "level": "info" } }')).toContain(
 			'log.level: expected "silent", "warn" or "debug"',
 		);
+	});
+
+	it("rejects non-string prewarm instructions", () => {
+		const message = invalidMessage('{"prompt":{"prewarm":[],"memory":false}}');
+		expect(message).toContain("prompt.prewarm: expected a string");
+		expect(message).toContain("prompt.memory: expected a string");
 	});
 
 	it("requires every placeholder a prompt template needs", () => {

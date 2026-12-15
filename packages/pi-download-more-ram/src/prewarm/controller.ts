@@ -179,6 +179,7 @@ export class PrewarmController {
 			memoryTokens,
 			maxPointerChars,
 			{
+				prompt: job.config.prompt,
 				toolLines: renderToolList(
 					unhintedTools.map((item) => item.listEntry),
 					maxAnchorChars,

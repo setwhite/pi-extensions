@@ -74,6 +74,8 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 
 	const prompt = root.group("prompt");
 	prompt.unknown([
+		"prewarm",
+		"memory",
 		"pagesHeader",
 		"pointer",
 		"pageHeading",
@@ -217,6 +219,8 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 			maxSkips: compaction.integer("maxSkips", DEFAULTS.compaction.maxSkips, 1),
 		},
 		prompt: {
+			prewarm: prompt.text("prewarm", DEFAULTS.prompt.prewarm),
+			memory: prompt.text("memory", DEFAULTS.prompt.memory),
 			pagesHeader: prompt.text("pagesHeader", DEFAULTS.prompt.pagesHeader),
 			pointer: prompt.template("pointer", DEFAULTS.prompt.pointer, [
 				"{topic}",

@@ -101,6 +101,19 @@ RAM · Offloaded 3 tools · freed 72K
 
 严格 JSON：未知键、类型错或越界会在加载时一次性报错。完整默认值见 [defaults.ts](src/config/defaults.ts)，校验规则见 [docs/modules/config.md](docs/modules/config.md)。
 
+可在同一配置文件中单独替换预热时的回读提示要求（页面和工具共用）和工作记忆要求：
+
+```json
+{
+  "prompt": {
+    "prewarm": "Focus on failed tests and their causes.",
+    "memory": "Keep unresolved questions and verified fixes."
+  }
+}
+```
+
+两项都是普通字符串，无需写占位符。扩展自动添加清单、输出格式和长度限制。将 `index.memoryTokens` 设为 `0` 可关闭工作记忆。
+
 ## 文档
 
 | 文档 | 内容 |
