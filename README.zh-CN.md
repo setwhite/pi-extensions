@@ -1,6 +1,6 @@
 # pi-extensions
 
-六个已发布的 pi 包放在一个仓库里：五个扩展，一个独立 CLI。
+七个已发布的 pi 包放在一个仓库里：六个扩展，一个独立 CLI。
 
 [English](README.md) | 简体中文
 
@@ -51,19 +51,19 @@ pi install npm:pi-todo-lite
 Record three tasks with todo: write the README, run the tests, tag the release.
 ```
 
-右上角出现任务表，`alt+t` 折成一行，对话行数不变。另外五个包同样起步，各自的 README 有各自的快速开始。
+右上角出现任务表，`alt+t` 折成一行，对话行数不变。另外六个包同样起步，各自的 README 有各自的快速开始。
 
 ## 为什么
 
-- 共用一套工具链的包，用一份 lockfile 和一套检查，不用把同样的配置抄六份。
+- 共用一套工具链的包，用一份 lockfile 和一套检查，不用把同样的配置抄七份。
 - 包之间保持独立：没有包 import 另一个包，每个包各自发版。
-- 包级文档与决策跟代码放在一起，改一个包不会拖上另外五个。
+- 包级文档与决策跟代码放在一起，改一个包不会拖上另外六个。
 
 ## 功能
 
-- 五个 pi 扩展加一个独立 CLI，每个都能单独安装。
+- 六个 pi 扩展加一个独立 CLI，每个都能单独安装。
 - 扩展之间零依赖；`agy2pi` 只在构建期把 `pi-herdr-subagents-lite` 当库用，运行时不依赖。
-- 六个包共用一份 `pnpm-lock.yaml`，由 `packageManager` 固定版本。
+- 七个包共用一份 `pnpm-lock.yaml`，由 `packageManager` 固定版本。
 - 仓库根五项检查：lint、依赖图、文档、typecheck、测试。
 - 每个包都有中英两版 README，`docs/` 用中文，模型可见文案用英文。
 - 每个包按 `packages/<pkg>/package.json` 的版本各自发布。
@@ -77,6 +77,7 @@ Record three tasks with todo: write the README, run the tests, tag the release.
 | [pi-herdr-subagents-lite](packages/pi-herdr-subagents-lite/README.zh-CN.md) | 在 herdr pane 里跑 pi 子代理，结果稍后作为消息回来 | herdr，父会话跑在 herdr pane 里 |
 | [pi-browser-use-lite](packages/pi-browser-use-lite/README.zh-CN.md) | 五个 `chrome_*` 工具，经本地桥驱动你已登录的真实浏览器 | Chromium 系浏览器，手动加载包内扩展 |
 | [pi-ask-question-lite](packages/pi-ask-question-lite/README.zh-CN.md) | `ask` 一次问 1–4 题：单选、多选、就地补充。Esc 中止本轮 | 无 |
+| [pi-demand-compact](packages/pi-demand-compact/README.zh-CN.md) | 大工具输入输出与冷会话历史落盘为本地按需文件，到水位线时压缩并生成回读目录 | 无 |
 | [agy2pi](packages/agy2pi/README.zh-CN.md) | 独立 CLI：把 Antigravity CLI 的任务派给跑在 herdr pane 里的 pi 子代理。不是 pi 扩展 | herdr，本机 pi 已安装 `pi-herdr-subagents-lite` |
 
 注意：
@@ -97,6 +98,7 @@ Record three tasks with todo: write the README, run the tests, tag the release.
 | `pi-herdr-subagents-lite` | `pi-herdr-subagents-lite/config.json` |
 | `pi-browser-use-lite` | `pi-browser-use-lite/config.json` |
 | `pi-ask-question-lite` | `pi-ask-question-lite/config.json` |
+| `pi-demand-compact` | `pi-demand-compact/config.json` |
 
 `agy2pi` 没有自己的文件，每次调用读 `pi-herdr-subagents-lite/config.json`。
 
@@ -114,6 +116,7 @@ Record three tasks with todo: write the README, run the tests, tag the release.
 | `pi-herdr-subagents-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
 | `pi-browser-use-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
 | `pi-ask-question-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `pi-demand-compact` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 | 位置 | 写什么 |
 |---|---|
@@ -137,7 +140,7 @@ Record three tasks with todo: write the README, run the tests, tag the release.
 需要 Node `>= 22.19` 与 pnpm。根 `package.json` 的 `packageManager` 固定 pnpm 版本。
 
 ```sh
-pnpm install # 在仓库根安装一次，六个包共用 pnpm-lock.yaml
+pnpm install # 在仓库根安装一次，七个包共用 pnpm-lock.yaml
 ```
 
 ### 全仓检查
@@ -174,9 +177,10 @@ pnpm -C packages/pi-todo-lite test                 # 只跑单包测试
 pnpm -C packages/pi-web-search-lite test:e2e       # 真实网络，需要 provider key
 pnpm -C packages/pi-herdr-subagents-lite test:e2e  # 自起隔离 herdr session，需要 herdr、pi 与 auth
 pnpm -C packages/pi-browser-use-lite test:e2e      # 已打开的浏览器 + 已安装的扩展
+pnpm -C packages/pi-demand-compact test:e2e       # 真机端到端测试，不访问网络
 ```
 
-E2E 不进 `pnpm check`，也不进 CI。web-search 的 e2e 需要 provider key 和外网。herdr 的 e2e 自起隔离的命名 session 与临时 agent 目录，只覆盖三条真实链路：pane 中途被关、提问往返、运行中转向；缺 herdr、pi 或 auth.json 时整组跳过。browser-use 的 e2e 不启动浏览器，只连接一个已经打开并手动加载扩展的浏览器。
+E2E 不进 `pnpm check`，也不进 CI。web-search 的 e2e 需要 provider key 和外网。herdr 的 e2e 自起隔离的命名 session 与临时 agent 目录，只覆盖三条真实链路：pane 中途被关、提问往返、运行中转向；缺 herdr、pi 或 auth.json 时整组跳过。browser-use 的 e2e 不启动浏览器，只连接一个已经打开并手动加载扩展的浏览器。demand-compact 的 e2e 在已安装的 pi 宿主上用假模型运行。
 
 ```sh
 export PI_E2E_MODEL=<model> # e2e 换模型
@@ -195,9 +199,9 @@ CI 在 Linux（Node 22 与 24）与 Windows（Node 22）上跑完整五项检查
 
 ## 发布
 
-六个包各自独立发布。修改 `packages/<pkg>/package.json` 的 `version`，然后推 main：[npm-publish.yml](.github/workflows/npm-publish.yml) 运行六个包的矩阵，逐个包查询 registry，只发布缺少的版本。
+七个包各自独立发布。修改 `packages/<pkg>/package.json` 的 `version`，然后推 main：[npm-publish.yml](.github/workflows/npm-publish.yml) 运行七个包的矩阵，逐个包查询 registry，只发布缺少的版本。
 
-- `agy2pi` 只发布 `dist/` 与 `plugins/`，所以它的 `prepack` 用 esbuild 打包 `src/bin.ts`，整个 CLI 打进 `dist/bin.js`。另外五个包直接发布 `src/` 的 TypeScript。
+- `agy2pi` 只发布 `dist/` 与 `plugins/`，所以它的 `prepack` 用 esbuild 打包 `src/bin.ts`，整个 CLI 打进 `dist/bin.js`。另外六个包直接发布 `src/` 的 TypeScript。
 - 每个包发布前都用真实 tarball 核对 `package.json` 的 `files` 条目。少写一个目录会让发布任务失败，而不是等用户安装后才出错。
 - 发布走 npm 可信发布（OIDC）。全新包的第一次发布仍要手动 `npm publish`。
 

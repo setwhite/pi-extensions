@@ -19,18 +19,19 @@ English | [简体中文](README.zh-CN.md)
 ## Install
 
 ```bash
+pi install npm:pi-demand-compact                  # npm
 pi install ./packages/pi-demand-compact           # local checkout
 pi -e ./packages/pi-demand-compact/src/index.ts   # this process only
 ```
 
-Requires Node `>= 22.19` and pi. Remove with `pi remove <source>`.
+Requires Node `>= 22.19` and pi. Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
 
 Check the install with `pi list`:
 
 ```text
 User packages:
-  ../../Desktop/pi-extensions/packages/pi-demand-compact
-    /path/to/pi-extensions/packages/pi-demand-compact
+  npm:pi-demand-compact
+    <agent-dir>/npm/node_modules/pi-demand-compact
 ```
 
 ## Quick start

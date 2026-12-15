@@ -19,18 +19,19 @@ Pi 扩展：把大工具输入输出与冷会话历史落盘为本地按需文�
 ## 安装
 
 ```bash
+pi install npm:pi-demand-compact                  # npm
 pi install ./packages/pi-demand-compact           # 从工作区安装
 pi -e ./packages/pi-demand-compact/src/index.ts   # 只在本进程加载
 ```
 
-需要 Node `>= 22.19` 与 pi。卸载用 `pi remove <source>`。
+需要 Node `>= 22.19` 与 pi。升级用 `pi update --extensions`，卸载用 `pi remove <source>`。
 
 用 `pi list` 确认已安装：
 
 ```text
 User packages:
-  ../../Desktop/pi-extensions/packages/pi-demand-compact
-    /path/to/pi-extensions/packages/pi-demand-compact
+  npm:pi-demand-compact
+    <agent-dir>/npm/node_modules/pi-demand-compact
 ```
 
 ## 快速开始

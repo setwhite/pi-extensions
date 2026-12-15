@@ -1,6 +1,6 @@
 # pi-extensions
 
-Six published pi packages in one repository: five extensions and one standalone CLI.
+Seven published pi packages in one repository: six extensions and one standalone CLI.
 
 English | [简体中文](README.zh-CN.md)
 
@@ -51,19 +51,19 @@ Ask for a plan:
 Record three tasks with todo: write the README, run the tests, tag the release.
 ```
 
-A task table appears in the top-right corner, `alt+t` folds it to one line, and nothing is added to the chat. The other five packages start the same way; each README has its own quick start.
+A task table appears in the top-right corner, `alt+t` folds it to one line, and nothing is added to the chat. The other six packages start the same way; each README has its own quick start.
 
 ## Why
 
-- One lockfile and one check pipeline for packages that share a toolchain, instead of six copies of the same config.
+- One lockfile and one check pipeline for packages that share a toolchain, instead of seven copies of the same config.
 - The packages stay independent: no package imports another, and each one releases on its own.
-- Package-scoped docs and decisions sit next to the code they describe, so a change to one package never drags the other five along.
+- Package-scoped docs and decisions sit next to the code they describe, so a change to one package never drags the other six along.
 
 ## Features
 
-- Five pi extensions and one standalone CLI, each installable alone.
+- Six pi extensions and one standalone CLI, each installable alone.
 - No extension depends on another; `agy2pi` reuses `pi-herdr-subagents-lite` as a library, not at runtime.
-- One `pnpm-lock.yaml` for all six packages, pinned by `packageManager`.
+- One `pnpm-lock.yaml` for all seven packages, pinned by `packageManager`.
 - Five checks at the root: lint, import graph, docs, typecheck, tests.
 - Every package ships an English and a Chinese README, `docs/` in Chinese, and model-visible copy in English.
 - Each package releases on its own from `packages/<pkg>/package.json`.
@@ -77,6 +77,7 @@ A task table appears in the top-right corner, `alt+t` folds it to one line, and 
 | [pi-herdr-subagents-lite](packages/pi-herdr-subagents-lite/README.md) | pi subagents in herdr panes; results arrive later as messages | herdr, and a parent session inside a herdr pane |
 | [pi-browser-use-lite](packages/pi-browser-use-lite/README.md) | Five `chrome_*` tools that drive the browser you are already logged into, through a local bridge | A Chromium browser with the bundled extension loaded |
 | [pi-ask-question-lite](packages/pi-ask-question-lite/README.md) | `ask` asks 1–4 questions at once: single choice, multi choice, inline notes. Esc aborts the turn | None |
+| [pi-demand-compact](packages/pi-demand-compact/README.md) | Pages oversized tool calls and cold session history to local files for on-demand reading, compacting at the watermark | None |
 | [agy2pi](packages/agy2pi/README.md) | A standalone CLI that hands Antigravity CLI tasks to pi subagents in herdr panes. Not a pi extension | herdr, plus `pi-herdr-subagents-lite` in the local pi |
 
 Notes:
@@ -97,6 +98,7 @@ Each extension reads one JSON file and has no other switch. `<agent-dir>` is `PI
 | `pi-herdr-subagents-lite` | `pi-herdr-subagents-lite/config.json` |
 | `pi-browser-use-lite` | `pi-browser-use-lite/config.json` |
 | `pi-ask-question-lite` | `pi-ask-question-lite/config.json` |
+| `pi-demand-compact` | `pi-demand-compact/config.json` |
 
 `agy2pi` has no file of its own; it reads `pi-herdr-subagents-lite/config.json` on every call.
 
@@ -114,6 +116,7 @@ Every package keeps `docs/` next to its code. It stays out of the npm tarball an
 | `pi-herdr-subagents-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
 | `pi-browser-use-lite` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
 | `pi-ask-question-lite` | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `pi-demand-compact` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 | Path | Content |
 |---|---|
@@ -137,7 +140,7 @@ Conventions: every package ships an English and a Chinese README. `docs/` is wri
 Node `>= 22.19` and pnpm. `packageManager` in the root `package.json` pins the pnpm version.
 
 ```sh
-pnpm install # once at the root; all six packages share pnpm-lock.yaml
+pnpm install # once at the root; all seven packages share pnpm-lock.yaml
 ```
 
 ### Checks
@@ -174,9 +177,10 @@ pnpm -C packages/pi-todo-lite test                 # one package's tests
 pnpm -C packages/pi-web-search-lite test:e2e       # real network, needs a provider key
 pnpm -C packages/pi-herdr-subagents-lite test:e2e  # isolated herdr session; needs herdr, pi and auth
 pnpm -C packages/pi-browser-use-lite test:e2e      # an open browser with the extension already loaded
+pnpm -C packages/pi-demand-compact test:e2e       # real-host e2e tests, no network
 ```
 
-E2E runs in neither `pnpm check` nor CI. The web-search suite needs a provider key and the open internet. The herdr suite starts its own named herdr session and a temporary agent directory. It covers three real-machine paths: pane closed mid-run, question round trip, and steer while running. It skips as a group when herdr, pi or auth.json is missing. The browser-use suite starts no browser: it attaches to one that is already open with the extension loaded by hand.
+E2E runs in neither `pnpm check` nor CI. The web-search suite needs a provider key and the open internet. The herdr suite starts its own named herdr session and a temporary agent directory. It covers three real-machine paths: pane closed mid-run, question round trip, and steer while running. It skips as a group when herdr, pi or auth.json is missing. The browser-use suite starts no browser: it attaches to one that is already open with the extension loaded by hand. The demand-compact suite runs against the installed pi host with a fake model.
 
 ```sh
 export PI_E2E_MODEL=<model> # model the e2e runs use
@@ -195,9 +199,9 @@ CI runs all five checks on Linux (Node 22 and 24) and Windows (Node 22), see [ci
 
 ## Release
 
-Each of the six packages releases on its own. Bump `version` in `packages/<pkg>/package.json` and push to main: [npm-publish.yml](.github/workflows/npm-publish.yml) runs a six-package matrix, asks the registry once per package, and publishes only the versions that are missing.
+Each of the seven packages releases on its own. Bump `version` in `packages/<pkg>/package.json` and push to main: [npm-publish.yml](.github/workflows/npm-publish.yml) runs a seven-package matrix, asks the registry once per package, and publishes only the versions that are missing.
 
-- `agy2pi` ships `dist/` and `plugins/` only, so its `prepack` runs esbuild over `src/bin.ts` and bundles the whole CLI into `dist/bin.js`. The other five ship `src/` as TypeScript.
+- `agy2pi` ships `dist/` and `plugins/` only, so its `prepack` runs esbuild over `src/bin.ts` and bundles the whole CLI into `dist/bin.js`. The other six ship `src/` as TypeScript.
 - Every package has its `package.json` `files` entries checked against the real tarball before publishing, so a missing directory fails the job instead of the install.
 - Publishing uses npm trusted publishing over OIDC. The first release of a brand-new package still has to go out by hand with `npm publish`.
 
