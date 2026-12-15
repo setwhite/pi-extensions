@@ -76,12 +76,27 @@ Ask Test runner · CI provider
 
 ## 功能
 
-- 同一个对话框里单选与多选并存，数字键直接选中或切换。
-- 每题都带 `+ Custom…` 自由输入行，按 `e` 给当前选项加备注。
-- 选项可带 Markdown 预览：宽终端并排显示，窄终端堆在下面。
-- `Ctrl+Enter` 提交已答的题、其余记为跳过；`Ctrl+]` 把面板折成一行，焦点、答案与草稿都留着。
-- `Esc` 中止本轮。对话里只留一行调用记录，`Ctrl+O` 展开完整结果。
-- 对话框占编辑区，高度由 `ui.maxHeightRatio` 兜住，不吃对话行数。
+一次 `ask` 调用按这个顺序走：
+
+```mermaid
+flowchart TD
+  A["ask(questions)"] --> B["校验 1 到 limits.maxQuestions 题，<br/>每题 1 到 limits.maxOptions 个选项"]
+  B --> C["对话框占编辑区，<br/>高度受 ui.maxHeightRatio 限制"]
+  C --> D["直接作答：<br/>1–9 选中或切换，Enter 前进，<br/>e 加备注，+ Custom… 自由输入"]
+  D -->|Ctrl+]| E["折成一行；<br/>焦点、答案与草稿都留着"]
+  E --> D
+  D --> F{"出口"}
+  F -->|Ctrl+Enter| G["提交已答的题，<br/>其余记为跳过"]
+  F -->|Esc| H["中止本轮：<br/>没有答案，也没有第二次回复"]
+  G --> I["对话：每题一行结果；<br/>Ctrl+O 展开完整结果"]
+```
+
+1. **调用打开一个对话框。** 模型一次最多问 `limits.maxQuestions` 题（默认 4 题），每题 1 到 `limits.maxOptions` 个选项（默认 6 个）。对话框占编辑区、不占对话行数，高度受 `ui.maxHeightRatio` 限制。
+2. **在面板里直接作答。** 单选与多选并存：数字键 `1`–`9` 选中或在多选里切换，`Enter` 选中并前进（多选里切换，停在 Confirm 上结束），`Tab` 与方向键切题。每题都带 `+ Custom…` 自由输入行，按 `e` 给当前选项加备注。
+3. **选项可带 Markdown 预览。** 终端宽度达到 `ui.preview.minSideBySideWidth` 时预览与选项并排，窄终端堆在下面。
+4. **折叠不丢状态。** `Ctrl+]` 把面板折成一行，焦点、答案与草稿都留着，再按恢复。`Ctrl+Enter` 提交已答的题，其余记为跳过。
+5. **两个出口。** `Esc` 中止整轮，模型既拿不到答案也不会收到第二次回复；否则对话里每题一行结果，调用本身只占一行，`Ctrl+O` 展开完整结果。
+6. **非 TUI 直接拒绝。** 不在交互式 TUI 里时 `ask` 抛错，并告诉模型不要重试。
 
 ## 使用
 

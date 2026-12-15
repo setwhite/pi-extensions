@@ -71,12 +71,28 @@ Open the dashboard tab and read the three account balances.
 
 ## 功能
 
-- 五个工具各管一件事：`chrome_act` 交互、`chrome_see` 读取、`chrome_tab` 标签页、`chrome_vision` 截图、`chrome_cdp` 原始 CDP 调用。
-- 每个会话开自己的浏览器窗口，工具从不碰你自己的标签页。会话结束时关掉本会话开的标签页，由 `policy.closeOwnTabsOnExit` 控制，默认开。
-- 窗口不抢焦点。点击或按键落到隐藏页面时，扩展临时开启焦点模拟，让 Chrome 收下输入而不抬升窗口。读取路径不开。
-- 输入走可信 CDP 事件，拒收合成事件的页面照样有反应。
-- 控制台与网络抓包从导航开始，不是从第一次读取开始。
-- 不跑 `/chrome authorize on` 工具就不进模型的工具列表。每次失败都带错误类与一句 `hint`，说明下一步做什么。
+一个会话按这个顺序走：
+
+```mermaid
+flowchart TD
+  A["/chrome authorize on<br/>或 policy.authorizeOnStart: true"] --> B["五个 chrome_* 工具<br/>进入模型的工具列表"]
+  B --> C["工具调用：act / see / tab / vision / cdp"]
+  C --> D["本会话自己的窗口与 target<br/>（不碰你自己的标签页）"]
+  D --> E["本地桥；Chrome 扩展轮询 /next<br/>取走命令"]
+  E --> F["动作在页面里执行"]
+  F --> G["结果，或带错误类与 hint 的失败"]
+  G --> C
+  F --> H["导航开始控制台与网络抓包"]
+  E --> I["会话结束：按 policy.closeOwnTabsOnExit<br/>关掉本会话开的标签页"]
+```
+
+1. **先授权。** 五个工具注册时不活动。`/chrome authorize on` 把它们放进模型的工具列表，`/chrome authorize off` 再移出；授权随会话结束，`policy.authorizeOnStart: true` 让每个会话开场即授权。
+2. **每个会话开自己的窗口。** 会话有自己的浏览器窗口与 target，与你自己的标签页分开；工具从不碰你自己开的标签页。会话结束时，本会话开的标签页按 `policy.closeOwnTabsOnExit` 关闭，默认开。
+3. **调用经本地桥过去。** pi 扩展把命令交给本地桥，配套 Chrome 扩展轮询 `/next` 取走命令并分发到页面。
+4. **五个工具各管一件事。** `chrome_act` 负责交互（navigate、click、type、fill、press、hover、drag、scroll、upload、eval、wait、batch），`chrome_see` 读取页面快照与控制台或网络日志，`chrome_tab` 列出、打开、切换与关闭标签页，`chrome_vision` 截图存到 `screenshot.dir` 并返回路径，`chrome_cdp` 发原始 CDP 调用。
+5. **输入走可信 CDP 事件，读取不做模拟。** 点击与按键走可信 CDP 事件，拒收合成事件的页面照样有反应。窗口不抢焦点；输入落到隐藏页面时，扩展临时开启焦点模拟，让 Chrome 收下输入而不抬升窗口。读取路径不开。
+6. **抓包从导航开始。** 控制台与网络抓包在页面导航时开始，不是从第一次读取开始。
+7. **失败都指下一步。** 每次失败带错误类与一句 `hint`。`/chrome status` 打印桥与会话状态，扩展在轮询时 `connected: yes`。
 
 ## 使用
 

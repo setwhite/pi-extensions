@@ -96,12 +96,32 @@ Add `--no-wait` to return at once, then collect the run later with `agy2pi wait 
 
 ## Features
 
-- The child runs on its own. `spawn` opens a herdr pane, starts a separate `pi` process, delivers the objective and waits for it to settle.
-- It is an ordinary Node program: no `pi install`, no tool registration, no host API. The CLI reuses the herdr core of [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) as a library. `prepack` bundles it with esbuild into `dist/bin.js`.
-- `run.json` is CLI-only cross-process state. A restarted CLI or a fresh CLI process takes an existing CLI run over by bumping `generation`; the older waiter prints `superseded` and exits 0. The pi extension never writes `run.json`, so it never takes a CLI run over.
-- The child pi process writes `result.json`, `questions.json` and `output-<seq>.md`. Both sides read those files, and neither side needs the other's process to be alive.
-- Long text never goes through argv: `--objective-file` or `--objective-stdin` for the task, `--context-file` for background, `--message-file` or `--message-stdin` for a follow-up.
-- `--worktree` gives each child its own checkout, so parallel writers never overwrite each other's files.
+One `spawn` runs from the AGY dispatch to the printed settlement:
+
+```mermaid
+sequenceDiagram
+  participant A as AGY or shell
+  participant L as agy2pi CLI
+  participant C as Child pi in a herdr pane
+  participant D as Runs dir
+  A->>L: spawn --id alpha --objective ...
+  L->>L: validate args, id, slots
+  L->>C: open pane, start pi, deliver objective
+  L-->>A: --no-wait: running + runKey
+  C->>D: result.json, questions.json, output-seq.md
+  L->>D: watch result.json (spawn / wait)
+  Note over L: silent long enough → print stalled, keep waiting
+  D-->>L: next seq settles
+  L-->>A: settlement block, exit 0
+  Note over L,D: another agy2pi bumps generation → older waiter prints superseded
+```
+
+1. **`spawn` opens a pane and starts a child `pi`.** The CLI is an ordinary Node program, bundled with esbuild; it reuses the herdr core of [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) as a library, needs no `pi install` and registers no tool. It validates the arguments, id and slots, opens a herdr pane, starts a separate `pi` process and delivers the objective.
+2. **The child runs on its own.** The child pi process writes `result.json`, `questions.json` and `output-<seq>.md`; both sides read those files, and neither side needs the other's process alive. `--worktree` gives each child its own checkout.
+3. **The CLI waits or returns at once.** Without `--no-wait`, `spawn` blocks until the first turn settles and prints the settlement block: status line, `runKey`, summary and `full text:` path. With `--no-wait` it prints `running` and the runKey. `wait` collects a run later; a run already in a final state reads the disk only.
+4. **Long text avoids argv.** The task uses `--objective`, `--objective-file` or `--objective-stdin`; background uses `--context-file`; follow-ups use `--message-file` or `--message-stdin`.
+5. **A second CLI takes over through `run.json`.** `run.json` is CLI-only cross-process state: a restarted or fresh CLI bumps `generation` to take an existing CLI run over, and the older waiter prints `superseded` and exits 0. The pi extension never writes `run.json`, so it cannot take a CLI run over.
+6. **`steer`, `inspect` and `stop` manage the run.** `steer` interrupts the current turn, then delivers the new message; `inspect` shows one run or the current directory's runs; `stop` cancels and closes the pane, and `--remove-worktree` deletes the checkout. Read the status line, not the exit code: `done`, `needs_input`, `failed` and takeover all exit 0.
 
 The plugin has three parts:
 

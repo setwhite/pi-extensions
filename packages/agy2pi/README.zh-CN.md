@@ -96,12 +96,32 @@ full text: <agent-dir>/pi-herdr-subagents-lite/runs/1796463455247-r1msspcy-alpha
 
 ## 功能
 
-- 子代理自己跑。`spawn` 打开 herdr pane，起一个独立的 `pi` 进程，把任务文本送进去，等它结算。
-- 普通 Node 程序：不需要 `pi install`，不注册工具，不碰宿主 API。CLI 把 [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) 的 herdr 核心当库复用，`prepack` 用 esbuild 打进 `dist/bin.js`。
-- `run.json` 是 CLI 独有的跨进程状态。重启后的 CLI 或新起的 CLI 进程靠递增 `generation` 接管已有的 CLI run，旧等待者打印 `superseded` 并退出 0。pi 扩展从不写 `run.json`，所以它接管不了 CLI 的 run。
-- 子 `pi` 进程写 `result.json`、`questions.json` 与 `output-<seq>.md`。两边都读这些文件，谁都不需要对方的进程活着。
-- 长文本不走 argv：任务用 `--objective-file` 或 `--objective-stdin`，背景用 `--context-file`，追问用 `--message-file` 或 `--message-stdin`。
-- `--worktree` 给每个子代理一份独立检出，并行写文件互不覆盖。
+一次 `spawn` 从 AGY 派发走到打印结算：
+
+```mermaid
+sequenceDiagram
+  participant A as AGY 或终端
+  participant L as agy2pi CLI
+  participant C as herdr pane 里的子 pi
+  participant D as 运行目录
+  A->>L: spawn --id alpha --objective ...
+  L->>L: 校验参数、id 与槽位
+  L->>C: 开 pane、起 pi、送任务
+  L-->>A: --no-wait：running 与 runKey
+  C->>D: result.json、questions.json、output-seq.md
+  L->>D: 盯 result.json（spawn / wait）
+  Note over L: 沉默到超时 → 打印 stalled，继续等
+  D-->>L: 下一个 seq 结算
+  L-->>A: 结算块，退出 0
+  Note over L,D: 另一个 agy2pi 递增 generation → 旧等待者打印 superseded
+```
+
+1. **`spawn` 开 pane、起子 `pi`。** CLI 是 esbuild 打出的普通 Node 程序，把 [pi-herdr-subagents-lite](../pi-herdr-subagents-lite) 的 herdr 核心当库复用；不需要 `pi install`，不注册工具。它校验参数、id 与槽位，打开 herdr pane，起一个独立的 `pi` 进程，把任务送进去。
+2. **子代理自己跑。** 子 `pi` 进程写 `result.json`、`questions.json` 与 `output-<seq>.md`；两边都读这些文件，谁都不需要对方的进程活着。`--worktree` 给每个子代理一份独立检出。
+3. **CLI 等待或立刻返回。** 不加 `--no-wait` 时，`spawn` 阻塞到第一轮结算，打印结算块：状态行、`runKey`、摘要与 `full text:` 路径；加 `--no-wait` 打印 `running` 与 runKey 就退出。`wait` 以后再收；已经到终态的运行只读盘。
+4. **长文本不走 argv。** 任务用 `--objective`、`--objective-file` 或 `--objective-stdin`，背景用 `--context-file`，追问用 `--message-file` 或 `--message-stdin`。
+5. **第二个 CLI 经 `run.json` 接管。** `run.json` 是 CLI 独有的跨进程状态：重启后的或新起的 CLI 递增 `generation` 接管已有的 CLI run，旧等待者打印 `superseded` 并退出 0。pi 扩展从不写 `run.json`，所以接管不了 CLI 的 run。
+6. **`steer`、`inspect`、`stop` 管理运行。** `steer` 打断当前回合再送出消息，`inspect` 显示单个运行或当前目录下的运行，`stop` 取消并关 pane，`--remove-worktree` 删除检出。看状态行，不看退出码：`done`、`needs_input`、`failed` 与让位都退 0。
 
 插件由三部分组成：
 

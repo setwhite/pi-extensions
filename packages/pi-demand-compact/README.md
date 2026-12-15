@@ -56,12 +56,29 @@ Run `/compact` at any time to archive cold history into local pages immediately.
 
 ## Features
 
-- Adds zero tools and zero system-prompt text, intervening only once context reaches the watermark.
-- Applies two-tier degradation at the watermark: first offloads cold oversized tool inputs and outputs via `context_edit` when it frees at least half the window, preserving verbatim dialogue.
-- Falls back to demand-paging compaction when dialogue itself is heavy, writing clean cold pages (thinking stripped, big tools extracted) split preferentially at user-turn boundaries.
-- Stores offloaded tool files by content hash under `<session8>/<owner16>/tools/<toolName>/<hash8>.md` so identical payloads deduplicate and survive `/tree` branch switches.
-- Prewarms page pointers, working memory, and tool hints in the background by reusing the live message prefix cache.
-- Protects every live page and tool file across branches and `context_edit` entries when retention cleanup is enabled.
+Each `turn_end` runs one check; below the lead window the extension adds no tools and no system-prompt text.
+
+```mermaid
+flowchart TD
+  A["turn_end check"] --> B{"context usage"}
+  B -->|below prewarm lead| A
+  B -->|within leadTokens of watermark| P["background prewarm:<br/>page pointers, working memory, tool hints"]
+  B -->|at watermark| C{"cold tools free<br/>half the window?"}
+  C -->|yes| D["tier 1: context_edit offloads<br/>tool inputs and outputs;<br/>dialogue stays verbatim"]
+  C -->|no| E["tier 2: wait for prewarm,<br/>fill missing pages once"]
+  E --> F["write clean cold pages and tool files<br/>split at user-turn boundaries"]
+  F --> G["commit working memory + directory<br/>before the next turn"]
+  P -.-> E
+```
+
+1. **Below the watermark, stay quiet.** No tools, no system-prompt text; each `turn_end` only checks usage.
+2. **Prewarm in the background near the line.** Within `prewarm.leadTokens` of the watermark, the extension reuses the live message prefix cache to produce page pointers, working memory and tool hints. Nothing is written yet.
+3. **At the watermark, try tier 1 first.** Cold oversized tool inputs and outputs are offloaded through `context_edit` when that frees at least half the window; the dialogue stays verbatim.
+4. **Otherwise page the dialogue (tier 2).** Wait for the in-flight prewarm and fill missing pages once, check the cut point and original coverage, then write clean cold pages: `thinking` stripped, big tool inputs and outputs extracted into their own files, pages split preferentially at user-turn boundaries, plus working memory and a directory summary.
+5. **Store tool files by content.** `<session8>/<owner16>/tools/<toolName>/<hash8>.md` deduplicates identical payloads and survives `/tree` branch switches.
+6. **Keep live files protected.** With retention cleanup on, every page, directory index and tool file referenced across branches and `context_edit` entries is kept.
+
+`/compact` takes the same tier 2 path on demand. `Esc` while waiting stops the turn without committing a partial artifact.
 
 ## Usage
 

@@ -87,12 +87,32 @@ Outbound requests follow pi's proxy setting (`httpProxy` or `HTTP(S)_PROXY`).
 
 ## Features
 
-- One of eight search providers: tavily, brave, exa, firecrawl, perplexity, parallel, keenable, deepseek. There is no fallback to another provider.
-- Fetching tries each entry of `fetch.extractors` in order. The default chain is `html` → `jina`, and neither entry needs a key. A missing key, an error or a body under `minChars` falls through to the next entry.
-- GitHub repo, file, directory, issue, pull, release, commit, compare and Actions run pages use `gh` when it is installed and logged in. Other GitHub pages use the extractor chain.
-- For Reddit, only the host changes, to a redlib instance. The extractor chain still fetches the text.
-- Private and loopback addresses are rejected, and every redirect hop is re-checked. The check reads the URL literal only and does no DNS lookup.
-- An oversize result is truncated, and with `context.spillToFile` the full text goes to `<agent-dir>/pi-web-search-lite/spill/<session id>/` and the path comes back for `read`.
+`web_search` picks the configured provider; `web_fetch` runs a fixed chain:
+
+```mermaid
+flowchart TD
+  S["web_search(query, max_results)"] --> SP["configured provider only,<br/>no fallback"]
+  SP --> SR["one block per hit:<br/>index, title, URL, snippet"]
+  F["web_fetch(url, raw?)"] --> SS["reject private and loopback URLs;<br/>re-check every redirect hop"]
+  SS --> R{"raw: true and<br/>fetch.allowRaw: true?"}
+  R -->|yes| RF["return the raw body;<br/>skip handlers and extractor chain"]
+  R -->|no| H{"dedicated page handler?"}
+  H -->|GitHub page| GH["gh when installed and logged in;<br/>a skip falls through"]
+  H -->|Reddit| RD["swap host to redlib instance,<br/>then extractor chain"]
+  H -->|none| EX["extractors in fetch.extractors order<br/>(default html, then jina)"]
+  GH --> EX
+  RD --> EX
+  EX -->|missing key, error, or body under minChars| EX
+  EX --> T["truncate to context caps;<br/>spillToFile writes the full text and returns its path"]
+  RF --> T
+```
+
+1. **`web_search` uses one provider.** One of eight: tavily, brave, exa, firecrawl, perplexity, parallel, keenable, deepseek. There is no fallback to another provider; a missing key or a provider error fails. Hits come back as one block per hit with index, title, URL and snippet.
+2. **`web_fetch` checks the URL first.** Private and loopback addresses are rejected, and every redirect hop is re-checked. The check reads the URL literal only and does no DNS lookup.
+3. **Raw mode skips the pipeline.** With `fetch.allowRaw: true`, `raw: true` returns the raw response body and skips handlers and the extractor chain; only the `context.*` caps apply.
+4. **Dedicated pages go to a handler first.** GitHub repo, file, directory, issue, pull, release, commit, compare and Actions run pages use `gh` when it is installed and logged in; other GitHub pages use the extractor chain. Reddit only swaps the host to a redlib instance, then the extractor chain still fetches the text. A skipped handler prints its reason as a note and falls through.
+5. **The extractor chain tries each entry in order.** The default chain is `html` then `jina`, and neither entry needs a key. A missing key, an error or a body under `minChars` falls through to the next entry; the first usable body wins, and a total failure lists each reason.
+6. **The result is finalized for the model.** Oversize content is truncated at the `context.*` caps. With `context.spillToFile`, the full text goes to `<agent-dir>/pi-web-search-lite/spill/<session id>/` and the path comes back for `read`; startup prunes spill directories untouched for 7 days.
 
 ## Usage
 

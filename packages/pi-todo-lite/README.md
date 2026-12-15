@@ -62,12 +62,27 @@ Press `alt+t` to fold it to one line, `alt+t` again to expand. The table replays
 
 ## Features
 
-- The model side has one tool, `todo(tasks)`. Each call submits the whole table and replaces the old one. `tasks: []` clears the table.
-- Pending tasks take the first lines. Lines past `ui.widget.maxLines` collapse into `+N more`.
-- `ui.mode` picks the display. `overlay` (default) puts the table in a corner overlay that never takes keyboard focus. `status` writes one line to the footer and shows the full table only on `alt+t`.
-- The overlay hides on narrow terminals and leaves one footer line instead. `ui.overlay` sets the anchor, the width, the margins and the width cutoff.
-- `alt+t` folds the overlay to one line (header plus the first in-progress task) and keeps the data.
-- Four commands: `/todos`, `/todos clear`, `/todos export`, `/todos import <file>`.
+One `todo(tasks)` call runs this path:
+
+```mermaid
+flowchart TD
+  A["todo(tasks)"] --> B{"valid whole table?"}
+  B -->|no| B1["reject the whole call,<br/>keep the old table"]
+  B -->|yes| C["append snapshot, then replace the table"]
+  C --> D{"ui.mode"}
+  D -->|overlay (default)| E["corner overlay, never takes focus"]
+  D -->|status| F["one footer line"]
+  E --> G["alt+t folds to one line;<br/>narrow terminal leaves one footer line"]
+  F --> H["alt+t opens the full table"]
+  C --> I["lifecycle.onFinish;<br/>replay after compact, tree switch, --continue"]
+```
+
+1. **The model submits the whole table.** There is one tool, `todo(tasks)`. A bad type, an unknown key, a bad task or a limit overflow fails the whole call and leaves the old table untouched; `tasks: []` clears it.
+2. **A valid call replaces the table.** The snapshot is appended first; only then does the in-memory table change. On restore, the last valid snapshot wins.
+3. **The table renders by `ui.mode`.** `overlay` (the default) puts it in a corner overlay that never takes keyboard focus; `status` writes one footer line and shows the full table only on `alt+t`. Unfinished tasks claim the available lines first, completed ones fill what is left, and the display keeps table order; lines past `ui.widget.maxLines` collapse into `+N more`.
+4. **The overlay yields on narrow terminals.** Below `ui.overlay.minTerminalWidth` only one footer line remains. `alt+t` folds the overlay to one line (header plus the first in-progress task) and expands it again without touching the data.
+5. **A finished table follows `lifecycle.onFinish`.** `clear` (the default) clears it when you send the next message after every task is done; `model` leaves clearing to the model; `keep` keeps the table until a command or the next call. The table replays after compaction, a branch switch or `--continue`.
+6. **Four commands work on the same table.** `/todos` shows it, `/todos clear` empties it, `/todos export` writes a Markdown checklist without overwriting an existing file, and `/todos import <file>` replaces an empty table from a checklist.
 
 ## Usage
 

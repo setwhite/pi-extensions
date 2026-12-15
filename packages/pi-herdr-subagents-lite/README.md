@@ -65,12 +65,30 @@ A new herdr tab opens and the child starts working. Do not wait for it in the sa
 
 ## Features
 
-- A human can take over the pane at any time.
-- `spawn` waits for startup and prompt submission, not task completion. Results go to the outbox before a completed pane closes. Settlements inside `aggregateWindowMs` merge into one message. After the window closes, the next `turn_end` injects it if the main session is busy; otherwise it goes directly to pi.
-- Every turn with a non-empty answer is written to `output-<seq>.md`, one file per turn. The settlement carries that path plus an inline summary cut at `summaryMaxChars`.
-- A silent child is not a hang. `stallWarnMs` is the native timeout of the `agent.wait` long request: when it fires you get one `stalled` notice with the current status and how long the child has been silent. Each silent window warns once; `steer` resets the clock.
-- A child that hits HTTP 429, a rate limit or a quota, or that aborts its turn, settles as `failed` with `errorKind` (`rate_limited`, `aborted` or `error`). The pane stays for takeover, and nothing retries on its own.
-- Depth is capped at one. A child registers only `request_input`; it cannot spawn grandchildren. `worktree: true` gives a child its own checkout.
+One `spawn` runs from the main session to the report:
+
+```mermaid
+sequenceDiagram
+  participant M as Main session
+  participant T as subagent tool
+  participant C as Child pi in a herdr tab
+  participant O as Run files and outbox
+  M->>T: spawn(id, objective)
+  T->>T: check id and maxConcurrent
+  T->>C: create tab, start pi, wait ready, submit prompt
+  T-->>M: return id and status running
+  C->>O: each non-empty turn writes output-seq.md and result.json
+  C->>O: on done, stage the outbox first, then close the pane
+  O->>O: settlements inside aggregateWindowMs merge
+  O-->>M: busy: inject at next turn_end; idle: sendMessage
+```
+
+1. **`spawn` starts a separate pi process.** It checks the id and `maxConcurrent`, creates a herdr tab (and a checkout with `worktree: true`), starts the child pi, waits until it is interactive, submits the objective and returns `{ id, status: "running" }` once the prompt is accepted. It waits for startup and prompt submission, not task completion.
+2. **The child reports on disk.** Every turn with a non-empty answer writes one `output-<seq>.md`; `result.json` carries the settlement. The child registers only `request_input`, and depth is capped at one, so it cannot spawn grandchildren. A human can take over the pane at any time.
+3. **A silent child is not a hang.** `stallWarnMs` is the native timeout of the `agent.wait` long request: when it fires you get one `stalled` notice with the current status and how long the child has been silent. Each silent window warns once; `steer` resets the clock.
+4. **Failures settle with a kind.** A child that hits HTTP 429, a rate limit or a quota, or that aborts its turn settles as `failed` with `errorKind` (`rate_limited`, `aborted` or `error`). The pane stays for takeover and nothing retries on its own; a completed pane closes only after its result is staged in the outbox.
+5. **Settlements merge and are delivered once.** Settlements inside `aggregateWindowMs` become one message. After the window closes, the next `turn_end` injects it if the main session is busy; otherwise it goes directly to pi. Each settlement carries the output path plus an inline summary cut at `summaryMaxChars`.
+6. **`steer`, `inspect` and `stop` manage a run.** `steer` interrupts the current turn with `esc`, waits for idle, then sends the message. `inspect` lists runs without injecting into context. `stop` is idempotent and closes the pane; `removeWorktree: true` deletes the checkout after the pane closes. `done`, `failed` and a plain `stop` never delete a worktree.
 
 ## Usage
 

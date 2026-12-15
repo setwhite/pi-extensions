@@ -65,12 +65,30 @@ User packages:
 
 ## 功能
 
-- 任何时候人都能接管 pane。
-- `spawn` 等待子进程就绪并发出任务，不等任务完成。正常完成时，先把结果写入发件箱，再关闭 pane。落在 `aggregateWindowMs` 内的多条结算合并成一条；窗口关闭后，主会话忙时由下一次 `turn_end` 注入，闲时直接交给 pi。
-- 每轮非空回答写一个 `output-<seq>.md`，一轮一个文件。结算信封带这个路径，外加按 `summaryMaxChars` 截断的内联摘要。
-- 子代理沉默不等于卡死。`stallWarnMs` 是 `agent.wait` 长请求的原生超时：到点给一条 `stalled` 提醒，说明当前状态和沉默时长。每个沉默窗口只提醒一次，`steer` 重置计时。
-- 撞上 HTTP 429、限流或配额，或自己中止回合的子代理，以 `failed` 结算并带 `errorKind`（`rate_limited`、`aborted` 或 `error`）。pane 留着等人接管，不会自动换模型或重试。
-- 深度只有一层：子代理只注册 `request_input`，不能再派子代理。`worktree: true` 给子代理一份独立检出，并行写文件互不覆盖。
+一次 `spawn` 从主会话走到结果回来：
+
+```mermaid
+sequenceDiagram
+  participant M as 主会话
+  participant T as subagent 工具
+  participant C as herdr 标签里的子 pi
+  participant O as 产物与发件箱
+  M->>T: spawn(id, objective)
+  T->>T: 校验 id 与 maxConcurrent
+  T->>C: 建标签、起 pi、等就绪、发任务
+  T-->>M: 返回 id 与 status running
+  C->>O: 每个非空回合写 output-seq.md 与 result.json
+  C->>O: done 时先写发件箱，再关 pane
+  O->>O: 落在 aggregateWindowMs 内的结算合并
+  O-->>M: 忙时下个 turn_end 注入，闲时 sendMessage
+```
+
+1. **`spawn` 起一个独立 pi 进程。** 校验 id 与 `maxConcurrent`，新建 herdr 标签（`worktree: true` 时给子代理一份独立检出），起子 pi 进程，等它到可交互，提交任务，任务被接收后返回 `{ id, status: "running" }`。它等启动与投递，不等任务完成。
+2. **子代理在盘上汇报。** 每轮非空回答写一个 `output-<seq>.md`，一轮一个文件；`result.json` 带结算。子代理只注册 `request_input`，深度只有一层，不能再派子代理。任何时候人都能接管 pane。
+3. **沉默不等于卡死。** `stallWarnMs` 是 `agent.wait` 长请求的原生超时：到点给一条 `stalled` 提醒，带当前状态与沉默时长。每个沉默窗口只提醒一次，`steer` 重置计时。
+4. **失败带类型结算。** 撞上 HTTP 429、限流或配额，或自己中止回合的子代理，以 `failed` 结算并带 `errorKind`（`rate_limited`、`aborted` 或 `error`）。pane 留着等人接管，不会自动重试；正常完成的 pane 先把结果写进发件箱再关。
+5. **结算合并后只投一次。** 落在 `aggregateWindowMs` 内的多条结算合并成一条。窗口关闭后，主会话忙时由下一次 `turn_end` 注入，闲时直接交给 pi。每条结算带输出文件路径，外加按 `summaryMaxChars` 截断的内联摘要。
+6. **`steer`、`inspect`、`stop` 管运行中的子代理。** `steer` 先用 `esc` 打断当前回合，等空闲后再发消息；`inspect` 列出本会话的运行，不往上下文注入内容；`stop` 幂等并关闭 pane，`removeWorktree: true` 在关 pane 后删除检出。`done`、`failed` 和普通 `stop` 默认都不删检出。
 
 ## 使用
 

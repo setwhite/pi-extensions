@@ -62,12 +62,27 @@ Todo 0/3 · 1 doing
 
 ## 功能
 
-- 模型侧只有一个工具 `todo(tasks)`。每次提交整张表并替换旧表，`tasks: []` 清空。
-- 未完成的任务先占行数，超过 `ui.widget.maxLines` 的部分折成 `+N more`。
-- `ui.mode` 选显示方式。`overlay`（默认）把表放进角落浮窗，浮窗永不抢键盘焦点。`status` 只往底栏写一行，按 `alt+t` 才展开全表。
-- 终端太窄时浮窗自动隐藏，只留一行底栏。`ui.overlay` 管锚点、宽度、边距与宽度阈值。
-- `alt+t` 把浮窗折成一行（表头加第一条进行中的任务），数据不动。
-- 四个命令：`/todos`、`/todos clear`、`/todos export`、`/todos import <file>`。
+一次 `todo(tasks)` 调用按这个顺序走：
+
+```mermaid
+flowchart TD
+  A["todo(tasks)"] --> B{"整表有效?"}
+  B -->|否| B1["整次调用报错，旧表不动"]
+  B -->|是| C["先落快照，再替换旧表"]
+  C --> D{"ui.mode"}
+  D -->|overlay（默认）| E["角落浮窗，永不抢焦点"]
+  D -->|status| F["底栏一行"]
+  E --> G["alt+t 折成一行；<br/>窄终端只留一行底栏"]
+  F --> H["alt+t 展开全表"]
+  C --> I["lifecycle.onFinish；<br/>压缩、切分支、--continue 后回放"]
+```
+
+1. **模型每次提交整张表。** 只有一个工具 `todo(tasks)`。类型错、未知键、坏任务或超限都会让整次调用失败，旧表保持原样；`tasks: []` 清空。
+2. **有效调用替换旧表。** 先落快照，成功后才改内存里的表；恢复时最后一条有效快照获胜。
+3. **按 `ui.mode` 渲染。** `overlay`（默认）把表放角落浮窗，永不抢键盘焦点；`status` 只往底栏写一行，按 `alt+t` 才展开全表。未完成任务先占可用行，其余空位按表序补给已完成项；超过 `ui.widget.maxLines` 的部分折成 `+N more`。
+4. **浮窗在窄终端让位。** 终端窄于 `ui.overlay.minTerminalWidth` 时只留一行底栏。`alt+t` 把浮窗折成一行（表头加第一条进行中的任务），再按恢复，数据不动。
+5. **完成后按 `lifecycle.onFinish` 处理。** `clear`（默认）等全部完成后的下一条消息清空；`model` 交给模型自己清；`keep` 留到命令或下一次调用。压缩、切分支与 `--continue` 后表自动回放。
+6. **四个命令操作同一张表。** `/todos` 显示，`/todos clear` 清空，`/todos export` 导出 Markdown 清单且不覆盖已有文件，`/todos import <file>` 从清单替换空表。
 
 ## 使用
 

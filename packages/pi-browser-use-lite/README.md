@@ -71,12 +71,28 @@ The check that costs nothing is `/chrome status`: it prints one `field: value` l
 
 ## Features
 
-- Five tools, each with one job: `chrome_act` for interaction, `chrome_see` for reading, `chrome_tab` for tabs, `chrome_vision` for screenshots, `chrome_cdp` for raw CDP calls.
-- Each session gets its own browser window, and the tools never touch your own tabs. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true, which is the default.
-- The window opens unfocused. When a click or key press hits a hidden page, the extension enables focus emulation so Chrome accepts the input without raising the window. Reads never do this.
-- Input goes through trusted CDP events, so pages that reject synthetic events still react.
-- Console and network capture starts at navigation, not at the first read.
-- The tools stay out of the model's tool list until you run `/chrome authorize on`. Every failure carries a class and a `hint` that says what to do next.
+A session runs through these steps:
+
+```mermaid
+flowchart TD
+  A["/chrome authorize on<br/>or policy.authorizeOnStart: true"] --> B["five chrome_* tools<br/>join the model's tool list"]
+  B --> C["tool call: act / see / tab / vision / cdp"]
+  C --> D["this session's own window and target<br/>(never your own tabs)"]
+  D --> E["local bridge; the Chrome extension<br/>picks the command up by polling /next"]
+  E --> F["the action runs in the page"]
+  F --> G["result, or error with class + hint"]
+  G --> C
+  F --> H["navigate starts console<br/>and network capture"]
+  E --> I["session ends: close own tabs<br/>if policy.closeOwnTabsOnExit"]
+```
+
+1. **Authorize the tools.** The five tools are registered inactive. `/chrome authorize on` puts them into the model's tool list and `/chrome authorize off` removes them again; authorization ends with the session unless `policy.authorizeOnStart` is true.
+2. **Each session drives its own window.** The session gets its own browser window and target, separate from your own tabs; the tools never touch the tabs you opened. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true (the default).
+3. **A call crosses the local bridge.** The pi extension posts a command to the bridge; the companion Chrome extension picks it up by polling `/next` and dispatches it to the page.
+4. **Five tools, one job each.** `chrome_act` interacts (navigate, click, type, fill, press, hover, drag, scroll, upload, eval, wait, batch), `chrome_see` reads snapshots and console or network logs, `chrome_tab` lists, opens, switches and closes tabs, `chrome_vision` saves a screenshot under `screenshot.dir` and returns its path, and `chrome_cdp` sends raw CDP calls.
+5. **Input is trusted; reads are not emulated.** Click and key input goes through trusted CDP events, so pages that reject synthetic events still react. The window opens unfocused; when input hits a hidden page, the extension turns on focus emulation so Chrome accepts it without raising the window. Reads never enable it.
+6. **Capture starts at navigation.** Console and network capture begins when the page navigates, not at the first read.
+7. **Failures say what to do next.** Every failure carries a class and a `hint`. `/chrome status` prints the bridge and session state, including `connected: yes` when the extension is polling.
 
 ## Usage
 

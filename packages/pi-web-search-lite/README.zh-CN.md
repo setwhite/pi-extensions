@@ -87,12 +87,32 @@ Extracted by: extractor firecrawl
 
 ## 功能
 
-- 八个搜索源任选其一：tavily、brave、exa、firecrawl、perplexity、parallel、keenable、deepseek。不自动换源。
-- 抓取按 `fetch.extractors` 顺序逐个试，默认链是 `html` → `jina`，两档都不需要 key。缺 key、报错或正文短于 `minChars` 就落到下一档。
-- GitHub 的仓库、文件、目录、issue、pull、release、commit、compare 与 Actions run 页面在 `gh` 可用且已登录时走 `gh`，其他 GitHub 页面走提取器链。
-- Reddit 只换主机名，指向 redlib 实例，正文仍交给提取器链。
-- 私有地址与回环地址一律拒绝，每次重定向都重新检查。检查只看 URL 字面，不做 DNS 解析。
-- 结果超长会截断；开着 `context.spillToFile` 时全文落到 `<agent-dir>/pi-web-search-lite/spill/<session id>/`，并把路径交回给 `read`。
+`web_search` 只用配置好的搜索源；`web_fetch` 按固定链路执行：
+
+```mermaid
+flowchart TD
+  S["web_search(query, max_results)"] --> SP["只用配置的搜索源，<br/>不自动换源"]
+  SP --> SR["每条结果一块：<br/>序号、标题、URL、摘要"]
+  F["web_fetch(url, raw?)"] --> SS["拒绝私有与回环地址；<br/>每次重定向重新检查"]
+  SS --> R{"raw: true 且<br/>fetch.allowRaw: true?"}
+  R -->|是| RF["返回原始响应体；<br/>跳过 handler 与提取器链"]
+  R -->|否| H{"命中专用页面 handler?"}
+  H -->|GitHub 页面| GH["gh 可用且已登录时走 gh；<br/>跳过则顺延"]
+  H -->|Reddit| RD["主机名换成 redlib 实例，<br/>正文仍走提取器链"]
+  H -->|都不命中| EX["按 fetch.extractors 顺序逐个试<br/>（默认 html 后 jina）"]
+  GH --> EX
+  RD --> EX
+  EX -->|缺 key、报错或正文短于 minChars| EX
+  EX --> T["按 context 上限截断；<br/>spillToFile 写全文并返回路径"]
+  RF --> T
+```
+
+1. **`web_search` 只用选定的搜索源。** 八个选一：tavily、brave、exa、firecrawl、perplexity、parallel、keenable、deepseek。不自动换源：缺 key 或搜索源报错就直接失败。每条命中一个块，带序号、标题、URL 与摘要。
+2. **`web_fetch` 先检查 URL。** 私有地址与回环地址一律拒绝，每次重定向都重新检查。检查只看 URL 字面，不做 DNS 解析。
+3. **raw 模式跳过后续链路。** 开着 `fetch.allowRaw: true` 时，`raw: true` 直接返回原始响应体，跳过 handler 与提取器链，只受 `context.*` 上限约束。
+4. **专用页面先交给 handler。** GitHub 的仓库、文件、目录、issue、pull、release、commit、compare 与 Actions run 页面在 `gh` 可用且已登录时走 `gh`，其他 GitHub 页面走提取器链。Reddit 只把主机名换成 redlib 实例，正文仍交给提取器链。handler 跳过时打出原因并顺延。
+5. **提取器链按顺序逐个试。** 默认链是 `html` 后 `jina`，两档都不需要 key。缺 key、报错或正文短于 `minChars` 就落到下一档；第一个可用的正文获胜，全部失败时汇总每一档的原因。
+6. **结果收尾后交给模型。** 超过 `context.*` 上限的内容截断；开着 `context.spillToFile` 时全文落到 `<agent-dir>/pi-web-search-lite/spill/<session id>/`，并把路径交回给 `read`；启动时清理 7 天未动过的 spill 目录。
 
 ## 使用
 

@@ -76,12 +76,27 @@ Press `Esc` instead and the turn ends at once: the model gets no answers and no 
 
 ## Features
 
-- Single select and multi select in one dialog. A digit picks or toggles that option.
-- Every question carries a `+ Custom…` row for free text, and `e` opens a note on the focused option.
-- Options can carry Markdown previews; wide terminals show them beside the options, narrow ones stack them.
-- `Ctrl+Enter` submits the answered questions and marks the rest as skipped. `Ctrl+]` folds the panel to one line and keeps focus, answers and drafts.
-- `Esc` aborts the turn. In the chat the call is one line, `Ctrl+O` expands the full result.
-- The dialog takes the editor slot and its height is capped by `ui.maxHeightRatio`, so the chat keeps its lines.
+One `ask` call runs in this order:
+
+```mermaid
+flowchart TD
+  A["ask(questions)"] --> B["validate 1 to limits.maxQuestions questions,<br/>1 to limits.maxOptions options each"]
+  B --> C["dialog takes the editor slot,<br/>height capped by ui.maxHeightRatio"]
+  C --> D["answer in place:<br/>1–9 pick or toggle, Enter advance,<br/>e note, + Custom… free text"]
+  D -->|Ctrl+]| E["fold to one line;<br/>keep focus, answers and drafts"]
+  E --> D
+  D --> F{"exit"}
+  F -->|Ctrl+Enter| G["submit answered questions,<br/>rest marked skipped"]
+  F -->|Esc| H["abort the turn:<br/>no answers, no second reply"]
+  G --> I["chat: one line per answer;<br/>Ctrl+O expands the full result"]
+```
+
+1. **The call opens one dialog.** The model sends up to `limits.maxQuestions` questions (default 4), each with 1 to `limits.maxOptions` options (default 6). The dialog takes the editor slot, never the chat lines, and its height is capped by `ui.maxHeightRatio`.
+2. **Answer in place.** Single select and multi select share the dialog. Digits `1`–`9` pick an option or toggle it in multi select, `Enter` picks and advances (or toggles; finish on Confirm), and `Tab` or arrows switch questions. Every question carries a `+ Custom…` row for free text, and `e` opens a note on the focused option.
+3. **Options can carry Markdown previews.** Wide terminals show the preview beside the options (cutoff `ui.preview.minSideBySideWidth`), narrow ones stack it below.
+4. **Folding keeps state.** `Ctrl+]` folds the panel to one line and keeps focus, answers and drafts; press again to expand. `Ctrl+Enter` submits the answered questions and marks the rest as skipped.
+5. **Two exits.** `Esc` aborts the turn: the model gets no answers and no second reply. Otherwise the chat gets one line per answer, the call itself stays one line, and `Ctrl+O` expands the full result.
+6. **Outside the TUI the tool refuses.** `ask` throws and tells the model not to retry.
 
 ## Usage
 
