@@ -2,6 +2,7 @@ import type {
 	AgentBeforeSettleEvent,
 	AgentBeforeSettleEventResult,
 	ExtensionContext,
+	TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import { toolPath } from "../pages/index.ts";
 import { planToolOffload, reachedWatermark } from "../plan/index.ts";
@@ -11,7 +12,7 @@ import { fromPrepared } from "./details.ts";
 import { estimatePointerTokens, writeToolOffloads } from "./offload.ts";
 import { pageTarget } from "./paths.ts";
 import { preflight } from "./preflight.ts";
-import { discardPrewarm } from "./prewarm.ts";
+import { discardPrewarm, triggerPrewarm, waitForCoverage } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
 import {
 	formatTokens,
@@ -25,12 +26,19 @@ import type { State, WiringOptions } from "./types.ts";
 export async function settle(
 	state: State,
 	ctx: ExtensionContext,
-	event: AgentBeforeSettleEvent,
+	event: AgentBeforeSettleEvent | TurnEndEvent,
 	options: WiringOptions,
-	escapeSignal: AbortSignal | undefined,
+	escapeSignal?: AbortSignal,
 ): Promise<AgentBeforeSettleEventResult | undefined> {
 	const config = state.config;
-	if (config?.watermark.enabled !== true || event.outcome !== "completed")
+	if (
+		!config?.watermark.enabled ||
+		event.outcome !== "completed" ||
+		(event.type === "agent_before_settle" && state.turnLeaf !== undefined) ||
+		event.entries.some(
+			(entry) => entry.type === "compaction" || entry.type === "context_edit",
+		)
+	)
 		return undefined;
 	const hostSignal = ctx.signal;
 	const signal =
@@ -39,11 +47,14 @@ export async function settle(
 			: (escapeSignal ?? hostSignal);
 
 	const current = snapshot(ctx, config, state);
-	if (
-		!current ||
-		!reachedWatermark(config, current.contextWindow, current.history)
-	)
+	if (!current) return undefined;
+	if (!reachedWatermark(config, current.contextWindow, current.history)) {
+		if (event.type === "turn_end")
+			await triggerPrewarm(state, ctx, event, options, current);
 		return undefined;
+	}
+	if (event.type === "turn_end")
+		state.turnLeaf = ctx.sessionManager.getLeafId();
 
 	// 一级降级：只换出冷区大工具输入输出；够降就停，完整保留全部对话。
 	const target = pageTarget(config, ctx, options);
@@ -67,33 +78,10 @@ export async function settle(
 			state.skips += 1;
 			return undefined;
 		}
-		let toolHints: Readonly<Record<string, string>> | undefined;
-		if (current.key !== undefined) {
-			const { controller } = state;
-			if (controller?.hasInflight(current.key)) {
-				notifyProgress(
-					ctx,
-					escapeSignal
-						? "Waiting for archive… · Esc to skip"
-						: "Waiting for archive…",
-					config,
-				);
-				const waited = await controller.wait(
-					current.key,
-					config.prewarm.waitMs,
-					signal,
-				);
-				if (controller !== state.controller) return undefined;
-				if (signal?.aborted || waited.kind === "aborted") {
-					discardPrewarm(state);
-					state.skips += 1;
-					return undefined;
-				}
-				if (waited.kind === "ready") toolHints = waited.artifact.toolHints;
-			} else {
-				toolHints = controller?.readyFor(current.key)?.toolHints;
-			}
-		}
+		// 一级无需为语义提示阻塞下一轮，未就绪时使用工具自身的描述。
+		const toolHints = current.key
+			? state.controller?.readyFor(current.key)?.toolHints
+			: undefined;
 		try {
 			const { edits, toolFiles } = await writeToolOffloads(
 				ctx,
@@ -110,7 +98,7 @@ export async function settle(
 				state.projectionCache = undefined;
 				state.settleNotice = `Offloaded ${toolCount(edits.length)} · freed ${formatTokens(level1.freedTokens)}`;
 				discardPrewarm(state);
-				return { entries: edits };
+				return { entries: [...event.entries, ...edits] };
 			}
 		} catch (error) {
 			discardPrewarm(state);
@@ -123,6 +111,10 @@ export async function settle(
 	let waited: PrewarmWait | undefined;
 	if (options.prepared && !signal?.aborted) {
 		artifact = fromPrepared(current, options.prepared(ctx));
+	} else if (!signal?.aborted && event.type === "turn_end") {
+		waited = await waitForCoverage(state, ctx, options, current, signal, event);
+		// 切换会话已清空本轮标记，旧请求不能作废新会话的预热。
+		if (state.turnLeaf === undefined) return undefined;
 	} else if (!signal?.aborted && current.key !== undefined) {
 		const { controller } = state;
 		const { key } = current;
@@ -140,8 +132,8 @@ export async function settle(
 			: { kind: "none" };
 		// 切换会话后，本次等待不能更新新会话的跳过次数。
 		if (controller !== state.controller) return undefined;
-		if (waited.kind === "ready") artifact = waited.artifact;
 	}
+	if (waited?.kind === "ready") artifact = waited.artifact;
 	if (signal?.aborted) {
 		discardPrewarm(state);
 		state.skips += 1;
@@ -169,6 +161,10 @@ export async function settle(
 	state.projectionCache = undefined;
 	discardPrewarm(state);
 	return {
-		entries: [...result.edits, { type: "compaction", ...result.compaction }],
+		entries: [
+			...event.entries,
+			...result.edits,
+			{ type: "compaction", ...result.compaction },
+		],
 	};
 }

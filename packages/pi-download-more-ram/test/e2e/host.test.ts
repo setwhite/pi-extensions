@@ -263,7 +263,49 @@ function compactionEffects({
 	};
 }
 
-it("skips watermark compaction on terminal Esc without moving the wait before settlement", async () => {
+it("commits before the next turn in the same run and keeps other drafts", async () => {
+	let turns = 0;
+	let ends = 0;
+	let compactedBeforeNextTurn = false;
+	const { session, manager } = await startSession(600, {
+		beforeRam: (pi) => {
+			pi.on("turn_end", () => {
+				if (++turns !== 3) return;
+				return {
+					entries: [
+						{
+							type: "custom_message" as const,
+							customType: "test-followup",
+							content: "Continue.",
+							display: false,
+						},
+					],
+					continue: true,
+				};
+			});
+			pi.on("turn_start", (_event, ctx) => {
+				if (turns === 3 && ends === 2)
+					compactedBeforeNextTurn =
+						ctx.sessionManager.getLeafEntry()?.type === "compaction";
+			});
+			pi.on("agent_end", () => {
+				ends += 1;
+			});
+		},
+	});
+	await fillHistory(session);
+	expect(compactedBeforeNextTurn).toBe(true);
+	expect(turns).toBe(4);
+	expect(ends).toBe(3);
+	expect(
+		manager.getEntries().filter((entry) => entry.type === "compaction"),
+	).toHaveLength(1);
+	expect(manager.getEntries()).toContainEqual(
+		expect.objectContaining({ customType: "test-followup" }),
+	);
+});
+
+it("stops on Esc during turn_end and suggests /compact without writing", async () => {
 	let release = (): void => undefined;
 	const prewarmGate = new Promise<void>((resolve) => {
 		release = resolve;
@@ -290,7 +332,7 @@ it("skips watermark compaction on terminal Esc without moving the wait before se
 	try {
 		await vi.waitFor(() => {
 			expect(notify).toHaveBeenCalledWith(
-				"RAM · Waiting for archive… · Esc to skip",
+				"RAM · Waiting for archive… · Esc to stop",
 				"info",
 			);
 			expect(status).not.toHaveBeenCalled();
@@ -304,6 +346,10 @@ it("skips watermark compaction on terminal Esc without moving the wait before se
 		]);
 		release();
 		await Promise.all([prompt, fetchModel.mock.results.at(-1)?.value]);
+		expect(notify).toHaveBeenCalledWith(
+			expect.stringContaining("/compact"),
+			"info",
+		);
 
 		expect({
 			settlementsWhenWaiting,
@@ -311,7 +357,7 @@ it("skips watermark compaction on terminal Esc without moving the wait before se
 			settledBeforeReply,
 			...compactionEffects(fixture),
 		}).toEqual({
-			settlementsWhenWaiting: 3,
+			settlementsWhenWaiting: 2,
 			aborted: true,
 			settledBeforeReply: true,
 			pagesPresent: false,
@@ -328,7 +374,7 @@ it.each([
 	{ key: "Esc", input: "\x1b[27;1:1u", skip: true },
 	{ key: "Enter", input: "\r", skip: false },
 ])(
-	"handles $key in an earlier settle dialog with prewarm ready",
+	"keeps the turn_end compaction when $key closes a later settle dialog",
 	async ({ input, skip }) => {
 		let release = (): void => undefined;
 		const prewarmGate = new Promise<void>((resolve) => {
@@ -378,9 +424,9 @@ it.each([
 		try {
 			await vi.waitFor(() => expect(dialogOpen).toBe(true));
 			expect(compactionEffects(fixture)).toEqual({
-				pagesPresent: false,
-				entries: [],
-				tokens: 0,
+				pagesPresent: true,
+				entries: ["compaction"],
+				tokens: 15,
 			});
 			// A Kitty Escape release is not a key press and must not skip compaction.
 			terminal.type("\x1b[27;1:3u");
@@ -391,55 +437,67 @@ it.each([
 
 		expect(answer).toBe(skip ? undefined : "Finish");
 		expect(aborted).toBe(false);
-		expect(compactionEffects(fixture)).toEqual(
-			skip
-				? { pagesPresent: false, entries: [], tokens: 0 }
-				: { pagesPresent: true, entries: ["compaction"], tokens: 15 },
-		);
+		expect(compactionEffects(fixture)).toEqual({
+			pagesPresent: true,
+			entries: ["compaction"],
+			tokens: 15,
+		});
 		expect(status).not.toHaveBeenCalled();
 		expect(
 			notify.mock.calls.filter(([message]) =>
 				message.startsWith("RAM · Compacted"),
 			),
-		).toEqual(skip ? [] : [["RAM · Compacted · 1 page total", "info"]]);
-		if (skip) {
-			await fillHistory(session, "d");
-			expect(compactionEffects(fixture)).toEqual({
-				pagesPresent: true,
-				entries: ["compaction"],
-				tokens: 15,
-			});
-		}
+		).toEqual([["RAM · Compacted · 1 page total", "info"]]);
 	},
 );
 
-it("waits for a pending prewarm on manual compaction without a second request", async () => {
-	let release = (): void => undefined;
-	const prewarmGate = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	const { session, manager, fetchModel } = await startSession(
-		MANUAL_WATERMARK,
-		{
-			prewarmGate,
-			beforeRam: (pi) => {
-				pi.on("session_before_compact", () => {
-					setImmediate(release);
-				});
+it.each([
+	{ hotZone: 450, missing: 0, firstHot: "b" },
+	{ hotZone: 150, missing: 1, firstHot: "c" },
+])(
+	"manual compaction fills only missing pages with a $hotZone-token hot zone",
+	async ({ hotZone, missing, firstHot }) => {
+		let release = (): void => undefined;
+		const prewarmGate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const { session, manager, fetchModel } = await startSession(
+			MANUAL_WATERMARK,
+			{
+				hotZone,
+				prewarmGate,
+				beforeRam: (pi) => {
+					pi.on("session_before_compact", () => {
+						setImmediate(release);
+					});
+				},
 			},
-		},
-	);
-	await fillHistory(session);
-	const requests = fetchModel.mock.calls.length;
+		);
+		await fillHistory(session);
+		const requests = fetchModel.mock.calls.length;
 
-	await session.compact();
+		await session.compact();
 
-	expect(manager.getLeafEntry()).toMatchObject({
-		type: "compaction",
-		details: { kind: KIND },
-	});
-	expect(fetchModel).toHaveBeenCalledTimes(requests);
-});
+		expect(manager.getLeafEntry()).toMatchObject({
+			type: "compaction",
+			details: { kind: KIND },
+		});
+		expect(requests).toBe(4);
+		expect(fetchModel).toHaveBeenCalledTimes(requests + missing);
+		const firstKept = manager
+			.getEntries()
+			.find(
+				(entry) =>
+					entry.type === "message" &&
+					entry.message.role === "user" &&
+					JSON.stringify(entry.message.content).includes(firstHot.repeat(400)),
+			);
+		expect(firstKept).toBeDefined();
+		expect(manager.getLeafEntry()).toMatchObject({
+			firstKeptEntryId: firstKept?.id,
+		});
+	},
+);
 
 it("builds a missing directory once for manual compaction before the prewarm threshold", async () => {
 	const { session, manager, fetchModel } = await startSession(2_000);
@@ -480,7 +538,7 @@ it("commits a ready manual compaction below the watermark without a model reques
 	expect(status).not.toHaveBeenCalled();
 });
 
-it.each(["settlement", "manual"])(
+it.each(["turn_end", "manual"])(
 	"counts prewarm usage once after %s compaction",
 	async (mode) => {
 		const manual = mode === "manual";

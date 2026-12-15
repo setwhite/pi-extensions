@@ -7,7 +7,7 @@ import { type Snapshot, uncoveredEntries } from "./project.ts";
 
 type Mode = "settle" | "manual" | "auto";
 
-/** 两个入口共用准入和压缩内容；只有收尾事件能同时提交 context_edit。 */
+/** 两个入口共用准入和压缩内容；只有回合边界事件能同时提交 context_edit。 */
 export function preflight(
 	snapshot: Snapshot,
 	artifact: CompactionInput,

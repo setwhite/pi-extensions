@@ -6,6 +6,7 @@ import type { PrewarmStream } from "../../src/prewarm/index.ts";
 import { append, prepared, setup } from "./host.ts";
 import {
 	answer,
+	endTurn,
 	pendingAnswer,
 	prewarmEntries,
 	startPrewarm,
@@ -13,6 +14,49 @@ import {
 } from "./prewarm.ts";
 
 describe("prewarm wiring", () => {
+	it("does not wait twice when turn_end times out before settlement", async () => {
+		const stream = vi.fn(pendingAnswer);
+		const { manager, host, configPath, pagesDir } = await setup({
+			stream,
+			prewarm: { waitMs: 10 },
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		expect(await endTurn(host)).toEqual([undefined]);
+		await host.fire("agent_end");
+		expect(
+			await host.fire("agent_before_settle", { outcome: "completed" }),
+		).toEqual([undefined]);
+		expect(
+			host.progress.filter((line) => line.includes("Waiting")),
+		).toHaveLength(1);
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(host.notifications).toHaveLength(1);
+		expect(existsSync(pagesDir)).toBe(false);
+		await host.fire("session_shutdown");
+	});
+
+	it.each([900, 1000])(
+		"never starts a request after abort at %i tokens",
+		async (tokens) => {
+			const stream = vi.fn(pendingAnswer);
+			const { manager, host, configPath, pagesDir } = await setup({
+				tokens,
+				stream,
+			});
+			prewarmEntries(manager);
+			createWiring({ configPath })(host.api);
+			await host.fire("turn_end", { outcome: "aborted" });
+			await host.fire("agent_end");
+			await host.fire("agent_settled", { aborted: true });
+			expect(stream).not.toHaveBeenCalled();
+			expect(existsSync(pagesDir)).toBe(false);
+			expect(host.progress).toEqual(
+				tokens === 900 ? [] : [expect.stringContaining("/compact")],
+			);
+		},
+	);
+
 	it.each(["warn", "silent"] as const)(
 		"skips on prewarm timeout and respects the %s log level",
 		async (logLevel) => {

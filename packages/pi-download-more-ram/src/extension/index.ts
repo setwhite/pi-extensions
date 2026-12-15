@@ -4,9 +4,11 @@ import type {
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { type Config, loadConfig } from "../config/index.ts";
+import { reachedWatermark } from "../plan/index.ts";
 import { compact } from "./compact.ts";
 import { ownDetails } from "./details.ts";
-import { discardPrewarm, triggerPrewarm } from "./prewarm.ts";
+import { discardPrewarm } from "./prewarm.ts";
+import { snapshot } from "./project.ts";
 import { settle } from "./settle.ts";
 import { notifyProgress, pageCount } from "./status.ts";
 import { messageOf } from "./text.ts";
@@ -27,9 +29,16 @@ export function createWiring(
 			settlement = undefined;
 		};
 
+		// turn_end 返回草稿时宿主尚未写入；下一轮开始或本次运行结束才可确认。
+		const confirmTurn = (ctx: ExtensionContext): void => {
+			if (state.turnLeaf === undefined) return;
+			showBoundary(ctx, state, state.turnLeaf);
+		};
+
 		pi.on("session_start", (_event, ctx) => {
 			resetSettlement();
 			state.config = undefined;
+			state.turnLeaf = undefined;
 			state.projectionCache = undefined;
 			state.settleNotice = undefined;
 			ensureConfig(state, options, ctx);
@@ -39,13 +48,25 @@ export function createWiring(
 
 		pi.on("turn_end", async (event, ctx) => {
 			ensureConfig(state, options, ctx);
-			await triggerPrewarm(state, ctx, event, options);
+			return settle(state, ctx, event, options);
 		});
 
-		pi.on("agent_start", resetSettlement);
-		pi.on("agent_end", (_event, ctx) => {
+		pi.on("agent_start", () => {
 			resetSettlement();
-			if (ctx.mode !== "tui" || state.config?.watermark.enabled !== true)
+			state.turnLeaf = undefined;
+		});
+		pi.on("turn_start", (_event, ctx) => {
+			confirmTurn(ctx);
+			state.turnLeaf = undefined;
+		});
+		pi.on("agent_end", (_event, ctx) => {
+			confirmTurn(ctx);
+			resetSettlement();
+			if (
+				state.turnLeaf !== undefined ||
+				ctx.mode !== "tui" ||
+				state.config?.watermark.enabled !== true
+			)
 				return;
 
 			// 提前监听，避免在其他收尾处理器尚未返回时漏掉 Esc。
@@ -62,15 +83,33 @@ export function createWiring(
 		});
 		pi.on("agent_settled", (event, ctx) => {
 			const before = settlement?.leafId;
-			const notice = state.settleNotice;
-			state.settleNotice = undefined;
 			resetSettlement();
-			// 边界草稿没有 session_compact 回执，不能把原来的叶子误报成本轮成果。
-			if (event.aborted || before === undefined) return;
-			const leaf = ctx.sessionManager.getLeafEntry();
-			if (leaf?.id === before) return;
-			if (leaf?.type === "compaction") showArchive(ctx, leaf, state.config);
-			else if (notice) notifyProgress(ctx, notice, state.config);
+			const skippedTurn =
+				state.turnLeaf !== undefined &&
+				state.turnLeaf === ctx.sessionManager.getLeafId();
+			state.turnLeaf = undefined;
+			if (event.aborted || skippedTurn) {
+				state.settleNotice = undefined;
+				const config = state.config;
+				if (
+					ctx.mode !== "tui" ||
+					!config?.watermark.enabled ||
+					!config.ui.notices
+				)
+					return;
+				const current = snapshot(ctx, config, state);
+				if (
+					current &&
+					reachedWatermark(config, current.contextWindow, current.history)
+				)
+					notifyProgress(
+						ctx,
+						"Context at watermark. Run /compact to free space.",
+						config,
+					);
+				return;
+			}
+			if (before !== undefined) showBoundary(ctx, state, before);
 		});
 
 		pi.on("agent_before_settle", async (event, ctx) => {
@@ -85,6 +124,7 @@ export function createWiring(
 
 		pi.on("session_compact", (event, ctx) => {
 			state.projectionCache = undefined;
+			state.turnLeaf = undefined;
 			state.settleNotice = undefined;
 			discardPrewarm(state);
 			state.skips = 0;
@@ -92,6 +132,7 @@ export function createWiring(
 		});
 
 		const abort = (): void => {
+			state.turnLeaf = undefined;
 			state.projectionCache = undefined;
 			state.settleNotice = undefined;
 			resetSettlement();
@@ -105,6 +146,20 @@ export function createWiring(
 }
 
 export default createWiring();
+
+function showBoundary(
+	ctx: ExtensionContext,
+	state: State,
+	before: string | null,
+): void {
+	const notice = state.settleNotice;
+	state.settleNotice = undefined;
+	const leaf = ctx.sessionManager.getLeafEntry();
+	if (!leaf || leaf.id === before) return;
+	if (leaf.type === "compaction") showArchive(ctx, leaf, state.config);
+	else if (leaf.type === "context_edit" && notice)
+		notifyProgress(ctx, notice, state.config);
+}
 
 function showArchive(
 	ctx: ExtensionContext,

@@ -7,7 +7,7 @@ import type { CompactionInput } from "../prewarm/index.ts";
 import { commitArtifact } from "./artifact.ts";
 import { fromPrepared } from "./details.ts";
 import { preflight } from "./preflight.ts";
-import { manualPrewarm } from "./prewarm.ts";
+import { waitForCoverage } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
 import { log } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
@@ -40,7 +40,7 @@ export async function compact(
 	if (options.prepared) {
 		artifact = fromPrepared(current, options.prepared(ctx));
 	} else if (manual) {
-		const result = await manualPrewarm(
+		const result = await waitForCoverage(
 			state,
 			ctx,
 			options,

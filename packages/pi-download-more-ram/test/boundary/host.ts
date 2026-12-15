@@ -127,6 +127,7 @@ export interface Host {
 	records: Parameters<ExtensionAPI["appendUsage"]>[0][];
 	notifications: { message: string; type?: string }[];
 	progress: string[];
+	usage: ContextUsage;
 	fire(event: string, payload?: Record<string, unknown>): Promise<unknown[]>;
 }
 
@@ -186,10 +187,13 @@ export function hostOf(
 		records,
 		notifications,
 		progress,
+		usage,
 		async fire(event, payload = {}) {
 			const results: unknown[] = [];
 			for (const handler of handlers.get(event) ?? []) {
-				results.push(await handler({ type: event, ...payload }, ctx));
+				results.push(
+					await handler({ type: event, entries: [], ...payload }, ctx),
+				);
 			}
 			return results;
 		},

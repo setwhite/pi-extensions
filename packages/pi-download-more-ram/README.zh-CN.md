@@ -37,7 +37,7 @@ User packages:
 
 像平时一样启动 pi 对话；上下文未接近水位线（默认 `131072` token）前，扩展零干预。
 
-接近水位线时，后台预热会在对话通知区报告进度，并在回合收尾时自动执行降级：
+接近水位线时，后台预热会在对话通知区报告进度，每个 `turn_end` 都检查水位，无需等待 Agent 停止：
 
 ```text
 RAM · Preparing 2 pages, 3 tools…
@@ -68,9 +68,9 @@ RAM · Offloaded 3 tools · freed 72K
 
 | 操作 | 行为 |
 | --- | --- |
-| 自动收尾 | 到达水位线时，若满足 `tools.minSavingsTokens` 与 `tools.targetTokens` 先执行一级冷区大工具卸载；否则提交预热冷页与精简目录。 |
+| 每轮结束 | 达到水位线时，若满足 `tools.minSavingsTokens` 与 `tools.targetTokens` 就卸载冷区大工具；否则等待预热并补齐缺页，压缩后再进入下一轮。 |
 | `/compact` | 接管手动压缩，等待在途预热或补齐缺页，写入工作记忆与冷页目录。 |
-| 等待时按 `Esc` | 跳过本轮等待且零写盘；连续跳过达 `compaction.maxSkips` 次后放行原生压缩。 |
+| 运行或等待预热时按 `Esc` | 停止运行，不提交等待中的压缩。停下后若仍达到水位线，提示使用 `/compact`。 |
 
 ### 本地文件
 

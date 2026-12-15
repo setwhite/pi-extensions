@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createWiring } from "../../src/index.ts";
 import { pagePathFor } from "../../src/pages/index.ts";
 import { append, prepared, setup } from "./host.ts";
-import { answer, finishPrewarm, settleCompaction } from "./prewarm.ts";
+import { answer, endTurn, finishPrewarm, settleCompaction } from "./prewarm.ts";
 
 describe("agent_before_settle", () => {
 	it("replaces an oversized hot-zone tool result with one pointer and writes its page", async () => {
@@ -262,11 +262,7 @@ describe("agent_before_settle", () => {
 			)) as never;
 		createWiring({ configPath, prewarm: { stream } })(host.api);
 		await finishPrewarm(host);
-		await host.fire("agent_end");
-
-		const [result] = (await host.fire("agent_before_settle", {
-			outcome: "completed",
-		})) as [AgentBeforeSettleEventResult];
+		const [result] = (await endTurn(host)) as [AgentBeforeSettleEventResult];
 
 		// 纯一级：只有 context_edit，不写 compaction，对话全文保留。
 		expect(result?.entries?.map((entry) => entry.type)).toEqual([
@@ -304,10 +300,10 @@ describe("agent_before_settle", () => {
 		expect(existsSync(inputPath ?? "")).toBe(true);
 		expect(await readFile(inputPath ?? "", "utf8")).toContain("c".repeat(100));
 
-		// 模拟宿主提交 context_edit 并触发 agent_settled 简洁提示。
+		// 模拟宿主提交 context_edit 并在下一轮开始时确认。
 		manager.appendContextEdit(inputEdit.targetId, inputEdit.replacement);
 		manager.appendContextEdit(outputEdit.targetId, outputEdit.replacement);
-		await host.fire("agent_settled", { aborted: false });
+		await host.fire("turn_start");
 		expect(host.progress.at(-1)).toMatch(/^RAM · Offloaded 2 tools · freed /);
 
 		// /tree 回到分叉点前，context_edit 自动失效，原文无损还原。

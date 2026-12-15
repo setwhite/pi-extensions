@@ -8,7 +8,7 @@ import { PrewarmController, type PrewarmWait } from "../prewarm/index.ts";
 import { prewarmDirectory } from "./details.ts";
 import { planPrewarmPages } from "./page.ts";
 import { pageTarget } from "./paths.ts";
-import { type Snapshot, snapshot, uncoveredEntries } from "./project.ts";
+import { type Snapshot, uncoveredEntries } from "./project.ts";
 import { log, notifyProgress, pageCount, toolCount } from "./status.ts";
 import { messageOf } from "./text.ts";
 import { collectPrewarmTools } from "./tools.ts";
@@ -40,20 +40,14 @@ export async function triggerPrewarm(
 	ctx: ExtensionContext,
 	event: TurnEndEvent,
 	options: WiringOptions,
+	current: Snapshot,
 ): Promise<void> {
-	const config = state.config;
+	const { config } = current;
 	const signal = ctx.signal;
-	const messages = event.context?.llmMessages;
-	if (
-		!config?.watermark.enabled ||
-		signal?.aborted ||
-		options.prepared ||
-		!messages?.length
-	)
+	const messages = event.context.llmMessages;
+	if (!current.key || signal?.aborted || options.prepared || !messages.length)
 		return;
 
-	const current = snapshot(ctx, config, state);
-	if (!current?.key) return;
 	const { contextWindow, history } = current;
 	const watermark = effectiveWatermark(config, contextWindow);
 	const rawLead =
@@ -92,12 +86,14 @@ export async function triggerPrewarm(
 	if (progress.length) notifyProgress(ctx, progress.join(" · "), config);
 }
 
-export async function manualPrewarm(
+/** 到线和手动压缩都先等在途请求，再在同一截止时间内补齐新冷页。 */
+export async function waitForCoverage(
 	state: State,
 	ctx: ExtensionContext,
 	options: WiringOptions,
 	current: Snapshot,
-	signal: AbortSignal,
+	signal: AbortSignal | undefined,
+	turn?: TurnEndEvent,
 ): Promise<PrewarmWait> {
 	const { key, config } = current;
 	if (!key) return { kind: "none" };
@@ -106,7 +102,13 @@ export async function manualPrewarm(
 	let notified = false;
 	const wait = async (): Promise<PrewarmWait> => {
 		if (!notified && controller.hasInflight(key)) {
-			notifyProgress(ctx, "Waiting for archive…", config);
+			notifyProgress(
+				ctx,
+				turn && signal
+					? "Waiting for archive… · Esc to stop"
+					: "Waiting for archive…",
+				config,
+			);
 			notified = true;
 		}
 		const remaining = Math.max(0, deadline - performance.now());
@@ -120,8 +122,15 @@ export async function manualPrewarm(
 		if (pending.kind !== "ready") return pending;
 	}
 	// 在途请求可能始于更早的 turn。沿用它的待写页，只为缺口再整理一次。
-	await startPrewarm(state, ctx, options, current, signal);
-	if (state.controller !== controller || signal.aborted)
+	await startPrewarm(
+		state,
+		ctx,
+		options,
+		current,
+		signal,
+		turn?.context.llmMessages,
+	);
+	if (state.controller !== controller || signal?.aborted)
 		return { kind: "aborted" };
 	return wait();
 }

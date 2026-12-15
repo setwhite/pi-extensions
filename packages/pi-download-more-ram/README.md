@@ -37,7 +37,7 @@ User packages:
 
 Start pi normally and keep working; the extension stays silent until context approaches the watermark (default `131072` tokens).
 
-Near the watermark, background prewarm reports progress in the chat notice area and acts automatically at turn settlement:
+Prewarm reports progress in chat. The extension checks the watermark at each `turn_end`, without waiting for the agent to stop:
 
 ```text
 RAM · Preparing 2 pages, 3 tools…
@@ -68,9 +68,9 @@ The extension registers no custom tools and changes no prompt below the watermar
 
 | Action | Behavior |
 | --- | --- |
-| Automatic settlement | At the watermark, runs Level-1 cold tool offload if it meets `tools.minSavingsTokens` and `tools.targetTokens`; otherwise commits prewarmed cold pages and a compact directory. |
+| End of each turn | At the watermark, offload cold tool data if it meets `tools.minSavingsTokens` and `tools.targetTokens`. Otherwise wait for prewarm, fill any gaps and compact before the next turn. |
 | `/compact` | Takes over manual compaction, waits for or fills missing cold pages, and writes the working-memory summary plus directory. |
-| `Esc` during wait | Skips waiting at settlement with zero disk writes; after `compaction.maxSkips` skips, lets native compaction run. |
+| `Esc` while running or waiting for prewarm | Stop the agent without committing a pending compaction. If usage is still at or above the watermark, the extension suggests `/compact`. |
 
 ### Local files
 

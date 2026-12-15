@@ -3,10 +3,10 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	type AgentBeforeSettleEventResult,
 	type ExtensionAPI,
 	type ExtensionContext,
 	SessionManager,
+	type TurnEndEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWiring } from "../../src/index.ts";
@@ -205,14 +205,12 @@ describe("prewarm request over fetch", () => {
 		};
 
 		createWiring({ configPath })(api);
-		await host.fire("turn_end", {
+		const [result] = (await host.fire("turn_end", {
+			entries: [],
 			context: { llmMessages: llm },
 			message: { role: "assistant" },
 			outcome: "completed",
-		});
-		const [result] = (await host.fire("agent_before_settle", {
-			outcome: "completed",
-		})) as [AgentBeforeSettleEventResult];
+		})) as [TurnEndEventResult];
 
 		expect(captured).toHaveLength(1);
 		const body = captured[0];

@@ -77,7 +77,9 @@ export type State = {
 	projectionCache?: ProjectionCache;
 	/** 后台完成的页数/工具数留到下一个 turn_end 提示。 */
 	readyNotice?: { readonly pages: number; readonly tools: number };
-	/** 一级换出成功后的简洁提示，留到 agent_settled 确认落盘后显示。 */
+	/** 本轮到线时的叶子。确认草稿落盘，并避免收尾再等同一次预热。 */
+	turnLeaf?: string | null;
+	/** 仅在宿主确认换出草稿后显示。 */
 	settleNotice?: string;
 	skips: number;
 };

@@ -1,8 +1,8 @@
 # extension
 
 - 这是唯一 import 宿主包的模块。`src/index.ts` 只转发到这里。
-- `settle.ts` 在 `agent_before_settle` 按同一水位线执行阶梯降级：先判一级（`planToolOffload`），达标时只用 `context_edit` 换出冷区大工具输入与输出（保留 `thinking`/签名，跳过带 `thoughtSignature` 的调用，优先消费预热语义提示、未就绪时用程序结构化提示兜底），完整保留对话；不达标则跳过一级直进二级压缩。`compact.ts` 走手动/原生压缩接管。两条路都先判准入再写盘，工作记忆计入压缩后水位估算。
-- 收尾等待正在刷新的目录，不新增请求。手动 `/compact` 先等在途请求，再用同一份分支快照检查缺页。只在缺页时用 Pi 的 `convertToLlm` 转换投影消息，按预热规则补一次整理。两段等待共用一个截止时间，取消或切换会话时停止等待。
+- `settle.ts` 在每个正常完成的 `turn_end` 按同一水位线执行阶梯降级：先判一级（`planToolOffload`），达标时只用 `context_edit` 换出冷区大工具输入与输出（保留 `thinking`/签名，跳过带 `thoughtSignature` 的调用，优先消费预热语义提示、未就绪时用程序结构化提示兜底），完整保留对话；不达标则跳过一级直进二级压缩。`compact.ts` 走手动/原生压缩接管。两条路都先判准入再写盘，工作记忆计入压缩后水位估算。
+- `turn_end` 到线需要分页时与手动 `/compact` 共用等待逻辑。先等在途预热，再按同一份快照补一次缺页。前者复用当轮 `llmMessages`，后者用 Pi 的 `convertToLlm` 转换投影消息。`agent_before_settle` 只在末轮未到线处理时兜底，不增加请求。两段等待共用一个截止时间，取消或切换会话时停止等待。
 - 补齐后仍须通过切点和原文覆盖检查。未覆盖、无安全切点或压缩后仍超水位线时，提示跳过原因，不提交不完整的目录。
 - Pi 1.8.0 和 1.9.1 的 `agent_before_settle` 没有取消信号。只改扩展时，从 `agent_end` 旁听终端 Esc，才能捕获前一个收尾处理器尚未返回时的按键。开始新的回复、收尾结束或切换会话时解除监听。
 - 监听不消费 Esc，也不调用 Pi 的中断接口。它看见的是按键，不是 Pi 处理后的中断动作。其他扩展如果先消费按键，这里看不到。
@@ -10,15 +10,15 @@
 - 先在 Pi 投影里选切点，再从冷区排除压缩摘要，按分支顺序分页。准入检查同一批原文，不用热区首条序号推算覆盖范围。
 - `details.ts` 从上一条压缩读取已提交目录。新记录写入 version 2，允许新的单页组和继承的 version 1 范围组共存，并通过 `details.toolFiles` 登记存活冷页与卸载项引用的工具路径，供 GC 零扫盘保护。工作记忆通过可选字段 memory 保存。连续预热合排时从已提交目录和本批待写页重新组装，不叠加已作废的路径。
 - `createWiring` 的固定产物注入仍接受增量组，由 `fromPrepared` 补全目录。真实预热与准入判断不处理增量格式。
-- 两个入口共用 `preflight.ts` 判断能否压缩，交给 `artifact.ts` 写页并生成压缩内容。只有收尾路径能同时提交热区工具结果的替换条目。
+- 两个入口共用 `preflight.ts` 判断能否压缩，交给 `artifact.ts` 写页并生成压缩内容。只有 `turn_end` 和 `agent_before_settle` 能同时提交热区工具结果的替换条目。保留先前扩展的自定义草稿和续跑决定；已有压缩或替换草稿时让出当前边界。
 - Pi 先处理 `session_before_compact` 的 `cancel`。它为 `true` 时，宿主不会保存同一返回值里的压缩结果。
 - Pi 会分别累加 `compaction.usage` 和独立 `usage` 条目。同一次预热写两处会重复记账。
-- 等待和提交前检查共用本次收尾的信号。Esc 跳过时作废预热；切换会话后，旧等待不能更新新会话的跳过次数。
+- `turn_end` 等待与提交前检查使用 `ctx.signal`。Esc 由 Pi 处理，等待取消时不提交；中断后若仍到线，只提示 `/compact`。切换会话后，旧等待不能更新新会话的跳过次数。
 - 不注册工具、不改系统提示词。
 - 配置错误不跨会话缓存：`session_start` 重新读，用户改完配置不必重启 pi。
-- TUI 用 `ctx.ui.notify` 在对话区单行提示，不写页脚或会话历史，可通过 `ui.notices: false` 关闭进度提示（配置与写盘错误仍显示）。预热提前量由 `prewarm.leadTokens` 控制（上限钳制为有效水位线的一半）。预热在 `turn_end` 合并报告 Preparing 与 ready，一级卸载在 `agent_settled` 报告换出数量与释放量。
-- 真正开始等待时才提示 Waiting。只有收尾已监听 Esc 时才附带 Esc to skip。手动压缩的两段等待只提示一次。
-- TUI 在 `session_compact` 读取宿主确认的压缩记录。收尾草稿没有这个事件，因此在 `agent_settled` 检查收尾期间是否新增压缩记录。只为本扩展的压缩提示 Compacted 和目录总页数。
+- TUI 用 `ctx.ui.notify` 在对话区单行提示，不写页脚或会话历史，可通过 `ui.notices: false` 关闭进度提示（配置与写盘错误仍显示）。预热提前量由 `prewarm.leadTokens` 控制（上限钳制为有效水位线的一半）。预热在 `turn_end` 合并报告 Preparing 与 ready。
+- 真正开始等待时才提示 Waiting。`turn_end` 使用 Esc to stop，收尾监听 Esc 时使用 Esc to skip。等待和补齐只提示一次。
+- TUI 在 `session_compact` 读取宿主确认的压缩记录。边界草稿没有这个事件。`turn_end` 的压缩和卸载在下一次 `turn_start` 或 `agent_end` 确认；收尾草稿在 `agent_settled` 确认。只为本扩展的压缩提示 Compacted 和目录总页数。
 - 冷页、索引与卸载页全部写成功后才返回压缩草稿。中途失败则丢弃预热结果，保留已写文件，下轮重新选页号和索引路径。
 - 仅在开启清理时读取 `getEntries()`。从各分支本扩展的压缩记录（含 `details.toolFiles`）和待提交草稿收集页、工具文件、目录指针与索引引用，同时从 `context_edit` 正文（含 `toolCall.arguments`）提取页名与工具相对路径。清理失败只告警，不取消压缩或卸载。
 - 后台预热最终失败时告警一次，收尾不重复报错。取消和切换会话不报失败。等待超时只表示本轮不再等，后台请求仍可能完成。

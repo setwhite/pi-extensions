@@ -54,12 +54,23 @@ function llmMessages(): Parameters<NonNullable<PrewarmStream>>[1]["messages"] {
 	return [{ role: "user", content: "主会话", timestamp: 1 }];
 }
 
-export function startPrewarm(host: Host) {
+export function endTurn(host: Host) {
 	return host.fire("turn_end", {
 		context: { llmMessages: llmMessages() },
 		message: { role: "assistant" },
 		outcome: "completed",
 	});
+}
+
+/** 预热用例模拟尚未到 1,000 水位线的先前一轮。 */
+export async function startPrewarm(host: Host) {
+	const tokens = host.usage.tokens;
+	host.usage.tokens = 900;
+	try {
+		return await endTurn(host);
+	} finally {
+		host.usage.tokens = tokens;
+	}
 }
 
 export function twoDirectoryAnswers(
