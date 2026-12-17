@@ -107,18 +107,18 @@ flowchart TD
 | `see` | string | 否 | 全部 | 动作后追加快照：`refs`、`text`、`changes` 或 `full`。`changes` 最省。 |
 | `url` | string | `navigate` 必填 | `navigate` | 绝对 http(s) 地址。 |
 | `init_script` | string | 否 | `navigate` | 新文档加载前执行的脚本。 |
-| `ref` `selector` `x`+`y` | string / string / number | 三选一 | `click`、`hover` | 定位方式：快照里的 ref、CSS 选择器，或视口 CSS 像素坐标。 |
-| `text` | string | 否 | `type` | 输入到当前焦点元素的文本；先点一下输入框。 |
+| `ref` `selector` `x`+`y` | string / string / number | `click`、`hover` 和单字段 `fill` 必填；`type`、`press` 可选 | 定位方式：快照里的 ref、CSS 选择器，或视口 CSS 像素坐标。`type`/`press` 给了就先点击目标，省略则作用于当前焦点。 |
+| `text` | string | 否 | `type` | 要输入的文本；`type` 需要 `text` 或 `key`。 |
 | `perCharacter` | boolean | 否 | `type` | 逐字符发键。默认 `type` 和 `fill` 对每个非空值只调一次 `Input.insertText`。 |
 | `replace` | boolean | 否 | `type` | 输入前清空。 |
-| `press` | string | 否 | `type` | 输入后补一个键，例如 `Enter`。 |
-| `fields` | array | `fill` 必填 | `fill` | 每个字段 `{ ref?, selector?, value }`，`value` 覆盖原内容。 |
-| `key` | string | `press` 必填 | `press` | 单独按下的键，可带组合键。 |
+| `fields` | array | 多字段 `fill` 必填 | `fill` | 每个字段 `{ ref?, selector?, x?, y?, value }`；单字段可用顶层定位加 `value`。 |
+| `value` | string | 单字段 `fill` 和 `wait` 必填 | `fill`、`wait` | 填充文本，或等待目标：选择器、JS 表达式或文本片段。 |
+| `key` | string | `press` 必填 | `type`、`press` | 键或组合键。`type` 在输入后发送，`press` 单独发送。 |
 | `from`, `to` | object | `drag` 必填 | `drag` | 各为 `{ ref }`、`{ selector }` 或视口 CSS 像素 `{ x, y }`。 |
 | `dx` `dy` | number | 否 | `scroll` | 滚动量，CSS 像素，默认 0。`dy` 为正向下，`dx` 为正向右。 |
 | `paths` | string[] | `upload` 必填 | `upload` | 绝对路径，交给下一个文件选择框。 |
 | `js` | string | `eval` 必填 | `eval` | 在页面里 await 的 JavaScript，可以返回 promise。 |
-| `kind` `value` `timeout_ms` | string / string / number | `wait` 必填 | `wait` | `kind` 取 `selector`、`expression` 或 `text`；`value` 是等待目标；`timeout_ms` 默认 15000。 |
+| `kind` `timeout_ms` | string / number | `kind` 在 `wait` 必填 | `wait` | `kind` 取 `selector`、`expression` 或 `text`；`timeout_ms` 默认 15000。 |
 | `steps` | array | `batch` 必填 | `batch` | 1–50 个单动作对象，例如 `{ action: "click", ref: "e1" }`。省略 `tab` 时继承外层。不能嵌套 batch。某步失败即停，除非该步标了 `optional`。 |
 
 `chrome_see({ mode?, ... })`
@@ -140,7 +140,7 @@ flowchart TD
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `action` | string | 是 | `list`、`new`、`switch` 或 `close`。 |
+| `action` | string | 是 | `list`、`new`、`switch` 或 `close`。`switch` 更新本会话默认 target。 |
 | `tab` | string | `switch`、`close` 必填，不能空白 | 标签页 id、URL 片段或标题片段。 |
 | `url` | string | 否 | `new` 用绝对 http(s) 地址；省掉就开空白页。 |
 

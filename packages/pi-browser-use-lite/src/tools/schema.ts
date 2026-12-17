@@ -8,7 +8,7 @@ export const DEFAULT_WAIT_MS = 15_000;
 export function tabParam() {
 	return Type.Optional(
 		Type.String({
-			description: "ID, URL/title substring. Default: session target.",
+			description: "ID or URL/title substring. Default: target.",
 		}),
 	);
 }
@@ -19,82 +19,98 @@ function optionalFields(fields: Record<string, TSchema>) {
 	);
 }
 
-const TARGET_FIELDS = {
-	ref: Type.String(),
-	selector: Type.String(),
-	x: Type.Number({
-		description: "Viewport CSS pixels.",
-	}),
+const locatorFields = optionalFields({
+	ref: Type.String({ minLength: 1 }),
+	selector: Type.String({ minLength: 1 }),
+	x: Type.Number(),
 	y: Type.Number(),
+});
+const required = (...fields: string[]) => ({ required: fields });
+const forbid = (...fields: string[]) => ({
+	not: { anyOf: fields.map((field) => required(field)) },
+});
+const locatorOneOf = [
+	{ ...required("ref"), ...forbid("selector", "x", "y") },
+	{ ...required("selector"), ...forbid("ref", "x", "y") },
+	{ ...required("x", "y"), ...forbid("ref", "selector") },
+];
+const locator = { $ref: "#/$defs/locator" };
+const optionalLocator = { $ref: "#/$defs/optionalLocator" };
+const locatorSchema = { oneOf: locatorOneOf };
+const optionalLocatorSchema = {
+	oneOf: [{ ...forbid("ref", "selector", "x", "y") }, ...locatorOneOf],
 };
-
-const locatorFields = optionalFields(TARGET_FIELDS);
-const target = Type.Object(
-	// The viewport unit is already stated on the single-action x field.
-	{ ...locatorFields, x: Type.Optional(Type.Number()) },
+const displayTarget = Type.Object(locatorFields, {
+	additionalProperties: false,
+});
+const validatedTarget = Type.Object(locatorFields, {
+	additionalProperties: false,
+	allOf: [locator],
+});
+const displayField = Type.Object(
+	{ ...locatorFields, value: Type.String() },
 	{ additionalProperties: false },
 );
+const validatedField = Type.Object(
+	{ ...locatorFields, value: Type.String() },
+	{ additionalProperties: false, allOf: [locator] },
+);
+const key = Type.String({
+	minLength: 1,
+	description: "Key or chord. Type: send after text.",
+});
+const value = Type.String({ description: "Fill text, or wait value." });
 
 const ACTION_FIELDS = {
 	navigate: {
 		url: Type.String({ description: "Absolute HTTP(S) URL." }),
-		init_script: Type.String(),
+		init_script: Type.Optional(Type.String()),
 	},
-	click: TARGET_FIELDS,
+	click: locatorFields,
 	type: {
-		text: Type.String({
-			description:
-				"Type only. Use the focused field. Pass text, press, or both.",
-		}),
-		perCharacter: Type.Boolean({
-			description:
-				"Type only. Send key events per character instead of inserting all text at once.",
-		}),
-		replace: Type.Boolean({
-			description: "Type only. Clear before typing. Default false.",
-		}),
-		press: Type.String({
-			description:
-				"Type only. Send after typing. Use key for the press action.",
-		}),
-	},
-	fill: {
-		fields: Type.Array(
-			Type.Object(
-				{ ...target.properties, value: Type.String() },
-				{ additionalProperties: false },
-			),
-			{ minItems: 1, description: "Replace each field's content." },
+		...locatorFields,
+		text: Type.Optional(Type.String({ description: "Type text." })),
+		key: Type.Optional(key),
+		perCharacter: Type.Optional(
+			Type.Boolean({ description: "Type per key instead of one insert." }),
+		),
+		replace: Type.Optional(
+			Type.Boolean({ description: "Clear before typing." }),
 		),
 	},
-	press: { key: Type.String() },
-	hover: TARGET_FIELDS,
-	drag: { from: target, to: target },
+	fill: {
+		...locatorFields,
+		value: Type.Optional(value),
+		fields: Type.Optional(
+			Type.Array(displayField, {
+				minItems: 1,
+				description: "Multiple fields: each needs a locator and value.",
+			}),
+		),
+	},
+	press: { ...locatorFields, key },
+	hover: locatorFields,
+	drag: { from: displayTarget, to: displayTarget },
 	scroll: {
-		dy: Type.Number({ description: "CSS pixels. Positive down. Default 0." }),
-		dx: Type.Number({ description: "CSS pixels. Positive right. Default 0." }),
+		dy: Type.Optional(Type.Number({ description: "CSS pixels down." })),
+		dx: Type.Optional(Type.Number({ description: "CSS pixels right." })),
 	},
 	upload: {
 		paths: Type.Array(Type.String(), {
 			minItems: 1,
-			description: "Use absolute paths for the next file chooser.",
+			description: "Absolute paths for the next file chooser.",
 		}),
 	},
-	eval: {
-		js: Type.String({
-			description: "Eval only. Run in the page. Await promises.",
-		}),
-	},
+	eval: { js: Type.String({ description: "Await JS in the page." }) },
 	wait: {
-		kind: Type.Enum(WAIT_KINDS, { description: "Wait only. Pair with value." }),
-		value: Type.String({
-			description:
-				"Wait only. Pass a CSS selector, a truthy JS expression, or a case-sensitive text substring.",
-		}),
-		timeout_ms: Type.Integer({
-			minimum: 1,
-			description: `Wait only. Pass a positive integer in milliseconds. Default: ${DEFAULT_WAIT_MS}.`,
-		}),
+		kind: Type.Enum(WAIT_KINDS, { description: "Wait for value." }),
+		value,
+		timeout_ms: Type.Optional(
+			Type.Integer({
+				minimum: 1,
+				description: `A positive integer in milliseconds. Default: ${DEFAULT_WAIT_MS}.`,
+			}),
+		),
 	},
 };
 
@@ -102,62 +118,158 @@ type StepAction = keyof typeof ACTION_FIELDS;
 export const ACT_STEP_ACTIONS = Object.keys(ACTION_FIELDS) as StepAction[];
 export const ACT_ACTIONS = [...ACT_STEP_ACTIONS, "batch"] as const;
 
-const fields = Object.fromEntries(
-	Object.values(ACTION_FIELDS).flatMap(Object.entries),
-);
-const actionFields = optionalFields(fields);
-// Strip repeated text before adding TypeBox's non-enumerable optional marker.
-const stepFields = optionalFields(
-	Object.fromEntries(
-		Object.entries(fields).map(([key, { description: _, ...shape }]) => [
-			key,
-			Type.Unsafe(shape),
-		]),
-	),
-);
-
 const actCommon = {
 	tab: tabParam(),
 	see: Type.Optional(
-		Type.Enum(SEE_MODES, {
-			description: "Append a snapshot. Omit to skip it.",
-		}),
+		Type.Enum(SEE_MODES, { description: "Append a snapshot." }),
 	),
 };
 
+const constraints: Partial<Record<StepAction, object>> = {
+	click: { allOf: [locator] },
+	hover: { allOf: [locator] },
+	type: {
+		allOf: [optionalLocator],
+		anyOf: [{ required: ["text"] }, { required: ["key"] }],
+	},
+	press: { allOf: [optionalLocator], required: ["key"] },
+	fill: {
+		oneOf: [
+			{
+				required: ["fields"],
+				not: {
+					anyOf: ["ref", "selector", "x", "y", "value"].map((field) => ({
+						required: [field],
+					})),
+				},
+				allOf: [
+					{
+						properties: {
+							fields: { items: { $ref: "#/$defs/validatedField" } },
+						},
+					},
+				],
+			},
+			{
+				allOf: [locator],
+				required: ["value"],
+				not: { required: ["fields"] },
+			},
+		],
+	},
+	drag: {
+		allOf: [
+			{
+				properties: {
+					from: { $ref: "#/$defs/validatedTarget" },
+					to: { $ref: "#/$defs/validatedTarget" },
+				},
+			},
+		],
+	},
+};
+
+function actionBranch(action: string, required: object, step: boolean) {
+	const fields =
+		action === "batch"
+			? ["steps"]
+			: Object.keys(ACTION_FIELDS[action as StepAction]);
+	return {
+		properties: { action: { const: action } },
+		propertyNames: {
+			enum: ["action", "tab", "see", ...(step ? ["optional"] : []), ...fields],
+		},
+		...constraints[action as StepAction],
+		...required,
+	};
+}
+
+function requiredFields(action: StepAction): object {
+	if (action === "navigate") return { required: ["url"] };
+	if (action === "drag") return { required: ["from", "to"] };
+	if (action === "upload") return { required: ["paths"] };
+	if (action === "eval") return { required: ["js"] };
+	if (action === "wait") return { required: ["kind", "value"] };
+	return {};
+}
+
+// Keep the public root flat for providers; conditions reject mixed action fields.
+const optional = Type.Optional(Type.Boolean());
+const fieldNames = [
+	...new Set(
+		Object.values(ACTION_FIELDS).flatMap((fields) => Object.keys(fields)),
+	),
+];
+const rawActionFields = Object.fromEntries(
+	fieldNames.map((name) => [
+		name,
+		Type.Optional({ $ref: `#/properties/${name}` } as TSchema),
+	]),
+);
+const validatedStep = Type.Object(
+	{
+		action: Type.Enum(ACT_STEP_ACTIONS),
+		...actCommon,
+		optional,
+		...rawActionFields,
+	},
+	{
+		additionalProperties: false,
+		dependentSchemas: { action: { $ref: "#/$defs/actionBranches" } },
+	},
+);
+// Codemode renders only these visible step fields; dependentSchemas validates the rest.
+const step = Type.Object(
+	{ action: Type.Enum(ACT_STEP_ACTIONS), ...actCommon, optional },
+	{ additionalProperties: true },
+);
+
+const actionFields = optionalFields(
+	Object.fromEntries(Object.values(ACTION_FIELDS).flatMap(Object.entries)),
+);
 export const ACT_PARAMETERS = Type.Object(
 	{
 		action: Type.Enum(ACT_ACTIONS, {
 			description:
-				"For click or hover, pass one locator: ref, a CSS selector, or x and y.",
+				"Locator: ref, selector or x+y. click/hover/fill need one; type/press click it first.",
 		}),
 		...actCommon,
 		...actionFields,
 		steps: Type.Optional(
-			Type.Array(
-				Type.Object(
-					{
-						action: Type.Enum(ACT_STEP_ACTIONS),
-						tab: Type.Optional(Type.String()),
-						see: Type.Optional(Type.Enum(SEE_MODES)),
-						...stepFields,
-						optional: Type.Optional(
-							Type.Boolean({
-								description: "Continue on failure. Default false.",
-							}),
-						),
-					},
-					{ additionalProperties: false },
-				),
-				{
-					minItems: 1,
-					maxItems: MAX_BATCH_STEPS,
-					description: `Run 1 to ${MAX_BATCH_STEPS} actions in order. Use single-action fields. Omit step tab to use the batch tab.`,
-				},
-			),
+			Type.Array(step, {
+				minItems: 1,
+				maxItems: MAX_BATCH_STEPS,
+				description:
+					"Batch: same actions in order. Inherit tab; optional skips failures.",
+			}),
 		),
 	},
-	{ additionalProperties: false },
+	{
+		additionalProperties: false,
+		$defs: {
+			locator: locatorSchema,
+			optionalLocator: optionalLocatorSchema,
+			validatedTarget,
+			validatedField,
+			validatedStep,
+			actionBranches: {
+				oneOf: ACT_STEP_ACTIONS.map((action) =>
+					actionBranch(action, requiredFields(action), true),
+				),
+			},
+		},
+		dependentSchemas: {
+			steps: {
+				properties: { steps: { items: { $ref: "#/$defs/validatedStep" } } },
+			},
+			action: {
+				oneOf: [
+					actionBranch("batch", { required: ["steps"] }, false),
+					{ $ref: "#/$defs/actionBranches" },
+				],
+			},
+		},
+	},
 );
 
 // Keep per-action checks before browser I/O. Providers may drop root branches.
@@ -188,12 +300,10 @@ const snapshotFields = {
 	),
 	query: Type.Optional(
 		Type.String({
-			description: "Match by name, text, tag, or role. Use refs or full mode.",
+			description: "Refs/full: match name, text, tag or role.",
 		}),
 	),
-	ref: Type.Optional(
-		Type.String({ description: "Inspect one element in depth." }),
-	),
+	ref: Type.Optional(Type.String({ description: "Inspect one element." })),
 	selector: Type.Optional(Type.String()),
 };
 
@@ -208,12 +318,12 @@ export const SEE_PARAMETERS = Type.Object(
 		request_id: Type.Optional(
 			Type.String({
 				description:
-					"Read captured bodies. Omit snapshot fields and clear. If you pass logs, use network.",
+					"Read network bodies. Omit snapshot fields and clear. Logs: network only.",
 			}),
 		),
 		clear: Type.Optional(
 			Type.Boolean({
-				description: "Log lists only. Clear after reading. Default false.",
+				description: "Log lists only. Clear after reading.",
 			}),
 		),
 		tab: tabParam(),

@@ -8,7 +8,13 @@ import {
 	valuesWithPrefix,
 	writeRecord,
 } from "./ledger.js";
-import { forgetSessionWindow, newTab, sessionWindowId } from "./tabs.js";
+import {
+	activateTab,
+	closeTab,
+	forgetSessionWindow,
+	newTab,
+	sessionWindowId,
+} from "./tabs.js";
 
 export const TARGET_KEY_PREFIX = "target.tabId.";
 export const OWNED_KEY_PREFIX = "target.owned.";
@@ -50,6 +56,52 @@ export async function targetFor({ sessionKey, action } = {}) {
 		);
 
 	return createTarget({ sessionKey });
+}
+
+/**
+ * 切到本会话窗口里的另一个标签，并把它记为默认 target。`chrome_tab switch` 走这里。
+ * @param {object} params
+ * @param {string} params.sessionKey 会话标识
+ * @param {number} params.tabId 目标标签 id
+ * @returns {Promise<{ id: number, active: boolean, title: string, url: string }>} 激活后的标签
+ */
+export async function switchTarget({ sessionKey, tabId } = {}) {
+	requireSessionKey(sessionKey);
+	requireTabId(tabId);
+	if (!(await isTarget(sessionKey, tabId)))
+		throw new Error(
+			`tab_not_found: tab ${tabId} is not in session ${sessionKey}'s window`,
+		);
+	const tab = await activateTab({ tabId });
+	await writeRecord(TARGET_KEY_PREFIX + sessionKey, tabId);
+	return tab;
+}
+
+/**
+ * 关掉本会话窗口里的标签，并清理它占用的 target 与 owned 台账。`chrome_tab close` 走这里。
+ * @param {object} params
+ * @param {string} params.sessionKey 会话标识
+ * @param {number} params.tabId 要关的标签 id
+ * @returns {Promise<{ closed: number }>} 关掉的标签 id
+ */
+export async function closeSessionTab({ sessionKey, tabId } = {}) {
+	requireSessionKey(sessionKey);
+	requireTabId(tabId);
+	if (!(await isTarget(sessionKey, tabId)))
+		throw new Error(
+			`tab_not_found: tab ${tabId} is not in session ${sessionKey}'s window`,
+		);
+	const currentTarget = await readRecord(TARGET_KEY_PREFIX + sessionKey);
+	const result = await closeTab({ tabId });
+	if (currentTarget === tabId)
+		await removeRecord(TARGET_KEY_PREFIX + sessionKey);
+	const owned = await readOwned(sessionKey);
+	if (owned.includes(tabId)) {
+		const next = owned.filter((id) => id !== tabId);
+		if (next.length === 0) await removeRecord(OWNED_KEY_PREFIX + sessionKey);
+		else await writeRecord(OWNED_KEY_PREFIX + sessionKey, next);
+	}
+	return result;
 }
 
 /**
@@ -98,6 +150,12 @@ export async function trackedTabIds() {
 
 function requireSessionKey(sessionKey) {
 	if (!sessionKey) throw new Error("sessionKey is required");
+}
+
+function requireTabId(tabId) {
+	if (!Number.isInteger(tabId))
+		throw new Error(`bad_args: tabId must be an integer, got ${tabId}`);
+	return tabId;
 }
 
 async function readOwned(sessionKey) {

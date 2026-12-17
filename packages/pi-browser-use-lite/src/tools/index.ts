@@ -31,21 +31,19 @@ export interface ToolSpec {
 export const TOOL_SPECS = {
 	chrome_act: {
 		label: "Chrome act",
-		description: "Interact with the user's browser.",
+		description: "Control the user's browser.",
 		parameters: ACT_PARAMETERS,
 		promptGuidelines: [
-			"Confirm before destructive actions.",
-			"Use refs from the latest snapshot.",
-			"Filter eval results. Output over output.evalChars is truncated.",
+			"Confirm before destructive actions. Use the latest snapshot's refs.",
+			"Filter eval results to avoid truncation.",
 		],
 	},
 	chrome_see: {
 		label: "Chrome see",
-		description: "Read a page snapshot or browser logs.",
+		description: "Read a snapshot or logs.",
 		parameters: SEE_PARAMETERS,
 		promptGuidelines: [
-			"To click by label, find the control with query. Use the matching ref.",
-			"Use changes to compare with the last snapshot.",
+			"Use query for refs by label and changes to compare with the last snapshot.",
 		],
 	},
 	chrome_tab: {
@@ -53,24 +51,21 @@ export const TOOL_SPECS = {
 		description: "Manage this session's tabs.",
 		parameters: Type.Object({
 			action: Type.Enum(TAB_ACTIONS, {
-				description:
-					"Switch keeps the default target. Pass tab to use the selected tab.",
+				description: "Switch activates tab and sets it as the default target.",
 			}),
 			tab: Type.Optional(
 				Type.String({
-					description:
-						"Required for switch and close. Accept ID, URL or title substring.",
+					description: "Switch/close: required ID or URL/title substring.",
 				}),
 			),
 			url: Type.Optional(
 				Type.String({
-					description: "Absolute HTTP(S). Omit for a blank tab.",
+					description: "Absolute HTTP(S). Omit for blank.",
 				}),
 			),
 		}),
 		promptGuidelines: [
-			"Switch or close only tabs the user named.",
-			"Reuse the ID from list or an opened line.",
+			"Switch or close only tabs the user named. Reuse IDs from list or opened.",
 		],
 	},
 	chrome_vision: {
@@ -84,11 +79,11 @@ export const TOOL_SPECS = {
 			),
 			tab: tabParam(),
 		}),
-		promptGuidelines: ["Read the returned image path."],
+		promptGuidelines: ["Read the saved image."],
 	},
 	chrome_cdp: {
 		label: "Chrome CDP",
-		description: "Send a CDP command. Long output is truncated.",
+		description: "Send CDP commands. Long results are truncated.",
 		parameters: Type.Object({
 			method: Type.String(),
 			params: Type.Optional(Type.Unknown()),

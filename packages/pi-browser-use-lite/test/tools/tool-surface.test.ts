@@ -97,12 +97,76 @@ it("AC4: 各工具的参数与枚举按 SPEC-0001 冻结", () => {
 	]);
 });
 
+it("chrome_act 向 codemode 展示定位、焦点与输入后按键的规则", () => {
+	const act = propertiesOf("chrome_act");
+	expect(act.action?.description).toContain("click");
+	expect(act.key?.description).toContain("after");
+	expect(act.press).toBeUndefined();
+});
+
 it.each([
-	["kind", "Wait only."],
-	["timeout_ms", "Wait only."],
-	["text", "Type only."],
-])("chrome_act 在 schema 说明 %s 属于哪个动作", (field, note) => {
-	expect(propertiesOf("chrome_act")[field]?.description).toContain(note);
+	{ action: "click", ref: "e9" },
+	{ action: "hover", x: 0, y: 0 },
+	{ action: "type", text: "xqc" },
+	{ action: "type", ref: "e9", text: "xqc", key: "Enter" },
+	{ action: "press", selector: "#q", key: "Enter" },
+	{ action: "press", key: " " },
+	{ action: "fill", ref: "e9", value: "" },
+	{ action: "fill", fields: [{ selector: "#q", value: "xqc" }] },
+	{ action: "drag", from: { ref: "e1" }, to: { x: 10, y: 20 } },
+	{ action: "wait", kind: "text", value: " " },
+	{ action: "navigate", url: "https://example.org" },
+	{ action: "scroll", dy: 120 },
+	{ action: "upload", paths: ["/tmp/a"] },
+	{ action: "eval", js: "1" },
+])("单步与 batch 接受相同动作 %j", (step) => {
+	const { parameters } = TOOL_SPECS.chrome_act;
+	expect(Value.Check(parameters, step)).toBe(true);
+	expect(
+		Value.Check(parameters, {
+			action: "batch",
+			steps: [{ ...step, optional: true, tab: "8", see: "changes" }],
+		}),
+	).toBe(true);
+});
+
+it.each([
+	{ action: "navigate" },
+	{ action: "click" },
+	{ action: "click", ref: "e1", selector: "#q" },
+	{ action: "hover", x: 0 },
+	{ action: "type", ref: "e9" },
+	{ action: "type", text: "xqc", press: "Enter" },
+	{ action: "type", text: "xqc", ref: "e1", x: 1 },
+	{ action: "press", key: "Enter", y: 1 },
+	{ action: "press", text: "Enter" },
+	{ action: "fill", value: "xqc" },
+	{ action: "fill", ref: "e1", fields: [{ ref: "e2", value: "x" }] },
+	{ action: "fill", fields: [{ ref: "e1", selector: "#q", value: "x" }] },
+	{ action: "drag", from: {}, to: { ref: "e1" } },
+	{ action: "wait", kind: "text" },
+	{ action: "eval", js: "1", timeout_ms: 50 },
+	{ action: "scroll", ref: "e1" },
+	{ action: "upload", paths: [] },
+])("单步与 batch 都拒绝动作参数混用或缺失 %j", (step) => {
+	const { parameters } = TOOL_SPECS.chrome_act;
+	expect(Value.Check(parameters, step)).toBe(false);
+	expect(Value.Check(parameters, { action: "batch", steps: [step] })).toBe(
+		false,
+	);
+});
+
+it("batch 不能嵌套，optional 只属于步骤", () => {
+	const { parameters } = TOOL_SPECS.chrome_act;
+	const step = { action: "scroll", dy: 5 };
+	const batch = { action: "batch", steps: [step] };
+	for (const invalid of [
+		{ ...step, optional: true },
+		{ ...batch, key: "Enter" },
+		{ ...batch, steps: [batch] },
+		{ action: "batch" },
+	])
+		expect(Value.Check(parameters, invalid)).toBe(false);
 });
 
 it("等待超时的声明写明范围、单位和默认值", () => {

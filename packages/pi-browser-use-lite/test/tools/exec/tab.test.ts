@@ -66,8 +66,8 @@ it("tab 命中 0 个时返回 tab_not_found 与全部候选", async () => {
 	expect(result.details?.error).toMatchObject({ class: "tab_not_found" });
 });
 
-it("按 id 精确解析，switch 只传 tabId", async () => {
-	const { run, sent } = harness({ reply: () => ({ tabs: TABS }) });
+it("按 id 精确解析，switch 只传 tabId 并切默认 target", async () => {
+	const { run, sent, target } = harness({ reply: () => ({ tabs: TABS }) });
 
 	await run("chrome_tab", { action: "switch", tab: "14" });
 
@@ -76,6 +76,22 @@ it("按 id 精确解析，switch 只传 tabId", async () => {
 		"tab.activate",
 	]);
 	expect(nth(sent, 1).params).toStrictEqual({ sessionKey: "s1", tabId: 14 });
+	expect(target.get()).toBe(14);
+});
+
+it("switch 失败时不改默认 target", async () => {
+	const { run, target } = harness({
+		reply: (action) => {
+			if (action === "tab.list") return { tabs: TABS };
+			throw new Error("page_error: cannot activate");
+		},
+	});
+	target.set(12);
+
+	const result = await run("chrome_tab", { action: "switch", tab: "14" });
+
+	expect(result.details?.error).toMatchObject({ class: "page_error" });
+	expect(target.get()).toBe(12);
 });
 
 it("AC15: new 成功后记下 target", async () => {
@@ -101,6 +117,21 @@ it.each(["switch", "close"])("%s 仍拒绝空白 tab", async (action) => {
 		);
 	}
 	expect(sent).toHaveLength(0);
+});
+
+it("close 关掉当前 target 时清掉宿主 target，关其他标签保留", async () => {
+	const { run, target } = harness({
+		reply: (action) =>
+			action === "tab.list" ? { tabs: TABS } : { closed: 12 },
+	});
+
+	target.set(12);
+	await run("chrome_tab", { action: "close", tab: "12" });
+	expect(target.get()).toBeUndefined();
+
+	target.set(12);
+	await run("chrome_tab", { action: "close", tab: "14" });
+	expect(target.get()).toBe(12);
 });
 
 it.each(["", "  "])("可选 tab %j 直接用会话目标", async (tab) => {

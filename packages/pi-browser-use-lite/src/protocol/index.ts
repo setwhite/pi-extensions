@@ -124,6 +124,12 @@ export const ERROR_HINTS: Record<ErrorClass, string> = {
 	aborted: "retry if you still need it",
 };
 
+export const INPUT_HINTS = {
+	fill: "pass ref/selector/x+y with value, or fields: [{ref, value}]",
+	type: "use text, key or both; optional ref/selector/x+y clicks first",
+	press: "pass key; optional ref/selector/x+y clicks first",
+};
+
 const ERROR_CLASS_SET: ReadonlySet<string> = new Set(ERROR_CLASSES);
 
 /** 认一个值是不是错误类别。查 Set：原型链上的名字不算。 */

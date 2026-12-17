@@ -10,7 +10,11 @@ import {
 	snapshotText,
 	valueText,
 } from "../../format/index.ts";
-import type { ActionName } from "../../protocol/index.ts";
+import {
+	type ActionName,
+	ERROR_HINTS,
+	INPUT_HINTS,
+} from "../../protocol/index.ts";
 import { classify, errorInfo } from "../errors.ts";
 import {
 	CLIP_NOTE_RESERVE,
@@ -235,8 +239,13 @@ function batchStepsOf(params: ActParams): BatchStep[] {
 
 function assertFields(params: ActParams): void {
 	const unexpected = extraActField(params.action, params);
-	if (unexpected !== undefined)
-		throw badArgs(`${params.action} does not take ${unexpected}`);
+	if (unexpected === undefined) return;
+	const { action } = params;
+	const hint =
+		action === "fill" || action === "type" || action === "press"
+			? INPUT_HINTS[action]
+			: undefined;
+	throw badArgs(`${action} does not take ${unexpected}`, hint);
 }
 
 /** 动作之后附一次快照。单动作与 `batch` 共用这一份：正文顺序与 details 形状都只有一处。 */
@@ -253,8 +262,8 @@ async function appendSnapshot(
 }
 
 /** 参数失败的构造点。类别与 hint 走同一条路，信封形状与其它失败一致。 */
-function badArgs(message: string): ExecError {
-	return new ExecError(errorInfo("bad_args", message));
+function badArgs(message: string, hint = ERROR_HINTS.bad_args): ExecError {
+	return new ExecError({ class: "bad_args", message, hint });
 }
 
 /**
@@ -277,27 +286,20 @@ function assertArgs(params: ActParams): void {
 			if (params.text !== undefined && typeof params.text !== "string")
 				throw badArgs("type text must be a string");
 			// 单个空格是空格键，所以只按空串挡。
-			if (params.press !== undefined && !nonEmpty(params.press))
-				throw badArgs("type press must be a non-empty string");
-			if (params.text === undefined && params.press === undefined)
-				throw badArgs("type needs text or press");
+			if (params.key !== undefined && !nonEmpty(params.key))
+				throw badArgs("type key must be a non-empty string");
+			if (params.text === undefined && params.key === undefined)
+				throw badArgs("type needs text or key", INPUT_HINTS.type);
+			optionalTargetOf(params, "type");
 			return;
-		case "fill": {
-			const fields = params.fields;
-			if (!Array.isArray(fields) || fields.length === 0)
-				throw badArgs("fill needs a non-empty fields array");
-			for (const [index, field] of fields.entries()) {
-				const where = `fill field ${index + 1}`;
-				if (!isRecord(field) || typeof field.value !== "string")
-					throw badArgs(`${where} needs a string value`);
-				targetOf(field, where);
-			}
+		case "fill":
+			fillFieldsOf(params);
 			return;
-		}
 		case "press":
 			// 单个空格就是空格键，不能按 trim 后的空串挡掉。
 			if (!nonEmpty(params.key))
 				throw badArgs("press key must be a non-empty string");
+			optionalTargetOf(params, "press");
 			return;
 		case "drag":
 			targetOf(params.from, "drag from");
@@ -403,33 +405,40 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 				ref: "ref" in target ? target.ref : undefined,
 			};
 		}
-		case "type":
+		case "type": {
+			const target = optionalTargetOf(params, "type");
 			return {
 				command: "page.type",
 				params: {
 					...tab,
+					...target,
 					text: params.text ?? "",
 					replace: params.replace === true,
 					perCharacter: params.perCharacter === true,
-					press: params.press,
+					key: params.key,
 				},
 				line: `ok: type ${JSON.stringify(params.text ?? "")}`,
 				timeoutMs: limit,
 			};
-		case "fill":
+		}
+		case "fill": {
+			const fields = fillFieldsOf(params);
 			return {
 				command: "page.fill",
-				params: { ...tab, fields: params.fields },
-				line: `ok: fill ${(params.fields as unknown[] | undefined)?.length ?? 0} fields`,
+				params: { ...tab, fields },
+				line: `ok: fill ${fields.length} fields`,
 				timeoutMs: limit,
 			};
-		case "press":
+		}
+		case "press": {
+			const target = optionalTargetOf(params, "press");
 			return {
 				command: "page.key",
-				params: { ...tab, key: params.key },
+				params: { ...tab, ...target, key: params.key },
 				line: `ok: press ${String(params.key)}`,
 				timeoutMs: limit,
 			};
+		}
 		case "drag": {
 			const from = targetOf(params.from, "drag from");
 			const to = targetOf(params.to, "drag to");
@@ -491,6 +500,50 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 /** 动作名不在 12 个之内。schema 挡过一遍，执行器再挡一次。 */
 function unknownAction(action: string): ExecError {
 	return badArgs(`unknown action: ${action}`);
+}
+
+/** 单字段填充的简写收成 fields，多字段保持原样。 */
+function fillFieldsOf(params: ActParams): Record<string, unknown>[] {
+	const hasFields = params.fields !== undefined;
+	const shorthandKeys = ["ref", "selector", "x", "y", "value"];
+	const hasShorthand = shorthandKeys.some((key) => params[key] !== undefined);
+	if (hasFields && hasShorthand)
+		throw badArgs(
+			"fill needs fields or locator + value, not both",
+			INPUT_HINTS.fill,
+		);
+	if (!hasFields) {
+		if (!shorthandKeys.some((key) => params[key] !== undefined))
+			throw badArgs(
+				"fill needs a locator and value or a non-empty fields array",
+				INPUT_HINTS.fill,
+			);
+		const target = targetOf(params, "fill");
+		if (typeof params.value !== "string")
+			throw badArgs("fill value must be a string", INPUT_HINTS.fill);
+		return [{ ...target, value: params.value }];
+	}
+	const fields = params.fields;
+	if (!Array.isArray(fields) || fields.length === 0)
+		throw badArgs(
+			"fill needs a locator and value or a non-empty fields array",
+			INPUT_HINTS.fill,
+		);
+	return fields.map((field, index) => {
+		const where = `fill field ${index + 1}`;
+		if (!isRecord(field) || typeof field.value !== "string")
+			throw badArgs(`${where} needs a string value`);
+		return { ...targetOf(field, where), value: field.value };
+	});
+}
+
+/** 没写定位字段返回 undefined；写了就只接受一个完整定位。 */
+function optionalTargetOf(input: unknown, where: string): Locator | undefined {
+	if (!isRecord(input)) throw badArgs(`${where} needs an object`);
+	const keys = ["ref", "selector", "x", "y"];
+	return keys.some((key) => input[key] !== undefined)
+		? targetOf(input, where)
+		: undefined;
 }
 
 /** 一次只能用一个定位方式；坐标必须成对。 */

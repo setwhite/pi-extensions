@@ -52,6 +52,9 @@ export function harness(
 		set: (next: number) => {
 			target = next;
 		},
+		clear: () => {
+			target = undefined;
+		},
 	};
 	const executors = createExecutors({
 		bridge,

@@ -52,6 +52,8 @@ vi.mock(extensionUrl("capture.js"), () => ({
 vi.mock(extensionUrl("target.js"), () => ({
 	createTarget: vi.fn(async () => 21),
 	targetFor: vi.fn(async () => 7),
+	switchTarget: vi.fn(async () => ({ id: 9 })),
+	closeSessionTab: vi.fn(async () => ({ closed: 9 })),
 	cleanupAutomation: vi.fn(async () => ({ closed: [7] })),
 }));
 
@@ -302,7 +304,7 @@ it("AC4: selector 与坐标直接透传", async () => {
 	});
 });
 
-it("AC4: type 带 press 时补一次按键", async () => {
+it("AC4: type 带 key 时补一次按键", async () => {
 	stubChrome();
 	const keyboard = await moduleOf("input/keyboard.js");
 
@@ -311,7 +313,7 @@ it("AC4: type 带 press 时补一次按键", async () => {
 		text: "hello",
 		replace: true,
 		perCharacter: true,
-		press: "Enter",
+		key: "Enter",
 	});
 
 	expect(keyboard.type).toHaveBeenCalledWith({
@@ -323,6 +325,91 @@ it("AC4: type 带 press 时补一次按键", async () => {
 	expect(keyboard.press).toHaveBeenCalledWith({ tabId: 7, key: "Enter" });
 	expect(result).toMatchObject({
 		changed: { added: 1, removed: 2, updated: 3 },
+	});
+});
+
+it("page.type 拒绝旧 press 参数", async () => {
+	stubChrome();
+	const keyboard = await moduleOf("input/keyboard.js");
+
+	await expect(
+		dispatch("page.type", {
+			sessionKey: "s1",
+			text: "hello",
+			press: "Enter",
+		}),
+	).rejects.toThrow("bad_args: page.type uses key, not press");
+	expect(keyboard.type).not.toHaveBeenCalled();
+	expect(keyboard.press).not.toHaveBeenCalled();
+});
+
+it("AC4: page.type 与 page.key 的 ref 和 click 一样换成元素中心坐标", async () => {
+	stubChrome();
+	const snapshot = await moduleOf("page/snapshot.js");
+	const keyboard = await moduleOf("input/keyboard.js");
+
+	await dispatch("page.type", {
+		sessionKey: "s1",
+		ref: "e12",
+		text: "hi",
+		key: "Enter",
+	});
+
+	expect(snapshot.elementAt).toHaveBeenCalledWith(7, {
+		ref: "e12",
+		scroll: true,
+	});
+	expect(keyboard.type).toHaveBeenCalledWith({
+		tabId: 7,
+		text: "hi",
+		replace: undefined,
+		perCharacter: undefined,
+		x: 25,
+		y: 40,
+	});
+	expect(keyboard.press).toHaveBeenCalledWith({ tabId: 7, key: "Enter" });
+
+	await dispatch("page.key", { sessionKey: "s1", ref: "e12", key: "Enter" });
+
+	expect(keyboard.press).toHaveBeenLastCalledWith({
+		tabId: 7,
+		key: "Enter",
+		x: 25,
+		y: 40,
+	});
+});
+
+it("AC4: page.type 与 page.key 的 selector 和坐标直接透传", async () => {
+	stubChrome();
+	const keyboard = await moduleOf("input/keyboard.js");
+
+	await dispatch("page.type", {
+		sessionKey: "s1",
+		selector: "#email",
+		text: "hi",
+	});
+	await dispatch("page.key", {
+		sessionKey: "s1",
+		x: 12,
+		y: 34,
+		key: "Enter",
+	});
+
+	expect(keyboard.type).toHaveBeenCalledWith({
+		tabId: 7,
+		text: "hi",
+		replace: undefined,
+		perCharacter: undefined,
+		selector: "#email",
+		x: undefined,
+		y: undefined,
+	});
+	expect(keyboard.press).toHaveBeenCalledWith({
+		tabId: 7,
+		key: "Enter",
+		selector: undefined,
+		x: 12,
+		y: 34,
 	});
 });
 
@@ -386,14 +473,14 @@ it("AC9: cdp_unavailable 原样抛，不吞也不换类别", async () => {
 });
 
 it("AC6: 模块的报错原样上抛，不包信封", async () => {
-	const tabs = await moduleOf("tabs.js");
-	(tabs.activateTab as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+	const target = await moduleOf("target.js");
+	(target.switchTarget as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
 		new Error("bad_args: tabId must be an integer"),
 	);
 
-	await expect(dispatch("tab.activate", { tabId: "x" })).rejects.toThrow(
-		"bad_args: tabId must be an integer",
-	);
+	await expect(
+		dispatch("tab.activate", { sessionKey: "s1", tabId: "x" }),
+	).rejects.toThrow("bad_args: tabId must be an integer");
 });
 
 it("screenshot 转发 format 与 fullPage", async () => {
@@ -432,7 +519,7 @@ it("AC4: 其余动作的参数按 wire 表转发", async () => {
 	stubChrome();
 	const keyboard = await moduleOf("input/keyboard.js");
 	const pointer = await moduleOf("input/pointer.js");
-	const tabs = await moduleOf("tabs.js");
+	const target = await moduleOf("target.js");
 	const snapshot = await moduleOf("page/snapshot.js");
 
 	await dispatch("page.fill", { sessionKey: "s1", fields: [{ ref: "e1" }] });
@@ -443,8 +530,8 @@ it("AC4: 其余动作的参数按 wire 表转发", async () => {
 		to: { selector: "#drop" },
 		steps: 10,
 	});
-	await dispatch("tab.activate", { tabId: 9 });
-	await dispatch("tab.close", { tabId: 9 });
+	await dispatch("tab.activate", { sessionKey: "s1", tabId: 9 });
+	await dispatch("tab.close", { sessionKey: "s1", tabId: 9 });
 	await dispatch("page.inspect", { sessionKey: "s1", ref: "e12" });
 
 	expect(keyboard.fill).toHaveBeenCalledWith({
@@ -458,8 +545,14 @@ it("AC4: 其余动作的参数按 wire 表转发", async () => {
 		to: { selector: "#drop", x: undefined, y: undefined },
 		steps: 10,
 	});
-	expect(tabs.activateTab).toHaveBeenCalledWith({ tabId: 9 });
-	expect(tabs.closeTab).toHaveBeenCalledWith({ tabId: 9 });
+	expect(target.switchTarget).toHaveBeenCalledWith({
+		sessionKey: "s1",
+		tabId: 9,
+	});
+	expect(target.closeSessionTab).toHaveBeenCalledWith({
+		sessionKey: "s1",
+		tabId: 9,
+	});
 	expect(snapshot.elementAt).toHaveBeenCalledWith(7, {
 		ref: "e12",
 		selector: undefined,

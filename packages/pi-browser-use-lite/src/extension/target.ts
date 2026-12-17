@@ -8,5 +8,8 @@ export function createTargetHolder(): SessionTarget {
 		set: (next: number) => {
 			id = next;
 		},
+		clear: () => {
+			id = undefined;
+		},
 	};
 }

@@ -72,6 +72,9 @@ beforeAll(async () => {
 		set: (id) => {
 			target = id;
 		},
+		clear: () => {
+			target = undefined;
+		},
 	};
 	executors = createExecutors({ bridge, config, target: sessionTarget });
 });

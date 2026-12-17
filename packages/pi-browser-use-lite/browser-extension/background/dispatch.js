@@ -24,8 +24,14 @@ import {
 	snapshotPage,
 } from "./page/snapshot.js";
 import { waitFor } from "./page/waitFor.js";
-import { activateTab, closeTab, listTabs, navigateTab } from "./tabs.js";
-import { cleanupAutomation, createTarget, targetFor } from "./target.js";
+import { listTabs, navigateTab } from "./tabs.js";
+import {
+	cleanupAutomation,
+	closeSessionTab,
+	createTarget,
+	switchTarget,
+	targetFor,
+} from "./target.js";
 
 /** 需要一个标签 id 的动作。其余动作自己从 params 取会话信息。 */
 const TAB_ACTIONS = new Set([
@@ -93,8 +99,14 @@ export const routes = new Map([
 			id: await createTarget({ sessionKey, url }),
 		}),
 	],
-	["tab.activate", ({ tabId } = {}) => activateTab({ tabId })],
-	["tab.close", ({ tabId } = {}) => closeTab({ tabId })],
+	[
+		"tab.activate",
+		({ sessionKey, tabId } = {}) => switchTarget({ sessionKey, tabId }),
+	],
+	[
+		"tab.close",
+		({ sessionKey, tabId } = {}) => closeSessionTab({ sessionKey, tabId }),
+	],
 	[
 		"page.navigate",
 		({ tabId, url, initScript, timeoutMs } = {}) =>
@@ -136,8 +148,31 @@ export const routes = new Map([
 	],
 	[
 		"page.type",
-		async ({ tabId, text, replace, perCharacter, press: key } = {}) => {
-			const typed = await typeText({ tabId, text, replace, perCharacter });
+		async ({
+			tabId,
+			text,
+			replace,
+			perCharacter,
+			key,
+			press: legacyPress,
+			...target
+		} = {}) => {
+			if (legacyPress !== undefined)
+				throw new Error("bad_args: page.type uses key, not press");
+			const located =
+				target.ref !== undefined ||
+				target.selector !== undefined ||
+				target.x !== undefined ||
+				target.y !== undefined
+					? await locator(tabId, target)
+					: {};
+			const typed = await typeText({
+				tabId,
+				text,
+				replace,
+				perCharacter,
+				...located,
+			});
 			if (key === undefined) return typed;
 			await press({ tabId, key });
 			return typed;
@@ -159,7 +194,19 @@ export const routes = new Map([
 					: fields,
 			}),
 	],
-	["page.key", ({ tabId, key } = {}) => press({ tabId, key })],
+	[
+		"page.key",
+		async ({ tabId, key, ...target } = {}) => {
+			const located =
+				target.ref !== undefined ||
+				target.selector !== undefined ||
+				target.x !== undefined ||
+				target.y !== undefined
+					? await locator(tabId, target)
+					: {};
+			return await press({ tabId, key, ...located });
+		},
+	],
 	[
 		"page.scroll",
 		({ tabId, dx, dy, steps } = {}) => scroll({ tabId, dx, dy, steps }),

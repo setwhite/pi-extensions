@@ -15,15 +15,27 @@ interface TargetModule {
 		sessionKey?: string;
 		action?: string;
 	}) => Promise<number>;
+	switchTarget: (params: {
+		sessionKey?: string;
+		tabId?: number;
+	}) => Promise<Tab>;
+	closeSessionTab: (params: {
+		sessionKey?: string;
+		tabId?: number;
+	}) => Promise<{ closed: number }>;
 	cleanupAutomation: (params: {
 		sessionKey?: string;
 		closeOwnTabs?: boolean;
 	}) => Promise<{ closed: number[] }>;
 }
 
-const { createTarget, targetFor, cleanupAutomation } = (await import(
-	extensionUrl("target.js")
-)) as TargetModule;
+const {
+	createTarget,
+	targetFor,
+	switchTarget,
+	closeSessionTab,
+	cleanupAutomation,
+} = (await import(extensionUrl("target.js"))) as TargetModule;
 
 /**
  * 让桩有状态：窗口与标签真建真关。
@@ -167,6 +179,93 @@ it("AC6: 用户关掉 target 后报 no_target 且不静默新建；navigate 才�
 	});
 	expect(recreated).not.toBe(created);
 	expect(stub.store["target.tabId.s1"]).toBe(recreated);
+});
+
+it("switch 激活本会话窗口的标签并改默认 target，不改 owned", async () => {
+	const stub = stubTabsChrome();
+	const { open } = liveBrowser(stub);
+	const created = await targetFor({
+		sessionKey: "s1",
+		action: "page.navigate",
+	});
+	const windowId = stub.store["tabs.windowId.s1"] as number;
+	const other: Tab = {
+		id: 55,
+		active: false,
+		windowId,
+		title: "b",
+		url: "https://b/",
+	};
+	open.set(other.id, other);
+
+	const activated = await switchTarget({ sessionKey: "s1", tabId: 55 });
+
+	expect(stub.tabs.update).toHaveBeenCalledWith(55, { active: true });
+	expect(stub.windows.update).toHaveBeenCalledWith(windowId, { focused: true });
+	expect(activated.id).toBe(55);
+	expect(stub.store["target.tabId.s1"]).toBe(55);
+	expect(stub.localStore["target.tabId.s1"]).toBe(55);
+	expect(stub.store["target.owned.s1"]).toStrictEqual([created]);
+	expect(await targetFor({ sessionKey: "s1", action: "page.snapshot" })).toBe(
+		55,
+	);
+});
+
+it("switch 拒绝不在本会话窗口的标签，不改 target", async () => {
+	const stub = stubTabsChrome();
+	liveBrowser(stub);
+	await targetFor({ sessionKey: "s1", action: "page.navigate" });
+	const other = await targetFor({ sessionKey: "s2", action: "page.navigate" });
+	const before = stub.store["target.tabId.s1"];
+
+	await expect(
+		switchTarget({ sessionKey: "s1", tabId: other }),
+	).rejects.toThrow(/^tab_not_found: /);
+
+	expect(stub.store["target.tabId.s1"]).toBe(before);
+	expect(stub.tabs.update).not.toHaveBeenCalled();
+});
+
+it("close 关掉当前 target 时清掉 target 与 owned，其他会话不受影响", async () => {
+	const stub = stubTabsChrome();
+	const { open } = liveBrowser(stub);
+	const a = await targetFor({ sessionKey: "s1", action: "page.navigate" });
+	const b = await targetFor({ sessionKey: "s2", action: "page.navigate" });
+
+	const result = await closeSessionTab({ sessionKey: "s1", tabId: a });
+
+	expect(result).toStrictEqual({ closed: a });
+	expect(open.has(a)).toBe(false);
+	expect(stub.store["target.tabId.s1"]).toBeUndefined();
+	expect(stub.localStore["target.owned.s1"]).toBeUndefined();
+	expect(await targetFor({ sessionKey: "s2", action: "page.snapshot" })).toBe(
+		b,
+	);
+});
+
+it("close 非 target 保留 target，跨会话标签拒绝关闭", async () => {
+	const stub = stubTabsChrome();
+	const { open } = liveBrowser(stub);
+	const a = await targetFor({ sessionKey: "s1", action: "page.navigate" });
+	const b = await targetFor({ sessionKey: "s2", action: "page.navigate" });
+	const windowId = stub.store["tabs.windowId.s1"] as number;
+	const other: Tab = {
+		id: 55,
+		active: false,
+		windowId,
+		title: "b",
+		url: "https://b/",
+	};
+	open.set(other.id, other);
+
+	await closeSessionTab({ sessionKey: "s1", tabId: 55 });
+	expect(stub.store["target.tabId.s1"]).toBe(a);
+	expect(stub.store["target.owned.s1"]).toStrictEqual([a]);
+
+	await expect(closeSessionTab({ sessionKey: "s1", tabId: b })).rejects.toThrow(
+		/^tab_not_found: /,
+	);
+	expect(open.has(b)).toBe(true);
 });
 
 it("AC8: tab.activate、tab.close、cdp.call 不建也不激活 target", async () => {

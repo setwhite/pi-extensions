@@ -107,18 +107,18 @@ flowchart TD
 | `see` | string | no | all | Append a snapshot after the action: `refs`, `text`, `changes` or `full`. `changes` is the cheapest. |
 | `url` | string | yes for `navigate` | `navigate` | Absolute http(s) URL. |
 | `init_script` | string | no | `navigate` | Script to run before the new document loads. |
-| `ref` `selector` `x`+`y` | string / string / number | one of them | `click`, `hover` | Locator: a ref from a snapshot, a CSS selector, or viewport coordinates in CSS pixels. |
-| `text` | string | no | `type` | Text to type into the focused element; click the field first. |
+| `ref` `selector` `x`+`y` | string / string / number | required for `click`, `hover` and single `fill`; optional for `type`, `press` | Locator across actions: a ref from a snapshot, a CSS selector, or viewport CSS pixels. `type`/`press` click it first when given; omit to use current focus. |
+| `text` | string | no | `type` | Text to type. `type` needs `text` or `key`. |
 | `perCharacter` | boolean | no | `type` | Send key events per character. By default, `type` and `fill` insert each nonempty value in one `Input.insertText` call. |
 | `replace` | boolean | no | `type` | Clear the field before typing. |
-| `press` | string | no | `type` | Key to send after typing, such as `Enter`. |
-| `fields` | array | yes for `fill` | `fill` | `{ ref?, selector?, value }` per field; `value` replaces the current content. |
-| `key` | string | yes for `press` | `press` | Key to press on its own, chords included. |
+| `fields` | array | for multi-field `fill` | `fill` | `{ ref?, selector?, x?, y?, value }` per field; or use top-level locator + `value` for one field. |
+| `value` | string | with single-locator `fill`, and for `wait` | `fill`, `wait` | Fill text, or what to wait for: selector, JS expression or text substring. |
+| `key` | string | yes for `press` | `type`, `press` | Key or chord. `type` sends it after text; `press` sends it alone. |
 | `from`, `to` | object | yes for `drag` | `drag` | Each is `{ ref }`, `{ selector }` or `{ x, y }` in viewport CSS pixels. |
 | `dx` `dy` | number | no | `scroll` | Scroll delta in CSS pixels; default 0. Positive `dy` scrolls down, positive `dx` scrolls right. |
 | `paths` | string[] | yes for `upload` | `upload` | Absolute paths; the next file chooser receives them. |
 | `js` | string | yes for `eval` | `eval` | JavaScript awaited in the page, so it may return a promise. |
-| `kind` `value` `timeout_ms` | string / string / number | yes for `wait` | `wait` | `kind` is `selector`, `expression` or `text`; `value` is what to wait for; `timeout_ms` defaults to 15000. |
+| `kind` `timeout_ms` | string / number | `kind` yes for `wait` | `wait` | `kind` is `selector`, `expression` or `text`; `timeout_ms` defaults to 15000. |
 | `steps` | array | yes for `batch` | `batch` | 1–50 single-action objects, such as `{ action: "click", ref: "e1" }`. Steps inherit `tab` if omitted. No nested batch. A failure stops the batch unless the step is `optional`. |
 
 `chrome_see({ mode?, ... })`
@@ -140,7 +140,7 @@ Log lists return JSON with `records` and an optional `note`. Request details inc
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | string | yes | `list`, `new`, `switch` or `close`. |
+| `action` | string | yes | `list`, `new`, `switch` or `close`. `switch` sets the session's default target. |
 | `tab` | string | for `switch`, `close` | Nonblank tab id, URL substring or title substring. |
 | `url` | string | no | Absolute http(s) URL for `new`; omit it to open a blank tab. |
 

@@ -123,7 +123,7 @@ it("batch 的步骤直接用单步字段", async () => {
 	expect(nth(sent, 0).params.ref).toBe("e1");
 });
 
-it("type 不会静默忽略其他动作的 ref", async () => {
+it("type 可先点定位目标再输入", async () => {
 	const { run, sent } = harness();
 	const result = await run("chrome_act", {
 		action: "type",
@@ -131,8 +131,13 @@ it("type 不会静默忽略其他动作的 ref", async () => {
 		ref: "e1",
 	});
 
-	expect(result.isError).toBe(true);
-	expect(sent).toEqual([]);
+	expect(result.isError).toBeUndefined();
+	expect(nth(sent, 0).action).toBe("page.type");
+	expect(nth(sent, 0).params).toMatchObject({
+		ref: "e1",
+		text: "abc",
+		key: undefined,
+	});
 });
 
 it("AC2: batch 某步失败且没有 optional 时中止，并指出第几步", async () => {
@@ -306,12 +311,15 @@ it("缺必填参数时在宿主侧报 bad_args，一条命令都不发", async (
 			"bad_args: navigate url must be a non-empty string",
 		],
 		[{ action: "press" }, "bad_args: press key must be a non-empty string"],
-		[{ action: "type" }, "bad_args: type needs text or press"],
+		[{ action: "type" }, "bad_args: type needs text or key"],
 		[
-			{ action: "type", press: "" },
-			"bad_args: type press must be a non-empty string",
+			{ action: "type", key: "" },
+			"bad_args: type key must be a non-empty string",
 		],
-		[{ action: "fill" }, "bad_args: fill needs a non-empty fields array"],
+		[
+			{ action: "fill" },
+			"bad_args: fill needs a locator and value or a non-empty fields array",
+		],
 		[
 			{ action: "fill", fields: [{ value: "x" }] },
 			"bad_args: fill field 1 needs ref, selector or x with y",
@@ -371,6 +379,57 @@ it.each([
 	expect(sent).toStrictEqual([]);
 });
 
+it("搜索只发一次 page.type，定位和回车都交给同一条命令", async () => {
+	const { run, sent } = harness();
+	await run("chrome_act", {
+		action: "type",
+		ref: "e9",
+		text: "xqc",
+		replace: true,
+		key: "Enter",
+	});
+	expect(sent).toMatchObject([
+		{
+			action: "page.type",
+			params: { ref: "e9", text: "xqc", replace: true, key: "Enter" },
+		},
+	]);
+	expect(nth(sent, 0).params).not.toHaveProperty("press");
+});
+
+it("单字段填充走 fields，按键支持定位", async () => {
+	const { run, sent } = harness();
+	await run("chrome_act", {
+		action: "batch",
+		steps: [
+			{ action: "fill", ref: "e9", value: "xqc" },
+			{ action: "press", selector: "#q", key: "Enter" },
+		],
+	});
+	expect(sent).toMatchObject([
+		{ action: "page.fill", params: { fields: [{ ref: "e9", value: "xqc" }] } },
+		{ action: "page.key", params: { selector: "#q", key: "Enter" } },
+	]);
+});
+
+it.each([
+	{ action: "fill", fields: [{ ref: "e2", value: "x" }], ref: "e1" },
+	{ action: "fill", fields: [{ ref: "e2", value: "x" }], value: "x" },
+	{ action: "press", ref: "e1", x: 0, key: "Enter" },
+	{ action: "type", selector: "#q", ref: "e1", text: "x" },
+	{ action: "type", press: "Enter" },
+])("输入参数有冲突时整批不发命令 %j", async (step) => {
+	const { run, sent } = harness();
+	const result = await run("chrome_act", {
+		action: "batch",
+		steps: [{ action: "click", ref: "e1" }, step],
+	});
+	expect(result.details?.error).toMatchObject({ class: "bad_args" });
+	expect(textOf(result)).toContain("step 2 of 2");
+	if ("press" in step) expect(textOf(result)).toContain("key");
+	expect(sent).toStrictEqual([]);
+});
+
 it("参数不对时连标签解析都不发", async () => {
 	const { run, sent } = harness();
 
@@ -382,11 +441,11 @@ it("参数不对时连标签解析都不发", async () => {
 	expect(sent).toStrictEqual([]);
 });
 
-it("合法但少见的参数不误判：type 只给 press、drag 用 selector 和坐标", async () => {
+it("合法但少见的参数不误判：type 只给 key、drag 用 selector 和坐标", async () => {
 	const typed = harness();
-	await typed.run("chrome_act", { action: "type", press: "Enter" });
+	await typed.run("chrome_act", { action: "type", key: "Enter" });
 	expect(nth(typed.sent, 0).action).toBe("page.type");
-	expect(nth(typed.sent, 0).params).toMatchObject({ text: "", press: "Enter" });
+	expect(nth(typed.sent, 0).params).toMatchObject({ text: "", key: "Enter" });
 
 	const dragged = harness();
 	const result = await dragged.run("chrome_act", {

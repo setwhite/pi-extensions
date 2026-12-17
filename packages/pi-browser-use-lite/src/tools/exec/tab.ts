@@ -45,11 +45,13 @@ export async function runTab(
 		case "switch": {
 			const tabId = await requireTab(ctx, "switch", params.tab);
 			const result = await call(ctx, "tab.activate", { tabId });
+			ctx.deps.target.set(tabId);
 			return okResult(`ok: switch ${tabId}`, { result });
 		}
 		case "close": {
 			const tabId = await requireTab(ctx, "close", params.tab);
 			const result = await call(ctx, "tab.close", { tabId });
+			if (ctx.deps.target.get() === tabId) ctx.deps.target.clear();
 			return okResult(`ok: close ${tabId}`, { result });
 		}
 		default:

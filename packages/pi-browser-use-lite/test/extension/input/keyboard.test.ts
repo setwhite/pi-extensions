@@ -62,6 +62,12 @@ function insertedTexts(stub: ChromeStub): string[] {
 		.map((call) => String(call.params.text));
 }
 
+function mouseEvents(stub: ChromeStub): Record<string, unknown>[] {
+	return stub.calls
+		.filter((call) => call.method === "Input.dispatchMouseEvent")
+		.map((call) => call.params);
+}
+
 afterEach(() => {
 	uninstallChrome();
 });
@@ -137,6 +143,68 @@ it("普通输入框默认移到末尾后整段插入", async () => {
 	await type({ tabId: 102, text: "ab" });
 	expect(keyUps(stub).map((event) => event.key)).toEqual(["End"]);
 	expect(insertedTexts(stub)).toEqual(["ab"]);
+});
+
+it("type 带定位时先真实点击再输入", async () => {
+	const stub = stubKeyboard({ editable: false });
+
+	await type({ tabId: 130, selector: "#email", text: "hi" });
+
+	const mouse = mouseEvents(stub);
+	expect(mouse.map((event) => event.type)).toEqual([
+		"mouseMoved",
+		"mousePressed",
+		"mouseReleased",
+	]);
+	expect(mouse[1]).toMatchObject({
+		x: 10,
+		y: 20,
+		button: "left",
+		buttons: 1,
+		clickCount: 1,
+	});
+	const firstMouse = stub.calls.findIndex(
+		(call) => call.method === "Input.dispatchMouseEvent",
+	);
+	const firstInput = stub.calls.findIndex(
+		(call) =>
+			call.method === "Input.dispatchKeyEvent" ||
+			call.method === "Input.insertText",
+	);
+	expect(firstMouse).toBeGreaterThanOrEqual(0);
+	expect(firstInput).toBeGreaterThan(firstMouse);
+	expect(insertedTexts(stub)).toEqual(["hi"]);
+});
+
+it("press 带定位时先真实点击再按键", async () => {
+	const stub = stubKeyboard();
+
+	await press({ tabId: 131, x: 42, y: 84, key: "Enter" });
+
+	const mouse = mouseEvents(stub);
+	expect(mouse.map((event) => event.type)).toEqual([
+		"mouseMoved",
+		"mousePressed",
+		"mouseReleased",
+	]);
+	expect(mouse[0]).toMatchObject({ x: 42, y: 84 });
+	expect(keyDowns(stub)[0]).toMatchObject({ key: "Enter", code: "Enter" });
+	const firstMouse = stub.calls.findIndex(
+		(call) => call.method === "Input.dispatchMouseEvent",
+	);
+	const firstKey = stub.calls.findIndex(
+		(call) => call.method === "Input.dispatchKeyEvent",
+	);
+	expect(firstKey).toBeGreaterThan(firstMouse);
+});
+
+it("type 与 press 不带定位时不发鼠标事件", async () => {
+	const stub = stubKeyboard();
+
+	await type({ tabId: 132, text: "x" });
+	await press({ tabId: 132, key: "Enter" });
+
+	expect(mouseEvents(stub)).toEqual([]);
 });
 
 it("AC3: perCharacter 先移到末尾，再逐字符发事件", async () => {

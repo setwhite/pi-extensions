@@ -86,13 +86,17 @@ const PRINTABLE = {
  * @param {object} params
  * @param {number} params.tabId 标签 id
  * @param {string} params.key 单个键或组合键
+ * @param {string} [params.selector] 可选定位：CSS 选择器
+ * @param {number} [params.x] 可选定位：视口坐标 x
+ * @param {number} [params.y] 可选定位：视口坐标 y
  * @returns {Promise<{ key: string, modifiers: number }>}
  */
-export async function press({ tabId, key } = {}) {
+export async function press({ tabId, key, ...target } = {}) {
 	const chord = parseChord(key);
 	const info = keyInfo(chord.key);
 	if (!info) throw new Error(`bad_args: unknown key: ${chord.key}`);
-	await assertVisible(tabId);
+	if (hasTarget(target)) await click({ tabId, ...target });
+	else await assertVisible(tabId);
 	const shortcut = (chord.modifiers & (ALT | CTRL | META)) !== 0;
 	await dispatchChord(tabId, info, {
 		type: shortcut ? "rawKeyDown" : "keyDown",
@@ -109,6 +113,9 @@ export async function press({ tabId, key } = {}) {
  * @param {string} params.text 要输入的文本
  * @param {boolean} [params.perCharacter] 逐字符发键
  * @param {boolean} [params.replace] 先清空焦点元素的内容
+ * @param {string} [params.selector] 可选定位：CSS 选择器
+ * @param {number} [params.x] 可选定位：视口坐标 x
+ * @param {number} [params.y] 可选定位：视口坐标 y
  * @returns {Promise<{ length: number, mode: string }>}
  */
 export async function type({
@@ -116,10 +123,12 @@ export async function type({
 	text = "",
 	replace = false,
 	perCharacter = false,
+	...target
 } = {}) {
 	if (typeof text !== "string")
 		throw new Error("bad_args: text must be a string");
-	await assertVisible(tabId);
+	if (hasTarget(target)) await click({ tabId, ...target });
+	else await assertVisible(tabId);
 	if (replace) await selectAllAndDelete(tabId);
 	const chars = Array.from(text);
 	if (chars.length === 0) return { length: 0, mode: "none" };
@@ -161,6 +170,16 @@ export async function fill({ tabId, fields } = {}) {
 		filled.push(field.selector ?? field.ref ?? `${target.x},${target.y}`);
 	}
 	return { filled };
+}
+
+/** 可选定位：出现任一目标字段就交给点击校验，不能悄悄当成无定位。 */
+function hasTarget(target) {
+	return (
+		Object.hasOwn(target, "ref") ||
+		Object.hasOwn(target, "selector") ||
+		Object.hasOwn(target, "x") ||
+		Object.hasOwn(target, "y")
+	);
 }
 
 /** 字段定位：坐标优先，其次 selector。ref 由 dispatch 的 `locate` 在点击前换成坐标。 */
@@ -278,7 +297,7 @@ async function typeChar(tabId, char) {
 /**
  * 拆组合键。
  * 末段保留大小写，按浏览器的 `KeyboardEvent.key` 语义交给 {@link keyInfo}：
- * 不按 Shift 报 `a`，按了报 `A`。调用方（`page.key` 与 `page.type` 的 `press`）
+ * 不按 Shift 报 `a`，按了报 `A`。调用方（`page.key` 与 `page.type` 的 `key`）
  * 把模型给的 key 原样转进来，不替它规范大小写，所以这里也不能改：统一转大写会让
  * `press { key: "a" }` 打出 `A`，也让 `Ctrl+A` 与 `Ctrl+Shift+A` 变成同一个事件。
  */

@@ -30,9 +30,9 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 |---|---|---|
 | `navigate` | `url`、`init_script` | 导航并等加载 |
 | `click` | `ref` / `selector` / `x`+`y` | 真实鼠标点击 |
-| `type` | `text` 或 `press`，可带 `replace`、`perCharacter` | 默认整段插入。`replace` 先清空，`perCharacter: true` 逐字符发键 |
-| `fill` | `fields` | 逐字段整体替换，每个非空值一次 `Input.insertText` |
-| `press` | `key` | 单键或组合键。组合键写成 `Ctrl+A`。单字符键按 `KeyboardEvent.key` 区分大小写：`a` 与 `A` 是两个键。除表里的键名外支持 `Space`、`" "` 与 `F1`-`F12` |
+| `type` | `text` 或 `key`，可带 `replace`、`perCharacter` 和可选定位 | 默认整段插入。带定位先点击目标；`key` 在输入后发送；`replace` 先清空，`perCharacter: true` 逐字符发键 |
+| `fill` | `fields`，或单个定位 + `value` | 逐字段整体替换，每个非空值一次 `Input.insertText` |
+| `press` | `key`，可带可选定位 | 单键或组合键。组合键写成 `Ctrl+A`。带定位先点击目标。单字符键按 `KeyboardEvent.key` 区分大小写：`a` 与 `A` 是两个键。除表里的键名外支持 `Space`、`" "` 与 `F1`-`F12` |
 | `hover` | `ref` / `selector` / 坐标 | 指针移动 |
 | `drag` | `from`、`to` | 指针拖拽。每端选 `{ ref }`、`{ selector }` 或 `{ x, y }` |
 | `scroll` | `dy`、`dx` | 可见页发滚轮事件；隐藏页直接滚动文档并核对位置，最多 3 轮 |
@@ -69,7 +69,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 抓取从本扩展接管标签起生效：`tab.new` 带 `url` 时页面已在加载，页头最早执行的脚本可能赶不上。
 
-**`chrome_tab`** — `action` 取 `list`、`new`、`switch`、`close`。`switch` / `close` 需要非空白 `tab`。`tab` 命中多个标签时报错，列最多 5 个候选。
+**`chrome_tab`** — `action` 取 `list`、`new`、`switch`、`close`。`switch` / `close` 需要非空白 `tab`。`switch` 成功后更新本会话默认 target。`tab` 命中多个标签时报错，列最多 5 个候选。
 
 **`chrome_vision`** — 截屏。参数 `full_page`，加公共的 `tab`。格式取 `screenshot.format`，路径自动生成在 `screenshot.dir` 下。
 

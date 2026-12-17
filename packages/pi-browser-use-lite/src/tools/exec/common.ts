@@ -26,10 +26,11 @@ export interface ExecBridge {
 	): Promise<unknown>;
 }
 
-/** 本会话的自动化 target 标签 id。`/chrome status` 读它，navigate 与 tab.new 写它。 */
+/** 本会话的自动化 target 标签 id。`/chrome status` 读它，navigate、tab.new 与 switch 写它，close 清它。 */
 export interface SessionTarget {
 	get(): number | undefined;
 	set(id: number): void;
+	clear(): void;
 }
 
 /** 落盘的截图，由 `src/fs/` 实现。 */
