@@ -47,9 +47,9 @@ export interface FakeApi {
 	/** 跑一条已注册的命令，返回它 `ui.notify` 打印的文本。 */
 	runCommand: (name: string, args: string) => Promise<string>;
 	/** 触发 `session_start`。 */
-	startup: () => Promise<void>;
+	startup: (id?: string) => Promise<void>;
 	/** 触发 `session_shutdown`。 */
-	shutdown: () => Promise<void>;
+	shutdown: (reason?: "reload" | "quit") => Promise<void>;
 }
 
 /** 只记注册项、命令与 session 事件的假 `ExtensionAPI`。 */
@@ -105,13 +105,16 @@ export function fakeApi(): FakeApi {
 			if (run === undefined) throw new Error(`no command registered: ${name}`);
 			return await run(args);
 		},
-		startup: async () => {
+		startup: async (id = "s1") => {
 			for (const handler of startups)
-				await handler({ type: "session_start", reason: "startup" }, FAKE_CTX);
+				await handler(
+					{ type: "session_start", reason: "startup" },
+					{ sessionManager: { getSessionId: () => id } },
+				);
 		},
-		shutdown: async () => {
+		shutdown: async (reason = "quit") => {
 			for (const handler of shutdowns)
-				await handler({ type: "session_shutdown" }, FAKE_CTX);
+				await handler({ type: "session_shutdown", reason }, FAKE_CTX);
 		},
 	};
 }

@@ -93,6 +93,23 @@ it("AC15: new 成功后记下 target", async () => {
 	expect(textOf(result)).toBe("ok: new 21 https://new");
 });
 
+it.each(["switch", "close"])("%s 仍拒绝空白 tab", async (action) => {
+	const { run, sent } = harness();
+	for (const tab of ["", "  "]) {
+		expect(textOf(await run("chrome_tab", { action, tab }))).toContain(
+			"bad_args:",
+		);
+	}
+	expect(sent).toHaveLength(0);
+});
+
+it.each(["", "  "])("可选 tab %j 直接用会话目标", async (tab) => {
+	const { run, sent } = harness();
+	await run("chrome_act", { action: "click", ref: "e1", tab });
+	await run("chrome_cdp", { method: "Page.enable", tab });
+	expect(sent.map((item) => item.action)).toEqual(["page.click", "cdp.call"]);
+});
+
 it("switch 缺 tab 时报 bad_args", async () => {
 	const { run, sent } = harness();
 

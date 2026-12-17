@@ -23,6 +23,7 @@ import { CommandQueue, type PendingEntry } from "./queue.ts";
 
 /** 等首次轮询时，两次 `describe()` 之间的间隔。 */
 const FIRST_POLL_WAIT_MS = 100;
+const QUEUE_TIMEOUT_MS = 120_000;
 
 /** 四种取消路径共用一句，免得同一件事有几种说法。 */
 const ABORTED = "the caller aborted the command";
@@ -37,7 +38,7 @@ export interface BridgeOptions {
 }
 
 export interface SendOptions {
-	/** 超时从入队时刻算。默认 {@link DEFAULT_COMMAND_TIMEOUT_MS}。 */
+	/** 超时从扩展取走命令时算。默认 {@link DEFAULT_COMMAND_TIMEOUT_MS}。 */
 	timeoutMs?: number;
 	/** 取消。触发后命令出队，不再投递给扩展。 */
 	signal?: AbortSignal;
@@ -166,7 +167,8 @@ export class Bridge {
 	private sendLocal(
 		action: ActionName,
 		params: Record<string, unknown> | undefined,
-		options: { timeoutMs?: number; signal?: AbortSignal },
+		options: SendOptions,
+		queueMs = QUEUE_TIMEOUT_MS,
 	): Promise<unknown> {
 		const { signal, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS } = options;
 		if (this.versionMismatch)
@@ -179,14 +181,28 @@ export class Bridge {
 		if (signal?.aborted)
 			return Promise.reject(new BridgeError("aborted", ABORTED));
 
-		const expiresAt = Date.now() + timeoutMs;
+		const queueDeadline = Date.now() + queueMs;
+		const firstCheck =
+			this.lastSeenAt === undefined
+				? Math.min(queueMs, timeoutMs, FIRST_POLL_GRACE_MS)
+				: queueMs;
 		return new Promise<unknown>((resolveSend, rejectSend) => {
 			const onAbort = () =>
 				this.commands.fail(entry, new BridgeError("aborted", ABORTED));
 			const entry: PendingEntry = {
 				command: { id: randomUUID(), action, params },
-				expiresAt,
-				timer: setTimeout(() => this.expire(entry), timeoutMs),
+				timer: setTimeout(() => {
+					const remaining = queueDeadline - Date.now();
+					if (this.lastSeenAt !== undefined && remaining > 0)
+						entry.timer = setTimeout(() => this.expire(entry), remaining);
+					else this.expire(entry);
+				}, firstCheck),
+				deliver: () => {
+					clearTimeout(entry.timer);
+					entry.deliveredAt = Date.now();
+					entry.timer = setTimeout(() => this.expire(entry), timeoutMs);
+					return timeoutMs;
+				},
 				detach: () => signal?.removeEventListener("abort", onAbort),
 				resolve: resolveSend,
 				reject: rejectSend,
@@ -206,13 +222,14 @@ export class Bridge {
 		if (signal?.aborted) throw new BridgeError("aborted", ABORTED);
 
 		// 转发与被抢到端口后的本地重发共用这一份预算，抢端口不算新的一次调用。
-		const deadline = Date.now() + timeoutMs;
+		const queueDeadline = Date.now() + QUEUE_TIMEOUT_MS;
+		const totalMs = QUEUE_TIMEOUT_MS + timeoutMs;
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), timeoutMs);
+		const timer = setTimeout(() => controller.abort(), totalMs);
 		const forwardAbort = () => controller.abort();
 		signal?.addEventListener("abort", forwardAbort, { once: true });
 		try {
-			// 取消信号过不了 HTTP，所以把超时一起转给 owner：两边同一时刻放弃，owner 不会留下命令稍后执行。
+			// owner 从投递时算执行超时，转发端还需等排队。
 			const response = await fetch(`${this.url}/command`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
@@ -244,19 +261,16 @@ export class Bridge {
 			if (error instanceof BridgeError) throw error;
 			if (signal?.aborted) throw new BridgeError("aborted", ABORTED);
 			if (controller.signal.aborted)
-				throw new BridgeError("timeout", `no result within ${timeoutMs}ms`);
+				throw new BridgeError("timeout", `no result within ${totalMs}ms`);
 			if (!isOwnerUnreachable(error)) throw error;
 			await this.owner.ensureServer();
-			const remaining = deadline - Date.now();
+			const remaining = queueDeadline - Date.now();
 			if (remaining <= 0)
 				throw new BridgeError(
 					"timeout",
-					`taking over the bridge port used up the ${timeoutMs}ms budget`,
+					"taking over the bridge port used up the queue budget",
 				);
-			return this.sendLocal(action, params, {
-				...options,
-				timeoutMs: remaining,
-			});
+			return this.sendLocal(action, params, options, remaining);
 		} finally {
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", forwardAbort);

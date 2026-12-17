@@ -100,9 +100,10 @@ export class BridgeOwnership {
 		const server = this.server;
 		this.server = undefined;
 		if (server === undefined) return;
-		await new Promise<void>((resolveClose) =>
-			server.close(() => resolveClose()),
-		);
+		await new Promise<void>((resolveClose) => {
+			server.close(() => resolveClose());
+			server.closeAllConnections();
+		});
 	}
 
 	/** 读 owner 的 `/status`。读不到（拒绝、超时、形状不对）返回 `undefined`。 */

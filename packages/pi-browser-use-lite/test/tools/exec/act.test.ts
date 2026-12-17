@@ -228,6 +228,15 @@ it("扩展没连上时报 extension_missing，不发命令", async () => {
 	expect(sent).toStrictEqual([]);
 });
 
+it("scroll 把目标标签、位移和步数交给扩展", async () => {
+	const { run, sent } = harness({ reply: () => ({ tabs: [{ id: 7 }] }) });
+	await run("chrome_act", { action: "scroll", tab: "7", dx: -20, dy: 300 });
+	expect(sent[1]).toMatchObject({
+		action: "page.scroll",
+		params: { tabId: 7, dx: -20, dy: 300, steps: CONFIG.input.scrollSteps },
+	});
+});
+
 it("eval 省掉超长字段时把 note 放进正文", async () => {
 	const note = "data omitted (200 chars); use chrome_vision to look at images";
 	const { run } = harness({ reply: () => ({ value: { src: "x" }, note }) });
@@ -244,9 +253,7 @@ it("eval 返回值超过 output.evalChars 时截断并标 details.truncated", as
 
 	const result = await run("chrome_act", { action: "eval", js: "big()" });
 
-	expect(textOf(result)).toContain(
-		"[eval output cut at 4000 characters: 500 more dropped;",
-	);
+	expect(JSON.parse(textOf(result).split("\n").at(-1) ?? "")).toMatch(/^x+…$/);
 	expect(result.details).toMatchObject({
 		ok: true,
 		action: "eval",
@@ -254,12 +261,30 @@ it("eval 返回值超过 output.evalChars 时截断并标 details.truncated", as
 	});
 });
 
+it("eval 用满字符预算并附带快照时不切坏 JSON", async () => {
+	const { run } = harness({
+		config: { ...CONFIG, output: { ...CONFIG.output, evalChars: 32_000 } },
+		reply: (action) =>
+			action === "page.evaluate"
+				? { value: "x".repeat(40_000) }
+				: { mode: "text", text: "snapshot".repeat(500) },
+	});
+	const result = await run("chrome_act", {
+		action: "eval",
+		js: "big()",
+		see: "text",
+	});
+	const [value] = textOf(result).split("\n").slice(1);
+	expect(JSON.parse(value ?? "")).toMatch(/^x+…$/);
+	expect(textOf(result).length).toBeLessThanOrEqual(32_000);
+});
+
 it("短 eval 结果不截断，也不标 truncated", async () => {
 	const { run } = harness({ reply: () => ({ value: "ok" }) });
 
 	const result = await run("chrome_act", { action: "eval", js: "1" });
 
-	expect(textOf(result).split("\n").at(-1)).toBe("ok");
+	expect(textOf(result).split("\n").at(-1)).toBe('"ok"');
 	expect(result.details?.truncated).toBeUndefined();
 });
 
@@ -413,7 +438,7 @@ it("子步骤的 tab 与数字参数类型错误时，执行器不发命令", as
 		steps: [{ action: "click", ref: "e1", tab: 8 }],
 	});
 	expect(textOf(tabResult).split("\n")[0]).toBe(
-		"bad_args: step 1 of 1: tab must be a non-empty string",
+		"bad_args: step 1 of 1: tab must be a string",
 	);
 	expect(badTab.sent).toStrictEqual([]);
 
@@ -484,7 +509,7 @@ it("AC2: 子步骤没写 tab 时继承顶层的 tab", async () => {
 		action: "batch",
 		tab: "8",
 		steps: [
-			{ action: "click", ref: "e1" },
+			{ action: "click", ref: "e1", tab: "  " },
 			{ action: "click", ref: "e2", tab: "9" },
 		],
 	});
@@ -629,6 +654,30 @@ it("AC9: batch 里 wait 的等待超时被剩余预算夹住，kind 与 value �
 		timeoutMs: 1_000,
 	});
 	expect(nth(sent, 1).timeoutMs).toBe(1_000);
+});
+
+it("batch 到期时撤回仍在排队的步骤，即使步骤可选也报 timeout", async () => {
+	vi.useFakeTimers();
+	try {
+		let queued: AbortSignal | undefined;
+		const { run } = harness({
+			reply: (_action, _params, signal) => {
+				queued = signal;
+				return new Promise((_resolve, reject) =>
+					signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+				);
+			},
+		});
+		const pending = run("chrome_act", {
+			action: "batch",
+			steps: [{ action: "click", ref: "e1", optional: true }],
+		});
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(queued?.aborted).toBe(true);
+		expect((await pending).details?.error).toMatchObject({ class: "timeout" });
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 it("AC2: batch 的预算用尽时停在下一步并报 timeout", async () => {

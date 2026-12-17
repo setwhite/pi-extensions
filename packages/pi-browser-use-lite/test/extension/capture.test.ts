@@ -234,6 +234,22 @@ it("AC6: clear 只清掉点名的那一类", async () => {
 	expect((await capture.listNetwork(7)).records).toHaveLength(1);
 });
 
+it("请求与响应的文本体各自标记是否被裁剪", async () => {
+	const { stub, capture } = await setup(7, {
+		send: () => ({ body: "y".repeat(200001) }),
+	});
+	await capture.startCapture(7);
+	stub.emit({ tabId: 7 }, "Network.requestWillBeSent", {
+		requestId: "r1",
+		request: { method: "POST", url: "https://a", postData: "ok" },
+		timestamp: 1,
+	});
+	expect(await capture.networkRequest(7, "r1")).toMatchObject({
+		requestBodyTruncated: false,
+		responseBodyTruncated: true,
+	});
+});
+
 it("AC7: request_id 取详情，未知 id 报 bad_args", async () => {
 	const { stub, capture } = await setup(7, {
 		send: (method) =>
@@ -250,7 +266,11 @@ it("AC7: request_id 取详情，未知 id 报 bad_args", async () => {
 
 	const detail = await capture.networkRequest(7, "r1");
 
-	expect(detail).toMatchObject({ id: "r1", responseBody: '{"ok":true}' });
+	expect(detail).toMatchObject({
+		id: "r1",
+		responseBody: '{"ok":true}',
+		responseBodyTruncated: false,
+	});
 	await expect(capture.networkRequest(7, "nope")).rejects.toThrow(
 		"bad_args: no request with id nope",
 	);

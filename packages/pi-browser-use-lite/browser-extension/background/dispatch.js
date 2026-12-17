@@ -136,8 +136,8 @@ export const routes = new Map([
 	],
 	[
 		"page.type",
-		async ({ tabId, text, replace, press: key } = {}) => {
-			const typed = await typeText({ tabId, text, replace });
+		async ({ tabId, text, replace, perCharacter, press: key } = {}) => {
+			const typed = await typeText({ tabId, text, replace, perCharacter });
 			if (key === undefined) return typed;
 			await press({ tabId, key });
 			return typed;

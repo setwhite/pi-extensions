@@ -103,25 +103,31 @@ export async function press({ tabId, key } = {}) {
 }
 
 /**
- * 在焦点元素上输入文本。普通输入框逐字符发按键事件，contenteditable 走一次原生插入。
+ * 在焦点元素上输入文本。默认整段插入，只有显式要求时才逐字符发键。
  * @param {object} params
  * @param {number} params.tabId 标签 id
  * @param {string} params.text 要输入的文本
+ * @param {boolean} [params.perCharacter] 逐字符发键
  * @param {boolean} [params.replace] 先清空焦点元素的内容
  * @returns {Promise<{ length: number, mode: string }>}
  */
-export async function type({ tabId, text = "", replace = false } = {}) {
+export async function type({
+	tabId,
+	text = "",
+	replace = false,
+	perCharacter = false,
+} = {}) {
 	if (typeof text !== "string")
 		throw new Error("bad_args: text must be a string");
 	await assertVisible(tabId);
 	if (replace) await selectAllAndDelete(tabId);
 	const chars = Array.from(text);
 	if (chars.length === 0) return { length: 0, mode: "none" };
-	const kind = await focusedKind(tabId);
 	// 点击落在字段中间，光标就在中间。不先移到末尾，追加会变成插进正文。
 	// 焦点在 iframe 编辑器或别处时不挪光标：按键照发，由页面决定收不收。
-	if (!replace && kind !== "none") await moveCaretToEnd(tabId);
-	if (kind === "editable") {
+	if (!replace && (await focusedKind(tabId)) !== "none")
+		await moveCaretToEnd(tabId);
+	if (perCharacter !== true) {
 		await sendCommand(tabId, "Input.insertText", { text });
 		return { length: chars.length, mode: "insertText" };
 	}

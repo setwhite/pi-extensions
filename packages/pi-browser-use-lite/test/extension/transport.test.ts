@@ -503,6 +503,13 @@ it("版本对不上时 /next 不发命令，先入队的也留着", async () => 
 
 	expect(body).toEqual({ type: "none" });
 	expect(bridge.status().queuedCommands).toBe(1);
+	const retry = await fetch(`${bridge.url}/next`, {
+		headers: { [EXTENSION_VERSION_HEADER]: HOST_VERSION },
+	});
+	expect(await retry.json()).toMatchObject({
+		type: "command",
+		command: { remainingMs: 100 },
+	});
 	expect(await failure).toBeInstanceOf(BridgeError);
 });
 

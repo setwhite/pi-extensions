@@ -72,7 +72,7 @@ async function waitFor(condition: () => boolean, timeoutMs = 10_000) {
 function pendingEntry(id = "c1"): PendingEntry {
 	return {
 		command: { id, action: "tab.list" },
-		expiresAt: Date.now() + 30_000,
+		deliver: () => 30_000,
 		timer: setTimeout(() => undefined, 30_000),
 		detach: () => undefined,
 		resolve: () => undefined,
@@ -119,6 +119,19 @@ class FakeResponse extends EventEmitter {
 		this.destroyed = true;
 	}
 }
+
+it("停服后旧连接上的请求返回 503，不再轮询", async () => {
+	const host = fakeHost({ holdMs: 1 });
+	const stopped = { ...host.status(), mode: "stopped" as const };
+	host.status = () => stopped;
+	const { url } = await startHandler(host);
+	const response = await fetch(`${url}/next`);
+	expect(response.status).toBe(503);
+	expect(response.headers.get("connection")).toBe("close");
+	expect(await response.json()).toMatchObject({
+		error: { class: "bridge_unreachable" },
+	});
+});
 
 it("/command 的请求体超过上限时回 413", async () => {
 	const { url } = await startHandler(fakeHost());

@@ -16,8 +16,8 @@ export interface Waiter {
 
 export interface PendingEntry {
 	command: QueuedCommand;
-	/** 命令到期时刻。调用方与扩展共用这一个预算。 */
-	expiresAt: number;
+	/** 从排队切到执行计时，返回扩展可用的毫秒数。 */
+	deliver: () => number;
 	deliveredAt?: number;
 	timer: NodeJS.Timeout;
 	detach: () => void;

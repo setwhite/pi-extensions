@@ -4,11 +4,14 @@
  */
 
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { errorText } from "../format/index.ts";
+import { errorText, fitJson } from "../format/index.ts";
 import type { ErrorInfo } from "./errors.ts";
 
 /** content 的截断线。SPEC-0001 非功能：32,000 字符，比 `full` 的 30,000 留 2,000 余量。 */
 export const CONTENT_LIMIT = 32_000;
+
+/** JSON 后面还有可能被裁掉的快照时，给截断说明留位置。 */
+export const CLIP_NOTE_RESERVE = noteOf(Number.MAX_SAFE_INTEGER).length;
 
 export type ToolResult = AgentToolResult<Record<string, unknown>>;
 
@@ -22,6 +25,19 @@ export function okResult(
 		content: [{ type: "text", text: clipped.text }],
 		details: clipped.dropped > 0 ? { ...details, truncated: true } : details,
 	};
+}
+
+/** 先按结构收进正文预算，避免通用文本截断切坏 JSON。 */
+export function jsonResult(
+	value: unknown,
+	details: Record<string, unknown>,
+	limit = CONTENT_LIMIT,
+): ToolResult {
+	const cut = fitJson(value, Math.min(limit, CONTENT_LIMIT));
+	return okResult(
+		cut.text,
+		cut.truncated ? { ...details, truncated: true } : details,
+	);
 }
 
 /** 失败结果。第一行是类别与原因，第二行是 hint，`extra` 接在 hint 之后（如候选列表）。 */

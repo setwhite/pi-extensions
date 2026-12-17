@@ -1,10 +1,9 @@
 import { expect, it } from "vitest";
 import {
 	candidatesText,
-	cdpText,
 	changedLine,
 	errorText,
-	evalText,
+	fitJson,
 	limitElements,
 	openedLine,
 	savedText,
@@ -44,68 +43,56 @@ it("AC9: 新开的标签单独一行，并给出下一轮的 tab id", () => {
 	).toBe("opened: +2 (next: tab=<id>)\n  8 A https://a\n  9 B https://b");
 });
 
-it("evalText 超限时截断并报出丢弃的字数", () => {
-	expect(evalText("short", 10)).toStrictEqual({
-		text: "short",
-		truncated: false,
-	});
-	const clipped = evalText("abcdefghij", 4);
-	expect(clipped.truncated).toBe(true);
-	expect(
-		clipped.text.startsWith(
-			"abcd\n[eval output cut at 4 characters: 6 more dropped;",
-		),
-	).toBe(true);
+it("fitJson 先缩进再紧凑，不丢数据不标截断", () => {
+	const value = { ok: 1 };
+	expect(fitJson(value, 100).text).toBe(JSON.stringify(value, null, 2));
+	expect(fitJson(value, 8)).toEqual({ text: '{"ok":1}', truncated: false });
 });
 
-it("evalText 遇到 JSON 按结构剪，预览仍是合法 JSON", () => {
-	const value = {
-		items: Array.from({ length: 40 }, (_, index) => ({
-			id: index,
-			name: `item ${index}`,
-		})),
+it("fitJson 缩短最长字符串，只更新已有的截断标记，不改原值", () => {
+	const record = {
+		requestBody: "ok",
+		requestBodyTruncated: false,
+		responseBody: '"\\'.repeat(500),
+		responseBodyTruncated: false,
 	};
-	const limit = 300;
-	const cut = evalText(value, limit);
+	const cut = fitJson({ records: [record] }, 250);
 	expect(cut.truncated).toBe(true);
-	expect(cut.text.length).toBeLessThanOrEqual(limit);
-	const parsed = JSON.parse(cut.text) as { items: unknown[] };
-	expect(Array.isArray(parsed.items)).toBe(true);
-	expect(cut.text).toContain("more dropped");
+	expect(cut.text.length).toBeLessThanOrEqual(250);
+	expect(JSON.parse(cut.text)).toMatchObject({
+		records: [
+			{
+				requestBody: "ok",
+				requestBodyTruncated: false,
+				responseBodyTruncated: true,
+			},
+		],
+	});
+	expect(record.responseBodyTruncated).toBe(false);
 });
 
-it("evalText 遇到 JSON 字符串也按结构剪", () => {
-	const cut = evalText(
-		JSON.stringify(Array.from({ length: 50 }, (_, i) => i)),
-		120,
-	);
-	expect(cut.truncated).toBe(true);
-	expect(Array.isArray(JSON.parse(cut.text))).toBe(true);
+it("fitJson 剪掉最旧的数组项，不丢最新项", () => {
+	const items = Array.from({ length: 100 }, (_, id) => ({ id }));
+	const cut = fitJson({ items }, 120);
+	const parsed = JSON.parse(cut.text);
+	expect(parsed._truncated).toBeTruthy();
+	expect(parsed.items.at(-1)).toEqual({ id: 99 });
 	expect(cut.text.length).toBeLessThanOrEqual(120);
 });
 
-it("evalText 剪不动结构时退回按字符切", () => {
-	const cut = evalText("x".repeat(50), 10);
-	expect(cut.truncated).toBe(true);
+it("fitJson 对普通字符串、根数组和剪不动的对象也给合法 JSON", () => {
+	expect(JSON.parse(fitJson("x".repeat(500), 10).text)).toMatch(/^x+…$/);
 	expect(
-		cut.text.startsWith("xxxxxxxxxx\n[eval output cut at 10 characters"),
-	).toBe(true);
-});
-
-it("cdpText 与 evalText 同一条剪法，尾巴指向 CDP 的下一步", () => {
-	const cut = cdpText(
-		{ rows: Array.from({ length: 30 }, (_, i) => `row-${i}`.repeat(4)) },
-		200,
-	);
-	expect(cut.truncated).toBe(true);
-	expect(cut.text.length).toBeLessThanOrEqual(200);
-	expect(
-		Array.isArray((JSON.parse(cut.text) as { rows: unknown[] }).rows),
-	).toBe(true);
-	const plain = cdpText("y".repeat(50), 10);
-	expect(plain.text).toContain(
-		"[cdp output cut at 10 characters: 40 more dropped;",
-	);
+		JSON.parse(
+			fitJson(
+				Array.from({ length: 50 }, (_, i) => i),
+				30,
+			).text,
+		).at(-1),
+	).toBe(49);
+	expect(JSON.parse(fitJson({ ["a".repeat(500)]: 1 }, 40).text)).toEqual({
+		_truncated: true,
+	});
 });
 
 it("limitElements 按渲染后的行长度裁，整块不超过预算", () => {

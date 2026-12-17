@@ -8,10 +8,9 @@ import {
 	limitElements,
 	type Snapshot,
 	snapshotText,
-	valueText,
 } from "../../format/index.ts";
 import { errorInfo } from "../errors.ts";
-import { okResult, type ToolResult } from "../result.ts";
+import { jsonResult, okResult, type ToolResult } from "../result.ts";
 import { call, ExecError, type RunContext, tabParams } from "./common.ts";
 
 /** `chrome_see` 的参数。日志与快照共用。 */
@@ -114,7 +113,7 @@ async function runLogs(
 			{ ...tab, requestId: params.request_id },
 			timeoutMs,
 		);
-		return okResult(valueText(record), { logs: "network" });
+		return jsonResult(record, { logs: "network" });
 	}
 	const logs = params.logs ?? "console";
 	const result = (await call(
@@ -124,12 +123,8 @@ async function runLogs(
 		timeoutMs,
 	)) as { records?: unknown[]; note?: string };
 	const records = result.records ?? [];
-	const lines = records.map((record) => valueText(record));
-	if (result.note !== undefined) lines.unshift(result.note);
-	return okResult(
-		lines.length === 0
-			? `no ${logs} records captured for this tab`
-			: lines.join("\n"),
+	return jsonResult(
+		{ records, note: result.note },
 		{ logs, count: records.length },
 	);
 }

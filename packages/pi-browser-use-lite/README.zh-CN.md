@@ -39,7 +39,7 @@ pi install npm:pi-browser-use-lite
 /chrome authorize on
 ```
 
-之后五个 `chrome_*` 工具才出现，`/chrome authorize off` 再收回。授权随会话结束失效；想每个会话开局就有工具，把 `policy.authorizeOnStart` 设成 true。输入 `/chrome ` 后按 Tab 列出子命令。
+`/chrome authorize off` 收回五个工具。Pi 按会话 id 记住开关，`/reload` 保留，退出后清除。没有记录的新会话会继承**同进程内任一运行中会话**的授权，包括子代理，但不限于父子关系。要默认授权新会话，把 `policy.authorizeOnStart` 设成 true。输入 `/chrome ` 后按 Tab 列出子命令。
 
 用 `pi list` 确认装上：
 
@@ -86,11 +86,11 @@ flowchart TD
   E --> I["会话结束：按 policy.closeOwnTabsOnExit<br/>关掉本会话开的标签页"]
 ```
 
-1. **先授权。** 五个工具注册时不活动。`/chrome authorize on` 把它们放进模型的工具列表，`/chrome authorize off` 再移出；授权随会话结束，`policy.authorizeOnStart: true` 让每个会话开场即授权。
+1. **先授权。** 五个工具默认不活动。`/chrome authorize on` 把它们放进模型的工具列表，`/chrome authorize off` 再移出。
 2. **每个会话开自己的窗口。** 会话有自己的浏览器窗口与 target，与你自己的标签页分开；工具从不碰你自己开的标签页。会话结束时，本会话开的标签页按 `policy.closeOwnTabsOnExit` 关闭，默认开。
-3. **调用经本地桥过去。** pi 扩展把命令交给本地桥，配套 Chrome 扩展轮询 `/next` 取走命令并分发到页面。
+3. **调用经本地桥过去。** pi 扩展把命令交给本地桥，配套 Chrome 扩展轮询 `/next` 取走命令并分发到页面。排队最多 120 秒，取走时才开始计算执行超时。
 4. **五个工具各管一件事。** `chrome_act` 负责交互（navigate、click、type、fill、press、hover、drag、scroll、upload、eval、wait、batch），`chrome_see` 读取页面快照与控制台或网络日志，`chrome_tab` 列出、打开、切换与关闭标签页，`chrome_vision` 截图存到 `screenshot.dir` 并返回路径，`chrome_cdp` 发原始 CDP 调用。
-5. **输入走可信 CDP 事件，读取不做模拟。** 点击与按键走可信 CDP 事件，拒收合成事件的页面照样有反应。窗口不抢焦点；输入落到隐藏页面时，扩展临时开启焦点模拟，让 Chrome 收下输入而不抬升窗口。读取路径不开。
+5. **输入走可信 CDP 事件，读取不做模拟。** 点击与按键走可信 CDP 事件，拒收合成事件的页面照样有反应。窗口不抢焦点；点击或按键落到隐藏页面时，扩展临时开启焦点模拟，让 Chrome 收下输入而不抬升窗口。读取路径不开。隐藏页直接滚动文档并核对位置，最多尝试 3 次。
 6. **抓包从导航开始。** 控制台与网络抓包在页面导航时开始，不是从第一次读取开始。
 7. **失败都指下一步。** 每次失败带错误类与一句 `hint`。`/chrome status` 打印桥与会话状态，扩展在轮询时 `connected: yes`。
 
@@ -103,12 +103,13 @@ flowchart TD
 | 参数 | 类型 | 必填 | 适用动作 | 说明 |
 |---|---|---|---|---|
 | `action` | string | 是 | 全部 | `navigate`、`click`、`type`、`fill`、`press`、`hover`、`drag`、`scroll`、`upload`、`eval`、`wait`、`batch`。 |
-| `tab` | string | 否 | 全部 | 标签页 id、URL 片段或标题片段。省掉就用本会话的目标页。 |
+| `tab` | string | 否 | 全部 | 标签页 id、URL 片段或标题片段。可选 `tab` 为空白时按省略处理，默认用本会话的目标页。 |
 | `see` | string | 否 | 全部 | 动作后追加快照：`refs`、`text`、`changes` 或 `full`。`changes` 最省。 |
 | `url` | string | `navigate` 必填 | `navigate` | 绝对 http(s) 地址。 |
 | `init_script` | string | 否 | `navigate` | 新文档加载前执行的脚本。 |
 | `ref` `selector` `x`+`y` | string / string / number | 三选一 | `click`、`hover` | 定位方式：快照里的 ref、CSS 选择器，或视口 CSS 像素坐标。 |
 | `text` | string | 否 | `type` | 输入到当前焦点元素的文本；先点一下输入框。 |
+| `perCharacter` | boolean | 否 | `type` | 逐字符发键。默认 `type` 和 `fill` 对每个非空值只调一次 `Input.insertText`。 |
 | `replace` | boolean | 否 | `type` | 输入前清空。 |
 | `press` | string | 否 | `type` | 输入后补一个键，例如 `Enter`。 |
 | `fields` | array | `fill` 必填 | `fill` | 每个字段 `{ ref?, selector?, value }`，`value` 覆盖原内容。 |
@@ -133,12 +134,14 @@ flowchart TD
 | `clear` | boolean | 否 | 读完清空该日志列表。要求有 `logs` 且没有 `request_id`。 |
 | `tab` | string | 否 | 标签页 id、URL 片段或标题片段。 |
 
+日志列表是含 `records` 和可选 `note` 的 JSON 对象。请求详情标明请求体和响应体是否截断。日志、eval 返回值和 CDP 结果都保持合法 JSON：先去掉缩进，再缩短长字符串，最后丢弃最旧数组项并在根对象加 `_truncated`。
+
 `chrome_tab({ action, tab?, url? })`
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `action` | string | 是 | `list`、`new`、`switch` 或 `close`。 |
-| `tab` | string | `switch`、`close` 必填 | 标签页 id、URL 片段或标题片段。 |
+| `tab` | string | `switch`、`close` 必填，不能空白 | 标签页 id、URL 片段或标题片段。 |
 | `url` | string | 否 | `new` 用绝对 http(s) 地址；省掉就开空白页。 |
 
 `chrome_vision({ full_page?, tab? })`
@@ -212,7 +215,7 @@ CDP 结果原样返回，按 `output.evalChars` 截断。
   // Input and timing
   "input": {
     "dragSteps": 10,            // mouse moves between press and release
-    "scrollSteps": 5            // wheel events per scroll call
+    "scrollSteps": 5            // wheel events per visible-page scroll
   },
   "timing": { "navigateTimeoutMs": 15000 },  // wait for the load event; the navigate call gets this plus 2s
 

@@ -1,6 +1,6 @@
 /**
  * 指针事件：移动、点击、悬停、拖动、滚轮。全部走 CDP，不做 DOM 假事件回退（DEC-0007）。
- * Chrome 会丢弃不可见页面的可信输入，所以每个入口先调 assertVisible：不可见就开焦点模拟，仍不可见才报错。
+ * Chrome 会丢弃不可见页面的可信输入，所以除滚动外的入口先调 assertVisible：不可见就开焦点模拟，仍不可见才报错。
  */
 
 import { evaluate, sendCommand } from "./debugger.js";
@@ -93,7 +93,7 @@ export async function drag({ tabId, from, to, steps } = {}) {
 }
 
 /**
- * 滚轮。发 steps 次 mouseWheel，位移平分到每次，落点是视口中心。
+ * 可见页在视口中心平分滚轮位移。隐藏页直接滚动文档，不模拟焦点。
  * @param {object} params
  * @param {number} params.tabId 标签 id
  * @param {number} [params.dx] 横向位移，正值向右
@@ -103,7 +103,17 @@ export async function drag({ tabId, from, to, steps } = {}) {
  */
 export async function scroll({ tabId, dx = 0, dy = 0, steps } = {}) {
 	requireSteps("scrollSteps", steps);
-	await assertVisible(tabId);
+	if (!isFiniteNumber(dx) || !isFiniteNumber(dy))
+		throw new Error("bad_args: scroll deltas must be finite numbers");
+	const state = await visibilityState(tabId);
+	if (state === "hidden") {
+		await scrollHidden(tabId, dx, dy);
+		return { deltaX: dx, deltaY: dy, steps: 0 };
+	}
+	if (state !== "visible")
+		throw new Error(
+			`page_error: could not read document.visibilityState for tab ${tabId}`,
+		);
 	const center = await viewportCenter(tabId);
 	for (let step = 0; step < steps; step++) {
 		await sendCommand(tabId, "Input.dispatchMouseEvent", {
@@ -116,6 +126,33 @@ export async function scroll({ tabId, dx = 0, dy = 0, steps } = {}) {
 		});
 	}
 	return { deltaX: dx, deltaY: dy, steps };
+}
+
+/** 隐藏页不保证运行动画帧。用固定终点重试，避免重复累加位移。 */
+async function scrollHidden(tabId, dx, dy) {
+	const target = await evaluate(
+		tabId,
+		`(() => {
+		const root=document.scrollingElement;
+		return {
+			x: Math.max(0, Math.min(scrollX + ${dx}, root.scrollWidth - root.clientWidth)),
+			y: Math.max(0, Math.min(scrollY + ${dy}, root.scrollHeight - root.clientHeight))
+		};
+	})()`,
+	);
+	if (!isFiniteNumber(target?.x) || !isFiniteNumber(target?.y))
+		throw new Error("page_error: could not read scroll bounds");
+	const move = `(() => {
+		window.scrollTo({left:${target.x},top:${target.y},behavior:"instant"});
+		return Math.abs(scrollX - ${target.x}) < 1 && Math.abs(scrollY - ${target.y}) < 1;
+	})()`;
+	for (let attempt = 0; attempt < 3; attempt++) {
+		if (attempt > 0) await sleep(VISIBLE_WAIT_MS);
+		if (await evaluate(tabId, move)) return;
+	}
+	throw new Error(
+		`page_error: hidden tab ${tabId} did not move to the requested scroll position`,
+	);
 }
 
 function isFiniteNumber(value) {

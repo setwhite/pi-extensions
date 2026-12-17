@@ -181,7 +181,14 @@ it("AC2: 端口已被同包桥占用时，第二个实例的 mode 是 client", a
 it("AC3: client 发的命令出现在 owner 的 /next，结果回到 client", async () => {
 	const { owner, client } = await startPair();
 
-	const sending = client.send("page.snapshot", { mode: "refs" });
+	await next(owner.url);
+	const sending = client.send(
+		"page.snapshot",
+		{ mode: "refs" },
+		{ timeoutMs: 300 },
+	);
+	await waitFor(() => owner.status().queuedCommands === 1);
+	await sleep(350);
 	const body = await next(owner.url);
 	expect(body.type).toBe("command");
 	const command = body.command;

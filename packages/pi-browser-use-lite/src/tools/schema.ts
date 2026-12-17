@@ -46,6 +46,10 @@ const ACTION_FIELDS = {
 			description:
 				"Type only. Use the focused field. Pass text, press, or both.",
 		}),
+		perCharacter: Type.Boolean({
+			description:
+				"Type only. Send key events per character instead of inserting all text at once.",
+		}),
 		replace: Type.Boolean({
 			description: "Type only. Clear before typing. Default false.",
 		}),

@@ -136,7 +136,12 @@ it("AC5: type 发出成对的 keydown/keyup，Ctrl+A 全选", async () => {
 		})()`,
 	});
 
-	const typed = await run({ action: "type", text: "ab", replace: true });
+	const typed = await run({
+		action: "type",
+		text: "ab",
+		replace: true,
+		perCharacter: true,
+	});
 	expect(textOf(typed).split("\n")[0]).toBe('ok: type "ab"');
 	const afterType = await readKbd();
 	expect(afterType.value).toBe("ab");
@@ -217,6 +222,35 @@ it("AC5: 截屏落盘且文件存在", async () => {
 	expect(textOf(result)).toContain("Saved ");
 	expect(typeof saved, textOf(result)).toBe("string");
 	expect((await stat(saved as string)).size).toBeGreaterThan(0);
+});
+
+it("隐藏页滚动后仍隐藏，实际位移等于请求值", async () => {
+	await ready();
+	const page = await executors.execute(
+		"chrome_tab",
+		{ action: "new" },
+		SESSION,
+	);
+	const tab = String((detailsOf(page).result as { id: number }).id);
+	await run({ action: "navigate", tab, url: `${origin}/` });
+	const probe = async (js: string) =>
+		detailsOf(await run({ action: "eval", tab, js })).value;
+	expect(
+		await probe(`(() => {
+		document.documentElement.style.cssText="overflow:auto;scroll-behavior:smooth";
+		document.body.style.cssText="height:5000px;width:5000px";
+		return scrollY;
+	})()`),
+	).toBe(0);
+	await executors.execute("chrome_tab", { action: "new" }, SESSION);
+	expect(await probe("document.visibilityState")).toBe("hidden");
+	const result = await run({ action: "scroll", tab, dx: 40, dy: 300 });
+	expect(detailsOf(result).ok, textOf(result)).toBe(true);
+	expect(await probe("[document.visibilityState,scrollX,scrollY]")).toEqual([
+		"hidden",
+		40,
+		300,
+	]);
 });
 
 let opened: Promise<void> | undefined;

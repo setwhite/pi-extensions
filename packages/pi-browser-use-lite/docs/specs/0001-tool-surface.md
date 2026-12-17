@@ -18,7 +18,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 ### 工具面
 
-5 个工具。公共参数只有 `tab`（可选字符串：标签页 id、URL 子串或标题子串）。不带 `tab` 时作用于本会话的自动化 target。
+5 个工具。公共参数只有 `tab`（可选字符串：标签页 id、URL 子串或标题子串）。可选 `tab` 为空或只有空白时按省略处理，默认使用本会话的自动化 target。
 
 按配置注册：可逐个关闭，可改名，可整段替换文案（见「工具开关与提示词」）。默认全开，名字不变。
 
@@ -30,12 +30,12 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 |---|---|---|
 | `navigate` | `url`、`init_script` | 导航并等加载 |
 | `click` | `ref` / `selector` / `x`+`y` | 真实鼠标点击 |
-| `type` | `text` 或 `press`，可带 `replace` | 向当前焦点输入。`replace` 先清空 |
-| `fill` | `fields` | 逐字段整体替换 |
+| `type` | `text` 或 `press`，可带 `replace`、`perCharacter` | 默认整段插入。`replace` 先清空，`perCharacter: true` 逐字符发键 |
+| `fill` | `fields` | 逐字段整体替换，每个非空值一次 `Input.insertText` |
 | `press` | `key` | 单键或组合键。组合键写成 `Ctrl+A`。单字符键按 `KeyboardEvent.key` 区分大小写：`a` 与 `A` 是两个键。除表里的键名外支持 `Space`、`" "` 与 `F1`-`F12` |
 | `hover` | `ref` / `selector` / 坐标 | 指针移动 |
 | `drag` | `from`、`to` | 指针拖拽。每端选 `{ ref }`、`{ selector }` 或 `{ x, y }` |
-| `scroll` | `dy`、`dx` | 滚轮事件 |
+| `scroll` | `dy`、`dx` | 可见页发滚轮事件；隐藏页直接滚动文档并核对位置，最多 3 轮 |
 | `upload` | `paths` | 截获 file chooser |
 | `eval` | `js` | 页面求值 |
 | `wait` | `kind`、`value`、`timeout_ms` | `kind` 取 `selector` / `expression` / `text` |
@@ -65,11 +65,11 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | `request_id` | 取单条请求详情 |
 | `clear` | 读完清空日志列表；不能和 `request_id` 一起传 |
 
-日志按标签页各存一份，从该标签页本次导航的 `webNavigation.onCommitted` 起抓，跨后续同标签页的导航保留，直到 `clear`。`console` 记级别、文本、时间，上限 500 条，满了丢最旧的。`network` 记方法、URL、状态、耗时，上限 1,000 条，满了丢最旧的。请求体与响应体各截到 200,000 字符。`request_id` 取单条详情。抓不到就往 `logs` 的头部写一行说明，不阻塞导航。
+日志按标签页各存一份，从该标签页本次导航的 `webNavigation.onCommitted` 起抓，跨后续同标签页的导航保留，直到 `clear`。`console` 记级别、文本、时间，上限 500 条，满了丢最旧的。`network` 记方法、URL、状态、耗时，上限 1,000 条，满了丢最旧的。请求体与响应体各截到 200,000 字符。`request_id` 取单条详情。文本体附 `requestBodyTruncated` 或 `responseBodyTruncated`，原文超限或输出时再裁短均为 true。抓不到就在 `logs` 的 `note` 里说明，不阻塞导航。
 
 抓取从本扩展接管标签起生效：`tab.new` 带 `url` 时页面已在加载，页头最早执行的脚本可能赶不上。
 
-**`chrome_tab`** — `action` 取 `list`、`new`、`switch`、`close`。`switch` / `close` 需要 `tab`。`tab` 命中多个标签时报错，列最多 5 个候选。
+**`chrome_tab`** — `action` 取 `list`、`new`、`switch`、`close`。`switch` / `close` 需要非空白 `tab`。`tab` 命中多个标签时报错，列最多 5 个候选。
 
 **`chrome_vision`** — 截屏。参数 `full_page`，加公共的 `tab`。格式取 `screenshot.format`，路径自动生成在 `screenshot.dir` 下。
 
@@ -85,16 +85,16 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 ### 结果信封
 
-每个工具返回 `{ content, details }`。`content` 是给模型读的英文文本，超过 32,000 字符截断，并在末尾注明截了多少。`details` 放结构化数据，供 TUI 渲染与测试断言。
+每个工具返回 `{ content, details }`。`content` 是给模型读的英文文本，上限 32,000 字符。普通文本截断时在末尾注明截了多少；JSON 按结构裁剪。`details` 放结构化数据，供 TUI 渲染与测试断言。
 
 `content` 的形状按工具定死：
 
 | 工具 | `content` | `details` |
 |---|---|---|
 | `chrome_act` 的交互类 | 判定行（`ok: click ref=e12`）、变更行（`changed: +1 -0 ~2`）、新标签行（`opened: +1 8 * 标题 url (next: tab=8)`，只在开了新页时出现）、可选快照 | `{ ok, action, changed: { added, removed, updated }, opened?, snapshot?, ref? }` |
-| `chrome_act` 的 `eval`、`wait` | 判定行，接返回值（`eval` 给 JSON 或文本，超 `output.evalChars` 时按结构剪：数组留前几项、对象留前几个键，末尾补一条丢弃标记，预览仍是合法 JSON；剪不动结构的退回按字符切并说明丢了多少；`wait` 给耗时） | `{ ok, action, value?, truncated? }` |
+| `chrome_act` 的 `eval`、`wait` | 判定行，接返回值（`eval` 的值用 `fitJson` 收进 `output.evalChars`：先缩进再紧凑，仍超限先缩短长字符串，再丢最旧数组项，根对象标 `_truncated`；`wait` 给耗时） | `{ ok, action, value?, truncated? }` |
 | `chrome_see` | 该 `mode` 的正文 | `{ mode, url, title, elements?, text?, changes?, truncated }` |
-| `chrome_see` 的 `logs` | 每条记录一行 JSON；抓取关闭或存储写不进时把说明前置一行 | `{ logs, count? }` |
+| `chrome_see` 的 `logs` | 列表为 `{ records, note? }`，请求详情为单个对象。按正文预算走 `fitJson` | `{ logs, count?, truncated? }` |
 | `chrome_tab` 的 `list` | 每行一个标签：id、`*` 表示活动页、标题、URL | `{ tabs }` |
 | `chrome_tab` 其余动作 | 一行结果 | `{ result }` |
 | `chrome_vision` | `Saved <path>`。分块时每个文件一行 | `{ path, tiles? }` |
@@ -148,9 +148,9 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 转发方断开连接时，`/command` 取消在途命令：结果已经没有收件人。
 
-串行。同一进程内的命令按发起顺序入队。一次只投递一条：扩展一次 `GET /next` 只取一条。不做并发。`/status` 的在途命令数就是队列长度。超时从入队时刻算，不从扩展取走时刻算。
+串行。同一进程内的命令按发起顺序入队。一次只投递一条：扩展一次 `GET /next` 只取一条。不做并发。`/status` 分别报排队数和在途总数。排队上限 120 秒，扩展从未轮询时最多等 2 秒或更短的执行时限。客户端转发时限覆盖排队与执行。停服关闭所有连接，停止后到达的请求返回 503 `bridge_unreachable`。
 
-时限跟着命令走：`/next` 里带 `remainingMs`，等于剩余预算减去 500 毫秒的回传余量。扩展超过这个数就放弃：先摘掉调试器，再回 `timeout:`，轮询接着转。没有它，一次卡住的 CDP 调用能把整个扩展钉死。
+时限跟着命令走：`/next` 里带 `remainingMs`，等于完整执行时限，从扩展取走命令时计时。扩展超过这个数就放弃：先摘掉调试器，再回 `timeout:`，轮询接着转。没有它，一次卡住的 CDP 调用能把整个扩展钉死。
 
 多会话保留（[DEC-0003](../decisions/0003-bridge-multi-session.md)）：先绑端口的进程当 server，其它进程当 client 转发。owner 不可达时 client 抢占端口升为 server。
 
@@ -158,7 +158,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 | 策略 | 行为 |
 |---|---|
-| 授权 | `/chrome authorize on` 与 `off`。工具注册为不活动，授权后才进模型工具表与 codemode 描述，`off` 再摘掉。生效到会话结束，会话结束时自动关。状态只在内存，不落盘。`policy.authorizeOnStart` 为 `true` 时启动即授权。锁覆盖全部 5 个工具，只读的 `chrome_see`、`chrome_vision` 也要解锁——读页面等于读用户的隐私 |
+| 授权 | `/chrome authorize on` 与 `off`。工具注册为不活动，授权后才进模型工具表与 codemode 描述，`off` 再摘掉。进程内按会话 id 保留开关，`reload` 恢复，其他结束原因删除。无记录时按 `policy.authorizeOnStart` 或同进程运行中的已授权会话放行，不限父子关系。显式 `off` 优先。锁覆盖全部 5 个工具，只读的 `chrome_see`、`chrome_vision` 也要解锁——读页面等于读用户的隐私 |
 | 目标隔离 | 每个 Pi 会话一个浏览器窗口，窗口里放本会话的自动化 target。认「这是本会话的标签」要两条同时成立：它是台账里的 target，且它在本会话的窗口里。台账存扩展的 `storage.session` 与 `storage.local`，浏览器启动时整份作废——标签 id 与窗口 id 都会被重新分配。会话结束只关本会话创建的标签；`policy.closeOwnTabsOnExit` 为 `false` 时保留。会话结束时，只有本会话建过 target 或扩展此刻连着才发 `automation.cleanup`；两样都没有就跳过，不发也不提示——那条命令唯一的结局是等满 5 秒超时 |
 
 ### 配置
@@ -240,7 +240,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 ### 非功能
 
 - 默认工具面序列化体积 ≤ 12,000 字符。其中工具描述合计 ≤ 4,000 字符，参数描述合计 ≤ 5,500 字符。配置覆盖的文案不受此限。
-- 单次工具调用超时 30 秒。`navigate` 按 `timing.navigateTimeoutMs` 加 2 秒。整页截图 120 秒。
+- 单条命令默认执行超时 30 秒，排队另计。`navigate` 按 `timing.navigateTimeoutMs` 加 2 秒。整页截图 120 秒。
 - 快照：`refs` 摘要 500 字符、元素 80 个；`text` 18,000 字符；`full` 30,000 字符；元素清单 8,000 字符。`content` 截断线 32,000 字符，比 `full` 留 2,000 字符信封余量。console 500 条。请求体 200,000 字符。
 - 采集范围是文档与 open shadow root：closed root 与 iframe 里的内容进不去。shadow root 里的元素只认 ref，selector 停在 light tree。
 - 元素清单的字符预算在宿主算：只有拼正文的地方知道一行最后多长。裁过就补一行 hint 说明是 `output.refsChars` 裁的，不留「页面只有这些元素」的误读空间。
@@ -275,7 +275,7 @@ pi-chrome 有、本版不做的参数。逐个判过，不是遗漏。
 | `maxTextChars` | `chrome_snapshot` | 不做参数。配置 `output.textChars` 覆盖 `text` 的上限 |
 | `scrollIntoView` | `chrome_inspect` | 用 `chrome_act` 的 `scroll` 加 `selector` 表达 |
 | `modifiers` | `chrome_key` | `press` 直接收 `Ctrl+A` 写法，比多一个数组参数便宜 |
-| `perCharacter` | `chrome_type`、`chrome_fill` | 默认路径对普通输入框就是逐字符；`insertText` 只用于 contenteditable |
+| `perCharacter` | `chrome_fill` | 仅 `type` 支持逐字符输入，`fill` 整段替换 |
 | `submit` | `chrome_fill` | 用 `press` 发 `Enter` |
 | `maxElements`（附快照用）、`maxElements`（快照用） | 全部交互工具、`chrome_snapshot` | 不做参数。配置 `output.maxElements` 覆盖 |
 | `steps` | `chrome_drag`、`chrome_scroll` | 不做参数。配置 `input.dragSteps` 与 `input.scrollSteps` 覆盖 |

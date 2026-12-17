@@ -10,7 +10,7 @@ it("AC16: chrome_cdp 把方法原样转给扩展", async () => {
 		action: "cdp.call",
 		params: { method: "Runtime.evaluate" },
 	});
-	expect(textOf(result)).toBe('{"ok":1}');
+	expect(JSON.parse(textOf(result))).toEqual({ ok: 1 });
 	expect(result.details).toMatchObject({ result: { ok: 1 } });
 });
 
@@ -25,7 +25,8 @@ it("chrome_cdp 返回值超过 output.evalChars 时按结构剪并标 truncated"
 	expect(text.length).toBeLessThanOrEqual(CONFIG.output.evalChars);
 	const parsed = JSON.parse(text) as { rows: unknown[] };
 	expect(Array.isArray(parsed.rows)).toBe(true);
-	expect(text).toContain("more dropped");
+	expect(parsed.rows.at(-1)).toBe("row-999");
+	expect(JSON.parse(text)._truncated).toBeTruthy();
 });
 
 it("短 cdp 结果不标 truncated", async () => {
@@ -33,6 +34,6 @@ it("短 cdp 结果不标 truncated", async () => {
 
 	const result = await run("chrome_cdp", { method: "Runtime.evaluate" });
 
-	expect(textOf(result)).toBe("[1,2]");
+	expect(JSON.parse(textOf(result))).toEqual([1, 2]);
 	expect(result.details?.truncated).toBeUndefined();
 });

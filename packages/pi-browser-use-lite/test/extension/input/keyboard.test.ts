@@ -132,10 +132,17 @@ it("Shift+Tab 按下 Shift 本身，主键仍带 text", async () => {
 	]);
 });
 
-it("AC3: 普通输入上 type 先移到末尾，再逐字符发事件", async () => {
+it("普通输入框默认移到末尾后整段插入", async () => {
+	const stub = stubKeyboard({ editable: false });
+	await type({ tabId: 102, text: "ab" });
+	expect(keyUps(stub).map((event) => event.key)).toEqual(["End"]);
+	expect(insertedTexts(stub)).toEqual(["ab"]);
+});
+
+it("AC3: perCharacter 先移到末尾，再逐字符发事件", async () => {
 	const stub = stubKeyboard({ editable: false });
 
-	await type({ tabId: 102, text: "ab" });
+	await type({ tabId: 102, text: "ab", perCharacter: true });
 
 	const downs = keyDowns(stub);
 	expect(downs[0]).toMatchObject({
@@ -156,7 +163,7 @@ it("AC3: 普通输入上 type 先移到末尾，再逐字符发事件", async ()
 it("type 的焦点不在可编辑元素上时不挪光标，按键照发", async () => {
 	const stub = stubKeyboard({ focus: "none" });
 
-	await type({ tabId: 112, text: "x" });
+	await type({ tabId: 112, text: "x", perCharacter: true });
 
 	expect(keyDowns(stub).map((event) => event.commands)).toEqual([undefined]);
 	expect(keyUps(stub).map((event) => event.key)).toEqual(["x"]);
@@ -188,17 +195,16 @@ it("AC5: replace 先发全选与删除，然后才输入", async () => {
 		commands: ["selectAll"],
 	});
 	expect(downs[2]).toMatchObject({ key: "Delete", code: "Delete" });
-	expect(downs[3]).toMatchObject({ key: "x", text: "x" });
+	expect(insertedTexts(stub)).toEqual(["x"]);
 	// replace 已经清空，不需要再移到末尾。
 	expect(
 		downs.some((event) => event.commands?.[0] === "moveToEndOfDocument"),
 	).toBe(false);
-	// 全选（A 与 Control 依次松开）、删除、输入，每个键都松开。
+	// 全选（A 与 Control 依次松开）、删除，每个键都松开。
 	expect(keyUps(stub).map((event) => event.key)).toEqual([
 		"a",
 		"Control",
 		"Delete",
-		"x",
 	]);
 });
 
@@ -231,7 +237,8 @@ it("交付物: fill 逐字段点击后整体替换", async () => {
 
 	const downs = keyDowns(stub);
 	expect(downs[1]).toMatchObject({ commands: ["selectAll"] });
-	expect(downs.slice(3).map((event) => event.key)).toEqual(["p", "i"]);
+	expect(downs).toHaveLength(3);
+	expect(insertedTexts(stub)).toEqual(["pi"]);
 	const mouse = stub.calls
 		.filter((call) => call.method === "Input.dispatchMouseEvent")
 		.map((call) => call.params);
@@ -389,7 +396,7 @@ it("bad_args: 键位表外的键名抛错且不发 CDP", async () => {
 it("交付物: 键位表外的字符只靠 text 插入", async () => {
 	const stub = stubKeyboard({ editable: false });
 
-	await type({ tabId: 110, text: "中" });
+	await type({ tabId: 110, text: "中", perCharacter: true });
 
 	const chars = keyDowns(stub).filter((event) => event.commands === undefined);
 	expect(chars).toEqual([expect.objectContaining({ key: "中", text: "中" })]);

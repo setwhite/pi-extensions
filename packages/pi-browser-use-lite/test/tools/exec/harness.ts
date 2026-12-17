@@ -22,8 +22,13 @@ export const CONFIG = {
 /** 执行器的测试夹层：记录发出的命令，按 `reply` 造应答。 */
 export function harness(
 	options: {
-		reply?: (action: ActionName, params: Record<string, unknown>) => unknown;
+		reply?: (
+			action: ActionName,
+			params: Record<string, unknown>,
+			signal?: AbortSignal,
+		) => unknown;
 		connected?: boolean;
+		config?: ResolvedConfig;
 	} = {},
 ) {
 	const sent: Sent[] = [];
@@ -39,7 +44,7 @@ export function harness(
 		}),
 		send: async (action, params = {}, sendOptions = {}) => {
 			sent.push({ action, params, timeoutMs: sendOptions.timeoutMs });
-			return options.reply?.(action, params) ?? {};
+			return options.reply?.(action, params, sendOptions.signal) ?? {};
 		},
 	};
 	const targetHolder: SessionTarget = {
@@ -50,7 +55,7 @@ export function harness(
 	};
 	const executors = createExecutors({
 		bridge,
-		config: CONFIG,
+		config: options.config ?? CONFIG,
 		target: targetHolder,
 		saveScreenshots: async ({ images }) =>
 			images.map((_, index) => `/tmp/shot-${index + 1}.png`),

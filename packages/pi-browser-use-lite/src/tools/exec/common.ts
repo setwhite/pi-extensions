@@ -175,7 +175,7 @@ export async function tabParams(
 	tab: string | undefined,
 	timeoutMs?: number,
 ): Promise<Record<string, unknown>> {
-	if (tab === undefined) return {};
+	if (tab === undefined || tab.trim() === "") return {};
 	return { tabId: await resolveTabId(ctx, tab, timeoutMs) };
 }
 

@@ -124,8 +124,10 @@ export async function networkRequest(tabId, requestId) {
 		});
 		if (body?.base64Encoded === true)
 			detail.responseBodyNote = "the response body is binary";
-		else if (typeof body?.body === "string")
+		else if (typeof body?.body === "string") {
 			detail.responseBody = clipBody(body.body);
+			detail.responseBodyTruncated = body.body.length > BODY_LIMIT;
+		}
 	} catch (error) {
 		detail.responseBodyNote = `could not read the response body: ${messageOf(error)}`;
 	}
@@ -201,8 +203,7 @@ function pushRequest(
 	};
 	if (typeof request.postData === "string") {
 		record.requestBody = clipBody(request.postData);
-		if (record.requestBody !== request.postData)
-			record.requestBodyTruncated = true;
+		record.requestBodyTruncated = request.postData.length > BODY_LIMIT;
 	}
 	buffer.starts.set(requestId, timestamp);
 	buffer.network.push(record);

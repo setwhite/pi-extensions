@@ -239,6 +239,26 @@ it("AC5: 默认配置 10 步时 drag 发出 10 次中间 mouseMoved", async () =
 	expect(moves).toHaveLength(10);
 });
 
+it("隐藏页改用 DOM 滚动，未移动时最多试三轮", async () => {
+	const stub = stubChrome({
+		evaluate: (expr) =>
+			expr === "document.visibilityState"
+				? "hidden"
+				: expr.includes("scrollTo(")
+					? false
+					: { x: 0, y: 300 },
+	});
+	await expect(scroll({ tabId: 403, dy: 300, steps: 5 })).rejects.toThrow(
+		"did not move",
+	);
+	expect(
+		stub.calls.filter((call) =>
+			String(call.params.expression).includes("scrollTo("),
+		),
+	).toHaveLength(3);
+	expect(mouseEvents(stub)).toHaveLength(0);
+});
+
 it("AC6: scrollSteps 为 2 时发出恰好 2 个 mouseWheel 事件", async () => {
 	const stub = stubPointer();
 

@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { Bridge } from "../../src/bridge/index.ts";
 import {
 	BridgeError,
@@ -53,6 +53,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 afterEach(async () => {
+	vi.useRealTimers();
 	for (const bridge of bridges.splice(0)) await bridge.stop();
 });
 
@@ -69,11 +70,14 @@ it("AC3: 扩展轮询过但没取走命令时，超时消息含 did not pick up"
 	const bridge = await startBridge(10);
 	expect((await next(bridge)).type).toBe("none");
 
-	const error = await catchError(
+	vi.useFakeTimers();
+	const error = catchError(
 		bridge.send("tab.list", undefined, { timeoutMs: 50 }),
 	);
-
-	expect(error.message).toContain("did not pick up");
+	await vi.advanceTimersByTimeAsync(119_999);
+	expect(bridge.status().queuedCommands).toBe(1);
+	await vi.advanceTimersByTimeAsync(1);
+	expect((await error).message).toContain("did not pick up");
 });
 
 it("AC4: 命令已投递但无结果时，超时消息含 never returned a result", async () => {
@@ -196,22 +200,16 @@ it("AC6: 扩展没给原因时给一句兜底，类别仍是 page_error", async 
 	expect(error.message).toBe("the extension sent no message");
 });
 
-it("超时从入队时刻算，不从扩展取走时刻算", async () => {
-	const bridge = await startBridge(1_000);
-	const startedAt = Date.now();
+it("排队不消耗执行预算，取走才启动超时", async () => {
+	const bridge = await startBridge(5);
+	await next(bridge);
 	const rejection = catchError(
-		bridge.send("tab.list", undefined, { timeoutMs: 600 }),
+		bridge.send("tab.list", undefined, { timeoutMs: 80 }),
 	);
-
-	await sleep(300);
+	await sleep(120);
 	const delivered = await next(bridge);
-	expect(delivered.type).toBe("command");
-	// 取走时剩余时限按入队算：已经过去约 300ms，远小于 600。
-	expect(delivered.command?.remainingMs).toBeLessThan(450);
-	const error = await rejection;
-
-	expect(error.message).toContain("never returned a result");
-	expect(Date.now() - startedAt).toBeLessThan(850);
+	expect(delivered.command?.remainingMs).toBe(80);
+	expect((await rejection).message).toContain("never returned a result");
 });
 
 it("不传 timeoutMs 时按 30 秒超时，不跟着短超时走", async () => {

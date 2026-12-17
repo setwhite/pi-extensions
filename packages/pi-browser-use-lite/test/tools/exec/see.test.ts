@@ -106,15 +106,29 @@ it("logs 走网络或控制台清单，不读快照", async () => {
 
 	expect(nth(sent, 0).action).toBe("page.network.list");
 	expect(nth(sent, 0).params).toMatchObject({ clear: true });
-	expect(textOf(result)).toBe('{"status":200,"url":"https://a"}');
+	expect(JSON.parse(textOf(result))).toEqual({
+		records: [{ status: 200, url: "https://a" }],
+	});
 });
 
-it("logs 为空时给一行说明，不回空正文", async () => {
+it("日志详情超出正文预算时仍为 JSON", async () => {
+	const { run } = harness({
+		reply: () => ({
+			responseBody: "x".repeat(40000),
+			responseBodyTruncated: false,
+		}),
+	});
+	const result = await run("chrome_see", { request_id: "r1" });
+	expect(JSON.parse(textOf(result)).responseBodyTruncated).toBe(true);
+	expect(result.details?.truncated).toBe(true);
+});
+
+it("logs 为空时回空记录数组", async () => {
 	const { run } = harness({ reply: () => ({ records: [] }) });
 
 	const result = await run("chrome_see", { logs: "console" });
 
-	expect(textOf(result)).toBe("no console records captured for this tab");
+	expect(JSON.parse(textOf(result))).toEqual({ records: [] });
 	expect(result.details).toMatchObject({ logs: "console", count: 0 });
 });
 

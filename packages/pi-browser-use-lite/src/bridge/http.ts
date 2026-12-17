@@ -19,9 +19,6 @@ import {
 } from "../protocol/index.ts";
 import type { CommandQueue, Waiter } from "./queue.ts";
 
-/** 交命令时预留给扩展回传结果的时间：命令自己的时限先到，调用方才能拿到具体原因而不是桥的超时文案。 */
-const RESULT_GRACE_MS = 500;
-
 /** `/command` 的请求体上限：只装动作参数，一兆足够，超了说明调用方拿错了体。 */
 const COMMAND_BODY_LIMIT = 1_000_000;
 
@@ -69,6 +66,14 @@ export function createHandler(
 	host: BridgeHost,
 ): (request: IncomingMessage, response: ServerResponse) => void {
 	return (request, response) => {
+		if (host.status().mode === "stopped") {
+			response.setHeader("connection", "close");
+			fail(
+				response,
+				new HttpError(503, "bridge_unreachable", "the bridge stopped"),
+			);
+			return;
+		}
 		void route(host, request, response).catch((error: unknown) => {
 			fail(response, error);
 		});
@@ -245,7 +250,6 @@ async function handleNext(
 		if (entry !== undefined) host.commands.restore(entry);
 		return;
 	}
-	if (entry !== undefined) entry.deliveredAt = Date.now();
 	const body: NextResponse =
 		entry === undefined
 			? { type: "none" }
@@ -253,10 +257,7 @@ async function handleNext(
 					type: "command",
 					command: {
 						...entry.command,
-						remainingMs: Math.max(
-							0,
-							entry.expiresAt - Date.now() - RESULT_GRACE_MS,
-						),
+						remainingMs: entry.deliver(),
 					},
 				};
 	sendJson(response, 200, body);

@@ -310,6 +310,7 @@ it("AC4: type 带 press 时补一次按键", async () => {
 		sessionKey: "s1",
 		text: "hello",
 		replace: true,
+		perCharacter: true,
 		press: "Enter",
 	});
 
@@ -317,6 +318,7 @@ it("AC4: type 带 press 时补一次按键", async () => {
 		tabId: 7,
 		text: "hello",
 		replace: true,
+		perCharacter: true,
 	});
 	expect(keyboard.press).toHaveBeenCalledWith({ tabId: 7, key: "Enter" });
 	expect(result).toMatchObject({

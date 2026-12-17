@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import net from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Bridge } from "../../src/bridge/index.ts";
 import { DEFAULT_HOLD_MS } from "../../src/protocol/index.ts";
@@ -166,6 +168,22 @@ it("AC9: 见过但过期的扩展立即返回，不白等", async () => {
 	expect(result.lastSeenAt).toBeDefined();
 	expect(Date.now() - started).toBe(0);
 	now.mockRestore();
+});
+
+it("停服断开还在传下一条请求的 keep-alive 连接", async () => {
+	const bridge = await startBridge();
+	const socket = net.connect(Number(new URL(bridge.url).port), "127.0.0.1");
+	try {
+		await once(socket, "connect");
+		socket.write(
+			"GET /status HTTP/1.1\r\nHost: localhost\r\n\r\nPOST /command HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\n{",
+		);
+		await once(socket, "data");
+		const closed = once(socket, "close", { signal: AbortSignal.timeout(1500) });
+		await Promise.all([bridge.stop(), closed]);
+	} finally {
+		socket.destroy();
+	}
 });
 
 it("停服后 status 报 stopped，send 立刻被拒", async () => {

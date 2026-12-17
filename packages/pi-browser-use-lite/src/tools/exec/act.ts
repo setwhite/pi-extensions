@@ -5,14 +5,19 @@
 
 import {
 	changedLine,
-	evalText,
+	fitJson,
 	openedLine,
 	snapshotText,
 	valueText,
 } from "../../format/index.ts";
 import type { ActionName } from "../../protocol/index.ts";
 import { classify, errorInfo } from "../errors.ts";
-import { okResult, type ToolResult } from "../result.ts";
+import {
+	CLIP_NOTE_RESERVE,
+	CONTENT_LIMIT,
+	okResult,
+	type ToolResult,
+} from "../result.ts";
 import {
 	DEFAULT_WAIT_MS,
 	extraActField,
@@ -84,17 +89,26 @@ async function runOne(ctx: RunContext, params: ActParams): Promise<ToolResult> {
 	const opened = openedOf(result);
 	if (opened.length > 0) lines.push(openedLine(opened));
 	const value = resultValue(result);
+	const note = noteOf(result);
 	let evalTruncated = false;
 	if (value !== undefined) {
 		if (params.action === "eval") {
-			const formatted = evalText(value, ctx.deps.config.output.evalChars);
+			const available =
+				CONTENT_LIMIT -
+				lines.join("\n").length -
+				1 -
+				(note === undefined ? 0 : note.length + 1) -
+				(params.see === undefined ? 0 : CLIP_NOTE_RESERVE);
+			const formatted = fitJson(
+				value,
+				Math.min(available, ctx.deps.config.output.evalChars),
+			);
 			lines.push(formatted.text);
 			evalTruncated = formatted.truncated;
 		} else {
 			lines.push(valueText(value));
 		}
 	}
-	const note = noteOf(result);
 	if (note !== undefined) lines.push(note);
 	const details: Record<string, unknown> = {
 		ok: true,
@@ -115,8 +129,33 @@ async function runBatch(
 	params: ActParams,
 ): Promise<ToolResult> {
 	const steps = batchStepsOf(params);
+	// 桥只在投递时开始执行计时。批量调用另有总期限，到期要撤回还在排队的步骤。
 	const deadline = Date.now() + DEFAULT_TIMEOUT_MS;
-	const batch = { ...ctx, deadline };
+	const budget = new AbortController();
+	const timer = setTimeout(() => budget.abort(), DEFAULT_TIMEOUT_MS);
+	const signal = ctx.signal
+		? AbortSignal.any([ctx.signal, budget.signal])
+		: budget.signal;
+	try {
+		return await runSteps({ ...ctx, deadline, signal }, params, steps);
+	} catch (cause) {
+		if (budget.signal.aborted)
+			throw new ExecError(
+				errorInfo("timeout", "batch ran out of its budget"),
+				cause instanceof ExecError ? cause.extra : undefined,
+			);
+		throw cause;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function runSteps(
+	batch: RunContext & { deadline: number },
+	params: ActParams,
+	steps: BatchStep[],
+): Promise<ToolResult> {
+	const { deadline } = batch;
 	const done: string[] = [];
 	let failed = 0;
 	for (const [index, step] of steps.entries()) {
@@ -132,7 +171,7 @@ async function runBatch(
 			done.push(textOf(result));
 		} catch (cause) {
 			const info = cause instanceof ExecError ? cause.info : classify(cause);
-			if (step.optional === true) {
+			if (step.optional === true && !batch.signal?.aborted) {
 				failed += 1;
 				done.push(`${where} skipped: ${info.class}: ${info.message}`);
 				continue;
@@ -177,12 +216,12 @@ function batchStepsOf(params: ActParams): BatchStep[] {
 
 		const { optional, action, ...fields } = step;
 		const input = { ...fields, action } as ActParams;
-		if (input.tab === undefined && params.tab !== undefined)
-			input.tab = params.tab;
 		try {
 			if (optional !== undefined && typeof optional !== "boolean")
 				throw badArgs("optional must be a boolean");
 			assertArgs(input);
+			if (!input.tab?.trim() && params.tab !== undefined)
+				input.tab = params.tab;
 		} catch (cause) {
 			if (!(cause instanceof ExecError)) throw cause;
 			throw new ExecError({
@@ -295,7 +334,8 @@ function assertArgs(params: ActParams): void {
 }
 
 function assertTabParam(tab: unknown): void {
-	if (tab !== undefined) requiredText(tab, "tab");
+	if (tab !== undefined && typeof tab !== "string")
+		throw badArgs("tab must be a string");
 }
 
 /** 必填的非空字符串。`url`、`js`、路径这类值只有空白等于没写。 */
@@ -370,6 +410,7 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 					...tab,
 					text: params.text ?? "",
 					replace: params.replace === true,
+					perCharacter: params.perCharacter === true,
 					press: params.press,
 				},
 				line: `ok: type ${JSON.stringify(params.text ?? "")}`,
