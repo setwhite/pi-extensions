@@ -539,12 +539,12 @@ it("AC4: batch 的步骤不能再是 batch", async () => {
 });
 
 it("steps 的 action 不放 batch", () => {
-	const parameters = TOOL_SPECS.chrome_act.parameters as {
-		properties: {
-			steps: { items: { properties: { action: { enum: string[] } } } };
+	const parameters = TOOL_SPECS.chrome_act.parameters as unknown as {
+		$defs: {
+			validatedStep: { properties: { action: { enum: string[] } } };
 		};
 	};
-	const actions = parameters.properties.steps.items.properties.action.enum;
+	const actions = parameters.$defs.validatedStep.properties.action.enum;
 
 	expect(actions).not.toContain("batch");
 	expect(actions).toContain("navigate");

@@ -100,6 +100,7 @@ it("AC4: 各工具的参数与枚举按 SPEC-0001 冻结", () => {
 it("chrome_act 向 codemode 展示定位、焦点与输入后按键的规则", () => {
 	const act = propertiesOf("chrome_act");
 	expect(act.action?.description).toContain("click");
+	expect(act.action?.description).toContain("wait needs kind and value");
 	expect(act.key?.description).toContain("after");
 	expect(act.press).toBeUndefined();
 });
@@ -169,11 +170,11 @@ it("batch 不能嵌套，optional 只属于步骤", () => {
 		expect(Value.Check(parameters, invalid)).toBe(false);
 });
 
-it("等待超时的声明写明范围、单位和默认值", () => {
+it("等待超时的声明写明条件等待和默认值", () => {
 	const { description = "" } = propertiesOf("chrome_act").timeout_ms ?? {};
-	expect(description).toContain("positive integer");
-	expect(description).toContain("milliseconds");
+	expect(description).toContain("condition");
 	expect(description).toContain("15000");
+	expect(description).toContain("Not a sleep");
 });
 
 it("不需要快照时可以省略 see，不接受 none", () => {
@@ -190,6 +191,26 @@ it("批量步骤只需要该动作的参数", () => {
 			steps: [{ action: "click", ref: "e1" }],
 		}),
 	).toBe(true);
+});
+
+it("batch 步骤声明与校验共用完整字段定义", () => {
+	const parameters = TOOL_SPECS.chrome_act.parameters as unknown as {
+		properties: { steps: { items: unknown } };
+		$defs: {
+			validatedStep: {
+				additionalProperties?: boolean;
+				properties?: Record<string, unknown>;
+			};
+		};
+	};
+	expect(parameters.properties.steps.items).toStrictEqual({
+		$ref: "#/$defs/validatedStep",
+	});
+	expect(parameters.$defs.validatedStep.additionalProperties).toBe(false);
+	expect(parameters.$defs.validatedStep.properties).toHaveProperty("kind");
+	expect(parameters.$defs.validatedStep.properties).toHaveProperty(
+		"timeout_ms",
+	);
 });
 
 it("批量步骤不接受旧 args 包装", () => {

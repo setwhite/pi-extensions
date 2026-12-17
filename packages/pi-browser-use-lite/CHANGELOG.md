@@ -2,6 +2,10 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
 
+## 未发布
+
+- 修：codemode 的 batch 步骤展示完整字段；`chrome_act` 的 `wait` 说明写明需要 `kind` 和 `value`，`timeout_ms` 是条件等待上限而不是休眠。调用格式与校验不变。
+
 ## 0.7.0 — 2026-12-17
 
 - **BREAKING**：`chrome_act` 的 `type` 改用 `key` 发送输入后的按键，移除旧 `press` 字段。`type` 和 `press` 可选传 `ref`、`selector` 或 `x`+`y`，先点击目标再输入；省略则作用于当前焦点。

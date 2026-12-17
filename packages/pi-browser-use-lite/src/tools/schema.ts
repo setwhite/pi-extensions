@@ -108,7 +108,7 @@ const ACTION_FIELDS = {
 		timeout_ms: Type.Optional(
 			Type.Integer({
 				minimum: 1,
-				description: `A positive integer in milliseconds. Default: ${DEFAULT_WAIT_MS}.`,
+				description: `Wait only. Maximum condition wait. Default: ${DEFAULT_WAIT_MS}. Not a sleep.`,
 			}),
 		),
 	},
@@ -218,12 +218,6 @@ const validatedStep = Type.Object(
 		dependentSchemas: { action: { $ref: "#/$defs/actionBranches" } },
 	},
 );
-// Codemode renders only these visible step fields; dependentSchemas validates the rest.
-const step = Type.Object(
-	{ action: Type.Enum(ACT_STEP_ACTIONS), ...actCommon, optional },
-	{ additionalProperties: true },
-);
-
 const actionFields = optionalFields(
 	Object.fromEntries(Object.values(ACTION_FIELDS).flatMap(Object.entries)),
 );
@@ -231,12 +225,12 @@ export const ACT_PARAMETERS = Type.Object(
 	{
 		action: Type.Enum(ACT_ACTIONS, {
 			description:
-				"Locator: ref, selector or x+y. click/hover/fill need one; type/press click it first.",
+				"Locator: ref, selector or x+y. click/hover/fill need one; type/press click it first. wait needs kind and value.",
 		}),
 		...actCommon,
 		...actionFields,
 		steps: Type.Optional(
-			Type.Array(step, {
+			Type.Array({ $ref: "#/$defs/validatedStep" } as TSchema, {
 				minItems: 1,
 				maxItems: MAX_BATCH_STEPS,
 				description:
@@ -259,9 +253,6 @@ export const ACT_PARAMETERS = Type.Object(
 			},
 		},
 		dependentSchemas: {
-			steps: {
-				properties: { steps: { items: { $ref: "#/$defs/validatedStep" } } },
-			},
 			action: {
 				oneOf: [
 					actionBranch("batch", { required: ["steps"] }, false),
