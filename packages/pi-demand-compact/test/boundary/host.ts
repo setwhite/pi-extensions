@@ -41,6 +41,7 @@ type Spec =
 			toolCallId: string;
 			toolName?: string;
 			fill?: string;
+			isError?: boolean;
 	  };
 
 function user(text: string): Message {
@@ -99,7 +100,7 @@ function toolResult(spec: Extract<Spec, { kind: "tool" }>): Message {
 		content: [
 			{ type: "text", text: (spec.fill ?? "y").repeat(spec.tokens * 4) },
 		],
-		isError: false,
+		isError: spec.isError ?? false,
 		timestamp: 1,
 	} as Message;
 }

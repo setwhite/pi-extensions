@@ -69,25 +69,25 @@ o1  bash(output, 25L)  pnpm test
 p009 排查空路径被拒绝的原因
 p010 核对配置默认值的测试结果
 o1 配置校验测试的逐项结果
-goal: ...
-constraints: ...
-decisions: ...
-progress: ...
-next: ...
+goal: 拒绝空目录路径，保留未配置时的默认值
+constraints: 不改变现有配置键
+decisions: 在 parseDir 区分空串与缺省，避免把空串解析成工作目录
+progress: test/config.test.ts 已补空串用例，运行后仍失败
+next: 修改 src/config.ts 的 parseDir，再跑 pnpm test config
 ```
 
 - 每个编号单独一行。页清单列新增或改变的页，下一次增量预热可补一次漏写的待写页。工具清单列缺少提示的大工具。正文首尾片段用来定位，不是候选答案。模型用用户的语言描述回读本页能核实的具体问题、决策或结果。避免只列文件名、照抄任务标题或引入其他页的结论。程序确定页号和路径。
 - 评估回读质量时，先从原文独立写出问题，标注能核实答案的页。让未见原文的模型只看目录选页，记录首选是否包含证据。命中同名文件或相关话题不等于找到证据。
-- 同一请求基于当前上下文整理一份工作记忆，区分目标、用户约束、决策、进度和待办。它是供续做参考的摘要，不是指令或事实凭据。每行一个完整事实，可重复字段。跨字段去重，不保留引用临时工具编号的事实。共享预算，优先保留有效约束和下一步，装不下的行不截断、不写入。没有可用字段时，在预算内沿用不含旧进度的记忆或用原文请求兜底。每次替换而非叠加，受 index.memoryTokens 限制，计入压缩后水位检查。
+- 同一请求基于当前上下文整理一份工作记忆，区分目标、用户约束、决策、进度和待办。它是供续做参考的摘要，不是指令或事实凭据。每行一个完整事实，可重复字段。跨字段去重，不保留引用临时工具编号的事实。保留已确认的文件、符号、方案理由、实际修改和验证结果，区分计划与完成项。共享预算，先放有效约束，再依次尝试放入下一步、目标、决策、进度各一条，最后按相同顺序补充。装不下的行不截断、不写入。没有可用字段时，只从旧记忆中重选约束、目标和决策；没有事实能放下时尝试请求摘录。漏写进度时可补本批新冷区中最近一次成功的 edit/write 路径。只在有新冷页时更新工作记忆，单独补工具或旧页提示不更新。每次替换而非叠加，受 index.memoryTokens 限制，计入压缩后水位检查。
 - 请求出错或被 provider 截断（stopReason 为 length）仍判本次失败。
 
 ### 目录
 
-目录只写一次回读说明。同一任务可以包含多页，每个文件都保留可解析的入口。例如：
+默认从工作记忆和较新的消息续做。仅在缺证据时查当前源码，或搜索相关归档后只读命中片段。目录只写一次回读说明。同一任务可以包含多页，每个文件都保留可解析的入口。例如：
 
 ```text
 ## Pages
-Read original history on demand.
+Only if evidence is missing: check current source for code, or search the relevant page and read just the matching lines.
 Base: `C:/cold/branch/`
 - `p008-t139-158-2c9a1234.md` 页文件怎么写
 - `p009-t159-191-6d315678.md` 配置校验怎么测
@@ -164,12 +164,12 @@ Base: `C:/cold/branch/`
 | `compaction.takeoverAuto` | `true` | 接管自动压缩 |
 | `compaction.takeoverManual` | `true` | 接管 `/compact` |
 | `compaction.maxSkips` | `3` | 连续跳过上限 |
-| `prompt.pagesHeader` | `"## Pages\nRead original history on demand."` | 目录头 |
+| `prompt.pagesHeader` | [默认文案](../../src/config/defaults.ts) | 目录头 |
 | `prompt.pointer` | ``"`{path}` {topic}"`` | 指针模板 |
 | `prompt.pageHeading` | `"# {id}"` | 页头模板 |
 | `prompt.taskLine` | `"task: {task}"` | 任务行模板 |
 | `prompt.archived` | ``"When checking {about}, read `{path}`"`` | 卸载占位模板 |
-| `log.level` | `"warn"` | `silent` / `warn` / `debug` |
+| `log.level` | `"warn"` | `silent` / `warn` / `debug`。调试时报告预热用量和每次运行中归档 `read` 的次数、不同文件数、返回文本估算量 |
 
 ## 验收
 

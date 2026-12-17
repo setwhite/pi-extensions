@@ -16,6 +16,7 @@ export {
 	writeIndexFile,
 } from "./number.ts";
 export {
+	archiveReadKey,
 	indexNumberOf,
 	indexPathFor,
 	pad,

@@ -4,13 +4,15 @@ import type {
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { type Config, loadConfig } from "../config/index.ts";
+import { archiveReadKey, estimateTokens } from "../pages/index.ts";
 import { reachedWatermark } from "../plan/index.ts";
 import { compact } from "./compact.ts";
 import { ownDetails } from "./details.ts";
+import { pagesDir } from "./paths.ts";
 import { discardPrewarm, reportPrewarm } from "./prewarm.ts";
-import { snapshot } from "./project.ts";
+import { contentText, snapshot } from "./project.ts";
 import { settle } from "./settle.ts";
-import { notifyProgress, pageCount } from "./status.ts";
+import { log, notifyProgress, pageCount } from "./status.ts";
 import { messageOf } from "./text.ts";
 import type { State, WiringOptions } from "./types.ts";
 
@@ -21,6 +23,9 @@ export function createWiring(
 ): (pi: ExtensionAPI) => void {
 	return (pi) => {
 		const state: State = { skips: 0 };
+		let reads:
+			| { files: Set<string>; count: number; tokens: number }
+			| undefined;
 		let settlement:
 			| { leafId: string | null; signal: AbortSignal; unsubscribe: () => void }
 			| undefined;
@@ -36,6 +41,7 @@ export function createWiring(
 		};
 
 		pi.on("session_start", (_event, ctx) => {
+			reads = undefined;
 			resetSettlement();
 			state.config = undefined;
 			state.turnLeaf = undefined;
@@ -51,7 +57,30 @@ export function createWiring(
 			return settle(state, ctx, event, options);
 		});
 
+		pi.on("tool_result", (event, ctx) => {
+			const config = state.config;
+			if (
+				!config?.watermark.enabled ||
+				config.log.level !== "debug" ||
+				event.toolName !== "read" ||
+				event.isError
+			)
+				return;
+			const path = event.input.path;
+			if (typeof path !== "string") return;
+			const key = archiveReadKey(path, ctx.cwd, {
+				dir: pagesDir(config, options),
+				sessionId: ctx.sessionManager.getSessionId(),
+			});
+			if (!key) return;
+			reads ??= { files: new Set(), count: 0, tokens: 0 };
+			reads.files.add(key);
+			reads.count++;
+			reads.tokens += estimateTokens(contentText(event.content));
+		});
+
 		pi.on("agent_start", () => {
+			reads = undefined;
 			resetSettlement();
 			state.turnLeaf = undefined;
 		});
@@ -83,6 +112,15 @@ export function createWiring(
 		});
 		pi.on("agent_settled", (event, ctx) => {
 			reportPrewarm(state, ctx);
+			if (reads && state.config) {
+				log(
+					ctx,
+					state.config,
+					"debug",
+					`archive reads: ${reads.count}, distinct files: ${reads.files.size}, returned ~${reads.tokens} tokens`,
+				);
+				reads = undefined;
+			}
 			const before = settlement?.leafId;
 			resetSettlement();
 			const skippedTurn =
@@ -133,6 +171,7 @@ export function createWiring(
 		});
 
 		const abort = (): void => {
+			reads = undefined;
 			state.turnLeaf = undefined;
 			state.projectionCache = undefined;
 			state.settleNotice = undefined;

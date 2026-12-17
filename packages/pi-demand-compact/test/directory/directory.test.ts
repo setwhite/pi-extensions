@@ -120,6 +120,11 @@ describe("tail instruction", () => {
 		expect(tail).toContain("Tools:\no1");
 		expect(tail).toContain(DEFAULTS.prompt.prewarm);
 		expect(tail).toContain(DEFAULTS.prompt.memory);
+		expect(tail).toContain("resume without rereading history");
+		expect(tail).toContain("decisions: chosen approach and why");
+		expect(tail).toContain("progress: actual changes");
+		expect(tail).toContain("next: first concrete action");
+		expect(tail).toContain("paths and symbols");
 		expect(tail).toContain("Page example: p001 ");
 		expect(tail).toContain("Tool example: o1 ");
 		expect(tail).toContain("Never refer to temporary tool IDs");
@@ -317,8 +322,7 @@ describe("renderDirectory", () => {
 		);
 		expect(renderDirectory(groups, DEFAULTS.prompt)).toBe(
 			[
-				"## Pages",
-				"Read original history on demand.",
+				DEFAULTS.prompt.pagesHeader,
 				"Base: `C:/My Pages/a/`",
 				"- `p001.md` task 1",
 				"- `p002.md` task 2",
@@ -335,8 +339,7 @@ describe("renderDirectory", () => {
 		const groups = groupsForPages([ref(1)], "p001 全仓文档死链检查", 60);
 		expect(renderDirectory(groups, DEFAULTS.prompt)).toBe(
 			[
-				"## Pages",
-				"Read original history on demand.",
+				DEFAULTS.prompt.pagesHeader,
 				"- `/cold/p001-t1-2-abcd1234.md` 全仓文档死链检查",
 			].join("\n"),
 		);

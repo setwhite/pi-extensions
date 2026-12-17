@@ -41,10 +41,11 @@ export const DEFAULTS: Config = {
 	compaction: { takeoverAuto: true, takeoverManual: true, maxSkips: 3 },
 	prompt: {
 		prewarm:
-			"Use bounds to locate each item. Report only what it shows.\nName the subject and key findings. Focus on decisions, failures, measurements and blockers.",
+			"Use bounds to locate evidence. Name the subject and key decision, result or blocker.",
 		memory:
-			"Use the full conversation. Newer messages take precedence. Keep plans separate from results.",
-		pagesHeader: "## Pages\nRead original history on demand.",
+			"Keep relevant findings from the full conversation. Newer messages take precedence. Separate plans from results.",
+		pagesHeader:
+			"## Pages\nOnly if evidence is missing: check current source for code, or search the relevant page and read just the matching lines.",
 		pointer: "`{path}` {topic}",
 		pageHeading: "# {id}",
 		taskLine: "task: {task}",

@@ -82,7 +82,7 @@ describe("loadConfig", () => {
 			prompt: {
 				prewarm: expect.stringContaining("bounds"),
 				memory: expect.stringContaining("Newer messages"),
-				pagesHeader: "## Pages\nRead original history on demand.",
+				pagesHeader: expect.stringContaining("Only if evidence is missing"),
 				pointer: "`{path}` {topic}",
 				pageHeading: "# {id}",
 				taskLine: "task: {task}",

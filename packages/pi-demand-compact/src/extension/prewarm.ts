@@ -8,7 +8,11 @@ import {
 	effectiveWatermark,
 	reachedWatermark,
 } from "../plan/index.ts";
-import { PrewarmController, type PrewarmWait } from "../prewarm/index.ts";
+import {
+	type PreviousDirectory,
+	PrewarmController,
+	type PrewarmWait,
+} from "../prewarm/index.ts";
 import { prewarmDirectory } from "./details.ts";
 import { planPrewarmPages } from "./page.ts";
 import { pageTarget } from "./paths.ts";
@@ -34,7 +38,8 @@ export function reportPrewarm(state: State, ctx: ExtensionContext): void {
 		log(ctx, config, "warn", `prewarm failed: ${prewarmReport.message}`);
 		return;
 	}
-	const { pages, pageHits, tools, toolHits, overBudget } = prewarmReport;
+	const { pages, pageHits, tools, toolHits, overBudget } = prewarmReport.stats;
+	const { input, output, cacheRead, cacheWrite } = prewarmReport.usage;
 	const coverage = `page hints ${pageHits}/${pages}, tool hints ${toolHits}/${tools}`;
 	if ((pages && !pageHits) || (tools && !toolHits)) {
 		log(
@@ -48,7 +53,7 @@ export function reportPrewarm(state: State, ctx: ExtensionContext): void {
 		ctx,
 		config,
 		"debug",
-		`prewarm: ${coverage}, memory facts over budget: ${overBudget}`,
+		`prewarm: ${coverage}, memory facts over budget: ${overBudget}; tokens in/out ${input}/${output}, cache read/write ${cacheRead}/${cacheWrite}`,
 	);
 }
 
@@ -168,6 +173,39 @@ export async function waitForCoverage(
 	return wait();
 }
 
+// 只在尾页变化、补提示或合并未搬运的目录时重建。保留的页继续引用原工具文件。
+function pageBatch(
+	branch: Snapshot["branch"],
+	latest: PreviousDirectory,
+	planned: Awaited<ReturnType<typeof planPrewarmPages>> | undefined,
+) {
+	const { replaced, ...batch } = planned ?? {
+		replaced: false,
+		pages: [],
+		coldToolFiles: [],
+	};
+	const pending = latest.pending;
+	const rebuild =
+		pending &&
+		(replaced ||
+			pending.pages.some((page) => !page.hint) ||
+			(batch.pages.length > 0 && !pending.indexes));
+	if (!rebuild) {
+		return { ...batch, previous: latest };
+	}
+	return {
+		...batch,
+		previous: {
+			...prewarmDirectory(branch, undefined),
+			memory: latest.memory,
+			toolHints: latest.toolHints,
+			toolFiles: latest.toolFiles,
+		},
+		retainedPages: replaced ? pending.pages.slice(0, -1) : pending.pages,
+		coldToolFiles: [...(pending.tools ?? []), ...batch.coldToolFiles],
+	};
+}
+
 async function startPrewarm(
 	state: State,
 	ctx: ExtensionContext,
@@ -205,57 +243,34 @@ async function startPrewarm(
 		const planned = cold.length
 			? await planPrewarmPages(cold, latest, target, config)
 			: undefined;
-		const fresh = planned?.pages ?? [];
 		const newToolCount = tools.filter(
 			(item) => latest.toolHints?.[item.key] === undefined,
 		).length;
-		// 重建只从已提交的目录出发。保留的待写页仍引用上批工具文件。
-		const rebuild =
-			base &&
-			(planned?.replaced ||
-				base.commit.pages.some((page) => page.retryHint) ||
-				(fresh.length > 0 && !base.commit.indexes));
-		const previous = rebuild
-			? {
-					...prewarmDirectory(branch, undefined),
-					memory: latest.memory,
-					toolHints: latest.toolHints,
-					toolFiles: latest.toolFiles,
-				}
-			: latest;
-		const retained = rebuild ? base.commit.pages : [];
-		const kept = planned?.replaced ? retained.slice(0, -1) : retained;
-		const pages = [...kept, ...fresh];
 		if (
-			(!fresh.length && !newToolCount) ||
+			(!planned?.pages.length && !newToolCount) ||
 			signal?.aborted ||
 			state.controller !== controller
 		)
 			return;
+		const batch = pageBatch(branch, latest, planned);
 		const running = controller.start({
 			key,
 			messages,
 			model,
 			sessionId: target.sessionId,
-			pages,
+			...batch,
 			tools,
-			applyToolHints:
-				planned &&
-				(async (hints) => [...kept, ...(await planned.applyToolHints(hints))]),
-			coldToolFiles: [
-				...(rebuild ? (base.commit.tools ?? []) : []),
-				...(planned?.coldToolFiles ?? []),
-			],
-			referencedToolKeys: planned?.referencedToolKeys,
-			previous,
+			lastChange: cold.findLast((entry) => entry.confirmedChange)
+				?.confirmedChange,
 			target,
 			config,
 		});
 		void running.then((result) => {
 			if (state.controller !== controller || signal?.aborted) return;
 			if (result.kind === "ready") {
-				state.prewarmReport = result.artifact.stats;
-				const { pages, toolHits } = result.artifact.stats;
+				const { stats, usage } = result.artifact;
+				state.prewarmReport = { stats, usage };
+				const { pages, toolHits } = stats;
 				if (turnMessages && (pages || toolHits)) {
 					state.readyNotice = {
 						pages: pages ? result.artifact.commit.pages.length : 0,
@@ -266,7 +281,7 @@ async function startPrewarm(
 				state.prewarmReport = result;
 			}
 		});
-		return { pages: fresh.length, tools: newToolCount };
+		return { pages: batch.pages.length, tools: newToolCount };
 	} catch (error) {
 		log(ctx, config, "warn", `prewarm setup failed: ${messageOf(error)}`);
 	}

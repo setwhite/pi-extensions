@@ -1,10 +1,10 @@
 import { estimateTokens } from "../pages/index.ts";
 
-const PRIMARY = ["constraints", "next"] as const;
-const SECONDARY = ["goal", "decisions", "progress"] as const;
-const PRIORITY = [...PRIMARY, ...SECONDARY];
+const RESUME_FIELDS = ["next", "goal", "decisions", "progress"] as const;
+const PRIORITY = ["constraints", ...RESUME_FIELDS] as const;
 type Field = (typeof PRIORITY)[number];
-const HEADER = "## Working state (summary; newer messages take precedence)";
+const HEADER =
+	"## Working state (start here; newer messages override this summary)";
 
 // 临时 oN 编号只在单次预热清单中有效。排除模型名等带连字符后缀或嵌在词内的写法。
 const TEMP_REF =
@@ -44,34 +44,9 @@ function extractFacts(text: string): Map<Field, string[]> {
 	return facts;
 }
 
-function previousMemory(
-	previous: string | undefined,
-	budget: number,
-): string | undefined {
-	if (!previous) return undefined;
-	const lines = previous.split(/\r?\n/);
-	const kept = lines.filter(
-		(line) => parseFactLine(line)?.field !== "progress" && !TEMP_REF.test(line),
-	);
-	if (!kept.some((line) => line.trim() && !line.trim().startsWith("#")))
-		return undefined;
-	const sanitized =
-		kept.length === lines.length
-			? previous
-			: kept.join(previous.includes("\r\n") ? "\r\n" : "\n");
-	return estimateTokens(sanitized) <= budget ? sanitized : undefined;
-}
-
 /** 提取上一轮工作记忆中的 constraints 条目，供预热提醒模型保留。 */
 export function constraintsOf(memory: string | undefined): string[] {
-	if (!memory) return [];
-	const items: string[] = [];
-	for (const line of memory.split(/\r?\n/)) {
-		const fact = parseFactLine(line);
-		if (fact?.field !== "constraints" || TEMP_REF.test(fact.value)) continue;
-		items.push(fact.value);
-	}
-	return items;
+	return memory ? (extractFacts(memory).get("constraints") ?? []) : [];
 }
 
 export function workingMemory(
@@ -79,25 +54,21 @@ export function workingMemory(
 	budget: number,
 	previous: string | undefined,
 	request: string | undefined,
+	lastChange?: string,
 ): { memory: string | undefined; overBudget: number } {
 	if (!budget) return { memory: undefined, overBudget: 0 };
 	const facts = extractFacts(text);
-	const total = [...facts.values()].reduce(
-		(sum, values) => sum + values.length,
-		0,
-	);
-	if (total === 0) {
-		const old = previousMemory(previous, budget);
-		if (old !== undefined) return { memory: old, overBudget: 0 };
-		if (!request || TEMP_REF.test(request))
-			return { memory: undefined, overBudget: 0 };
-		const fallback = `${HEADER}\n- request excerpt: ${request}`;
-		return {
-			memory: estimateTokens(fallback) <= budget ? fallback : undefined,
-			overBudget: 0,
-		};
+	if (!facts.size && previous) {
+		// 旧待办可能已完成，旧进度也不能当作本轮验证。其余事实按当前预算重新挑选。
+		for (const [field, values] of extractFacts(previous)) {
+			if (field !== "next" && field !== "progress") facts.set(field, values);
+		}
 	}
-
+	const needsRequest = !facts.size;
+	if (lastChange && !facts.has("progress") && !TEMP_REF.test(lastChange)) {
+		facts.set("progress", [lastChange]);
+	}
+	const total = new Set([...facts.values()].flat()).size;
 	// 共用预算，按完整事实取舍。截断否定或条件可能反转一条约束的含义。
 	let memory = HEADER;
 	const selected = new Set<string>();
@@ -109,18 +80,18 @@ export function workingMemory(
 		selected.add(fact);
 		return true;
 	};
-	for (const field of PRIMARY) {
-		for (const fact of facts.get(field) ?? []) add(field, fact);
-	}
-	// 先给每类次要事实一次机会，再按优先级填余量。
-	for (const field of SECONDARY) {
+	for (const fact of facts.get("constraints") ?? []) add("constraints", fact);
+	// 先给每类事实一次机会，避免后续待办挤掉当前方案和已验证的进度。
+	for (const field of RESUME_FIELDS) {
 		facts.get(field)?.some((fact) => add(field, fact));
 	}
-	for (const field of SECONDARY) {
+	for (const field of RESUME_FIELDS) {
 		for (const fact of facts.get(field) ?? []) add(field, fact);
 	}
-	return {
-		memory: memory === HEADER ? undefined : memory,
-		overBudget: total - selected.size,
-	};
+	const overBudget = total - selected.size;
+	if ((needsRequest || !selected.size) && request && !TEMP_REF.test(request)) {
+		const fallback = `${memory}\n- request excerpt: ${request}`;
+		if (estimateTokens(fallback) <= budget) memory = fallback;
+	}
+	return { memory: memory === HEADER ? undefined : memory, overBudget };
 }

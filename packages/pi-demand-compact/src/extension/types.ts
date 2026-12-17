@@ -75,7 +75,9 @@ export type State = {
 	/** undefined 尚未加载，null 表示本会话已报告配置错误。 */
 	config?: Config | null;
 	controller?: PrewarmController;
-	prewarmReport?: PrewarmResult["stats"] | { readonly message: string };
+	prewarmReport?:
+		| Pick<PrewarmResult, "stats" | "usage">
+		| { readonly message: string };
 	projectionCache?: ProjectionCache;
 	/** 后台完成的页数/工具数留到下一个 turn_end 提示。 */
 	readyNotice?: { readonly pages: number; readonly tools: number };
@@ -96,6 +98,7 @@ export type ViewEntry = PlanEntry & {
 	readonly toolName?: string;
 	readonly command?: string;
 	readonly toolTarget?: string;
+	readonly confirmedChange?: string;
 	readonly isError?: boolean;
 	/** assistant 投影内容块，供一级改写 toolCall 时保留 thinking/签名/其他块。 */
 	readonly assistantContent?: readonly unknown[];

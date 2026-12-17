@@ -18,60 +18,63 @@ import {
 } from "./prewarm.ts";
 
 describe("prewarm wiring", () => {
-	it("warms new hot tools without new cold pages, preserving pending files, memory and indexes", async () => {
-		const { manager, host, pagesDir, configPath } = await setup({
-			hotZone: 300,
-			tools: { maxOutputTokens: 100 },
-			index: { budgetTokens: 1 },
-		});
-		append(manager, [
-			{ kind: "user", tokens: 20 },
-			{ kind: "assistant", tokens: 0, toolCall: "first" },
-			{ kind: "tool", tokens: 130, toolCallId: "first" },
-			{ kind: "user", tokens: 20 },
-			{ kind: "assistant", tokens: 20 },
-		]);
-		const prompts: string[] = [];
-		const answers = [
-			"p001 初次运行\no1 测试输出\ngoal: 查明原因",
-			"goal: 不应改写记忆",
-		];
-		const stream: PrewarmStream = (_, ctx) => {
-			prompts.push(String(ctx.messages.at(-1)?.content));
-			return answer(answers.shift() ?? "");
-		};
-		createWiring({ configPath, prewarm: { stream } })(host.api);
-		await finishPrewarm(host);
-		append(manager, [
-			{ kind: "assistant", tokens: 0, toolCall: "second" },
-			{ kind: "tool", tokens: 130, toolCallId: "second" },
-			{ kind: "assistant", tokens: 10 },
-		]);
-		await finishPrewarm(host);
-		await startPrewarm(host);
-		expect(prompts).toHaveLength(2);
-		expect(prompts[1]).toContain("Tools:\no2 ");
-		expect(prompts[1]).not.toContain("Pages:");
-		expect(prompts[1]).not.toContain("goal:");
-		expect(existsSync(pagesDir)).toBe(false);
-		const compaction = await settleCompaction(host);
-		const details = compaction.details as {
-			pages: { path: string }[];
-			indexRef: string;
-			toolFiles: string[];
-		};
-		expect(compaction.summary).toContain("查明原因");
-		expect(compaction.summary).not.toContain("不应改写");
-		const index = await readFile(details.indexRef, "utf8");
-		expect(index).toContain("初次运行");
-		const path = details.pages[0]?.path ?? "";
-		expect(index).toContain(basename(path));
-		expect(await readFile(path, "utf8")).toContain("测试输出");
-		expect(details.toolFiles).toHaveLength(1);
-		expect(existsSync(join(path, "..", "..", details.toolFiles[0] ?? ""))).toBe(
-			true,
-		);
-	});
+	it.each([false, true])(
+		"warms hot tools without rewriting memory or pending files (retry topic: %s)",
+		async (retry) => {
+			const { manager, host, pagesDir, configPath } = await setup({
+				hotZone: 300,
+				tools: { maxOutputTokens: 100 },
+				index: { budgetTokens: 1 },
+			});
+			append(manager, [
+				{ kind: "user", tokens: 20 },
+				{ kind: "assistant", tokens: 0, toolCall: "first" },
+				{ kind: "tool", tokens: 130, toolCallId: "first" },
+				{ kind: "user", tokens: 20 },
+				{ kind: "assistant", tokens: 20 },
+			]);
+			const prompts: string[] = [];
+			const answers = [
+				`${retry ? "" : "p001 初次运行\n"}o1 测试输出\ngoal: 查明原因`,
+				"p001 补写主题\ngoal: 不应改写记忆",
+			];
+			const stream: PrewarmStream = (_, ctx) => {
+				prompts.push(String(ctx.messages.at(-1)?.content));
+				return answer(answers.shift() ?? "");
+			};
+			createWiring({ configPath, prewarm: { stream } })(host.api);
+			await finishPrewarm(host);
+			append(manager, [
+				{ kind: "assistant", tokens: 0, toolCall: "second" },
+				{ kind: "tool", tokens: 130, toolCallId: "second" },
+				{ kind: "assistant", tokens: 10 },
+			]);
+			await finishPrewarm(host);
+			await startPrewarm(host);
+			expect(prompts).toHaveLength(2);
+			expect(prompts[1]).toContain("Tools:\no2 ");
+			expect(prompts[1]?.includes("Pages:")).toBe(retry);
+			expect(prompts[1]).not.toContain("goal:");
+			expect(existsSync(pagesDir)).toBe(false);
+			const compaction = await settleCompaction(host);
+			const details = compaction.details as {
+				pages: { path: string }[];
+				indexRef: string;
+				toolFiles: string[];
+			};
+			expect(compaction.summary).toContain("查明原因");
+			expect(compaction.summary).not.toContain("不应改写");
+			const index = await readFile(details.indexRef, "utf8");
+			expect(index).toContain(retry ? "补写主题" : "初次运行");
+			const path = details.pages[0]?.path ?? "";
+			expect(index).toContain(basename(path));
+			expect(await readFile(path, "utf8")).toContain("测试输出");
+			expect(details.toolFiles).toHaveLength(1);
+			expect(
+				existsSync(join(path, "..", "..", details.toolFiles[0] ?? "")),
+			).toBe(true);
+		},
+	);
 
 	it("rebuilds a pending index to fill a missing topic once and keeps the original tool files", async () => {
 		const { manager, host, configPath, pagesDir } = await setup({
@@ -149,12 +152,69 @@ describe("prewarm wiring", () => {
 			);
 			if (logLevel !== "silent")
 				expect(notifications[0]?.message).toContain("page hints 0/1");
-			if (logLevel === "debug")
+			if (logLevel === "debug") {
 				expect(notifications[1]?.message).toContain(
 					"memory facts over budget: 1",
 				);
+				expect(notifications[1]?.message).toContain(
+					"tokens in/out 1/1, cache read/write 0/0",
+				);
+			}
 		},
 	);
+
+	it("uses the last confirmed file change when the model omits progress", async () => {
+		const { manager, host, configPath } = await setup({ hotZone: 120 });
+		append(manager, [{ kind: "user", tokens: 10 }]);
+		for (const [id, name] of [
+			["a", "write"],
+			["b", "edit"],
+			["c", "read"],
+		] as const) {
+			append(manager, [
+				{
+					kind: "assistant",
+					tokens: 0,
+					toolCallInput: {
+						id,
+						name,
+						arguments: { path: `src/${id}.ts`, content: "PRIVATE_TEXT" },
+					},
+				},
+				{ kind: "tool", toolName: name, toolCallId: id, tokens: 20 },
+			]);
+		}
+		append(manager, [
+			{
+				kind: "assistant",
+				tokens: 0,
+				toolCallInput: {
+					id: "b",
+					name: "edit",
+					arguments: { path: "src/failed.ts" },
+				},
+			},
+			{
+				kind: "tool",
+				toolName: "edit",
+				toolCallId: "b",
+				tokens: 20,
+				isError: true,
+			},
+			{ kind: "user", tokens: 60 },
+			{ kind: "assistant", tokens: 60 },
+		]);
+		createWiring({
+			configPath,
+			prewarm: { stream: () => answer("p001 改动\nnext: 跑测试") },
+		})(host.api);
+		await finishPrewarm(host);
+		const { details } = await settleCompaction(host);
+		const { memory } = details as { memory: string };
+		expect(memory).toContain("next: 跑测试");
+		expect(memory).toContain("progress: edit succeeded: src/b.ts");
+		expect(memory).not.toMatch(/PRIVATE_TEXT|failed\.ts|src\/[ac]\.ts/);
+	});
 
 	it("keeps parallel tool results in the same cold page as their calls", async () => {
 		const { manager, host, configPath } = await setup({

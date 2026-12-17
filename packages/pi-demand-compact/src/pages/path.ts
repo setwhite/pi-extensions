@@ -1,5 +1,5 @@
 import { hash } from "node:crypto";
-import { join, win32 } from "node:path";
+import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import type { PagePlan, PageWriteTarget } from "./types.ts";
 
 export const SEGMENT_CHARS = 8;
@@ -88,6 +88,26 @@ export function* toolRelPathsIn(text: string): Iterable<string> {
 export function toolRelPathOf(path: string): string | undefined {
 	const normalized = path.replace(/\\+/g, "/");
 	return TOOL_REL_TAIL.exec(normalized)?.[1];
+}
+
+/** 仅用于回读统计。只匹配归档目录内的标准文件，不访问文件系统。 */
+export function archiveReadKey(
+	path: string,
+	cwd: string,
+	target: Pick<PageWriteTarget, "dir" | "sessionId">,
+): string | undefined {
+	const local = relative(sessionDirectory(target), resolve(cwd, path));
+	if (isAbsolute(local) || local.startsWith(`..${sep}`)) return;
+	const key = local.split(sep).join("/");
+	if (toolRelPathOf(key) === key) {
+		return key.startsWith(`${TOOLS_DIR}/`) ||
+			key.startsWith(`${toolOwner(target.sessionId)}/`)
+			? key
+			: undefined;
+	}
+	const [leaf, name, extra] = key.split("/");
+	if (leaf && name && !extra && (PAGE_FILE.test(name) || INDEX_FILE.test(name)))
+		return key;
 }
 
 /** 目录搬运文件：<pages.dir>/<session8>/<leaf8>/index-<序号>.md，序号至少补到 3 位。 */

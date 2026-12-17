@@ -80,8 +80,6 @@ export type PrewarmPage = {
 	readonly page: PagePlan;
 	/** 只复用未改变的待写页的回读提示。 */
 	readonly hint?: string;
-	/** 首次未命中的待写页，只在下一次增量请求中顺带补一次。 */
-	readonly retryHint?: boolean;
 } & (
 	| { readonly file: PreparedPageFile }
 	// 兼容 createWiring 注入尚未渲染的页计划。
@@ -102,8 +100,10 @@ export type PrewarmJob = {
 	readonly messages: readonly Message[];
 	readonly model: Parameters<Stream>[0];
 	readonly sessionId: string;
-	/** 本次新规划的页。只让模型为这些页写提示。 */
+	/** 只有新冷页需要更新交接。重建目录时，旧待写页只补一次漏写的提示。 */
 	readonly pages: readonly PrewarmPage[];
+	readonly retainedPages?: readonly PrewarmPage[];
+	readonly lastChange?: string;
 	/** 本次需要顺手写语义提示的大工具（含热区，防滑入冷区时补算）。 */
 	readonly tools?: readonly PrewarmToolItem[];
 	/** 用本轮拿到的工具提示定稿，先更新冷页指纹再生成目录。 */

@@ -90,6 +90,16 @@ The extension registers no custom tools and changes no prompt below the watermar
 | `/compact` | Takes over manual compaction, waits for or fills missing cold pages, and writes the working-memory summary plus directory. |
 | `Esc` while running or waiting for prewarm | Stop the agent without committing a pending compaction. If usage is still at or above the watermark, the extension suggests `/compact`. |
 
+### Resuming after compaction
+
+Start with the working state and newer messages. During prewarm, the extension asks the model to record why an approach was chosen, which files changed, what was verified, and where to resume. For example: “Added a failing empty-path test in config.test.ts. Next, fix parseDir in src/config.ts and rerun the config test.”
+
+Look up only missing evidence. Check current code in the source; for history, search the relevant page and read the matching lines. Working memory defaults to 1,024 tokens and takes no separate model request.
+
+If progress is missing, the extension can include the path of the last successful `edit` or `write` in the newly archived messages. Refreshing hints without new pages leaves working memory unchanged.
+
+To investigate repeated reads, set `"log": { "level": "debug" }`. Successful prewarms report input, output and cache usage. Runs with archive reads end with a line such as `archive reads: 4, distinct files: 2, returned ~8600 tokens`. This counts successful `read` calls, including nested calls, not shell commands. Returned text size is an estimate, not billed usage.
+
 ### Local files
 
 Files are stored under `<agent-dir>/pi-demand-compact/` (or `pages.dir` when configured):

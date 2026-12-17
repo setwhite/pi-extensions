@@ -163,10 +163,12 @@ export class PrewarmController {
 	): Promise<PrewarmResult> {
 		const tools = job.tools ?? [];
 		if (!job.pages.length && !tools.length)
-			throw new Error("prewarm requires at least one new page");
-		const { maxAnchorChars, maxPointerChars, memoryTokens, carryConstraints } =
+			throw new Error("prewarm requires a new page or tool");
+		const { maxAnchorChars, maxPointerChars, carryConstraints } =
 			job.config.index;
-		const requested = job.pages
+		const memoryTokens = job.pages.length ? job.config.index.memoryTokens : 0;
+		const retained = job.retainedPages ?? [];
+		const requested = [...retained, ...job.pages]
 			.filter((page) => !page.hint)
 			.map(({ entry, page }) => ({
 				...entry,
@@ -176,12 +178,13 @@ export class PrewarmController {
 		const unhintedTools = tools.filter(
 			(item) => existingHints[item.key] === undefined,
 		);
-		const previousConstraints = carryConstraints
-			? constraintsOf(job.previous.memory)
-			: [];
+		const previousConstraints =
+			carryConstraints && memoryTokens
+				? constraintsOf(job.previous.memory)
+				: [];
 		const instruction = buildTailInstruction(
 			renderPageList(requested, maxAnchorChars),
-			job.pages.length ? memoryTokens : 0,
+			memoryTokens,
 			maxPointerChars,
 			{
 				prompt: job.config.prompt,
@@ -216,11 +219,12 @@ export class PrewarmController {
 			const hint = parsedToolHints.get(item.listEntry.id);
 			if (hint) toolHints[item.key] = hint;
 		}
-		const pages =
+		const newPages =
 			parsedToolHints.size && job.applyToolHints
 				? await job.applyToolHints(toolHints)
 				: job.pages;
-		const fresh = pages.map(({ entry }) => entry);
+		const pages = [...retained, ...newPages];
+		const entries = pages.map(({ entry }) => entry);
 		const missed = new Set<number>();
 		const groups = groupsForPages(
 			pages.map(({ entry, hint }) => ({ ...entry, hint })),
@@ -232,12 +236,15 @@ export class PrewarmController {
 				return page && pageEvidence(page.page, maxPointerChars);
 			},
 		);
-		const { memory, overBudget } = pages.length
+		const { memory, overBudget } = newPages.length
 			? workingMemory(
 					text,
 					memoryTokens,
 					job.previous.memory,
-					fresh.findLast((page) => page.anchors.length)?.anchors.at(-1),
+					newPages
+						.findLast(({ entry }) => entry.anchors.length)
+						?.entry.anchors.at(-1),
+					job.lastChange,
 				)
 			: { memory: job.previous.memory, overBudget: 0 };
 		const { indexes, ...directory } = await assemble(job, groups);
@@ -246,9 +253,9 @@ export class PrewarmController {
 		const pending = [
 			...(job.previous.pending?.pages ?? []),
 			...pages.map((page, i) =>
-				missed.has(i) && !page.retryHint
-					? { ...page, retryHint: true }
-					: { ...page, retryHint: false, hint: groups[i]?.topic },
+				missed.has(i) && i >= retained.length
+					? page
+					: { ...page, hint: groups[i]?.topic },
 			),
 		];
 		const pendingTools = uniqueToolFiles([
@@ -270,7 +277,7 @@ export class PrewarmController {
 			directory: {
 				...directory,
 				memory,
-				pages: [...job.previous.pages, ...fresh],
+				pages: [...job.previous.pages, ...entries],
 				...(toolFiles.length > 0 ? { toolFiles } : {}),
 			},
 			commit: {

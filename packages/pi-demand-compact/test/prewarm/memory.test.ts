@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { estimateTokens } from "../../src/pages/index.ts";
 import { constraintsOf, workingMemory } from "../../src/prewarm/memory.ts";
 
-const HEADER = "## Working state (summary; newer messages take precedence)";
+const LEGACY_HEADER =
+	"## Working state (summary; newer messages take precedence)";
 
 describe("workingMemory parsing and priority", () => {
 	it("accepts markdown lists, formatted labels and Chinese colons", () => {
@@ -62,6 +63,31 @@ describe("workingMemory parsing and priority", () => {
 		expect(result.overBudget).toBeGreaterThan(0);
 	});
 
+	it("keeps the reason and verified location ahead of a long backlog", () => {
+		const backlog = Array.from({ length: 30 }, (_, i) => `next: 后续任务 ${i}`);
+		const result = workingMemory(
+			[
+				"constraints: 保留旧配置",
+				"next: 修改 src/config.ts 的 parseDir",
+				...backlog,
+				"goal: 拒绝空路径",
+				"decisions: 区分空串与缺省，避免误用工作目录",
+				"progress: test/config.test.ts 已补用例，仍失败",
+			].join("\n"),
+			160,
+			undefined,
+			undefined,
+		);
+		const memory = result.memory ?? "";
+		expect(estimateTokens(memory)).toBeLessThanOrEqual(160);
+		expect(memory).toContain("constraints: 保留旧配置");
+		expect(memory).toContain("next: 修改 src/config.ts 的 parseDir");
+		expect(memory).toContain("goal: 拒绝空路径");
+		expect(memory).toContain("decisions: 区分空串与缺省，避免误用工作目录");
+		expect(memory).toContain("progress: test/config.test.ts 已补用例，仍失败");
+		expect(result.overBudget).toBeGreaterThan(0);
+	});
+
 	it("deduplicates the same fact across fields and repeated labels", () => {
 		const result = workingMemory(
 			[
@@ -118,6 +144,33 @@ describe("workingMemory budget and fallback", () => {
 		).toEqual({ memory: undefined, overBudget: 2 });
 	});
 
+	it("uses confirmed changes only as a fallback within the same budget", () => {
+		const change = "edit succeeded: src/config.ts";
+		const result = workingMemory(
+			"progress: verified changes",
+			100,
+			undefined,
+			undefined,
+			change,
+		);
+		expect(result.memory).not.toContain(change);
+		const sameFact = workingMemory(
+			`decisions: ${change}`,
+			100,
+			undefined,
+			undefined,
+			change,
+		);
+		expect(sameFact.overBudget).toBe(0);
+		expect(sameFact.memory?.match(/edit succeeded/g)).toHaveLength(1);
+		expect(
+			workingMemory("", 1, undefined, undefined, change).memory,
+		).toBeUndefined();
+		expect(
+			workingMemory("", 0, undefined, undefined, change).memory,
+		).toBeUndefined();
+	});
+
 	it("keeps memory disabled at budget zero", () => {
 		expect(workingMemory("goal: a", 0, "old memory", "request")).toEqual({
 			memory: undefined,
@@ -127,7 +180,7 @@ describe("workingMemory budget and fallback", () => {
 
 	it("does not carry old progress and drops stale facts with oN references", () => {
 		const previous = [
-			HEADER,
+			LEGACY_HEADER,
 			"- goal: 旧目标",
 			"- progress: 旧进展不应沿用",
 			"- constraints: 见 o1 的输出",
@@ -145,8 +198,36 @@ describe("workingMemory budget and fallback", () => {
 		expect(result.overBudget).toBe(0);
 	});
 
+	it("repacks an older handoff without reviving completed work or an old next step", () => {
+		const old = [
+			LEGACY_HEADER,
+			"- constraints: 只读",
+			"- next: 发布",
+			"- progress: 已完成",
+			"- decisions: 保留旧接口",
+			`- goal: ${"冗长".repeat(200)}`,
+		].join("\n");
+		const result = workingMemory("", 80, old, "继续");
+		expect(result.memory).toContain("constraints: 只读");
+		expect(result.memory).toContain("decisions: 保留旧接口");
+		expect(result.memory).not.toMatch(/发布|已完成|冗长/);
+		expect(estimateTokens(result.memory ?? "")).toBeLessThanOrEqual(80);
+	});
+
+	it("uses a request excerpt when no new facts fit, without reviving the previous task", () => {
+		const result = workingMemory(
+			`goal: ${"长".repeat(200)}`,
+			64,
+			"- goal: 旧任务",
+			"新请求",
+		);
+		expect(result.memory).toContain("request excerpt: 新请求");
+		expect(result.memory).not.toContain("旧任务");
+		expect(result.overBudget).toBe(1);
+	});
+
 	it("falls back to the request when old memory has only progress", () => {
-		const previous = `${HEADER}\n- progress: 旧进展`;
+		const previous = `${LEGACY_HEADER}\n- progress: 旧进展`;
 		const result = workingMemory("", 1024, previous, "继续实现");
 
 		expect(result.memory).toContain("- request excerpt: 继续实现");
@@ -192,7 +273,7 @@ describe("temporary oN references", () => {
 
 	it("filters replayed constraints and tolerates markdown formatting", () => {
 		const memory = [
-			HEADER,
+			LEGACY_HEADER,
 			"- constraints: 只读",
 			"* **Constraints**：不要推送 o2 之外的引用",
 			"1. constraints: 参考 o1-o3 差异",

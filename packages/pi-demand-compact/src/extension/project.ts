@@ -6,6 +6,7 @@ import type {
 import { type Config, DEFAULTS } from "../config/index.ts";
 import { estimateTokens } from "../pages/index.ts";
 import { historyTokens, type PlanEntry } from "../plan/index.ts";
+import { evidenceLine } from "../prewarm/index.ts";
 import { log } from "./status.ts";
 import { isRecord } from "./text.ts";
 import { extractOversizedInputs, extractToolTarget } from "./tools.ts";
@@ -85,16 +86,8 @@ export function project(
 	projection: SessionProjection,
 	config: Config = DEFAULTS,
 ) {
-	const indices = new Map(branch.map((entry, index) => [entry.id, index]));
-	const { commands, targets } = toolMeta(branch);
+	const { indices, edited, callsByResult } = indexBranch(branch);
 	const excludedTools = new Set(config.tools.excludeTools);
-	const edited = new Set<string>();
-	for (const entry of branch) {
-		if (entry.type === "context_edit" && entry.replacement !== null) {
-			edited.add(entry.targetId);
-		}
-	}
-
 	const includePageThinking = !config.pages.stripThinking;
 	const entries: ViewEntry[] = [];
 	let missingSources = 0;
@@ -139,8 +132,22 @@ export function project(
 			.filter((item) => !item.signed)
 			.reduce((sum, item) => sum + item.tokens, 0);
 		const toolName = result?.toolName;
-		const toolTarget =
-			toolCallId === undefined ? undefined : targets.get(toolCallId);
+		const call = callsByResult.get(source.id);
+		const args = isRecord(call?.arguments) ? call.arguments : undefined;
+		const command = args?.command;
+		const toolTarget = args && extractToolTarget(args);
+		const path = args?.path;
+		// 只有同名调用的成功回包能证明写入。路径必须完整、单行，不把泛用的 target 当文件名。
+		const confirmedChange =
+			config.index.memoryTokens &&
+			result?.isError === false &&
+			(toolName === "edit" || toolName === "write") &&
+			call?.name === toolName &&
+			typeof path === "string" &&
+			path &&
+			evidenceLine(path, path.length) === path
+				? `${toolName} succeeded: ${path}`
+				: undefined;
 		entries.push({
 			id: source.id,
 			kind,
@@ -158,9 +165,8 @@ export function project(
 			text,
 			pageText,
 			...(toolName === undefined ? {} : { toolName }),
-			...(toolCallId === undefined || !commands.has(toolCallId)
-				? {}
-				: { command: commands.get(toolCallId) }),
+			...(typeof command === "string" ? { command } : {}),
+			...(confirmedChange ? { confirmedChange } : {}),
 			...(toolTarget === undefined ? {} : { toolTarget }),
 			...(result?.isError ? { isError: true } : {}),
 			...(assistantMessage && Array.isArray(assistantMessage.content)
@@ -189,29 +195,36 @@ function kindOf(
 	}
 }
 
+function indexBranch(branch: readonly SessionEntry[]) {
+	const indices = new Map<string, number>();
+	type Call = ReturnType<typeof toolCalls>[number];
+	const pending = new Map<string, Call>();
+	const callsByResult = new Map<string, Call>();
+	const edited = new Set<string>();
+	for (const [index, entry] of branch.entries()) {
+		indices.set(entry.id, index);
+		if (entry.type === "message") {
+			// 不同轮可能复用调用 ID。按分支顺序配对，不能把后来的路径记到旧结果上。
+			const message = entry.message;
+			if (message.role === "toolResult") {
+				const call = pending.get(message.toolCallId);
+				if (call) callsByResult.set(entry.id, call);
+				pending.delete(message.toolCallId);
+			} else {
+				for (const call of toolCalls(message)) pending.set(call.id, call);
+			}
+		}
+		if (entry.type === "context_edit" && entry.replacement !== null) {
+			edited.add(entry.targetId);
+		}
+	}
+	return { indices, edited, callsByResult };
+}
+
 function toolCalls(message: AgentMessage) {
 	return message.role === "assistant" && Array.isArray(message.content)
 		? message.content.filter((block) => block.type === "toolCall")
 		: [];
-}
-
-function toolMeta(branch: readonly SessionEntry[]): {
-	commands: Map<string, string>;
-	targets: Map<string, string>;
-} {
-	const commands = new Map<string, string>();
-	const targets = new Map<string, string>();
-	for (const entry of branch) {
-		if (entry.type !== "message") continue;
-		for (const block of toolCalls(entry.message)) {
-			if (!isRecord(block.arguments)) continue;
-			const command = block.arguments.command;
-			if (typeof command === "string") commands.set(block.id, command);
-			const target = extractToolTarget(block.arguments);
-			if (target !== undefined) targets.set(block.id, target);
-		}
-	}
-	return { commands, targets };
 }
 
 function messageText(message: AgentMessage, includeThinking: boolean): string {

@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createWiring } from "../../src/index.ts";
+import { indexPathFor, toolPath } from "../../src/pages/index.ts";
 import type { PrewarmStream } from "../../src/prewarm/index.ts";
 import { append, prepared, setup } from "./host.ts";
 import {
@@ -12,6 +14,66 @@ import {
 	startPrewarm,
 	twoReadyPrewarms,
 } from "./prewarm.ts";
+
+describe("archive diagnostics", () => {
+	it.each(["debug", "warn", "silent"] as const)(
+		"counts only successful archive reads per run at %s",
+		async (logLevel) => {
+			const { host, configPath, pagesDir, manager } = await setup({ logLevel });
+			createWiring({ configPath })(host.api);
+			await host.fire("session_start");
+			await host.fire("agent_start");
+			const target = {
+				dir: pagesDir,
+				sessionId: manager.getSessionId(),
+				branchLeafId: "branch",
+			};
+			const index = indexPathFor(target, 1);
+			const page = join(index, "..", "p001-t1-2-1234abcd.md");
+			const tool = toolPath(target, "bash", "abcd1234");
+			const read = (path: string, isError = false, parentToolCallId?: string) =>
+				host.fire("tool_result", {
+					toolName: "read",
+					input: { path },
+					isError,
+					parentToolCallId,
+					content: [{ type: "text", text: "PRIVATE!" }],
+				});
+			await read(page);
+			await read(page, false, "nested");
+			await read(index);
+			await read(tool);
+			await read(page, true);
+			await read(join(index, "..", "README.md"));
+			await read(join(pagesDir, "other", "branch", "index-001.md"));
+			await read(
+				toolPath(
+					{ ...target, sessionId: target.sessionId + "other" },
+					"bash",
+					"abcd1234",
+				),
+			);
+			expect(host.notifications).toEqual([]);
+			await host.fire("agent_settled");
+			await host.fire("agent_start");
+			await read(page);
+			await host.fire("session_start");
+			await host.fire("agent_settled");
+			expect(host.notifications).toEqual(
+				logLevel === "debug"
+					? [
+							{
+								type: "info",
+								message:
+									"pi-demand-compact: archive reads: 4, distinct files: 3, returned ~8 tokens",
+							},
+						]
+					: [],
+			);
+			expect(existsSync(pagesDir)).toBe(false);
+		},
+	);
+});
 
 describe("prewarm wiring", () => {
 	it("does not wait twice when turn_end times out before settlement", async () => {

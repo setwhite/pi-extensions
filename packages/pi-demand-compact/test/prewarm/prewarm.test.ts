@@ -353,17 +353,23 @@ describe("prewarm request", () => {
 		).artifact;
 		expect(first?.stats).toMatchObject({ pages: 1, pageHits: 0 });
 		expect(first?.commit.pages[0]?.hint).toBeUndefined();
+		const source = job.pages[0];
+		if (!source) throw new Error("missing page");
+		const refresh = {
+			...job,
+			retainedPages: first?.commit.pages,
+			pages: [
+				{ ...source, entry: { ...source.entry, number: 2, path: "p002.md" } },
+			],
+		};
 		const second = (
-			await run(
-				{ ...job, pages: first?.commit.pages ?? [] },
-				{ stream: streamOf(() => assistant("")) },
-			)
+			await run(refresh, { stream: streamOf(() => assistant("")) })
 		).artifact;
-		expect(second?.stats).toMatchObject({ pages: 1, pageHits: 0 });
-		expect(second?.commit.pages[0]?.retryHint).toBe(false);
-		const fixed = (await run({ ...job, pages: first?.commit.pages ?? [] }))
-			.artifact;
-		expect(fixed?.stats).toMatchObject({ pages: 1, pageHits: 1 });
+		expect(second?.stats).toMatchObject({ pages: 2, pageHits: 0 });
+		expect(second?.commit.pages[0]?.hint).toBe("pnpm test");
+		expect(second?.commit.pages[1]?.hint).toBeUndefined();
+		const fixed = (await run(refresh)).artifact;
+		expect(fixed?.stats).toMatchObject({ pages: 2, pageHits: 1 });
 		expect(fixed?.commit.pages[0]?.hint).toBe("实现落地：页文件怎么写");
 	});
 

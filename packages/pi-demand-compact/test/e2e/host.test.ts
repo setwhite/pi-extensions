@@ -24,6 +24,13 @@ const BASE_URL = "https://fixture.invalid/v1";
 const MODEL = "host-test";
 const MANUAL_WATERMARK = 700;
 const PREWARM_PROMPT = "Focus on host test results.";
+const HANDOFF = [
+	"goal: Reject empty paths",
+	"constraints: Preserve defaults",
+	"decisions: Distinguish empty from missing to avoid using the working directory",
+	"progress: Added a failing test in config.test.ts",
+	"next: Fix src/config.ts#parseDir and rerun the config test",
+];
 
 function stubModelEndpoint(prewarmGate?: Promise<void>) {
 	const fetchModel = vi.fn<typeof fetch>(async (input, init) => {
@@ -36,7 +43,7 @@ function stubModelEndpoint(prewarmGate?: Promise<void>) {
 		const prewarm = init.body.includes(PREWARM_PROMPT);
 		if (prewarm && prewarmGate !== undefined) await prewarmGate;
 		const content = prewarm
-			? "p001 History\ngoal: Summarize history\nprogress: Verified the archive"
+			? ["p001 History", ...HANDOFF].join("\n")
 			: "History".padEnd(400, "x");
 		const chunk = {
 			id: "chatcmpl-test",
@@ -543,6 +550,26 @@ it("builds a missing directory once for manual compaction before the prewarm thr
 	});
 	expect(fetchModel).toHaveBeenCalledTimes(4);
 	expect(session.getSessionStats().tokens.total).toBe(15);
+});
+
+it("sends the handoff before the directory on the next request without replaying cold messages", async () => {
+	const { session, fetchModel } = await startSession(2_000);
+	await fillHistory(session);
+	await session.compact();
+	await session.prompt("Continue.");
+
+	// Three turns, one prewarm, and the continuation itself.
+	expect(fetchModel).toHaveBeenCalledTimes(5);
+	const body = fetchModel.mock.calls.at(-1)?.[1]?.body;
+	if (typeof body !== "string") throw new Error("Missing continuation body");
+	expect(body).toContain("Continue.");
+	expect(body).not.toContain(PREWARM_PROMPT);
+	expect(body).not.toContain("a".repeat(400));
+	const [state, directory] = body.split("## Pages");
+	expect(state).toContain("## Working state (start here");
+	for (const fact of HANDOFF) expect(state).toContain(fact);
+	expect(directory).toContain("Only if evidence is missing");
+	expect(directory).toContain(".md` History");
 });
 
 it("commits a ready manual compaction below the watermark without a model request", async () => {
