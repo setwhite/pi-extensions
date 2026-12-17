@@ -100,6 +100,7 @@ async function startSession(
 	watermark: number,
 	options: {
 		prewarmGate?: Promise<void>;
+		logLevel?: "debug";
 		hotZone?: number;
 		terminal?: ReturnType<typeof testTerminal>;
 		beforeRam?: ExtensionFactory;
@@ -109,9 +110,13 @@ async function startSession(
 	const pagesDir = join(cwd, "pages");
 	let session: AgentSession | undefined;
 	let interactive: InteractiveMode | undefined;
-	onTestFinished(async () => {
+	const dispose = () => {
 		interactive?.stop();
 		session?.dispose();
+		session = undefined;
+	};
+	onTestFinished(async () => {
+		dispose();
 		vi.unstubAllGlobals();
 		vi.unstubAllEnvs();
 		await rm(cwd, { recursive: true, force: true });
@@ -125,6 +130,7 @@ async function startSession(
 			pages: { dir: pagesDir, retentionDays: 0 },
 			prewarm: { waitMs: 5_000, retries: 0 },
 			prompt: { prewarm: PREWARM_PROMPT },
+			log: { level: options.logLevel },
 		}),
 	);
 	const fetchModel = stubModelEndpoint(options.prewarmGate);
@@ -228,6 +234,7 @@ async function startSession(
 	};
 	return {
 		session,
+		dispose,
 		manager,
 		pagesDir,
 		fetchModel,
@@ -262,6 +269,26 @@ function compactionEffects({
 		tokens: session.getSessionStats().tokens.total,
 	};
 }
+
+it("does not notify a disposed SDK session when background prewarm finishes", async () => {
+	let release = (): void => undefined;
+	const prewarmGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { session, dispose, notify, fetchModel, waitForPrewarm, pagesDir } =
+		await startSession(MANUAL_WATERMARK, { prewarmGate, logLevel: "debug" });
+
+	try {
+		await fillHistory(session);
+		await vi.waitFor(() => expect(fetchModel).toHaveBeenCalledTimes(4));
+		dispose();
+	} finally {
+		release();
+	}
+	await waitForPrewarm();
+	expect(notify).not.toHaveBeenCalled();
+	expect(existsSync(pagesDir)).toBe(false);
+});
 
 it("commits before the next turn in the same run and keeps other drafts", async () => {
 	let turns = 0;

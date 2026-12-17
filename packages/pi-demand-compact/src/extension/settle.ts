@@ -12,7 +12,12 @@ import { fromPrepared } from "./details.ts";
 import { estimatePointerTokens, writeToolOffloads } from "./offload.ts";
 import { pageTarget } from "./paths.ts";
 import { preflight } from "./preflight.ts";
-import { discardPrewarm, triggerPrewarm, waitForCoverage } from "./prewarm.ts";
+import {
+	discardPrewarm,
+	reportPrewarm,
+	triggerPrewarm,
+	waitForCoverage,
+} from "./prewarm.ts";
 import { snapshot } from "./project.ts";
 import {
 	formatTokens,
@@ -21,6 +26,7 @@ import {
 	notifyWriteFailure,
 	toolCount,
 } from "./status.ts";
+import { toolInputKey } from "./tools.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function settle(
@@ -30,6 +36,7 @@ export async function settle(
 	options: WiringOptions,
 	escapeSignal?: AbortSignal,
 ): Promise<AgentBeforeSettleEventResult | undefined> {
+	reportPrewarm(state, ctx);
 	const config = state.config;
 	if (
 		!config?.watermark.enabled ||
@@ -73,15 +80,47 @@ export async function settle(
 			: undefined;
 
 	if (level1) {
-		if (signal?.aborted) {
+		let hintWait: PrewarmWait | undefined;
+		const { controller } = state;
+		const { key } = current;
+		if (controller && key && controller.hasInflight(key) && !signal?.aborted) {
+			const byId = new Map(current.entries.map((entry) => [entry.id, entry]));
+			const keys = new Set(
+				level1.edits.flatMap((edit) =>
+					edit.direction === "input"
+						? (byId.get(edit.entryId)?.oversizedInputs ?? []).map((input) =>
+								toolInputKey(edit.entryId, input.id),
+							)
+						: [edit.entryId],
+				),
+			);
+			// 一级只等本批编辑尚缺的提示，不补发预热，也不等无关的目录刷新。
+			if (controller.hasInflight(key, keys)) {
+				notifyProgress(
+					ctx,
+					signal
+						? "Waiting for tool hints… · Esc to skip"
+						: "Waiting for tool hints…",
+					config,
+				);
+				hintWait = await controller.wait(key, config.prewarm.waitMs, signal);
+				if (controller !== state.controller) return undefined;
+				reportPrewarm(state, ctx);
+				if (hintWait.kind === "timeout")
+					log(
+						ctx,
+						config,
+						"warn",
+						"tool hints timed out; using available hints and local descriptions",
+					);
+			}
+		}
+		if (hintWait?.kind === "aborted" || signal?.aborted) {
 			discardPrewarm(state);
 			state.skips += 1;
 			return undefined;
 		}
-		// 一级无需为语义提示阻塞下一轮，未就绪时使用工具自身的描述。
-		const toolHints = current.key
-			? state.controller?.readyFor(current.key)?.toolHints
-			: undefined;
+		const toolHints = key ? controller?.readyFor(key)?.toolHints : undefined;
 		try {
 			const { edits, toolFiles } = await writeToolOffloads(
 				ctx,
@@ -132,6 +171,7 @@ export async function settle(
 			: { kind: "none" };
 		// 切换会话后，本次等待不能更新新会话的跳过次数。
 		if (controller !== state.controller) return undefined;
+		reportPrewarm(state, ctx);
 	}
 	if (waited?.kind === "ready") artifact = waited.artifact;
 	if (signal?.aborted) {

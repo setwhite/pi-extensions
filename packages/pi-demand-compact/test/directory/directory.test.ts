@@ -80,7 +80,8 @@ describe("renderPageList", () => {
 	});
 
 	it("uses the page number before it when the list starts mid-session", () => {
-		const lines = renderPageList([page(7)], 40);
+		const lines = renderPageList([page(7), page(10)], 40);
+		expect(lines[1]).toContain("cont. p009");
 
 		expect(lines[0]).toContain("cont. p006 [task 7]");
 	});
@@ -119,7 +120,9 @@ describe("tail instruction", () => {
 		expect(tail).toContain("Tools:\no1");
 		expect(tail).toContain(DEFAULTS.prompt.prewarm);
 		expect(tail).toContain(DEFAULTS.prompt.memory);
-		expect(tail.match(/<id>/g)).toHaveLength(1);
+		expect(tail).toContain("Page example: p001 ");
+		expect(tail).toContain("Tool example: o1 ");
+		expect(tail).toContain("Never refer to temporary tool IDs");
 		expect(tail).toContain("Never push to remote");
 		const parsed = toolHintsFor(
 			["o1", "o2"],
@@ -139,6 +142,7 @@ describe("tail instruction", () => {
 		expect(tail).not.toContain(DEFAULTS.prompt.prewarm);
 		expect(tail).not.toContain(DEFAULTS.prompt.memory);
 		expect(tail).not.toContain("Tools:");
+		expect(tail).not.toContain("Tool example:");
 		expect(tail).toContain("Pages:\np001  t1-2  u: a\n");
 		expect(tail).toContain("48 characters");
 		expect(tail).toContain("when to reopen");
@@ -154,6 +158,7 @@ describe("tail instruction", () => {
 		});
 		expect(tail).toContain("Tools:\no1");
 		expect(tail).not.toContain("Pages:");
+		expect(tail).not.toContain("Page example:");
 		expect(tail).toContain(DEFAULTS.prompt.prewarm);
 		expect(tail).not.toContain(DEFAULTS.prompt.memory);
 		expect(tail).not.toContain("constraints:");
@@ -179,6 +184,33 @@ describe("tail instruction", () => {
 });
 
 describe("groupsForPages", () => {
+	it("accepts wrapped IDs and common separators without matching prose or ranges", () => {
+		const text = [
+			"see p001 not a hint",
+			"p001-002 range",
+			"p001:   ",
+			"p001.md not a hint",
+			"- `p001`：核对超时",
+			"* p2: trace",
+			"`p003` standalone",
+			"4. p004：无空格",
+			"- o1 verify count",
+			"`o2`: verify error",
+			"o3：超时",
+			"o4: out of list",
+		].join("\n");
+		expect(
+			groupsForPages([ref(1), ref(2), ref(3), ref(4)], text, 60).map(
+				(group) => group.topic,
+			),
+		).toEqual(["核对超时", "trace", "standalone", "无空格"]);
+		expect([...toolHintsFor(["o1", "o2", "o3"], text, 60)]).toEqual([
+			["o1", "verify count"],
+			["o2", "verify error"],
+			["o3", "超时"],
+		]);
+	});
+
 	it("accepts semantic cues, but the model cannot rewrite a retained page or its path", () => {
 		const groups = groupsForPages(
 			[

@@ -304,8 +304,67 @@ describe("prewarm request", () => {
 		});
 
 		expect(artifact?.directory.summary).toContain(
-			"p001-t1-2-abcd1234.md` 开始写代码",
+			"p001-t1-2-abcd1234.md` pnpm test",
 		);
+	});
+
+	it("prefers evidence on this page and does not promote inherited tasks, tool arguments, or archive pointers", async () => {
+		const job = jobOf(await temporaryDir());
+		const first = job.pages[0];
+		if (!first) throw new Error("missing page");
+		const page = {
+			...first.page,
+			task: "旧任务",
+			turns: [
+				{
+					entries: [
+						{
+							index: 1,
+							role: "assistant",
+							content: "codemode {secret}",
+							evidence: "",
+						},
+						{
+							index: 2,
+							role: "codemode",
+							content: "When checking output, read /tools/codemode/abcd1234.md",
+							sourceBounds: ["标记"],
+							evidence: "并发读取失败",
+						},
+						{ index: 3, role: "codemode", content: "password=private" },
+					],
+				},
+			],
+		};
+		const { artifact } = await run(
+			{
+				...job,
+				pages: [{ ...first, page, entry: { ...first.entry, anchors: [] } }],
+			},
+			{ stream: streamOf(() => assistant("")) },
+		);
+		expect(artifact?.directory.groups[0]?.topic).toBe("并发读取失败");
+	});
+
+	it("retries missed pending pages once and never rewrites an accepted topic", async () => {
+		const job = jobOf(await temporaryDir());
+		const first = (
+			await run(job, { stream: streamOf(() => assistant("goal: 核实")) })
+		).artifact;
+		expect(first?.stats).toMatchObject({ pages: 1, pageHits: 0 });
+		expect(first?.commit.pages[0]?.hint).toBeUndefined();
+		const second = (
+			await run(
+				{ ...job, pages: first?.commit.pages ?? [] },
+				{ stream: streamOf(() => assistant("")) },
+			)
+		).artifact;
+		expect(second?.stats).toMatchObject({ pages: 1, pageHits: 0 });
+		expect(second?.commit.pages[0]?.retryHint).toBe(false);
+		const fixed = (await run({ ...job, pages: first?.commit.pages ?? [] }))
+			.artifact;
+		expect(fixed?.stats).toMatchObject({ pages: 1, pageHits: 1 });
+		expect(fixed?.commit.pages[0]?.hint).toBe("实现落地：页文件怎么写");
 	});
 
 	it("does not count an inherited hot tool page as cold coverage", async () => {

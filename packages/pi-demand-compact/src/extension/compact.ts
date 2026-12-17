@@ -7,7 +7,7 @@ import type { CompactionInput } from "../prewarm/index.ts";
 import { commitArtifact } from "./artifact.ts";
 import { fromPrepared } from "./details.ts";
 import { preflight } from "./preflight.ts";
-import { waitForCoverage } from "./prewarm.ts";
+import { reportPrewarm, waitForCoverage } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
 import { log } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
@@ -18,6 +18,7 @@ export async function compact(
 	event: SessionBeforeCompactEvent,
 	options: WiringOptions,
 ): Promise<SessionBeforeCompactResult | undefined> {
+	reportPrewarm(state, ctx);
 	const config = state.config;
 	if (config?.watermark.enabled !== true) return undefined;
 	const manual = event.reason === "manual";

@@ -18,6 +18,144 @@ import {
 } from "./prewarm.ts";
 
 describe("prewarm wiring", () => {
+	it("warms new hot tools without new cold pages, preserving pending files, memory and indexes", async () => {
+		const { manager, host, pagesDir, configPath } = await setup({
+			hotZone: 300,
+			tools: { maxOutputTokens: 100 },
+			index: { budgetTokens: 1 },
+		});
+		append(manager, [
+			{ kind: "user", tokens: 20 },
+			{ kind: "assistant", tokens: 0, toolCall: "first" },
+			{ kind: "tool", tokens: 130, toolCallId: "first" },
+			{ kind: "user", tokens: 20 },
+			{ kind: "assistant", tokens: 20 },
+		]);
+		const prompts: string[] = [];
+		const answers = [
+			"p001 初次运行\no1 测试输出\ngoal: 查明原因",
+			"goal: 不应改写记忆",
+		];
+		const stream: PrewarmStream = (_, ctx) => {
+			prompts.push(String(ctx.messages.at(-1)?.content));
+			return answer(answers.shift() ?? "");
+		};
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+		await finishPrewarm(host);
+		append(manager, [
+			{ kind: "assistant", tokens: 0, toolCall: "second" },
+			{ kind: "tool", tokens: 130, toolCallId: "second" },
+			{ kind: "assistant", tokens: 10 },
+		]);
+		await finishPrewarm(host);
+		await startPrewarm(host);
+		expect(prompts).toHaveLength(2);
+		expect(prompts[1]).toContain("Tools:\no2 ");
+		expect(prompts[1]).not.toContain("Pages:");
+		expect(prompts[1]).not.toContain("goal:");
+		expect(existsSync(pagesDir)).toBe(false);
+		const compaction = await settleCompaction(host);
+		const details = compaction.details as {
+			pages: { path: string }[];
+			indexRef: string;
+			toolFiles: string[];
+		};
+		expect(compaction.summary).toContain("查明原因");
+		expect(compaction.summary).not.toContain("不应改写");
+		const index = await readFile(details.indexRef, "utf8");
+		expect(index).toContain("初次运行");
+		const path = details.pages[0]?.path ?? "";
+		expect(index).toContain(basename(path));
+		expect(await readFile(path, "utf8")).toContain("测试输出");
+		expect(details.toolFiles).toHaveLength(1);
+		expect(existsSync(join(path, "..", "..", details.toolFiles[0] ?? ""))).toBe(
+			true,
+		);
+	});
+
+	it("rebuilds a pending index to fill a missing topic once and keeps the original tool files", async () => {
+		const { manager, host, configPath, pagesDir } = await setup({
+			hotZone: 200,
+			minPageTokens: 10,
+			tools: { maxOutputTokens: 100 },
+			index: { budgetTokens: 1 },
+		});
+		append(manager, [
+			{ kind: "user", tokens: 20 },
+			{ kind: "assistant", tokens: 0, toolCall: "first" },
+			{ kind: "tool", tokens: 130, toolCallId: "first" },
+			{ kind: "user", tokens: 60 },
+			{ kind: "assistant", tokens: 60 },
+		]);
+		const stream = vi.fn(
+			twoDirectoryAnswers("o1 命令输出", "p001 找出报错\np002 修复验证"),
+		);
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+		await finishPrewarm(host);
+		await startPrewarm(host);
+		expect(stream).toHaveBeenCalledTimes(1);
+		append(manager, [
+			{ kind: "user", tokens: 60 },
+			{ kind: "assistant", tokens: 60 },
+		]);
+		await finishPrewarm(host);
+		const prompt = String(stream.mock.calls[1]?.[1].messages.at(-1)?.content);
+		expect(prompt).toContain("p001  t");
+		expect(prompt).toContain("p002  t");
+		expect(prompt).not.toContain("Tools:");
+		expect(existsSync(pagesDir)).toBe(false);
+		const { details } = await settleCompaction(host);
+		const { pages, indexRef, toolFiles } = details as {
+			pages: { path: string }[];
+			indexRef: string;
+			toolFiles: string[];
+		};
+		const index = await readFile(indexRef, "utf8");
+		expect(index).toContain("找出报错");
+		expect(index).toContain("修复验证");
+		expect(pages).toHaveLength(2);
+		for (const { path } of pages)
+			expect(index.split(basename(path))).toHaveLength(2);
+		expect(toolFiles).toHaveLength(1);
+		expect(existsSync(join(indexRef, "..", "..", toolFiles[0] ?? ""))).toBe(
+			true,
+		);
+	});
+
+	it.each(["warn", "debug", "silent"] as const)(
+		"reports zero hits and budget loss without logging model text at %s",
+		async (logLevel) => {
+			const { manager, host, configPath } = await setup({
+				hotZone: 300,
+				logLevel,
+			});
+			prewarmEntries(manager);
+			createWiring({
+				configPath,
+				prewarm: {
+					stream: () => answer(`goal: PRIVATE_TEXT${"长".repeat(1100)}`),
+				},
+			})(host.api);
+			await finishPrewarm(host);
+			expect(host.notifications).toEqual([]);
+			await host.fire("agent_settled");
+			const { notifications } = host;
+			expect(JSON.stringify(notifications)).not.toContain("PRIVATE_TEXT");
+			expect(notifications.filter((x) => x.type === "warning")).toHaveLength(
+				logLevel === "silent" ? 0 : 1,
+			);
+			expect(notifications.filter((x) => x.type === "info")).toHaveLength(
+				logLevel === "debug" ? 1 : 0,
+			);
+			if (logLevel !== "silent")
+				expect(notifications[0]?.message).toContain("page hints 0/1");
+			if (logLevel === "debug")
+				expect(notifications[1]?.message).toContain(
+					"memory facts over budget: 1",
+				);
+		},
+	);
+
 	it("keeps parallel tool results in the same cold page as their calls", async () => {
 		const { manager, host, configPath } = await setup({
 			hotZone: 200,
@@ -347,7 +485,8 @@ describe("prewarm wiring", () => {
 							},
 						]
 					: [];
-			await vi.waitFor(() => expect(host.notifications).toEqual(expected));
+			await host.fire("agent_settled");
+			expect(host.notifications).toEqual(expected);
 
 			const result = await host.fire("agent_before_settle", {
 				outcome: "completed",
@@ -360,8 +499,9 @@ describe("prewarm wiring", () => {
 		},
 	);
 
-	it("does not carry a queued ready notice into a new session", async () => {
+	it("does not carry queued diagnostics or a ready notice into a new session", async () => {
 		const { manager, host, configPath } = await setup({
+			logLevel: "debug",
 			stream: twoDirectoryAnswers(),
 		});
 		prewarmEntries(manager);
@@ -370,6 +510,7 @@ describe("prewarm wiring", () => {
 
 		await host.fire("session_start");
 		await startPrewarm(host);
+		expect(host.notifications).toEqual([]);
 		expect(host.progress).toEqual([
 			"Compact · Preparing 1 page…",
 			"Compact · Preparing 1 page…",

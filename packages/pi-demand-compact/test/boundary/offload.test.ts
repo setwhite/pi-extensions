@@ -1,14 +1,110 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { AgentBeforeSettleEventResult } from "@earendil-works/pi-coding-agent";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createWiring } from "../../src/index.ts";
 import { pagePathFor } from "../../src/pages/index.ts";
 import { append, prepared, setup } from "./host.ts";
-import { answer, endTurn, finishPrewarm, settleCompaction } from "./prewarm.ts";
+import {
+	answer,
+	endTurn,
+	finishPrewarm,
+	pendingAnswer,
+	settleCompaction,
+	startPrewarm,
+} from "./prewarm.ts";
 
 describe("agent_before_settle", () => {
+	async function offloadInFlight(signal?: AbortSignal, waitMs = 5_000) {
+		const { manager, host, pagesDir, configPath } = await setup({
+			signal,
+			tokens: 1_100,
+			hotZone: 250,
+			prewarm: { waitMs },
+			tools: {
+				maxOutputTokens: 100,
+				hotZoneTokens: 250,
+				minSavingsTokens: 200,
+				targetTokens: 900,
+			},
+		});
+		append(manager, [
+			{ kind: "user", tokens: 30 },
+			{ kind: "assistant", tokens: 0, toolCall: "a" },
+			{ kind: "tool", tokens: 400, toolCallId: "a" },
+			{ kind: "user", tokens: 30 },
+			{ kind: "assistant", tokens: 30 },
+		]);
+		let release!: () => void;
+		let cancel!: () => void;
+		const gate = new Promise<void>((resolve, reject) => {
+			release = resolve;
+			cancel = () => reject(new DOMException("Cancelled", "AbortError"));
+		});
+		const stream = vi.fn(() =>
+			answer("p001 运行测试\no1 测试失败的调用栈", gate),
+		);
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+		await startPrewarm(host);
+		const pending = endTurn(host);
+		return { host, pagesDir, pending, release, cancel, stream };
+	}
+
+	it("waits only for the Level-1 hints in flight and commits the returned text", async () => {
+		const { host, pagesDir, pending, release, stream } =
+			await offloadInFlight();
+		await vi.waitFor(() =>
+			expect(host.progress.at(-1)).toContain("Waiting for tool hints"),
+		);
+		expect(existsSync(pagesDir)).toBe(false);
+		release();
+		const [result] = (await pending) as [AgentBeforeSettleEventResult];
+		expect(result.entries?.map((entry) => entry.type)).toEqual([
+			"context_edit",
+		]);
+		expect(JSON.stringify(result)).toContain("测试失败的调用栈");
+		expect(stream).toHaveBeenCalledTimes(1);
+	});
+
+	it("uses a local description on Level-1 timeout without a second request", async () => {
+		const { host, pending, release, stream } = await offloadInFlight(
+			undefined,
+			10,
+		);
+		const [result] = (await pending) as [AgentBeforeSettleEventResult];
+		release();
+		expect(JSON.stringify(result)).toContain("When checking pnpm test, read");
+		expect(host.notifications).toMatchObject([
+			{
+				type: "warning",
+				message: expect.stringContaining("tool hints timed out"),
+			},
+		]);
+		expect(stream).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["abort", "switch", "provider abort"])(
+		"leaves no Level-1 files or edits on %s while waiting",
+		async (interrupt) => {
+			const abort = new AbortController();
+			const { host, pagesDir, pending, release, cancel } =
+				await offloadInFlight(abort.signal);
+			await vi.waitFor(() =>
+				expect(host.progress.at(-1)).toContain("Waiting for tool hints"),
+			);
+			if (interrupt === "abort") abort.abort();
+			else if (interrupt === "provider abort") cancel();
+			else await host.fire("session_before_switch", { reason: "new" });
+			expect(await pending).toEqual([undefined]);
+			release();
+			expect(host.notifications).toEqual([]);
+			expect(host.records).toEqual([]);
+			expect(existsSync(pagesDir)).toBe(false);
+		},
+	);
+
 	it("replaces an oversized hot-zone tool result with one pointer and writes its page", async () => {
 		const { manager, host, configPath, pagesDir } = await setup();
 		const ids = append(manager, [
@@ -224,6 +320,58 @@ describe("agent_before_settle", () => {
 		expect(result?.entries?.map((entry) => entry.type)).toEqual(["compaction"]);
 	});
 
+	it("does not wait for unrelated pages and uses bounded tool evidence without interpreting template syntax", async () => {
+		const { manager, host, configPath } = await setup({
+			tokens: 1100,
+			hotZone: 200,
+			prewarm: { waitMs: 50 },
+			tools: {
+				maxOutputTokens: 100,
+				hotZoneTokens: 200,
+				minSavingsTokens: 200,
+				targetTokens: 900,
+			},
+		});
+		append(manager, [
+			{ kind: "user", tokens: 50 },
+			{ kind: "assistant", tokens: 30 },
+			{ kind: "user", tokens: 40 },
+		]);
+		createWiring({ configPath, prewarm: { stream: pendingAnswer } })(host.api);
+		await startPrewarm(host);
+		const evidence = `Failed {path} $& ${"🚫".repeat(55)}`;
+		append(manager, [
+			{
+				kind: "assistant",
+				tokens: 0,
+				toolCallInput: {
+					id: "c",
+					name: "codemode",
+					arguments: { code: "doWork()" },
+				},
+			},
+			{
+				kind: "tool",
+				tokens: 10,
+				toolName: "codemode",
+				toolCallId: "c",
+				fill: `Script completed\nWall time 1s\nOutput:\n==> text\nAPI_KEY=private\n${evidence}\n`,
+			},
+			{ kind: "user", tokens: 30 },
+			{ kind: "assistant", tokens: 30 },
+		]);
+		const [result] = (await endTurn(host)) as [AgentBeforeSettleEventResult];
+		const edit = result.entries?.[0];
+		expect(edit?.type).toBe("context_edit");
+		const pointer = JSON.stringify(edit);
+		expect(pointer).toContain(
+			`When checking ${Array.from(evidence).slice(0, 60).join("")}, read`,
+		);
+		expect(pointer).not.toContain("private");
+		expect(host.progress.join(" ")).not.toContain("Waiting");
+		expect(host.notifications).toEqual([]);
+	});
+
 	it("runs Level-1 tool offload (both input and output) with prewarm hints without compacting dialogue, and stays /tree-friendly", async () => {
 		const { manager, host, configPath } = await setup({
 			tokens: 1_100,
@@ -354,7 +502,10 @@ describe("agent_before_settle", () => {
 		]);
 		createWiring({
 			configPath,
-			prewarm: { stream: (() => answer("p001 写入大文件")) as never },
+			prewarm: {
+				stream: () =>
+					answer("p001 写入大文件\no1 模块完整实现\no2 写入结果与字节数"),
+			},
 		})(host.api);
 		await finishPrewarm(host);
 		const compaction = await settleCompaction(host);
@@ -363,6 +514,16 @@ describe("agent_before_settle", () => {
 			toolFiles?: string[];
 		};
 		const coldPage = await readFile(details.pages[0]?.path ?? "", "utf8");
+		expect(coldPage).toContain("模块完整实现");
+		expect(coldPage).toContain("写入结果与字节数");
+		const hash = createHash("sha256")
+			.update(coldPage)
+			.digest("hex")
+			.slice(0, 8);
+		expect(details.pages[0]?.path).toContain(`-${hash}.md`);
+		expect(compaction.summary).toContain(
+			basename(details.pages[0]?.path ?? ""),
+		);
 		expect(coldPage).not.toContain("SECRET_INTERNAL_MONOLOGUE");
 		expect(coldPage).not.toContain("Z".repeat(200));
 		expect(coldPage).not.toContain("Q".repeat(200));

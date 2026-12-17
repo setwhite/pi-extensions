@@ -9,6 +9,7 @@ import type {
 	PrewarmCommit,
 	PrewarmController,
 	PrewarmOptions,
+	PrewarmResult,
 	Usage,
 } from "../prewarm/index.ts";
 
@@ -74,6 +75,7 @@ export type State = {
 	/** undefined 尚未加载，null 表示本会话已报告配置错误。 */
 	config?: Config | null;
 	controller?: PrewarmController;
+	prewarmReport?: PrewarmResult["stats"] | { readonly message: string };
 	projectionCache?: ProjectionCache;
 	/** 后台完成的页数/工具数留到下一个 turn_end 提示。 */
 	readyNotice?: { readonly pages: number; readonly tools: number };

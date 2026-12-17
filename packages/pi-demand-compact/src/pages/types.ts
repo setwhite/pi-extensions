@@ -10,6 +10,8 @@ export type PageEntry = {
 	readonly part?: number;
 	/** 正文改成工具指针时，保留主会话中的首尾定位片段，不落盘。 */
 	readonly sourceBounds?: readonly string[];
+	/** 含思考、调用参数或归档指针时，仅用显式的正文摘录兜底。空串表示无可用摘录。 */
+	readonly evidence?: string;
 	/** 原样进页的正文。 */
 	readonly content: string;
 };

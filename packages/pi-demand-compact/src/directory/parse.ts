@@ -1,43 +1,31 @@
 import { chars, firstLine, slash, truncate } from "./text.ts";
 import type { DirectoryGroup, PageRef } from "./types.ts";
 
-const HINT = /^p(\d+)\s+(\S.*)$/;
-const TOOL_HINT = /^(o\d+)\s+(\S.*)$/;
+const HINT =
+	/^(?:(?:[-*+]|\d+[.)])\s+)?(`?)([po]\d+)\1(?:\s*[:：]\s*|\s+)(\S.*)$/;
 
 export function groupsForPages(
 	pages: readonly (PageRef & { hint?: string })[],
 	text: string,
 	maxPointerChars: number,
+	onMissing?: (index: number) => string | undefined,
 ): DirectoryGroup[] {
-	const hints = new Map<number, string>();
-	const shortened = new Map<number, string>();
-	for (const line of text.split(/\r?\n/)) {
-		const match = HINT.exec(line.trim());
-		if (match === null) continue;
-		const number = Number(match[1]);
-		const hint = match[2] ?? "";
-		if (hints.has(number)) continue;
-		if (chars(hint) <= maxPointerChars) {
-			hints.set(number, hint);
-		} else if (!shortened.has(number)) {
-			// 超长提示只保留分隔符前的内容，后续合规的完整提示仍优先。
-			const prefix = truncate(hint, maxPointerChars + 1);
-			const clause = /^(.+)(?:[，；。！？;]|[,.](?=\s))/u
-				.exec(prefix)?.[1]
-				?.trim();
-			if (clause) shortened.set(number, clause);
-		}
-	}
-
-	return pages.map((page) => {
+	const hints = hintsFor(
+		pages.map((page) => `p${page.number}`),
+		text,
+		maxPointerChars,
+	);
+	return pages.map((page, index) => {
 		const anchor = firstLine(page.anchors?.[0] ?? "");
 		return {
 			number: page.number,
 			topic:
 				page.hint ??
-				hints.get(page.number) ??
-				shortened.get(page.number) ??
-				truncate(anchor || `t${page.from}–${page.to}`, maxPointerChars),
+				hints.get(`p${page.number}`) ??
+				truncate(
+					onMissing?.(index) || anchor || `t${page.from}–${page.to}`,
+					maxPointerChars,
+				),
 			path: slash(page.path),
 		};
 	});
@@ -49,15 +37,24 @@ export function toolHintsFor(
 	text: string,
 	maxPointerChars: number,
 ): Map<string, string> {
+	return hintsFor(ids, text, maxPointerChars);
+}
+
+function hintsFor(
+	ids: readonly string[],
+	text: string,
+	maxPointerChars: number,
+): Map<string, string> {
 	const wanted = new Set(ids);
 	const hints = new Map<string, string>();
 	const shortened = new Map<string, string>();
 	for (const line of text.split(/\r?\n/)) {
-		const match = TOOL_HINT.exec(line.trim());
-		if (match === null) continue;
-		const id = match[1] ?? "";
+		const match = HINT.exec(line.trim());
+		if (!match?.[2] || !match[3]) continue;
+		const id = match[2].replace(/^p0+(?=\d)/, "p");
 		if (!wanted.has(id) || hints.has(id)) continue;
-		const hint = match[2] ?? "";
+		const hint = match[3];
+		if (/^[:：]+$/.test(hint)) continue;
 		if (chars(hint) <= maxPointerChars) {
 			hints.set(id, hint);
 		} else if (!shortened.has(id)) {

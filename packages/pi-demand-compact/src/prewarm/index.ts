@@ -1,6 +1,6 @@
 export { commitPrewarm } from "./commit.ts";
 export { PrewarmController } from "./controller.ts";
-export { textBounds } from "./evidence.ts";
+export { evidenceLine, textBounds } from "./evidence.ts";
 export type {
 	CompactionInput,
 	DirectorySnapshot,

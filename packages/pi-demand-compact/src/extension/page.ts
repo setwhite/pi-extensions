@@ -12,10 +12,12 @@ import {
 } from "../pages/index.ts";
 import { cutPoints } from "../plan/index.ts";
 import {
+	evidenceLine,
 	type PreviousDirectory,
 	type PrewarmPage,
 	textBounds,
 } from "../prewarm/index.ts";
+import { isRecord } from "./text.ts";
 import { prepareEntryToolFiles, renderColdEntryText } from "./tools.ts";
 import type { ViewEntry } from "./types.ts";
 
@@ -39,14 +41,7 @@ export async function planPrewarmPages(
 			);
 	const plans = planPages(
 		turns,
-		{
-			minTokens: config.pages.minTokens,
-			maxTokens: config.pages.maxTokens,
-			maxBytes: config.pages.maxBytes,
-			maxLines: config.pages.maxLines,
-			splitByUserTurn: config.pages.splitByUserTurn,
-			firstPage,
-		},
+		{ ...config.pages, firstPage },
 		config.prompt,
 		(reopen ? pending.at(-2) : tail)?.page.task,
 	);
@@ -81,19 +76,68 @@ export async function planPrewarmPages(
 		replaced,
 		coldToolFiles: [...toolFilesByKey.values()],
 		referencedToolKeys: [...referencedToolKeys],
+		applyToolHints: async (hints: Readonly<Record<string, string>>) => {
+			const replacements = new Map(
+				pageTurns(cold, toolFilesByKey, config, hints)
+					.flatMap((turn) => turn.entries)
+					.filter((entry) => entry.sourceBounds)
+					.map((entry) => [entry.index, entry]),
+			);
+			return Promise.all(
+				pages.map((planned) => finalizePage(planned, replacements, config)),
+			);
+		},
 	};
+}
+
+// 模型已按原分卷写提示。只能替换完整条目，变长后若需要重新分卷则沿用原指针。
+async function finalizePage(
+	planned: PrewarmPage,
+	replacements: ReadonlyMap<number, PageEntry>,
+	config: Config,
+): Promise<PrewarmPage> {
+	if (!("file" in planned)) return planned;
+	let changed = false;
+	const turns = planned.page.turns.map((turn) => ({
+		entries: turn.entries.map((entry) => {
+			const next = entry.part ? undefined : replacements.get(entry.index);
+			if (!next || next.content === entry.content) return entry;
+			changed = true;
+			return next;
+		}),
+	}));
+	if (!changed) return planned;
+	const [page, overflow] = planPages(
+		turns,
+		{ ...config.pages, firstPage: planned.page.number },
+		config.prompt,
+		planned.page.task,
+	);
+	if (!page || overflow) return planned;
+	const file = await preparePageFile(page, planned.file.target);
+	return { page, file, entry: { ...planned.entry, path: file.path } };
 }
 
 /** 会话条目进页的唯一映射：工具结果用工具名，其余用条目种类。 */
 function pageEntryOf(
 	entry: ViewEntry,
-	content: string,
-	maxAnchorChars: number,
+	{ content, toolEvidence }: ReturnType<typeof renderColdEntryText>,
+	{ maxAnchorChars, maxPointerChars }: Config["index"],
 ): PageEntry {
+	const note = entry.assistantContent?.findLast(
+		(block) => isRecord(block) && block.type === "text",
+	);
+	const evidence =
+		isRecord(note) && typeof note.text === "string"
+			? evidenceLine(note.text, maxPointerChars)
+			: undefined;
 	return {
 		index: entry.rawIndex + 1,
 		role: entry.kind === "toolResult" ? (entry.toolName ?? "tool") : entry.kind,
 		content,
+		...(entry.kind === "assistant" || toolEvidence !== undefined
+			? { evidence: evidence ?? toolEvidence ?? "" }
+			: {}),
 		...(content === entry.pageText
 			? {}
 			: { sourceBounds: textBounds(entry.pageText, maxAnchorChars) }),
@@ -121,7 +165,7 @@ function pageTurns(
 					pageEntryOf(
 						entry,
 						renderColdEntryText(entry, toolFiles, config, hints),
-						config.index.maxAnchorChars,
+						config.index,
 					),
 				),
 		};

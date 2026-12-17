@@ -7,7 +7,7 @@ import { type Config, loadConfig } from "../config/index.ts";
 import { reachedWatermark } from "../plan/index.ts";
 import { compact } from "./compact.ts";
 import { ownDetails } from "./details.ts";
-import { discardPrewarm } from "./prewarm.ts";
+import { discardPrewarm, reportPrewarm } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
 import { settle } from "./settle.ts";
 import { notifyProgress, pageCount } from "./status.ts";
@@ -82,6 +82,7 @@ export function createWiring(
 			};
 		});
 		pi.on("agent_settled", (event, ctx) => {
+			reportPrewarm(state, ctx);
 			const before = settlement?.leafId;
 			resetSettlement();
 			const skippedTurn =

@@ -15,7 +15,7 @@ import {
 	streamDirectory,
 	textOf,
 } from "./attempt.ts";
-import { pageBounds } from "./evidence.ts";
+import { pageBounds, pageEvidence } from "./evidence.ts";
 import { constraintsOf, workingMemory } from "./memory.ts";
 import type {
 	PrewarmJob,
@@ -28,6 +28,7 @@ import type {
 type Pending = {
 	readonly controller: AbortController;
 	readonly promise: Promise<PrewarmOutcome>;
+	readonly tools: PrewarmJob["tools"];
 };
 
 // 刷新时仅保留同一分支的可用产物。失败和取消不阻塞下次重试。
@@ -72,14 +73,21 @@ export class PrewarmController {
 		const promise = this.execute(job, controller.signal);
 		this.current = {
 			key,
-			pending: { controller, promise },
+			pending: { controller, promise, tools: job.tools },
 			result: previous?.result.kind === "ready" ? previous.result : undefined,
 		};
 		return promise;
 	}
 
-	hasInflight(key: string): boolean {
-		return this.forKey(key)?.pending !== undefined;
+	hasInflight(key: string, toolKeys?: ReadonlySet<string>): boolean {
+		const pending = this.forKey(key)?.pending;
+		if (!toolKeys) return pending !== undefined;
+		const ready = this.readyFor(key)?.toolHints;
+		return (
+			pending?.tools?.some(
+				(item) => toolKeys.has(item.key) && !ready?.[item.key],
+			) ?? false
+		);
 	}
 
 	readyFor(key: string): PrewarmResult | undefined {
@@ -158,12 +166,12 @@ export class PrewarmController {
 			throw new Error("prewarm requires at least one new page");
 		const { maxAnchorChars, maxPointerChars, memoryTokens, carryConstraints } =
 			job.config.index;
-		const fresh = job.pages.map(({ entry }) => entry);
-		const sources = job.pages.map(({ entry, page, hint }) => ({
-			...entry,
-			hint,
-			bounds: hint ? undefined : pageBounds(page, maxAnchorChars),
-		}));
+		const requested = job.pages
+			.filter((page) => !page.hint)
+			.map(({ entry, page }) => ({
+				...entry,
+				bounds: pageBounds(page, maxAnchorChars),
+			}));
 		const existingHints = job.previous.toolHints ?? {};
 		const unhintedTools = tools.filter(
 			(item) => existingHints[item.key] === undefined,
@@ -172,11 +180,8 @@ export class PrewarmController {
 			? constraintsOf(job.previous.memory)
 			: [];
 		const instruction = buildTailInstruction(
-			renderPageList(
-				sources.filter((page) => !page.hint),
-				maxAnchorChars,
-			),
-			memoryTokens,
+			renderPageList(requested, maxAnchorChars),
+			job.pages.length ? memoryTokens : 0,
 			maxPointerChars,
 			{
 				prompt: job.config.prompt,
@@ -200,7 +205,7 @@ export class PrewarmController {
 			this.options.sleep ?? abortableSleep,
 		);
 		const text = textOf(assistant);
-		const groups = groupsForPages(sources, text, maxPointerChars);
+
 		const parsedToolHints = toolHintsFor(
 			unhintedTools.map((item) => item.listEntry.id),
 			text,
@@ -211,18 +216,40 @@ export class PrewarmController {
 			const hint = parsedToolHints.get(item.listEntry.id);
 			if (hint) toolHints[item.key] = hint;
 		}
-		const memory = workingMemory(
+		const pages =
+			parsedToolHints.size && job.applyToolHints
+				? await job.applyToolHints(toolHints)
+				: job.pages;
+		const fresh = pages.map(({ entry }) => entry);
+		const missed = new Set<number>();
+		const groups = groupsForPages(
+			pages.map(({ entry, hint }) => ({ ...entry, hint })),
 			text,
-			memoryTokens,
-			job.previous.memory,
-			fresh.findLast((page) => page.anchors.length)?.anchors.at(-1),
+			maxPointerChars,
+			(index) => {
+				missed.add(index);
+				const page = pages[index];
+				return page && pageEvidence(page.page, maxPointerChars);
+			},
 		);
+		const { memory, overBudget } = pages.length
+			? workingMemory(
+					text,
+					memoryTokens,
+					job.previous.memory,
+					fresh.findLast((page) => page.anchors.length)?.anchors.at(-1),
+				)
+			: { memory: job.previous.memory, overBudget: 0 };
 		const { indexes, ...directory } = await assemble(job, groups);
 
 		// 旧清单里还有单独卸载的热区工具页，不能用它推断冷区已覆盖到哪里。
 		const pending = [
 			...(job.previous.pending?.pages ?? []),
-			...job.pages.map((page, i) => ({ ...page, hint: groups[i]?.topic })),
+			...pages.map((page, i) =>
+				missed.has(i) && !page.retryHint
+					? { ...page, retryHint: true }
+					: { ...page, retryHint: false, hint: groups[i]?.topic },
+			),
 		];
 		const pendingTools = uniqueToolFiles([
 			...(job.previous.pending?.tools ?? []),
@@ -254,6 +281,14 @@ export class PrewarmController {
 			},
 			coveredTo,
 			usage: assistant.usage,
+			toolKeys: new Set(tools.map((item) => item.key)),
+			stats: {
+				pages: requested.length,
+				pageHits: requested.length - missed.size,
+				tools: unhintedTools.length,
+				toolHits: parsedToolHints.size,
+				overBudget,
+			},
 			...(Object.keys(toolHints).length > 0 ? { toolHints } : {}),
 		};
 	}

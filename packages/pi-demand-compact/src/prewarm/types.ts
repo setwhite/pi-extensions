@@ -63,6 +63,15 @@ export type CompactionInput = {
 
 /** 固定产物可省略写入与计费信息，真实预热必须提供。 */
 export type PrewarmResult = Required<Omit<CompactionInput, "toolHints">> & {
+	/** 当前预热覆盖的工具，含请求过但没拿到提示的项。 */
+	readonly toolKeys: ReadonlySet<string>;
+	readonly stats: {
+		readonly pages: number;
+		readonly pageHits: number;
+		readonly tools: number;
+		readonly toolHits: number;
+		readonly overBudget: number;
+	};
 	readonly toolHints?: Readonly<Record<string, string>>;
 };
 
@@ -71,6 +80,8 @@ export type PrewarmPage = {
 	readonly page: PagePlan;
 	/** 只复用未改变的待写页的回读提示。 */
 	readonly hint?: string;
+	/** 首次未命中的待写页，只在下一次增量请求中顺带补一次。 */
+	readonly retryHint?: boolean;
 } & (
 	| { readonly file: PreparedPageFile }
 	// 兼容 createWiring 注入尚未渲染的页计划。
@@ -95,6 +106,10 @@ export type PrewarmJob = {
 	readonly pages: readonly PrewarmPage[];
 	/** 本次需要顺手写语义提示的大工具（含热区，防滑入冷区时补算）。 */
 	readonly tools?: readonly PrewarmToolItem[];
+	/** 用本轮拿到的工具提示定稿，先更新冷页指纹再生成目录。 */
+	readonly applyToolHints?: (
+		hints: Readonly<Record<string, string>>,
+	) => Promise<readonly PrewarmPage[]>;
 	/** 本次新冷页正文引用到的待写工具文件。 */
 	readonly coldToolFiles?: readonly PreparedToolFile[];
 	/** 本次新冷页正文复用到的已存在工具相对路径（如先前一级卸载）。 */

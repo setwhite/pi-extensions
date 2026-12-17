@@ -72,7 +72,11 @@ export async function writeToolOffloads(
 		const file = await prepareOutputFile(item, target);
 		await writePreparedToolFile(file);
 		toolFiles.push(file.relPath);
-		const about = outputAbout(item, hints?.[item.id]);
+		const about = outputAbout(
+			item,
+			hints?.[item.id],
+			config.index.maxPointerChars,
+		);
 		edits.push({
 			type: "context_edit",
 			targetId: edit.entryId,

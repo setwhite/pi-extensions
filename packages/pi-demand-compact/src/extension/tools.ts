@@ -10,7 +10,11 @@ import {
 	prepareToolFile,
 	toolLines,
 } from "../pages/index.ts";
-import { type PrewarmToolItem, textBounds } from "../prewarm/index.ts";
+import {
+	evidenceLine,
+	type PrewarmToolItem,
+	textBounds,
+} from "../prewarm/index.ts";
 import { firstLine, isRecord, slash } from "./text.ts";
 import type { AgentMessage, ToolCallInput, ViewEntry } from "./types.ts";
 
@@ -123,26 +127,41 @@ export function archivedLine(
 	about: string,
 	path: string,
 ): string {
-	return template
-		.replaceAll("{about}", about)
-		.replaceAll("{path}", slash(path));
+	return template.replace(/\{about\}|\{path\}/g, (key) =>
+		key === "{about}" ? about : slash(path),
+	);
 }
 
-export function outputAbout(entry: ViewEntry, hint?: string): string {
+export function outputAbout(
+	entry: ViewEntry,
+	hint: string | undefined,
+	maxChars: number,
+): string {
 	if (hint) return hint;
-	if (entry.command !== undefined && entry.command.trim() !== "") {
-		return firstLine(entry.command);
-	}
-	if (entry.toolTarget !== undefined && entry.toolTarget.trim() !== "") {
-		return `${entry.toolName ?? "tool"} ${firstLine(entry.toolTarget)}`;
-	}
-	return `${entry.toolName ?? "tool"} output`;
+	const tool = entry.toolName ?? "tool";
+	const target =
+		entry.command ?? (entry.toolTarget && `${tool} ${entry.toolTarget}`);
+	return (
+		evidenceLine(firstLine(target ?? ""), maxChars) ??
+		evidenceLine(entry.text, maxChars) ??
+		evidenceLine(`${tool} output`, maxChars) ??
+		"output".slice(0, maxChars)
+	);
 }
 
-export function inputAbout(input: ToolCallInput, hint?: string): string {
+function inputAbout(
+	input: ToolCallInput,
+	hint: string | undefined,
+	maxChars: number,
+): string {
 	if (hint) return hint;
-	if (input.target) return `${input.name} input (${firstLine(input.target)})`;
-	return `${input.name} input`;
+	const label = `${input.name} input`;
+	const about = input.target ? `${label} (${firstLine(input.target)})` : label;
+	return (
+		evidenceLine(about, maxChars) ??
+		evidenceLine(label, maxChars) ??
+		"input".slice(0, maxChars)
+	);
 }
 
 export function prepareOutputFile(
@@ -282,7 +301,7 @@ export function buildAssistantInputEdit(
 		const hint = hints?.[toolInputKey(entry.id, id)];
 		const pointer = archivedLine(
 			config.prompt.toolInputArchived,
-			inputAbout(input, hint),
+			inputAbout(input, hint, config.index.maxPointerChars),
 			file.path,
 		);
 		const nextArgs = rewriteArguments(block.arguments, input.field, pointer);
@@ -328,17 +347,21 @@ export function renderColdEntryText(
 	files: ReadonlyMap<string, PreparedToolFile>,
 	config: Config,
 	hints?: Readonly<Record<string, string>>,
-): string {
+): { content: string; toolEvidence?: string } {
 	if (entry.kind === "toolResult") {
 		const file = files.get(entry.id);
 		if (file) {
-			return archivedLine(
-				config.prompt.archived,
-				outputAbout(entry, hints?.[entry.id]),
-				file.path,
+			const about = outputAbout(
+				entry,
+				hints?.[entry.id],
+				config.index.maxPointerChars,
 			);
+			return {
+				content: archivedLine(config.prompt.archived, about, file.path),
+				toolEvidence: about,
+			};
 		}
-		return entry.pageText;
+		return { content: entry.pageText };
 	}
 	if (
 		entry.kind === "assistant" &&
@@ -349,6 +372,7 @@ export function renderColdEntryText(
 			entry.oversizedInputs.map((input) => [input.id, input]),
 		);
 		const parts: string[] = [];
+		let toolEvidence: string | undefined;
 		for (const block of entry.assistantContent) {
 			if (!isRecord(block)) continue;
 			if (block.type === "thinking") {
@@ -378,9 +402,15 @@ export function renderColdEntryText(
 				const input = inputsById.get(id);
 				const file = files.get(toolInputKey(entry.id, id));
 				if (input && file && isRecord(block.arguments)) {
+					const about = inputAbout(
+						input,
+						hints?.[toolInputKey(entry.id, id)],
+						config.index.maxPointerChars,
+					);
+					toolEvidence ??= about;
 					const pointer = archivedLine(
 						config.prompt.toolInputArchived,
-						inputAbout(input, hints?.[toolInputKey(entry.id, id)]),
+						about,
 						file.path,
 					);
 					const compactArgs = rewriteArguments(
@@ -396,7 +426,7 @@ export function renderColdEntryText(
 				}
 			}
 		}
-		return parts.join("\n");
+		return { content: parts.join("\n"), toolEvidence };
 	}
-	return entry.pageText;
+	return { content: entry.pageText };
 }

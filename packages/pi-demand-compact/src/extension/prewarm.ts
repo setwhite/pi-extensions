@@ -3,7 +3,11 @@ import {
 	type ExtensionContext,
 	type TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
-import { coldCutIndex, effectiveWatermark } from "../plan/index.ts";
+import {
+	coldCutIndex,
+	effectiveWatermark,
+	reachedWatermark,
+} from "../plan/index.ts";
 import { PrewarmController, type PrewarmWait } from "../prewarm/index.ts";
 import { prewarmDirectory } from "./details.ts";
 import { planPrewarmPages } from "./page.ts";
@@ -17,7 +21,35 @@ import type { State, WiringOptions } from "./types.ts";
 export function discardPrewarm(state: State): void {
 	state.controller?.abortAll();
 	state.controller = undefined;
+	state.prewarmReport = undefined;
 	state.readyNotice = undefined;
+}
+
+// SDK 可直接 dispose 会话而不发 session_shutdown。只在宿主事件中用当次 ctx 报告。
+export function reportPrewarm(state: State, ctx: ExtensionContext): void {
+	const { config, prewarmReport } = state;
+	if (!config || !prewarmReport) return;
+	state.prewarmReport = undefined;
+	if ("message" in prewarmReport) {
+		log(ctx, config, "warn", `prewarm failed: ${prewarmReport.message}`);
+		return;
+	}
+	const { pages, pageHits, tools, toolHits, overBudget } = prewarmReport;
+	const coverage = `page hints ${pageHits}/${pages}, tool hints ${toolHits}/${tools}`;
+	if ((pages && !pageHits) || (tools && !toolHits)) {
+		log(
+			ctx,
+			config,
+			"warn",
+			`prewarm returned no usable hints for a list: ${coverage}`,
+		);
+	}
+	log(
+		ctx,
+		config,
+		"debug",
+		`prewarm: ${coverage}, memory facts over budget: ${overBudget}`,
+	);
 }
 
 function ensureController(
@@ -114,6 +146,7 @@ export async function waitForCoverage(
 		const remaining = Math.max(0, deadline - performance.now());
 		const result = await controller.wait(key, remaining, signal);
 		if (state.controller !== controller) return { kind: "aborted" };
+		reportPrewarm(state, ctx);
 		return result;
 	};
 
@@ -147,42 +180,54 @@ async function startPrewarm(
 	const model = ctx.model;
 	if (!key || !model || signal?.aborted) return;
 	const cut = coldCutIndex(entries, config.hotZone.tokens);
-	if (cut === undefined) return;
 	const controller = ensureController(state, ctx, options);
 	if (controller.hasInflight(key)) return;
 	try {
 		const base = controller.readyFor(key);
-		const cold = uncoveredEntries(current, cut, base?.coveredTo);
-		if (cold.length === 0) return;
+		const cold =
+			cut === undefined ? [] : uncoveredEntries(current, cut, base?.coveredTo);
+		// 只在后台为新工具单独请求。收尾和手动压缩不为提示再开一轮。
+		if (
+			!cold.length &&
+			(!turnMessages ||
+				reachedWatermark(config, current.contextWindow, current.history))
+		)
+			return;
+		const tools = collectPrewarmTools(entries, config);
+		if (!cold.length && !tools.some((item) => !base?.toolKeys.has(item.key)))
+			return;
 		const messages = turnMessages ?? convertToLlm(current.messages);
 		if (!messages.length) return;
 		cold.sort((a, b) => a.rawIndex - b.rawIndex);
 
 		const target = base?.commit.target ?? pageTarget(config, ctx, options);
 		const latest = prewarmDirectory(branch, base);
-		const {
-			pages: fresh,
-			replaced,
-			coldToolFiles,
-			referencedToolKeys,
-		} = await planPrewarmPages(cold, latest, target, config);
-		const tools = collectPrewarmTools(entries, config);
+		const planned = cold.length
+			? await planPrewarmPages(cold, latest, target, config)
+			: undefined;
+		const fresh = planned?.pages ?? [];
 		const newToolCount = tools.filter(
 			(item) => latest.toolHints?.[item.key] === undefined,
 		).length;
-		// 未搬运的待写页一起渲染，整批共享 Base。已搬运时只有尾页变化才需重建索引。
-		const rebuild = base && (replaced || !base.commit.indexes);
+		// 重建只从已提交的目录出发。保留的待写页仍引用上批工具文件。
+		const rebuild =
+			base &&
+			(planned?.replaced ||
+				base.commit.pages.some((page) => page.retryHint) ||
+				(fresh.length > 0 && !base.commit.indexes));
 		const previous = rebuild
 			? {
 					...prewarmDirectory(branch, undefined),
 					memory: latest.memory,
 					toolHints: latest.toolHints,
+					toolFiles: latest.toolFiles,
 				}
 			: latest;
 		const retained = rebuild ? base.commit.pages : [];
-		const pages = [...(replaced ? retained.slice(0, -1) : retained), ...fresh];
+		const kept = planned?.replaced ? retained.slice(0, -1) : retained;
+		const pages = [...kept, ...fresh];
 		if (
-			(!pages.length && !tools.length) ||
+			(!fresh.length && !newToolCount) ||
 			signal?.aborted ||
 			state.controller !== controller
 		)
@@ -194,23 +239,31 @@ async function startPrewarm(
 			sessionId: target.sessionId,
 			pages,
 			tools,
-			coldToolFiles,
-			referencedToolKeys,
+			applyToolHints:
+				planned &&
+				(async (hints) => [...kept, ...(await planned.applyToolHints(hints))]),
+			coldToolFiles: [
+				...(rebuild ? (base.commit.tools ?? []) : []),
+				...(planned?.coldToolFiles ?? []),
+			],
+			referencedToolKeys: planned?.referencedToolKeys,
 			previous,
 			target,
 			config,
 		});
 		void running.then((result) => {
 			if (state.controller !== controller || signal?.aborted) return;
-			if (result.kind === "ready" && turnMessages) {
-				state.readyNotice = {
-					pages: result.artifact.commit.pages.length,
-					tools: Object.keys(result.artifact.toolHints ?? {}).length,
-				};
-			}
-			// 在此处统一报告，收尾可能尚未开始等待，也可能已超时。
-			if (result.kind === "failed") {
-				log(ctx, config, "warn", `prewarm failed: ${result.message}`);
+			if (result.kind === "ready") {
+				state.prewarmReport = result.artifact.stats;
+				const { pages, toolHits } = result.artifact.stats;
+				if (turnMessages && (pages || toolHits)) {
+					state.readyNotice = {
+						pages: pages ? result.artifact.commit.pages.length : 0,
+						tools: toolHits,
+					};
+				}
+			} else if (result.kind === "failed") {
+				state.prewarmReport = result;
 			}
 		});
 		return { pages: fresh.length, tools: newToolCount };

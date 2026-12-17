@@ -22,6 +22,14 @@ export async function assemble(
 ): Promise<Assembled> {
 	const prompts = job.config.prompt;
 	const previous = job.previous;
+	// 仅补热区工具提示时，不重排目录或搬运待写索引。
+	if (!newGroups.length)
+		return {
+			summary: previous.summary,
+			groups: previous.groups,
+			indexRef: previous.indexRef,
+			indexes: previous.pending?.indexes,
+		};
 	const all = previous.ours
 		? [...previous.groups, ...newGroups]
 		: [...newGroups];
