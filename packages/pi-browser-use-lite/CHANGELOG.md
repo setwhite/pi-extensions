@@ -2,11 +2,12 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
 
-## 未发布
+## 0.7.0 — 2026-12-17
 
 - **BREAKING**：`chrome_act` 的 `type` 改用 `key` 发送输入后的按键，移除旧 `press` 字段。`type` 和 `press` 可选传 `ref`、`selector` 或 `x`+`y`，先点击目标再输入；省略则作用于当前焦点。
 - `chrome_act` 的 `fill` 支持顶层定位 + `value` 的单字段写法，同时保留多字段 `fields`。参数 schema 按动作拒绝混用字段，工具说明和默认规则继续压缩。
 - **BREAKING**：`chrome_tab switch` 成功后更新本会话默认 target；关闭当前 target 时清空。
+- 浏览器端同步到 0.7.0。升级后若提示版本不符，请重新加载解包扩展。
 
 ## 0.6.0 — 2026-12-17
 
