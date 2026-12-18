@@ -4,6 +4,8 @@
 
 [English](README.md) | 简体中文
 
+> 作者提醒：强模型用这个会多出工具调用轮次。在意成本可以不装。
+
 ![pi-todo-lite：角落浮窗里的任务表，旁边是一次正在跑的工具调用](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-todo-lite/assets/cover.png)
 
 ## 目录

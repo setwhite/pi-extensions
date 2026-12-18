@@ -4,6 +4,8 @@ The model keeps one ordered task table in a corner overlay, outside the chat lin
 
 English | [简体中文](README.zh-CN.md)
 
+> Author's note: a strong model spends extra tool-call turns on this extension. Skip it if cost matters.
+
 ![pi-todo-lite: the Todo table in a corner overlay, next to a running tool call](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-todo-lite/assets/cover.png)
 
 ## Contents
