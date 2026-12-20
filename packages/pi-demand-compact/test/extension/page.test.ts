@@ -76,7 +76,7 @@ it("locates a cold page by the original tool output, not its generated pointer",
 		sessionId: "s",
 		branchLeafId: "b",
 	};
-	const { pages } = await planPrewarmPages(
+	const { applyToolHints } = await planPrewarmPages(
 		[
 			{ ...entry(119, "assistant", "运行测试"), toolCallIds: ["call"] },
 			{
@@ -85,11 +85,11 @@ it("locates a cold page by the original tool output, not its generated pointer",
 				toolCallId: "call",
 			},
 		],
-		{ ...previous, toolHints: { "120": "首轮 E2E 测试失败" } },
+		previous,
 		target,
 		config,
 	);
-	const first = pages[0];
+	const [first] = await applyToolHints({ "120": "首轮 E2E 测试失败" });
 	if (!first || !("file" in first)) throw new Error("missing cold page");
 	expect(pageBounds(first.page, config.index.maxAnchorChars)).toEqual([
 		"运行测试",

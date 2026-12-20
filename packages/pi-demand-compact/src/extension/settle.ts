@@ -4,13 +4,10 @@ import type {
 	ExtensionContext,
 	TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
-import { toolPath } from "../pages/index.ts";
-import { planToolOffload, reachedWatermark } from "../plan/index.ts";
+import { reachedWatermark } from "../plan/index.ts";
 import type { CompactionInput, PrewarmWait } from "../prewarm/index.ts";
-import { cleanupExpired, commitArtifact } from "./artifact.ts";
+import { commitArtifact } from "./artifact.ts";
 import { fromPrepared } from "./details.ts";
-import { estimatePointerTokens, writeToolOffloads } from "./offload.ts";
-import { pageTarget } from "./paths.ts";
 import { preflight } from "./preflight.ts";
 import {
 	discardPrewarm,
@@ -19,14 +16,7 @@ import {
 	waitForCoverage,
 } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
-import {
-	formatTokens,
-	log,
-	notifyProgress,
-	notifyWriteFailure,
-	toolCount,
-} from "./status.ts";
-import { toolInputKey } from "./tools.ts";
+import { log, notifyProgress } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function settle(
@@ -62,89 +52,6 @@ export async function settle(
 	}
 	if (event.type === "turn_end")
 		state.turnLeaf = ctx.sessionManager.getLeafId();
-
-	// 一级降级：只换出冷区大工具输入输出；够降就停，完整保留全部对话。
-	const target = pageTarget(config, ctx, options);
-	const level1 =
-		!options.prepared && config.tools.enabled
-			? planToolOffload({
-					config,
-					entries: current.entries,
-					contextWindow: current.contextWindow,
-					usageTokens: current.history,
-					pointerTokens: estimatePointerTokens(
-						config,
-						toolPath(target, "tool", "00000000"),
-					),
-				})
-			: undefined;
-
-	if (level1) {
-		let hintWait: PrewarmWait | undefined;
-		const { controller } = state;
-		const { key } = current;
-		if (controller && key && controller.hasInflight(key) && !signal?.aborted) {
-			const byId = new Map(current.entries.map((entry) => [entry.id, entry]));
-			const keys = new Set(
-				level1.edits.flatMap((edit) =>
-					edit.direction === "input"
-						? (byId.get(edit.entryId)?.oversizedInputs ?? []).map((input) =>
-								toolInputKey(edit.entryId, input.id),
-							)
-						: [edit.entryId],
-				),
-			);
-			// 一级只等本批编辑尚缺的提示，不补发预热，也不等无关的目录刷新。
-			if (controller.hasInflight(key, keys)) {
-				notifyProgress(
-					ctx,
-					signal
-						? "Waiting for tool hints… · Esc to skip"
-						: "Waiting for tool hints…",
-					config,
-				);
-				hintWait = await controller.wait(key, config.prewarm.waitMs, signal);
-				if (controller !== state.controller) return undefined;
-				reportPrewarm(state, ctx);
-				if (hintWait.kind === "timeout")
-					log(
-						ctx,
-						config,
-						"warn",
-						"tool hints timed out; using available hints and local descriptions",
-					);
-			}
-		}
-		if (hintWait?.kind === "aborted" || signal?.aborted) {
-			discardPrewarm(state);
-			state.skips += 1;
-			return undefined;
-		}
-		const toolHints = key ? controller?.readyFor(key)?.toolHints : undefined;
-		try {
-			const { edits, toolFiles } = await writeToolOffloads(
-				ctx,
-				options,
-				current,
-				level1.edits,
-				toolHints,
-			);
-			if (edits.length > 0) {
-				if (config.pages.retentionDays > 0) {
-					await cleanupExpired(ctx, config, target, undefined, toolFiles);
-				}
-				state.skips = 0;
-				state.projectionCache = undefined;
-				state.settleNotice = `Offloaded ${toolCount(edits.length)} · freed ${formatTokens(level1.freedTokens)}`;
-				discardPrewarm(state);
-				return { entries: [...event.entries, ...edits] };
-			}
-		} catch (error) {
-			discardPrewarm(state);
-			notifyWriteFailure(ctx, error);
-			return undefined;
-		}
-	}
 
 	let artifact: CompactionInput | undefined;
 	let waited: PrewarmWait | undefined;
@@ -187,7 +94,7 @@ export async function settle(
 		if (options.prepared === undefined) state.skips += 1;
 		return undefined;
 	}
-	const checked = preflight(current, artifact, "settle");
+	const checked = preflight(current, artifact);
 	if (checked.kind !== "ready") {
 		if (checked.kind === "skip") {
 			log(ctx, config, "warn", `${checked.message}; skipped compaction`);
@@ -195,16 +102,12 @@ export async function settle(
 		}
 		return undefined;
 	}
-	const result = await commitArtifact(state, ctx, options, checked);
-	if (!result) return undefined;
+	const compaction = await commitArtifact(state, ctx, checked);
+	if (!compaction) return undefined;
 	// 宿主保存边界草稿时不发 session_compact。
 	state.projectionCache = undefined;
 	discardPrewarm(state);
 	return {
-		entries: [
-			...event.entries,
-			...result.edits,
-			{ type: "compaction", ...result.compaction },
-		],
+		entries: [...event.entries, { type: "compaction", ...compaction }],
 	};
 }

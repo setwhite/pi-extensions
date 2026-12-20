@@ -234,7 +234,13 @@ describe("prewarm wiring", () => {
 		if (!file) throw new Error("missing session file");
 		const latest = SessionManager.open(file).getLeafEntry();
 		if (latest?.type !== "compaction") throw new Error("missing compaction");
-		expect(latest.summary.startsWith(first.summary)).toBe(true);
+		const firstMemory = (first.details as { memory: string }).memory;
+		const latestMemory = (latest.details as { memory: string }).memory;
+		expect(firstMemory).toContain("request excerpt: p001:");
+		expect(latestMemory).toContain("request excerpt: p003:");
+		expect(latestMemory).not.toContain("request excerpt: p001:");
+		const directory = first.summary.slice(firstMemory.length);
+		expect(latest.summary.startsWith(latestMemory + directory)).toBe(true);
 		const batches = latest.summary.split("Base: ").slice(1);
 		expect(batches).toHaveLength(2);
 		const paths: string[] = [];

@@ -91,13 +91,15 @@ describe("project", () => {
 			name: "write",
 			target: "src/app.ts",
 			field: "content",
-			signed: false,
 		});
 		expect(item?.oversizedInputs?.[1]).toMatchObject({
 			id: "call-signed",
-			signed: true,
+			target: "src/signed.ts",
+			content: "y".repeat(800),
 		});
-		// 只有未签名的 call-1 计入可改写输入 token。
-		expect(item?.inputOffloadTokens).toBe(item?.oversizedInputs?.[0]?.tokens);
+		expect(item?.assistantContent?.[3]).toMatchObject({
+			id: "call-signed",
+			thoughtSignature: "sig-xyz",
+		});
 	});
 });

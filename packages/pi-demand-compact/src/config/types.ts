@@ -2,17 +2,11 @@ export type LogLevel = "silent" | "warn" | "debug";
 
 export type Config = {
 	watermark: { tokens: number; reserveTokens: number; enabled: boolean };
-	hotZone: { tokens: number; maxToolResultTokens: number };
+	hotZone: { tokens: number };
 	tools: {
 		enabled: boolean;
 		maxOutputTokens: number;
 		maxInputTokens: number;
-		hotZoneTokens: number;
-		minSavingsTokens: number;
-		targetTokens: number;
-		minSavingsRatio: number;
-		targetRatio: number;
-		editInputs: boolean;
 		excludeTools: string[];
 	};
 	pages: {

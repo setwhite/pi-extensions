@@ -43,7 +43,6 @@ Prewarm reports progress in chat. The extension checks the watermark at each `tu
 ```text
 Compact · Preparing 2 pages, 3 tools…
 Compact · 2 pages ready
-Compact · Offloaded 3 tools · freed 72K
 ```
 
 Run `/compact` at any time to archive cold history into local pages immediately.
@@ -56,38 +55,36 @@ Run `/compact` at any time to archive cold history into local pages immediately.
 
 ## Features
 
-Each `turn_end` runs one check; below the lead window the extension adds no tools and no system-prompt text.
+Each `turn_end` runs one check; below the prewarm lead the extension adds no tools and does not change the system prompt or tool permissions.
 
 ```mermaid
 flowchart TD
   A["turn_end check"] --> B{"context usage"}
   B -->|below prewarm lead| A
-  B -->|within leadTokens of watermark| P["background prewarm:<br/>page pointers, working memory, tool hints"]
-  B -->|at watermark| C{"cold tools free<br/>half the window?"}
-  C -->|yes| D["tier 1: context_edit offloads<br/>tool inputs and outputs;<br/>dialogue stays verbatim"]
-  C -->|no| E["tier 2: wait for prewarm,<br/>fill missing pages once"]
-  E --> F["write clean cold pages and tool files<br/>split at user-turn boundaries"]
+  B -->|within leadTokens of watermark| P["background prewarm:<br/>new cold page pointers, working memory,<br/>cold tool hints"]
+  B -->|at watermark| E["wait for prewarm,<br/>fill missing cold pages once"]
+  E --> F["write clean cold pages and tool files;<br/>keep the hot zone at a safe cut point"]
   F --> G["commit working memory + directory<br/>before the next turn"]
   P -.-> E
 ```
 
-1. **Below the watermark, stay quiet.** No tools, no system-prompt text; each `turn_end` only checks usage.
-2. **Prewarm in the background near the line.** Within `prewarm.leadTokens` of the watermark, the extension reuses the live message prefix cache to produce page pointers, working memory and tool hints. Nothing is written yet.
-3. **At the watermark, try tier 1 first.** Cold oversized tool inputs and outputs are offloaded through `context_edit` when that frees at least half the window; the dialogue stays verbatim.
-4. **Otherwise page the dialogue (tier 2).** Wait for the in-flight prewarm and fill missing pages once, check the cut point and original coverage, then write clean cold pages: `thinking` stripped, big tool inputs and outputs extracted into their own files, pages split preferentially at user-turn boundaries, plus working memory and a directory summary.
+1. **Below the watermark, stay quiet.** No custom tools, no system-prompt changes and no tool-permission changes; each `turn_end` only checks usage.
+2. **Prewarm in the background near the line.** Within `prewarm.leadTokens` of the watermark, the extension reuses the live message prefix cache to prepare hints for new cold pages and their large tool inputs and outputs, plus working memory. Nothing is written yet, and hot-zone messages stay untouched. The appended request asks only for a summary, not more work, and does not change tool permissions; reused system messages may carry tool definitions.
+3. **At the watermark, page only.** Wait for the in-flight prewarm and fill missing cold pages once, check the safe cut point and original coverage, then write clean cold pages: `thinking` stripped, big tool inputs and outputs extracted into their own files, pages split preferentially at user-turn boundaries, plus working memory and a directory summary.
+4. **Never shrink or rewrite the hot zone.** Keep the default 16K hot zone at the original safe cut point, including when the latest segment is larger than that; do not truncate messages. If the compacted history would still reach the watermark, skip without shrinking the hot zone or appending `context_edit`.
 5. **Store tool files by content.** `<session8>/<owner16>/tools/<toolName>/<hash8>.md` deduplicates identical payloads and survives `/tree` branch switches.
-6. **Keep live files protected.** With retention cleanup on, every page, directory index and tool file referenced across branches and `context_edit` entries is kept.
+6. **Keep live files protected.** With retention cleanup on, every page, directory index and tool file referenced across branches and `details.toolFiles` is kept. Historical `context_edit` entries remain protected as host data; new ones are not produced.
 
-`/compact` takes the same tier 2 path on demand. `Esc` while waiting stops the turn without committing a partial artifact.
+`/compact` takes the same paging path on demand. `Esc` while waiting stops the turn without committing a partial artifact.
 
 ## Usage
 
-The extension registers no custom tools and changes no prompt below the watermark.
+The extension registers no custom tools and changes no system prompt or tool permissions.
 
 | Action | Behavior |
 | --- | --- |
-| End of each turn | At the watermark, offload cold tool data if it meets `tools.minSavingsTokens` and `tools.targetTokens`. Otherwise wait for prewarm, fill any gaps and compact before the next turn. |
-| `/compact` | Takes over manual compaction, waits for or fills missing cold pages, and writes the working-memory summary plus directory. |
+| End of each turn | At the watermark, wait for prewarm, fill any missing cold pages, keep the hot zone and page cold history before the next turn. Skip when the result would still reach the watermark. |
+| `/compact` | Takes over manual compaction, waits for or fills missing cold pages, and writes the working-memory summary plus directory using the same paging path. |
 | `Esc` while running or waiting for prewarm | Stop the agent without committing a pending compaction. If usage is still at or above the watermark, the extension suggests `/compact`. |
 
 ### Resuming after compaction
@@ -115,17 +112,19 @@ One global file: `<agent-dir>/pi-demand-compact/config.json` (`<agent-dir>` defa
 ```json
 {
   "watermark": { "tokens": 131072, "reserveTokens": 16384 },
-  "hotZone": { "tokens": 16384, "maxToolResultTokens": 4096 },
+  "hotZone": { "tokens": 16384 },
   "tools": {
+    "enabled": true,
     "maxOutputTokens": 4096,
     "maxInputTokens": 4096,
-    "minSavingsTokens": 65536,
-    "targetTokens": 65536
+    "excludeTools": []
   },
   "pages": { "minTokens": 4096, "maxTokens": 16384, "retentionDays": 0 },
   "ui": { "notices": true }
 }
 ```
+
+`hotZone.tokens` keeps the default 16384-token hot zone; `tools.enabled`, `maxInputTokens`, `maxOutputTokens` and `excludeTools` control extraction of oversized tool inputs and outputs from cold pages into standalone files.
 
 Strict JSON: unknown keys, wrong types, or out-of-range values fail fast at load with every error listed. See [defaults.ts](src/config/defaults.ts) for every default value and [docs/modules/config.md](docs/modules/config.md) for validation rules.
 

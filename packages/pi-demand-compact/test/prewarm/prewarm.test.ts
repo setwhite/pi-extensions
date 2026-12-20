@@ -297,6 +297,30 @@ describe("prewarm request", () => {
 		expect(seenOptions).not.toHaveProperty("tools");
 	});
 
+	it.each([
+		["  ", false],
+		["PRIVATE_TEXT", true],
+	] as const)(
+		"distinguishes empty text from unrecognized output: %j",
+		async (text, hasText) => {
+			const job = jobOf(await temporaryDir());
+			const { artifact } = await run(
+				{
+					...job,
+					previous: { ...job.previous, memory: "- constraints: 只读" },
+				},
+				{ stream: streamOf(() => assistant(text)) },
+			);
+			expect(artifact?.stats).toMatchObject({
+				stopReason: "stop",
+				hasText,
+				memoryFields: 0,
+			});
+			expect(artifact?.directory.memory).toContain("constraints: 只读");
+			expect(JSON.stringify(artifact?.stats)).not.toContain("PRIVATE_TEXT");
+		},
+	);
+
 	it("still builds a page entry when a completed response has no hints", async () => {
 		const directory = await temporaryDir();
 		const { artifact } = await run(jobOf(directory), {

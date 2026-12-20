@@ -48,20 +48,6 @@ export class Reader {
 		return value;
 	}
 
-	ratio(key: string, fallback: number, min: number, max: number): number {
-		const value = this.raw[key];
-		if (value === undefined) return fallback;
-		if (typeof value !== "number" || !Number.isFinite(value)) {
-			this.report(key, "expected a number");
-			return fallback;
-		}
-		if (value < min || value > max) {
-			this.report(key, `expected a number between ${min} and ${max}`);
-			return fallback;
-		}
-		return value;
-	}
-
 	stringList(key: string, fallback: readonly string[]): string[] {
 		const value = this.raw[key];
 		if (value === undefined) return [...fallback];

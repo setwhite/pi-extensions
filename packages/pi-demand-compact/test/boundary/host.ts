@@ -206,7 +206,6 @@ export async function setup(
 		hotZone?: number;
 		logLevel?: "silent" | "warn" | "debug";
 		minPageTokens?: number;
-		pageDirParts?: readonly string[];
 		retentionDays?: number;
 		prewarm?: {
 			leadTokens?: number;
@@ -225,13 +224,13 @@ export async function setup(
 	pagesDir: string;
 }> {
 	const dir = await temporaryDir();
-	const pagesDir = join(dir, "pages", ...(options.pageDirParts ?? []));
+	const pagesDir = join(dir, "pages");
 	const configPath = join(dir, "config.json");
 	await writeFile(
 		configPath,
 		JSON.stringify({
 			watermark: { tokens: 1_000, reserveTokens: 0 },
-			hotZone: { tokens: options.hotZone ?? 800, maxToolResultTokens: 200 },
+			hotZone: { tokens: options.hotZone ?? 800 },
 			pages: {
 				dir: pagesDir,
 				retentionDays: options.retentionDays,

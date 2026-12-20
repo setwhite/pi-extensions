@@ -2,17 +2,11 @@ import type { Config } from "./types.ts";
 
 export const DEFAULTS: Config = {
 	watermark: { tokens: 131_072, reserveTokens: 16_384, enabled: true },
-	hotZone: { tokens: 16_384, maxToolResultTokens: 4_096 },
+	hotZone: { tokens: 16_384 },
 	tools: {
 		enabled: true,
 		maxOutputTokens: 4_096,
 		maxInputTokens: 4_096,
-		hotZoneTokens: 16_384,
-		minSavingsTokens: 65_536,
-		targetTokens: 65_536,
-		minSavingsRatio: 0,
-		targetRatio: 0,
-		editInputs: true,
 		excludeTools: [],
 	},
 	pages: {

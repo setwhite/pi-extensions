@@ -38,17 +38,11 @@ describe("loadConfig", () => {
 	it("falls back to the documented defaults when the file is missing", () => {
 		expect(loadConfig({ configPath: configPath() })).toEqual({
 			watermark: { tokens: 131_072, reserveTokens: 16_384, enabled: true },
-			hotZone: { tokens: 16_384, maxToolResultTokens: 4_096 },
+			hotZone: { tokens: 16_384 },
 			tools: {
 				enabled: true,
 				maxOutputTokens: 4_096,
 				maxInputTokens: 4_096,
-				hotZoneTokens: 16_384,
-				minSavingsTokens: 65_536,
-				targetTokens: 65_536,
-				minSavingsRatio: 0,
-				targetRatio: 0,
-				editInputs: true,
 				excludeTools: [],
 			},
 			pages: {
@@ -251,17 +245,41 @@ describe("loadConfig", () => {
 		expect(readFileSync(path, "utf8")).toBe(before);
 	});
 
-	it("validates tools, pages maxTokens, ratios, excludeTools, and ui options", () => {
+	it("rejects removed L1 tool keys as unknown fields", () => {
+		const message = invalidMessage(
+			JSON.stringify({
+				hotZone: { maxToolResultTokens: 2_048 },
+				tools: {
+					hotZoneTokens: 16_384,
+					minSavingsTokens: 65_536,
+					targetTokens: 65_536,
+					minSavingsRatio: 0.5,
+					targetRatio: 0.5,
+					editInputs: false,
+				},
+			}),
+		);
+
+		for (const field of [
+			"hotZone.maxToolResultTokens",
+			"tools.hotZoneTokens",
+			"tools.minSavingsTokens",
+			"tools.targetTokens",
+			"tools.minSavingsRatio",
+			"tools.targetRatio",
+			"tools.editInputs",
+		]) {
+			expect(message).toContain(`${field}: unknown field`);
+		}
+	});
+
+	it("validates tools, pages maxTokens, excludeTools, and ui options", () => {
 		const config = loadConfig({
 			configPath: configPath(
 				JSON.stringify({
 					tools: {
 						maxOutputTokens: 8_192,
 						maxInputTokens: 16_384,
-						minSavingsTokens: 65_536,
-						targetTokens: 65_536,
-						minSavingsRatio: 0.5,
-						targetRatio: 0.5,
 						excludeTools: ["read"],
 					},
 					pages: {
@@ -274,17 +292,16 @@ describe("loadConfig", () => {
 			),
 		});
 		expect(config.tools.maxOutputTokens).toBe(8_192);
+		expect(config.tools.maxInputTokens).toBe(16_384);
 		expect(config.tools.excludeTools).toEqual(["read"]);
 		expect(config.pages.splitByUserTurn).toBe(false);
 		expect(config.ui.notices).toBe(false);
 
-		expect(
-			invalidMessage(
-				'{ "tools": { "minSavingsRatio": 1.5, "excludeTools": [""] } }',
-			),
-		).toContain("tools.minSavingsRatio: expected a number between 0 and 1");
 		expect(invalidMessage('{ "tools": { "excludeTools": [""] } }')).toContain(
 			"tools.excludeTools: expected an array of non-empty strings",
+		);
+		expect(invalidMessage('{ "tools": { "nope": 1 } }')).toContain(
+			"tools.nope: unknown field",
 		);
 		expect(
 			invalidMessage('{ "pages": { "minTokens": 8192, "maxTokens": 4096 } }'),

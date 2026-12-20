@@ -116,7 +116,7 @@ describe("prewarm request over fetch", () => {
 			configPath,
 			JSON.stringify({
 				watermark: { tokens: 1_000, reserveTokens: 0 },
-				hotZone: { tokens: 800, maxToolResultTokens: 200 },
+				hotZone: { tokens: 800 },
 				pages: { dir: join(directory, "pages"), retentionDays: 0 },
 				prewarm: { waitMs: 5_000 },
 				log: { level: "silent" },

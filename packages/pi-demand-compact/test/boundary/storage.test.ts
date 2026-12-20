@@ -9,9 +9,9 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import type { AgentBeforeSettleEventResult } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import { createWiring } from "../../src/index.ts";
+import { toolPath } from "../../src/pages/index.ts";
 import type { PrewarmStream } from "../../src/prewarm/index.ts";
 import { append, setup } from "./host.ts";
 import {
@@ -163,8 +163,10 @@ describe("prewarm wiring", () => {
 	);
 
 	it("keeps a page referenced only by a context edit persisted before compaction", async () => {
-		const { manager, host, configPath } = await setup({ retentionDays: 7 });
-		append(manager, [
+		const { manager, host, configPath, pagesDir } = await setup({
+			retentionDays: 7,
+		});
+		const ids = append(manager, [
 			{ kind: "user", tokens: 100 },
 			{ kind: "assistant", tokens: 100 },
 			{ kind: "user", tokens: 100 },
@@ -174,33 +176,20 @@ describe("prewarm wiring", () => {
 			{ kind: "user", tokens: 100 },
 			{ kind: "assistant", tokens: 100 },
 		]);
-		createWiring({
-			configPath,
-			prewarm: {
-				stream: twoDirectoryAnswers("p001 实现落地", "p003 继续实现"),
-			},
-		})(host.api);
-		await finishPrewarm(host);
-
-		const [first] = (await host.fire("agent_before_settle", {
-			outcome: "completed",
-		})) as [AgentBeforeSettleEventResult];
-		const edit = first?.entries?.find((entry) => entry.type === "context_edit");
-		if (edit?.type !== "context_edit" || edit.replacement === null) {
-			throw new Error("missing context edit");
-		}
-		const content = edit.replacement.content;
-		const pointer = Array.isArray(content) ? content[0] : undefined;
-		if (pointer?.type !== "text") throw new Error("missing pointer text");
-		const page = /read `([^`]+)`/.exec(pointer.text)?.[1];
-		if (page === undefined) throw new Error("missing page path");
-		expect(first?.entries).toContainEqual(
-			expect.objectContaining({ type: "compaction" }),
+		createWiring({ configPath, prewarm: { stream: twoDirectoryAnswers() } })(
+			host.api,
 		);
-		const original = await readFile(page, "utf8");
-
-		// 宿主只落盘 context_edit，compaction 前中断。
-		manager.appendContextEdit(edit.targetId, edit.replacement);
+		const page = toolPath(
+			{ dir: pagesDir, sessionId: manager.getSessionId() },
+			"bash",
+			"1234abcd",
+		);
+		const original = "archived tool result";
+		await mkdir(dirname(page), { recursive: true });
+		await writeFile(page, original);
+		manager.appendContextEdit(ids[4] ?? "", {
+			content: [{ type: "text", text: `read \`${page}\`` }],
+		});
 		const expiredAt = new Date(Date.now() - 8 * 86_400_000);
 		await utimes(page, expiredAt, expiredAt);
 		const orphan = join(dirname(page), "abcdef12.md");

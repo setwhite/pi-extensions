@@ -128,9 +128,6 @@ export function project(
 			assistantMessage && !edited.has(source.id)
 				? extractOversizedInputs(assistantMessage, config)
 				: [];
-		const editableInputTokens = oversizedInputs
-			.filter((item) => !item.signed)
-			.reduce((sum, item) => sum + item.tokens, 0);
 		const toolName = result?.toolName;
 		const call = callsByResult.get(source.id);
 		const args = isRecord(call?.arguments) ? call.arguments : undefined;
@@ -155,9 +152,6 @@ export function project(
 			...(toolCallIds.length === 0 ? {} : { toolCallIds }),
 			...(toolCallId === undefined ? {} : { toolCallId }),
 			...(edited.has(source.id) ? { offloaded: true } : {}),
-			...(editableInputTokens > 0
-				? { inputOffloadTokens: editableInputTokens }
-				: {}),
 			...(toolName !== undefined && excludedTools.has(toolName)
 				? { toolExcluded: true }
 				: {}),
@@ -168,7 +162,6 @@ export function project(
 			...(typeof command === "string" ? { command } : {}),
 			...(confirmedChange ? { confirmedChange } : {}),
 			...(toolTarget === undefined ? {} : { toolTarget }),
-			...(result?.isError ? { isError: true } : {}),
 			...(assistantMessage && Array.isArray(assistantMessage.content)
 				? { assistantContent: assistantMessage.content }
 				: {}),

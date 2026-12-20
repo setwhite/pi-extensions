@@ -53,18 +53,19 @@ export function workingMemory(
 	text: string,
 	budget: number,
 	previous: string | undefined,
-	request: string | undefined,
+	requests: readonly string[] = [],
 	lastChange?: string,
-): { memory: string | undefined; overBudget: number } {
+): { memory: string | undefined; overBudget: number; memoryFields?: number } {
 	if (!budget) return { memory: undefined, overBudget: 0 };
 	const facts = extractFacts(text);
-	if (!facts.size && previous) {
+	// 只统计本轮模型返回的有效字段。继承的事实不能替代本批用户请求。
+	const memoryFields = facts.size;
+	if (!memoryFields && previous) {
 		// 旧待办可能已完成，旧进度也不能当作本轮验证。其余事实按当前预算重新挑选。
 		for (const [field, values] of extractFacts(previous)) {
 			if (field !== "next" && field !== "progress") facts.set(field, values);
 		}
 	}
-	const needsRequest = !facts.size;
 	if (lastChange && !facts.has("progress") && !TEMP_REF.test(lastChange)) {
 		facts.set("progress", [lastChange]);
 	}
@@ -89,9 +90,20 @@ export function workingMemory(
 		for (const fact of facts.get(field) ?? []) add(field, fact);
 	}
 	const overBudget = total - selected.size;
-	if ((needsRequest || !selected.size) && request && !TEMP_REF.test(request)) {
-		const fallback = `${memory}\n- request excerpt: ${request}`;
-		if (estimateTokens(fallback) <= budget) memory = fallback;
+	if (!memoryFields || !selected.size) {
+		// 只保留本批待写页中的连续请求，最新请求优先，按原顺序展示。
+		let excerpts = "";
+		for (const request of requests.toReversed()) {
+			if (TEMP_REF.test(request)) break;
+			const next = `\n- request excerpt: ${request}${excerpts}`;
+			if (estimateTokens(memory + next) > budget) break;
+			excerpts = next;
+		}
+		memory += excerpts;
 	}
-	return { memory: memory === HEADER ? undefined : memory, overBudget };
+	return {
+		memory: memory === HEADER ? undefined : memory,
+		overBudget,
+		memoryFields,
+	};
 }

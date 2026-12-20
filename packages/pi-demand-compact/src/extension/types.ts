@@ -57,9 +57,6 @@ export type ToolCallInput = {
 	/** 单一大字符串字段名（如 content/code/command）；空表示按整个参数对象归档。 */
 	readonly field?: string;
 	readonly content: string;
-	readonly tokens: number;
-	/** 带 thoughtSignature 的调用不在活跃上下文改写，仅在冷页抽离。 */
-	readonly signed: boolean;
 };
 
 export type ProjectionCache = {
@@ -79,16 +76,17 @@ export type State = {
 		| Pick<PrewarmResult, "stats" | "usage">
 		| { readonly message: string };
 	projectionCache?: ProjectionCache;
-	/** 后台完成的页数/工具数留到下一个 turn_end 提示。 */
-	readyNotice?: { readonly pages: number; readonly tools: number };
+	/** 后台完成的页数留到下一个 turn_end 提示。 */
+	readyNotice?: number;
 	/** 本轮到线时的叶子。确认草稿落盘，并避免收尾再等同一次预热。 */
 	turnLeaf?: string | null;
-	/** 仅在宿主确认换出草稿后显示。 */
-	settleNotice?: string;
 	skips: number;
 };
 
 export type ViewEntry = PlanEntry & {
+	/** 宿主已替换过的消息和排除的工具不再抽取独立文件。 */
+	readonly offloaded?: boolean;
+	readonly toolExcluded?: boolean;
 	/** 分支里的 0 基条目下标，页标题用 +1。 */
 	readonly rawIndex: number;
 	/** 含完整块的上下文文本（用于 token 估算与大输出原文落盘）。 */
@@ -99,8 +97,7 @@ export type ViewEntry = PlanEntry & {
 	readonly command?: string;
 	readonly toolTarget?: string;
 	readonly confirmedChange?: string;
-	readonly isError?: boolean;
-	/** assistant 投影内容块，供一级改写 toolCall 时保留 thinking/签名/其他块。 */
+	/** 用投影中的正文和工具调用渲染冷页，不修改会话消息。 */
 	readonly assistantContent?: readonly unknown[];
 	readonly oversizedInputs?: readonly ToolCallInput[];
 };

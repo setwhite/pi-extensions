@@ -46,7 +46,6 @@ export function createWiring(
 			state.config = undefined;
 			state.turnLeaf = undefined;
 			state.projectionCache = undefined;
-			state.settleNotice = undefined;
 			ensureConfig(state, options, ctx);
 			discardPrewarm(state);
 			state.skips = 0;
@@ -128,7 +127,6 @@ export function createWiring(
 				state.turnLeaf === ctx.sessionManager.getLeafId();
 			state.turnLeaf = undefined;
 			if (event.aborted || skippedTurn) {
-				state.settleNotice = undefined;
 				const config = state.config;
 				if (
 					ctx.mode !== "tui" ||
@@ -164,7 +162,6 @@ export function createWiring(
 		pi.on("session_compact", (event, ctx) => {
 			state.projectionCache = undefined;
 			state.turnLeaf = undefined;
-			state.settleNotice = undefined;
 			discardPrewarm(state);
 			state.skips = 0;
 			showArchive(ctx, event.compactionEntry, state.config);
@@ -174,7 +171,6 @@ export function createWiring(
 			reads = undefined;
 			state.turnLeaf = undefined;
 			state.projectionCache = undefined;
-			state.settleNotice = undefined;
 			resetSettlement();
 			discardPrewarm(state);
 		};
@@ -192,13 +188,9 @@ function showBoundary(
 	state: State,
 	before: string | null,
 ): void {
-	const notice = state.settleNotice;
-	state.settleNotice = undefined;
 	const leaf = ctx.sessionManager.getLeafEntry();
 	if (!leaf || leaf.id === before) return;
 	if (leaf.type === "compaction") showArchive(ctx, leaf, state.config);
-	else if (leaf.type === "context_edit" && notice)
-		notifyProgress(ctx, notice, state.config);
 }
 
 function showArchive(

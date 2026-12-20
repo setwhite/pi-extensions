@@ -1,7 +1,3 @@
-import type {
-	ContextEditableContent,
-	SessionBoundaryDraft,
-} from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
 import {
 	estimateTokens,
@@ -41,7 +37,7 @@ const METADATA_KEYS = new Set<string>([
 	"limit",
 ]);
 
-export function toolInputKey(entryId: string, toolCallId: string): string {
+function toolInputKey(entryId: string, toolCallId: string): string {
 	return `${entryId}:${toolCallId}`;
 }
 
@@ -95,10 +91,6 @@ export function extractOversizedInputs(
 			target: extractToolTarget(block.arguments),
 			...(dominant === undefined ? {} : { field: dominant.key }),
 			content,
-			tokens,
-			signed:
-				typeof block.thoughtSignature === "string" &&
-				block.thoughtSignature !== "",
 		});
 	}
 	return result;
@@ -122,17 +114,13 @@ function dominantStringField(
 	return { key: best.key, value: best.value };
 }
 
-export function archivedLine(
-	template: string,
-	about: string,
-	path: string,
-): string {
+function archivedLine(template: string, about: string, path: string): string {
 	return template.replace(/\{about\}|\{path\}/g, (key) =>
 		key === "{about}" ? about : slash(path),
 	);
 }
 
-export function outputAbout(
+function outputAbout(
 	entry: ViewEntry,
 	hint: string | undefined,
 	maxChars: number,
@@ -164,7 +152,7 @@ function inputAbout(
 	);
 }
 
-export function prepareOutputFile(
+function prepareOutputFile(
 	entry: ViewEntry,
 	target: Pick<PageWriteTarget, "dir" | "sessionId">,
 ): Promise<PreparedToolFile> {
@@ -179,7 +167,7 @@ export function prepareOutputFile(
 	);
 }
 
-export function prepareInputFile(
+function prepareInputFile(
 	input: ToolCallInput,
 	target: Pick<PageWriteTarget, "dir" | "sessionId">,
 ): Promise<PreparedToolFile> {
@@ -223,7 +211,7 @@ export async function prepareEntryToolFiles(
 	return files;
 }
 
-/** 收集预热需要顺手写语义提示的大工具（覆盖全分支，含当前热区）。 */
+/** 只为这批新增冷页里的大工具请求回读提示。 */
 export function collectPrewarmTools(
 	entries: readonly ViewEntry[],
 	config: Config,
@@ -251,13 +239,8 @@ export function collectPrewarmTools(
 					bounds: textBounds(entry.text, maxChars),
 				},
 			});
-		} else if (
-			entry.kind === "assistant" &&
-			config.tools.editInputs &&
-			entry.oversizedInputs?.length
-		) {
+		} else if (entry.kind === "assistant" && entry.oversizedInputs?.length) {
 			for (const input of entry.oversizedInputs) {
-				if (input.signed) continue;
 				seq += 1;
 				items.push({
 					key: toolInputKey(entry.id, input.id),
@@ -274,48 +257,6 @@ export function collectPrewarmTools(
 		}
 	}
 	return items;
-}
-
-/** 构造改写 assistant 大工具输入的 context_edit；完整保留 thinking、签名与非大块。 */
-export function buildAssistantInputEdit(
-	entry: ViewEntry,
-	filesByCallId: ReadonlyMap<string, PreparedToolFile>,
-	hints: Readonly<Record<string, string>> | undefined,
-	config: Config,
-): SessionBoundaryDraft | undefined {
-	if (!entry.assistantContent || !entry.oversizedInputs?.length) {
-		return undefined;
-	}
-	const inputsById = new Map(
-		entry.oversizedInputs.map((input) => [input.id, input]),
-	);
-	let changed = false;
-	const content = entry.assistantContent.map((block) => {
-		if (!isRecord(block) || block.type !== "toolCall") return block;
-		const id = typeof block.id === "string" ? block.id : "";
-		const input = inputsById.get(id);
-		const file = filesByCallId.get(id);
-		if (!input || !file || input.signed || !isRecord(block.arguments)) {
-			return block;
-		}
-		const hint = hints?.[toolInputKey(entry.id, id)];
-		const pointer = archivedLine(
-			config.prompt.toolInputArchived,
-			inputAbout(input, hint, config.index.maxPointerChars),
-			file.path,
-		);
-		const nextArgs = rewriteArguments(block.arguments, input.field, pointer);
-		changed = true;
-		return { ...block, arguments: nextArgs };
-	});
-	if (!changed) return undefined;
-	return {
-		type: "context_edit",
-		targetId: entry.id,
-		replacement: {
-			content: content as ContextEditableContent,
-		},
-	};
 }
 
 function rewriteArguments(

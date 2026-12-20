@@ -141,7 +141,7 @@ describe("workingMemory budget and fallback", () => {
 	it("reports all valid facts as over budget when none fit", () => {
 		expect(
 			workingMemory("goal: a\nprogress: b", 1, undefined, undefined),
-		).toEqual({ memory: undefined, overBudget: 2 });
+		).toEqual({ memory: undefined, overBudget: 2, memoryFields: 2 });
 	});
 
 	it("uses confirmed changes only as a fallback within the same budget", () => {
@@ -172,7 +172,7 @@ describe("workingMemory budget and fallback", () => {
 	});
 
 	it("keeps memory disabled at budget zero", () => {
-		expect(workingMemory("goal: a", 0, "old memory", "request")).toEqual({
+		expect(workingMemory("goal: a", 0, "old memory", ["request"])).toEqual({
 			memory: undefined,
 			overBudget: 0,
 		});
@@ -187,9 +187,10 @@ describe("workingMemory budget and fallback", () => {
 			"- next: 继续 o2",
 			"- decisions: 保留 o3-mini",
 		].join("\n");
-		const result = workingMemory("unknown: x", 1024, previous, "新的请求");
+		const result = workingMemory("unknown: x", 1024, previous, ["新的请求"]);
 		const memory = result.memory ?? "";
 
+		expect(memory).toContain("- request excerpt: 新的请求");
 		expect(memory).toContain("- goal: 旧目标");
 		expect(memory).toContain("- decisions: 保留 o3-mini");
 		expect(memory).not.toContain("旧进展不应沿用");
@@ -207,7 +208,7 @@ describe("workingMemory budget and fallback", () => {
 			"- decisions: 保留旧接口",
 			`- goal: ${"冗长".repeat(200)}`,
 		].join("\n");
-		const result = workingMemory("", 80, old, "继续");
+		const result = workingMemory("", 80, old, ["继续"]);
 		expect(result.memory).toContain("constraints: 只读");
 		expect(result.memory).toContain("decisions: 保留旧接口");
 		expect(result.memory).not.toMatch(/发布|已完成|冗长/);
@@ -219,16 +220,27 @@ describe("workingMemory budget and fallback", () => {
 			`goal: ${"长".repeat(200)}`,
 			64,
 			"- goal: 旧任务",
-			"新请求",
+			["新请求"],
 		);
 		expect(result.memory).toContain("request excerpt: 新请求");
 		expect(result.memory).not.toContain("旧任务");
 		expect(result.overBudget).toBe(1);
 	});
 
+	it("reserves space for the newest request and never revives an older one in its place", () => {
+		const requests = ["很早的任务".repeat(20), "最新任务"];
+		const result = workingMemory("", 40, undefined, requests);
+		expect(result.memory).toContain("request excerpt: 最新任务");
+		expect(result.memory).not.toContain("很早的任务");
+		expect(estimateTokens(result.memory ?? "")).toBeLessThanOrEqual(40);
+		expect(
+			workingMemory("", 40, undefined, requests.toReversed()).memory,
+		).toBeUndefined();
+	});
+
 	it("falls back to the request when old memory has only progress", () => {
 		const previous = `${LEGACY_HEADER}\n- progress: 旧进展`;
-		const result = workingMemory("", 1024, previous, "继续实现");
+		const result = workingMemory("", 1024, previous, ["继续实现"]);
 
 		expect(result.memory).toContain("- request excerpt: 继续实现");
 		expect(result.memory).not.toContain("旧进展");
@@ -239,7 +251,7 @@ describe("workingMemory budget and fallback", () => {
 describe("temporary oN references", () => {
 	it("does not reintroduce a temporary tool ID through the request fallback", () => {
 		expect(
-			workingMemory("", 1024, undefined, "检查 o4 原文").memory,
+			workingMemory("", 1024, undefined, ["检查 o4 原文"]).memory,
 		).toBeUndefined();
 	});
 	it("drops whole facts containing temporary ids or ranges but keeps model names", () => {

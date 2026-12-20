@@ -142,6 +142,7 @@ describe("tail instruction", () => {
 		const tail = buildTailInstruction(["p001  t1-2  u: a"], 512, 48, {
 			prompt: { prewarm: "Prioritize failures.", memory: "Keep blockers." },
 		});
+		expect(tail).toContain("Do not continue the task or call tools.");
 		expect(tail).toContain("Prioritize failures.");
 		expect(tail).toContain("Keep blockers.");
 		expect(tail).not.toContain(DEFAULTS.prompt.prewarm);
@@ -155,15 +156,14 @@ describe("tail instruction", () => {
 		expect(tail).toContain("constraints:");
 	});
 
-	it("omits memory and past constraints for a tools-only request with memory off", () => {
-		const tail = buildTailInstruction([], 0, 60, {
+	it("omits memory and past constraints when memory is off", () => {
+		const tail = buildTailInstruction(["p001  t1-2"], 0, 60, {
 			prompt: DEFAULTS.prompt,
 			toolLines: ["o1  bash(output, 120L)"],
 			previousConstraints: ["Never push"],
 		});
 		expect(tail).toContain("Tools:\no1");
-		expect(tail).not.toContain("Pages:");
-		expect(tail).not.toContain("Page example:");
+		expect(tail).toContain("Pages:\np001");
 		expect(tail).toContain(DEFAULTS.prompt.prewarm);
 		expect(tail).not.toContain(DEFAULTS.prompt.memory);
 		expect(tail).not.toContain("constraints:");
@@ -266,6 +266,27 @@ describe("groupsForPages", () => {
 		expect(groups.map((group) => group.topic)).toEqual([
 			"核对评测基线",
 			"额度耗尽",
+		]);
+	});
+
+	it("rejects standalone console wrapper tags as page and tool hints", () => {
+		const text = [
+			"p001 <console_output>",
+			"p002 有效页提示",
+			"p003 </console_output>",
+			"p004 <console_output>",
+			"p004 后续有效提示",
+			"o1 <console_output>",
+			"o2 有效工具提示",
+			"o3 </console_output>",
+		].join("\n");
+		expect(
+			groupsForPages([ref(1), ref(2), ref(3), ref(4)], text, 60).map(
+				(group) => group.topic,
+			),
+		).toEqual(["t10–15", "有效页提示", "t30–35", "后续有效提示"]);
+		expect([...toolHintsFor(["o1", "o2", "o3"], text, 60)]).toEqual([
+			["o2", "有效工具提示"],
 		]);
 	});
 

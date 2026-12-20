@@ -4,6 +4,12 @@ import type { DirectoryGroup, PageRef } from "./types.ts";
 const HINT =
 	/^(?:(?:[-*+]|\d+[.)])\s+)?(`?)([po]\d+)\1(?:\s*[:：]\s*|\s+)(\S.*)$/;
 
+/** 工具信封独占行的包装标签，例如 codemode 的 console 输出块。 */
+export function isEnvelopeLine(line: string): boolean {
+	const trimmed = line.trim();
+	return trimmed === "<console_output>" || trimmed === "</console_output>";
+}
+
 export function groupsForPages(
 	pages: readonly (PageRef & { hint?: string })[],
 	text: string,
@@ -54,7 +60,7 @@ function hintsFor(
 		const id = match[2].replace(/^p0+(?=\d)/, "p");
 		if (!wanted.has(id) || hints.has(id)) continue;
 		const hint = match[3];
-		if (/^[:：]+$/.test(hint)) continue;
+		if (/^[:：]+$/.test(hint) || isEnvelopeLine(hint)) continue;
 		if (chars(hint) <= maxPointerChars) {
 			hints.set(id, hint);
 		} else if (!shortened.has(id)) {

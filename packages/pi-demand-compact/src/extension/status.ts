@@ -19,10 +19,6 @@ export function toolCount(count: number): string {
 	return `${count} ${count === 1 ? "tool" : "tools"}`;
 }
 
-export function formatTokens(tokens: number): string {
-	return tokens >= 1_024 ? `~${Math.round(tokens / 1_024)}k` : String(tokens);
-}
-
 export function log(
 	ctx: ExtensionContext,
 	config: Config,

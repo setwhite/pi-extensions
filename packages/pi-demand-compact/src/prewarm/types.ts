@@ -47,7 +47,7 @@ export type DirectorySnapshot = {
 	/** 与历史目录分开维护，压缩时只插入最新一份。 */
 	readonly memory?: string;
 	readonly indexRef?: string;
-	/** 存活冷页与卸载项引用的独立工具相对路径（<owner16>/tools/<tool>/<hash8>.md），供 GC 零扫盘保护。 */
+	/** 存活冷页和历史记录引用的独立工具相对路径（<owner16>/tools/<tool>/<hash8>.md），供 GC 零扫盘保护。 */
 	readonly toolFiles?: readonly string[];
 };
 
@@ -57,22 +57,20 @@ export type CompactionInput = {
 	/** 本轮待提交的冷页覆盖到的最后一条原文序号（1 基）。 */
 	readonly coveredTo?: number;
 	readonly usage?: Usage;
-	/** 预热模型为大工具生成的语义回读提示（key -> hint）。 */
-	readonly toolHints?: Readonly<Record<string, string>>;
 };
 
 /** 固定产物可省略写入与计费信息，真实预热必须提供。 */
-export type PrewarmResult = Required<Omit<CompactionInput, "toolHints">> & {
-	/** 当前预热覆盖的工具，含请求过但没拿到提示的项。 */
-	readonly toolKeys: ReadonlySet<string>;
+export type PrewarmResult = Required<CompactionInput> & {
 	readonly stats: {
 		readonly pages: number;
 		readonly pageHits: number;
 		readonly tools: number;
 		readonly toolHits: number;
 		readonly overBudget: number;
+		readonly stopReason: AssistantMessage["stopReason"];
+		readonly hasText: boolean;
+		readonly memoryFields?: number;
 	};
-	readonly toolHints?: Readonly<Record<string, string>>;
 };
 
 export type PrewarmPage = {
@@ -91,7 +89,6 @@ export type PreviousDirectory = DirectorySnapshot & {
 	readonly pending?: PrewarmCommit;
 	/** 本扩展摘要继承的原生摘要；重建目录时仍保留。 */
 	readonly foreignSummary?: string;
-	readonly toolHints?: Readonly<Record<string, string>>;
 };
 
 export type PrewarmJob = {
@@ -104,7 +101,7 @@ export type PrewarmJob = {
 	readonly pages: readonly PrewarmPage[];
 	readonly retainedPages?: readonly PrewarmPage[];
 	readonly lastChange?: string;
-	/** 本次需要顺手写语义提示的大工具（含热区，防滑入冷区时补算）。 */
+	/** 新增冷页中需要回读提示的大工具。 */
 	readonly tools?: readonly PrewarmToolItem[];
 	/** 用本轮拿到的工具提示定稿，先更新冷页指纹再生成目录。 */
 	readonly applyToolHints?: (
@@ -112,7 +109,7 @@ export type PrewarmJob = {
 	) => Promise<readonly PrewarmPage[]>;
 	/** 本次新冷页正文引用到的待写工具文件。 */
 	readonly coldToolFiles?: readonly PreparedToolFile[];
-	/** 本次新冷页正文复用到的已存在工具相对路径（如先前一级卸载）。 */
+	/** 本次新冷页正文复用到的已存在工具相对路径（如宿主已有的引用）。 */
 	readonly referencedToolKeys?: readonly string[];
 	readonly previous: PreviousDirectory;
 	/** 当前分支目录；新建 index 写在这里。 */

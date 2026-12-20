@@ -57,15 +57,15 @@ export async function compact(
 		artifact = state.controller?.readyFor(current.key);
 	}
 	if (!artifact) return skip();
-	const checked = preflight(current, artifact, manual ? "manual" : "auto");
+	const checked = preflight(current, artifact, manual);
 	if (checked.kind === "skip") return skip(checked.message);
 	if (checked.kind === "below" || event.signal.aborted) return { cancel: true };
 
-	const result = await commitArtifact(state, ctx, options, checked);
+	const result = await commitArtifact(state, ctx, checked);
 	if (!result) return { cancel: true };
 	return {
 		compaction: {
-			...result.compaction,
+			...result,
 			tokensBefore: event.preparation.tokensBefore,
 		},
 	};

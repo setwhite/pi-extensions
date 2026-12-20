@@ -31,7 +31,7 @@ export async function planPrewarmPages(
 	const tail = pending.at(-1);
 	const reopen = tail && tail.page.tokens < config.pages.minTokens;
 	const toolFilesByKey = await prepareEntryToolFiles(cold, target, config);
-	const turns = pageTurns(cold, toolFilesByKey, config, previous.toolHints);
+	const turns = pageTurns(cold, toolFilesByKey, config);
 	if (reopen) turns.unshift(...tail.page.turns);
 	const firstPage = reopen
 		? tail.page.number
@@ -149,7 +149,7 @@ function pageTurns(
 	entries: readonly ViewEntry[],
 	toolFiles: ReadonlyMap<string, PreparedToolFile>,
 	config: Config,
-	hints: PreviousDirectory["toolHints"],
+	hints?: Readonly<Record<string, string>>,
 ): PageTurn[] {
 	const ends = cutPoints(entries);
 	ends.push(entries.length);

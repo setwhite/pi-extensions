@@ -29,19 +29,13 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 	watermark.unknown(["tokens", "reserveTokens", "enabled"]);
 
 	const hotZone = root.group("hotZone");
-	hotZone.unknown(["tokens", "maxToolResultTokens"]);
+	hotZone.unknown(["tokens"]);
 
 	const tools = root.group("tools");
 	tools.unknown([
 		"enabled",
 		"maxOutputTokens",
 		"maxInputTokens",
-		"hotZoneTokens",
-		"minSavingsTokens",
-		"targetTokens",
-		"minSavingsRatio",
-		"targetRatio",
-		"editInputs",
 		"excludeTools",
 	]);
 
@@ -109,11 +103,6 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 		},
 		hotZone: {
 			tokens: hotZone.integer("tokens", DEFAULTS.hotZone.tokens, 1),
-			maxToolResultTokens: hotZone.integer(
-				"maxToolResultTokens",
-				DEFAULTS.hotZone.maxToolResultTokens,
-				1,
-			),
 		},
 		tools: {
 			enabled: tools.boolean("enabled", DEFAULTS.tools.enabled),
@@ -127,29 +116,6 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 				DEFAULTS.tools.maxInputTokens,
 				1,
 			),
-			hotZoneTokens: tools.integer(
-				"hotZoneTokens",
-				DEFAULTS.tools.hotZoneTokens,
-				0,
-			),
-			minSavingsTokens: tools.integer(
-				"minSavingsTokens",
-				DEFAULTS.tools.minSavingsTokens,
-				1,
-			),
-			targetTokens: tools.integer(
-				"targetTokens",
-				DEFAULTS.tools.targetTokens,
-				1,
-			),
-			minSavingsRatio: tools.ratio(
-				"minSavingsRatio",
-				DEFAULTS.tools.minSavingsRatio,
-				0,
-				1,
-			),
-			targetRatio: tools.ratio("targetRatio", DEFAULTS.tools.targetRatio, 0, 1),
-			editInputs: tools.boolean("editInputs", DEFAULTS.tools.editInputs),
 			excludeTools: tools.stringList(
 				"excludeTools",
 				DEFAULTS.tools.excludeTools,

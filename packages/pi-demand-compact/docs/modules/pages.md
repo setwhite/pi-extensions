@@ -2,8 +2,8 @@
 
 - `planPages` 优先按完整轮次切页；开启 `splitByUserTurn` 时，过软下限 `minTokens` 后在用户轮起始封页（跳过 `other` 元数据条目判断起始角色），超 `maxTokens` / `maxBytes` / `maxLines`（硬上限 48 KiB、1900 行）时兜底切分。单轮过大先按条目拆分，单条过大再按 Unicode 码点切分正文。跨页条目沿用同一 t 编号，按 part 编号拼接。`preparePageFile` 渲染页内容并计算路径和指纹。这两步不写盘，也不推进页号。
 - 页头 task 与页清单摘录共用 `userExcerpt`：把 user 消息的连续空白压成一行，按 Unicode 码点截断（task 60 字，摘录取 `index.maxAnchorChars`）。`pageMarkers` 只取 `part=1` 的 `user` 摘录，工具名跳过 `assistant` 与 `other`；`readPageListEntry` 按同规则从页文件正文重建，忽略续卷片段与 metadata。
-- `tool.ts` 负责大工具输入输出的独立落盘，路径为 `<session8>/<owner16>/tools/<toolName>/<hash8>.md`（工具名白名单清洗，内容哈希 8 位）。`writePreparedToolFile` 遇同名文件核对字节，冲突时报错。owner16 取完整会话 ID 的 SHA-256 前 16 位；UUIDv7 前 8 位是时间前缀，同前缀会话会共享目录并互相清理，旧版共享工具目录不参与清理。写入幂等且不消耗 `pNNN` 页号。
-- 连续预热保留待写页及其计划，未满尾页可以参与下轮合排。`writePreparedPage` 按原目标写入同一份内容，不重新渲染或计算指纹。直接卸载工具结果时，`writePage` 串联这两步。
+- `tool.ts` 负责冷页大工具输入输出的独立落盘，路径为 `<session8>/<owner16>/tools/<toolName>/<hash8>.md`（工具名白名单清洗，内容哈希 8 位）；热区消息不改写。`writePreparedToolFile` 遇同名文件核对字节，冲突时报错。owner16 取完整会话 ID 的 SHA-256 前 16 位；UUIDv7 前 8 位是时间前缀，同前缀会话会共享目录并互相清理，旧版共享工具目录不参与清理。写入幂等且不消耗 `pNNN` 页号。
+- 连续预热保留待写页及其计划，未满尾页可以参与下轮合排。`writePreparedPage` 按原目标写入同一份内容，不重新渲染或计算指纹。`writePage` 串联这两步。
 - 页和索引通过同目录临时文件排他发布。已有文件内容相同则复用，不改修改时间；内容不同则报错，不覆盖。
 - `<session8>/.next-page` 用临时文件替换。写页后中断时，下一轮从现存文件恢复页号。
 - 删除过期页前，确保 `.next-page` 和 `.next-page-floor` 都超过待删的最大页号。分配页号时取两份记录、现存页和本轮目录给出的最大值。单份记录损坏时另一份仍可用，下次清理前会修复。旧会话无需补文件。

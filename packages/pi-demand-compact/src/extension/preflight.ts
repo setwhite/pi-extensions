@@ -2,33 +2,23 @@ import { estimateTokens } from "../pages/index.ts";
 import { planCompaction } from "../plan/index.ts";
 import type { CompactionInput } from "../prewarm/index.ts";
 import { summaryOf } from "./details.ts";
-import { estimatePointerTokens } from "./offload.ts";
 import { type Snapshot, uncoveredEntries } from "./project.ts";
 
-type Mode = "settle" | "manual" | "auto";
-
-/** 两个入口共用准入和压缩内容；只有回合边界事件能同时提交 context_edit。 */
+/** 手动压缩只绕过水位线，保留与自动压缩相同的热区和冷页覆盖检查。 */
 export function preflight(
 	snapshot: Snapshot,
 	artifact: CompactionInput,
-	mode: Mode,
+	manual = false,
 ) {
 	const { config, entries, contextWindow, history } = snapshot;
-	const { pages } = artifact.directory;
 	const summary = summaryOf(snapshot.branch, artifact.directory);
-	const samplePath = pages.at(-1)?.path;
 	const result = planCompaction({
 		config,
 		entries,
 		contextWindow,
 		usageTokens: history,
 		summaryTokens: estimateTokens(summary),
-		pointerTokens:
-			mode === "settle" && samplePath !== undefined
-				? estimatePointerTokens(config, samplePath)
-				: undefined,
-		manual: mode === "manual",
-		allowOffload: mode === "settle",
+		manual,
 	});
 	if (result.kind === "below") return result;
 	if (result.kind === "skip") {

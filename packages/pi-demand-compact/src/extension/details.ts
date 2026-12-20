@@ -53,16 +53,14 @@ function previousDirectory(branch: readonly SessionEntry[]): PreviousDirectory {
 	};
 }
 
-/** 清理时不能只看当前分支。刚生成的草稿或一级换出清单还不在宿主会话中。 */
+/** 清理时要保护所有分支和还未写入会话的压缩草稿。 */
 export function* referencedPaths(
 	entries: readonly SessionEntry[],
-	draft?: ReturnType<typeof detailsOf>,
-	extraToolFiles: readonly string[] = [],
+	draft: ReturnType<typeof detailsOf>,
 ): Iterable<string> {
-	if (draft) yield* directoryPaths(draft);
-	for (const key of extraToolFiles) yield key;
+	yield* directoryPaths(draft);
 	for (const entry of entries) {
-		// 宿主先持久化替换指针，再追加压缩记录。中断或一级换出时只有前者。
+		// 宿主的 context_edit 也可能独立引用归档文件。
 		if (entry.type === "context_edit" && entry.replacement !== null) {
 			const text = contentText(entry.replacement.content);
 			yield* pageNamesIn(text);
@@ -110,7 +108,6 @@ export function prewarmDirectory(
 				...base.directory,
 				ours: true,
 				pending: base.commit,
-				toolHints: base.toolHints,
 			}
 		: previousDirectory(branch);
 	return {
@@ -162,20 +159,21 @@ function memoryOffset(
 	return foreign ? foreign.length + (foreign.endsWith("\n") ? 0 : 1) : 0;
 }
 
-export function detailsOf(
-	{ pages, groups, indexRef, memory, toolFiles }: DirectorySnapshot,
-	written: readonly PageRef[],
-	extraToolFiles: readonly string[] = [],
-) {
-	const allTools = [...new Set([...(toolFiles ?? []), ...extraToolFiles])];
+export function detailsOf({
+	pages,
+	groups,
+	indexRef,
+	memory,
+	toolFiles,
+}: DirectorySnapshot) {
 	return {
 		kind: KIND,
 		version: VERSION,
-		pages: uniquePages([...pages, ...written]),
+		pages: uniquePages(pages),
 		groups,
 		...(indexRef === undefined ? {} : { indexRef }),
 		...(memory ? { memory } : {}),
-		...(allTools.length > 0 ? { toolFiles: allTools } : {}),
+		...(toolFiles?.length ? { toolFiles } : {}),
 	};
 }
 
