@@ -10,8 +10,8 @@ import {
 	listNetwork,
 	markAction,
 	networkRequest,
-	releaseCapture,
-	resetCapture,
+	releaseWindowCapture,
+	resetWindowCapture,
 	startCapture,
 } from "./capture.js";
 import { sendCommand } from "./input/debugger.js";
@@ -32,11 +32,10 @@ import { waitFor } from "./page/waitFor.js";
 import { listTabs, navigateTab } from "./tabs.js";
 import {
 	attachCandidates,
-	attachUserTab,
+	attachUserWindow,
 	cleanupAutomation,
 	closeSessionTab,
 	createTarget,
-	detachUserTab,
 	switchTarget,
 	targetFor,
 } from "./target.js";
@@ -116,30 +115,22 @@ export const routes = new Map([
 		({ sessionKey, tabId } = {}) => closeSessionTab({ sessionKey, tabId }),
 	],
 	[
-		"tab.candidates",
+		"window.candidates",
 		async ({ sessionKey } = {}) => ({
-			tabs: await attachCandidates({ sessionKey }),
+			windows: await attachCandidates({ sessionKey }),
 		}),
 	],
 	[
-		"tab.attach",
-		async ({ sessionKey, tabId, expectedUrl } = {}) => {
-			const { tab, replaced } = await attachUserTab({
+		"window.attach",
+		async ({ sessionKey, windowId, expectedUrl } = {}) => {
+			const { replaced, ...attached } = await attachUserWindow({
 				sessionKey,
-				tabId,
+				windowId,
 				expectedUrl,
 			});
-			if (replaced !== undefined) await releaseCapture(replaced);
-			await resetCapture(tab.id);
-			return tab;
-		},
-	],
-	[
-		"tab.detach",
-		async ({ sessionKey } = {}) => {
-			const { tabId } = await detachUserTab({ sessionKey });
-			if (tabId !== undefined) await releaseCapture(tabId);
-			return { detached: tabId ?? null };
+			if (replaced !== undefined) await releaseWindowCapture(replaced);
+			await resetWindowCapture(windowId);
+			return attached;
 		},
 	],
 	[
@@ -275,7 +266,8 @@ export const routes = new Map([
 		"automation.cleanup",
 		async ({ sessionKey, closeOwnTabs } = {}) => {
 			const result = await cleanupAutomation({ sessionKey, closeOwnTabs });
-			if (result.released !== undefined) await releaseCapture(result.released);
+			if (result.releasedWindow !== undefined)
+				await releaseWindowCapture(result.releasedWindow);
 			return { closed: result.closed };
 		},
 	],

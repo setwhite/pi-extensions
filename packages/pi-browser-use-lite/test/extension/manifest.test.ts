@@ -94,6 +94,7 @@ describe("background 入口", () => {
 		await expect(import(entry.href)).resolves.toBeDefined();
 
 		expect(chrome.alarms.onAlarm.addListener).toHaveBeenCalledTimes(1);
+		expect(chrome.windows.onRemoved.addListener).toHaveBeenCalledTimes(1);
 
 		// 唤醒后把 alarm 续上，service worker 下次还能再醒。
 		const listener = chrome.alarms.onAlarm.addListener.mock.calls[0]?.[0] as
@@ -149,6 +150,7 @@ describe("台账随浏览器会话作废", () => {
 			storage: {
 				"target.tabId.s1": 5,
 				"target.owned.s1": [5],
+				"target.attachedWindow.s1": { windowId: 8 },
 				"tabs.windowId.s1": 9,
 				"capture.logs.5": { console: [] },
 			},

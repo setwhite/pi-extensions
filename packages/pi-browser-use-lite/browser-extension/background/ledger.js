@@ -22,18 +22,27 @@ export async function removeRecord(key) {
 }
 
 /**
+ * 带某个前缀的所有键值对。
+ * @param {string} prefix 键前缀
+ * @returns {Promise<Array<[string, unknown]>>} 各键值对，同一个键只算一次
+ */
+export async function entriesWithPrefix(prefix) {
+	const entries = new Map();
+	for (const area of [chrome.storage.session, chrome.storage.local]) {
+		const stored = await area.get(null);
+		for (const [key, value] of Object.entries(stored ?? {}))
+			if (key.startsWith(prefix)) entries.set(key, value);
+	}
+	return [...entries.entries()];
+}
+
+/**
  * 带某个前缀的所有键的值。
  * @param {string} prefix 键前缀
  * @returns {Promise<unknown[]>} 各键的值，同一个键只算一次
  */
 export async function valuesWithPrefix(prefix) {
-	const values = new Map();
-	for (const area of [chrome.storage.session, chrome.storage.local]) {
-		const stored = await area.get(null);
-		for (const [key, value] of Object.entries(stored ?? {}))
-			if (key.startsWith(prefix)) values.set(key, value);
-	}
-	return [...values.values()];
+	return (await entriesWithPrefix(prefix)).map(([, value]) => value);
 }
 
 /**

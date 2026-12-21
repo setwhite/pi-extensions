@@ -373,42 +373,63 @@ it("调试器已经摘掉时不再发 init script 的清理命令", async () => 
 	).toHaveLength(0);
 });
 
-it("tab.list 把接管的用户标签加进结果，哪怕它在别的窗口", async () => {
+it("tab.list 把接管窗口里的标签加进结果，按窗口分别查询并去重", async () => {
 	const stub = stubTabsChrome({ windowId: 9 });
-	stub.store["target.attached.s1"] = { tabId: 5 };
-	stub.tabs.query.mockResolvedValueOnce([
-		{ id: 3, active: true, windowId: 9, title: "own", url: "https://own/" },
-	]);
-	stub.tabs.get.mockResolvedValueOnce({
-		id: 5,
-		active: false,
-		windowId: 1,
-		title: "user",
-		url: "https://user/",
+	stub.store["target.attachedWindow.s1"] = { windowId: 3 };
+	stub.tabs.query.mockImplementation(async (spec: { windowId?: number }) => {
+		if (spec.windowId === 9)
+			return [
+				{
+					id: 3,
+					active: true,
+					windowId: 9,
+					title: "own",
+					url: "https://own/",
+				},
+			];
+		if (spec.windowId === 3)
+			return [
+				{
+					id: 5,
+					active: true,
+					windowId: 3,
+					title: "user",
+					url: "https://user/",
+				},
+				{
+					id: 6,
+					active: false,
+					windowId: 3,
+					title: "other",
+					url: "https://other/",
+				},
+			];
+		return [];
 	});
 
 	const tabs = await listTabs({ sessionKey: "s1" });
 
-	expect(stub.tabs.get).toHaveBeenCalledWith(5);
+	expect(stub.tabs.query).toHaveBeenCalledWith({ windowId: 9 });
+	expect(stub.tabs.query).toHaveBeenCalledWith({ windowId: 3 });
 	expect(tabs).toStrictEqual([
 		{ id: 3, active: true, title: "own", url: "https://own/" },
-		{ id: 5, active: false, title: "user", url: "https://user/" },
+		{ id: 5, active: true, title: "user", url: "https://user/" },
+		{ id: 6, active: false, title: "other", url: "https://other/" },
 	]);
 });
 
-it("tab.list 不重复列本窗口里的接管标签，标签已关时忽略", async () => {
-	const stub = stubTabsChrome({ windowId: 9 });
-	stub.store["target.attached.s1"] = { tabId: 5 };
+it("tab.list 还没有本会话窗口时也能列出接管窗口里的标签", async () => {
+	const stub = stubTabsChrome();
+	stub.store["target.attachedWindow.s1"] = { windowId: 3 };
 	stub.tabs.query.mockResolvedValueOnce([
-		{ id: 5, active: true, windowId: 9, title: "own", url: "https://own/" },
+		{ id: 5, active: true, windowId: 3, title: "user", url: "https://user/" },
 	]);
 
 	const tabs = await listTabs({ sessionKey: "s1" });
-	expect(tabs).toHaveLength(1);
-	expect(stub.tabs.get).not.toHaveBeenCalled();
 
-	stub.store["target.attached.s1"] = { tabId: 6 };
-	stub.tabs.query.mockResolvedValueOnce([]);
-	stub.tabs.get.mockRejectedValueOnce(new Error("No tab with id 6"));
-	expect(await listTabs({ sessionKey: "s1" })).toStrictEqual([]);
+	expect(stub.tabs.query).toHaveBeenCalledTimes(1);
+	expect(stub.tabs.query).toHaveBeenCalledWith({ windowId: 3 });
+	expect(tabs).toStrictEqual([
+		{ id: 5, active: true, title: "user", url: "https://user/" },
+	]);
 });

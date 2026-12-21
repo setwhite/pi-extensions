@@ -26,21 +26,24 @@ interface TargetModule {
 	cleanupAutomation: (params: {
 		sessionKey?: string;
 		closeOwnTabs?: boolean;
-	}) => Promise<{ closed: number[]; released?: number }>;
+	}) => Promise<{ closed: number[]; releasedWindow?: number }>;
 	attachCandidates: (params: {
 		sessionKey?: string;
-	}) => Promise<Array<{ id: number; title: string; url: string }>>;
-	attachUserTab: (params: {
+	}) => Promise<
+		Array<{ id: number; title: string; url: string; httpTabs: number }>
+	>;
+	attachUserWindow: (params: {
 		sessionKey?: string;
-		tabId?: number;
+		windowId?: number;
 		expectedUrl?: string;
 	}) => Promise<{
+		windowId: number;
 		tab: { id: number; active: boolean; title: string; url: string };
+		httpTabs: number;
 		replaced?: number;
 	}>;
-	detachUserTab: (params: {
-		sessionKey?: string;
-	}) => Promise<{ tabId?: number }>;
+	forgetClosedWindow: (windowId?: number) => Promise<void>;
+	isTabControlled: (tabId?: number) => Promise<boolean>;
 }
 
 const {
@@ -50,8 +53,9 @@ const {
 	closeSessionTab,
 	cleanupAutomation,
 	attachCandidates,
-	attachUserTab,
-	detachUserTab,
+	attachUserWindow,
+	forgetClosedWindow,
+	isTabControlled,
 } = (await import(extensionUrl("target.js"))) as TargetModule;
 
 /**
@@ -60,7 +64,12 @@ const {
  */
 function liveBrowser(stub: TabsChromeStub, initial: Tab[] = []) {
 	const open = new Map<number, Tab>(initial.map((tab) => [tab.id, tab]));
-	const windows = new Set<number>([1]);
+	const windows = new Set<number>([
+		1,
+		...initial.flatMap((tab) =>
+			Number.isInteger(tab.windowId) ? [tab.windowId as number] : [],
+		),
+	]);
 	let nextTab = 100;
 	let nextWindow = 500;
 	stub.tabs.query.mockImplementation(async (spec: { windowId?: number } = {}) =>
@@ -428,220 +437,230 @@ it("质量: 缺 sessionKey 或 action 时抛明确错误", async () => {
 	);
 });
 
-it("attach: 候选只列其他窗口的 HTTP(S) 页面，排除本会话窗口与其他会话的 target", async () => {
+it("attach: 候选只列含 HTTP(S) 标签且不受任何会话控制的窗口", async () => {
 	const stub = stubTabsChrome();
 	const { open } = liveBrowser(stub, [
 		{ id: 5, active: true, windowId: 1, title: "User A", url: "https://a/" },
 		{ id: 6, active: false, windowId: 1, title: "Blank", url: "about:blank" },
+		{ id: 7, active: false, windowId: 2, title: "User B", url: "http://b/" },
+		{ id: 8, active: true, windowId: 2, title: "User C", url: "https://c/" },
+		{ id: 9, active: true, windowId: 3, title: "Attached", url: "https://d/" },
+		{ id: 10, active: true, windowId: 4, title: "Dirty", url: "https://e/" },
 	]);
-	const own = await targetFor({ sessionKey: "s1", action: "page.navigate" });
-	const other = await targetFor({ sessionKey: "s2", action: "page.navigate" });
-	open.set(30, {
-		id: 30,
-		active: false,
-		windowId: 1,
-		title: "Other session",
-		url: "https://other/",
+	await targetFor({ sessionKey: "s1", action: "page.navigate" });
+	await targetFor({ sessionKey: "s2", action: "page.navigate" });
+	await attachUserWindow({
+		sessionKey: "s2",
+		windowId: 3,
+		expectedUrl: "https://d/",
 	});
-	stub.localStore["target.tabId.s2"] = 30;
-	stub.store["target.tabId.s2"] = 30;
-	// 未建过窗口的会话也能列出候选。
-	open.set(7, {
-		id: 7,
-		active: false,
-		windowId: 1,
-		title: "User B",
-		url: "http://b/",
-	});
+	// s2 的 target 被拖进窗口 4：窗口 4 含其他会话控制的标签，整窗排除。
+	const targetTab = open.get(9);
+	if (targetTab !== undefined) open.set(9, { ...targetTab, windowId: 4 });
 
 	const candidates = await attachCandidates({ sessionKey: "fresh" });
 
 	expect(candidates).toStrictEqual([
-		{ id: 5, title: "User A", url: "https://a/" },
-		{ id: 7, title: "User B", url: "http://b/" },
+		{ id: 1, title: "User A", url: "https://a/", httpTabs: 1 },
+		{ id: 2, title: "User C", url: "https://c/", httpTabs: 2 },
 	]);
-	expect(candidates.some((tab) => tab.id === own)).toBe(false);
-	expect(candidates.some((tab) => tab.id === other)).toBe(false);
-	expect(candidates.some((tab) => tab.id === 30)).toBe(false);
 });
 
-it("attach: 确认后把用户标签设成 target 并记接管，不加入 owned", async () => {
+it("attach: 确认后把窗口设为本会话接管范围，默认操作活动 HTTP(S) 标签，不加入 owned", async () => {
 	const stub = stubTabsChrome();
 	const { open } = liveBrowser(stub, [
-		{ id: 5, active: true, windowId: 1, title: "User", url: "https://user/" },
+		{ id: 5, active: false, windowId: 1, title: "A", url: "https://a/" },
+		{ id: 6, active: true, windowId: 1, title: "B", url: "https://b/" },
 	]);
 	const created = await targetFor({
 		sessionKey: "s1",
 		action: "page.navigate",
 	});
 
-	const result = await attachUserTab({
+	const result = await attachUserWindow({
 		sessionKey: "s1",
-		tabId: 5,
-		expectedUrl: "https://user/",
+		windowId: 1,
+		expectedUrl: "https://b/",
 	});
 
 	expect(result).toStrictEqual({
-		tab: { id: 5, active: true, title: "User", url: "https://user/" },
+		windowId: 1,
+		tab: { id: 6, active: true, title: "B", url: "https://b/" },
+		httpTabs: 2,
 	});
-	expect(stub.localStore["target.attached.s1"]).toStrictEqual({ tabId: 5 });
-	expect(stub.localStore["target.tabId.s1"]).toBe(5);
+	expect(stub.localStore["target.attachedWindow.s1"]).toStrictEqual({
+		windowId: 1,
+	});
+	expect(stub.localStore["target.tabId.s1"]).toBe(6);
 	expect(stub.localStore["target.owned.s1"]).toStrictEqual([created]);
 	expect(await targetFor({ sessionKey: "s1", action: "page.snapshot" })).toBe(
-		5,
+		6,
 	);
-	expect(open.get(5)?.active).toBe(true);
-	expect(stub.tabs.update).not.toHaveBeenCalled();
-
-	// 接管标签在用户自己的窗口里，按窗口校验的 switch 仍不能碰它；close 也必须先 detach。
+	// 窗口受控，里面不是 target 的标签也算受控；switch 可以切到它。
+	expect(await isTabControlled(5)).toBe(true);
+	await switchTarget({ sessionKey: "s1", tabId: 5 });
+	expect(stub.store["target.tabId.s1"]).toBe(5);
+	// 接管窗口里的用户标签不能关。
 	await expect(closeSessionTab({ sessionKey: "s1", tabId: 5 })).rejects.toThrow(
-		/^bad_args: cannot close attached user tab 5/,
+		/^bad_args: cannot close user tab 5 in the attached window/,
 	);
 	expect(open.has(5)).toBe(true);
+	// 本会话自己的标签仍可切回。
+	await switchTarget({ sessionKey: "s1", tabId: created });
+	expect(await targetFor({ sessionKey: "s1", action: "page.snapshot" })).toBe(
+		created,
+	);
 });
 
-it("attach: 地址变化、窗口内标签、非 HTTP(S) 与其他会话标签都拒绝且不写台账", async () => {
+it("attach: 接管窗口的活动标签不是网页时取第一个 HTTP(S) 标签", async () => {
+	const stub = stubTabsChrome();
+	liveBrowser(stub, [
+		{ id: 5, active: false, windowId: 1, title: "A", url: "https://a/" },
+		{ id: 6, active: true, windowId: 1, title: "Blank", url: "about:blank" },
+	]);
+
+	const result = await attachUserWindow({
+		sessionKey: "s1",
+		windowId: 1,
+		expectedUrl: "https://a/",
+	});
+
+	expect(result.tab.id).toBe(5);
+	expect(result.httpTabs).toBe(1);
+});
+
+it("attach: 地址变化、窗口已关、本会话窗口、已控窗口、无网页窗口与含受控标签的窗口都拒绝", async () => {
 	const stub = stubTabsChrome();
 	const { open } = liveBrowser(stub, [
 		{ id: 5, active: true, windowId: 1, title: "User", url: "https://user/" },
+		{ id: 6, active: false, windowId: 1, title: "Blank", url: "about:blank" },
+		{ id: 7, active: true, windowId: 2, title: "Other", url: "https://other/" },
+		{ id: 9, active: true, windowId: 3, title: "Blank", url: "about:blank" },
 		{
-			id: 6,
-			active: false,
-			windowId: 1,
-			title: "Javascript",
-			url: "javascript:void 0",
+			id: 10,
+			active: true,
+			windowId: 4,
+			title: "Dirty",
+			url: "https://dirty/",
 		},
 	]);
 	const own = await targetFor({ sessionKey: "s1", action: "page.navigate" });
-	const other = await targetFor({ sessionKey: "s2", action: "page.navigate" });
+	await targetFor({ sessionKey: "s2", action: "page.navigate" });
+	await attachUserWindow({
+		sessionKey: "s2",
+		windowId: 2,
+		expectedUrl: "https://other/",
+	});
+	// s2 的 target 被拖进窗口 4：窗口 4 含其他会话控制的标签。
+	const moved = open.get(7);
+	if (moved !== undefined) open.set(7, { ...moved, windowId: 4 });
 	const ownTab = open.get(own);
-	const otherTab = open.get(other);
 	if (ownTab !== undefined) open.set(own, { ...ownTab, url: "https://own/" });
-	if (otherTab !== undefined)
-		open.set(other, { ...otherTab, url: "https://other/" });
+	const ownWindow = stub.store["tabs.windowId.s1"] as number;
 	const cases: Array<[Record<string, unknown>, RegExp]> = [
 		[
-			{ sessionKey: "s1", tabId: 5, expectedUrl: "https://changed/" },
-			/^bad_args: the selected tab changed before attach/,
+			{ sessionKey: "s1", windowId: 1, expectedUrl: "https://changed/" },
+			/^bad_args: the selected window changed before attach/,
 		],
 		[
-			{ sessionKey: "s1", tabId: 6, expectedUrl: "javascript:void 0" },
-			/^bad_args: only http\(s\) tabs can be attached/,
+			{ sessionKey: "s1", windowId: 999, expectedUrl: "https://user/" },
+			/^tab_not_found: window 999 is no longer open/,
 		],
 		[
-			{ sessionKey: "s1", tabId: own, expectedUrl: "https://own/" },
-			/^bad_args: pick a tab outside this session's automation window/,
+			{ sessionKey: "s1", windowId: ownWindow, expectedUrl: "https://own/" },
+			/^bad_args: pick a window outside this session's automation window/,
 		],
 		[
-			{ sessionKey: "s1", tabId: other, expectedUrl: "https://other/" },
-			/^bad_args: tab \d+ is already controlled by a session/,
+			{ sessionKey: "s1", windowId: 2, expectedUrl: "https://other/" },
+			/^bad_args: window 2 is already controlled by a session/,
 		],
 		[
-			{ sessionKey: "s1", tabId: 999, expectedUrl: "https://gone/" },
-			/^tab_not_found: tab 999 is no longer open/,
+			{ sessionKey: "s1", windowId: 3, expectedUrl: "https://blank/" },
+			/^bad_args: window has no http\(s\) tabs to attach/,
+		],
+		[
+			{ sessionKey: "s1", windowId: 4, expectedUrl: "https://dirty/" },
+			/^bad_args: window 4 contains a tab already controlled by a session/,
+		],
+		[
+			{ sessionKey: "s1", windowId: 1.5, expectedUrl: "https://user/" },
+			/^bad_args: windowId must be an integer/,
 		],
 	];
 
 	for (const [params, pattern] of cases)
-		await expect(attachUserTab(params)).rejects.toThrow(pattern);
+		await expect(attachUserWindow(params)).rejects.toThrow(pattern);
 
-	expect(stub.localStore["target.attached.s1"]).toBeUndefined();
+	expect(stub.localStore["target.attachedWindow.s1"]).toBeUndefined();
 	expect(stub.localStore["target.tabId.s1"]).toBe(own);
 	expect(open.has(5)).toBe(true);
 	expect(open.has(6)).toBe(true);
 });
 
-it("attach: 换接管另一个标签时返回旧标签 id，新标签成为 target", async () => {
+it("attach: 再次执行接管另一个窗口时返回旧窗口 id，旧窗口标签不再受控，新窗口成为范围", async () => {
 	const stub = stubTabsChrome();
 	liveBrowser(stub, [
 		{ id: 5, active: true, windowId: 1, title: "A", url: "https://a/" },
-		{ id: 6, active: false, windowId: 1, title: "B", url: "https://b/" },
+		{ id: 6, active: false, windowId: 2, title: "B", url: "https://b/" },
 	]);
-	await attachUserTab({
+	await attachUserWindow({
 		sessionKey: "s1",
-		tabId: 5,
+		windowId: 1,
 		expectedUrl: "https://a/",
 	});
 
-	const result = await attachUserTab({
+	const result = await attachUserWindow({
 		sessionKey: "s1",
-		tabId: 6,
+		windowId: 2,
 		expectedUrl: "https://b/",
 	});
 
-	expect(result.replaced).toBe(5);
-	expect(stub.localStore["target.attached.s1"]).toStrictEqual({ tabId: 6 });
-	expect(stub.localStore["target.tabId.s1"]).toBe(6);
-});
-
-it("detach: 只清接管与 target，不关用户标签；没接管时是空结果", async () => {
-	const stub = stubTabsChrome();
-	const { open } = liveBrowser(stub, [
-		{ id: 5, active: true, windowId: 1, title: "User", url: "https://user/" },
-	]);
-	await attachUserTab({
-		sessionKey: "s1",
-		tabId: 5,
-		expectedUrl: "https://user/",
+	expect(result.replaced).toBe(1);
+	expect(result.windowId).toBe(2);
+	expect(result.tab.id).toBe(6);
+	expect(stub.localStore["target.attachedWindow.s1"]).toStrictEqual({
+		windowId: 2,
 	});
-
-	const result = await detachUserTab({ sessionKey: "s1" });
-
-	expect(result).toStrictEqual({ tabId: 5 });
-	expect(open.has(5)).toBe(true);
-	expect(stub.tabs.remove).not.toHaveBeenCalled();
-	expect(stub.store["target.attached.s1"]).toBeUndefined();
-	expect(stub.store["target.tabId.s1"]).toBeUndefined();
-	await expect(
-		targetFor({ sessionKey: "s1", action: "page.snapshot" }),
-	).rejects.toThrow(/^no_target: /);
-	expect(await detachUserTab({ sessionKey: "s1" })).toStrictEqual({});
+	expect(stub.localStore["target.tabId.s1"]).toBe(6);
+	expect(await isTabControlled(5)).toBe(false);
+	expect(await isTabControlled(6)).toBe(true);
 });
 
-it("detach: target 已指向本窗口标签时只释放接管，保留 target", async () => {
+it("close: 接管窗口里本会话创建的标签仍可关，用户标签不行", async () => {
 	const stub = stubTabsChrome();
 	const { open } = liveBrowser(stub, [
 		{ id: 5, active: true, windowId: 1, title: "User", url: "https://user/" },
 	]);
 	const own = await targetFor({ sessionKey: "s1", action: "page.navigate" });
-	await attachUserTab({
+	await attachUserWindow({
 		sessionKey: "s1",
-		tabId: 5,
+		windowId: 1,
 		expectedUrl: "https://user/",
 	});
-	// 本会话窗口里的另一个标签可被 switch 切回，接管仍保留。
-	const local = open.get(own);
-	if (local !== undefined) open.set(own, { ...local, url: "https://own/" });
-	await switchTarget({ sessionKey: "s1", tabId: own });
+	// 用户把本会话创建的标签拖进接管窗口。
+	const ownTab = open.get(own);
+	if (ownTab !== undefined) open.set(own, { ...ownTab, windowId: 1 });
 
-	// 即使 target 切回本窗口，别的会话也不能再接管同一个用户标签。
-	expect(
-		(await attachCandidates({ sessionKey: "s2" })).some((tab) => tab.id === 5),
-	).toBe(false);
-	await expect(
-		attachUserTab({
-			sessionKey: "s2",
-			tabId: 5,
-			expectedUrl: "https://user/",
-		}),
-	).rejects.toThrow(/^bad_args: tab 5 is already controlled by a session/);
+	await closeSessionTab({ sessionKey: "s1", tabId: own });
 
-	expect(await detachUserTab({ sessionKey: "s1" })).toStrictEqual({ tabId: 5 });
-	expect(stub.store["target.attached.s1"]).toBeUndefined();
-	expect(stub.store["target.tabId.s1"]).toBe(own);
+	expect(open.has(own)).toBe(false);
+	await expect(closeSessionTab({ sessionKey: "s1", tabId: 5 })).rejects.toThrow(
+		/^bad_args: cannot close user tab 5 in the attached window/,
+	);
 	expect(open.has(5)).toBe(true);
 });
 
-it("createTarget: 用户把接管标签关掉后，新 target 建起来时清掉旧接管记录", async () => {
+it("createTarget: 用户把接管窗口关掉后，新 target 建起来时清掉旧接管记录", async () => {
 	const stub = stubTabsChrome();
-	const { open } = liveBrowser(stub, [
+	const { open, windows } = liveBrowser(stub, [
 		{ id: 5, active: true, windowId: 1, title: "User", url: "https://user/" },
 	]);
-	await attachUserTab({
+	await attachUserWindow({
 		sessionKey: "s1",
-		tabId: 5,
+		windowId: 1,
 		expectedUrl: "https://user/",
 	});
+	windows.delete(1);
 	open.delete(5);
 
 	const created = await createTarget({
@@ -651,18 +670,18 @@ it("createTarget: 用户把接管标签关掉后，新 target 建起来时清掉
 
 	expect(created).not.toBe(5);
 	expect(stub.localStore["target.tabId.s1"]).toBe(created);
-	expect(stub.localStore["target.attached.s1"]).toBeUndefined();
+	expect(stub.localStore["target.attachedWindow.s1"]).toBeUndefined();
 });
 
-it("cleanup: 会话结束释放接管标签但永远不关，同时照常关自有标签", async () => {
+it("cleanup: 会话结束只释放接管窗口不关用户标签，同时照常关自有标签", async () => {
 	const stub = stubTabsChrome();
 	const { open } = liveBrowser(stub, [
 		{ id: 5, active: true, windowId: 1, title: "User", url: "https://user/" },
 	]);
 	const own = await targetFor({ sessionKey: "s1", action: "page.navigate" });
-	await attachUserTab({
+	await attachUserWindow({
 		sessionKey: "s1",
-		tabId: 5,
+		windowId: 1,
 		expectedUrl: "https://user/",
 	});
 
@@ -671,15 +690,83 @@ it("cleanup: 会话结束释放接管标签但永远不关，同时照常关自�
 		closeOwnTabs: true,
 	});
 
-	expect(result).toStrictEqual({ closed: [own], released: 5 });
+	expect(result).toStrictEqual({ closed: [own], releasedWindow: 1 });
 	expect(open.has(own)).toBe(false);
 	expect(open.has(5)).toBe(true);
 	expect(stub.tabs.remove).toHaveBeenCalledWith([own]);
 	for (const key of [
 		"target.tabId.s1",
 		"target.owned.s1",
-		"target.attached.s1",
+		"target.attachedWindow.s1",
 		"tabs.windowId.s1",
 	])
 		expect(stub.localStore[key]).toBeUndefined();
+	expect(await isTabControlled(5)).toBe(false);
+});
+
+it("cleanup: closeOwnTabs 为 false 时接管窗口只释放不关任何标签", async () => {
+	const stub = stubTabsChrome();
+	const { open } = liveBrowser(stub, [
+		{ id: 5, active: true, windowId: 1, title: "User", url: "https://user/" },
+	]);
+	const own = await targetFor({ sessionKey: "s1", action: "page.navigate" });
+	await attachUserWindow({
+		sessionKey: "s1",
+		windowId: 1,
+		expectedUrl: "https://user/",
+	});
+
+	const result = await cleanupAutomation({
+		sessionKey: "s1",
+		closeOwnTabs: false,
+	});
+
+	expect(result).toStrictEqual({ closed: [], releasedWindow: 1 });
+	expect(open.has(own)).toBe(true);
+	expect(open.has(5)).toBe(true);
+	expect(stub.tabs.remove).not.toHaveBeenCalled();
+});
+
+it("forgetClosedWindow: 窗口关闭后清掉接管记录与失效的 target", async () => {
+	const stub = stubTabsChrome();
+	const { open, windows } = liveBrowser(stub, [
+		{ id: 5, active: true, windowId: 1, title: "User", url: "https://user/" },
+	]);
+	await attachUserWindow({
+		sessionKey: "s1",
+		windowId: 1,
+		expectedUrl: "https://user/",
+	});
+	windows.delete(1);
+	open.delete(5);
+
+	await forgetClosedWindow(1);
+
+	expect(stub.store["target.attachedWindow.s1"]).toBeUndefined();
+	expect(stub.localStore["target.attachedWindow.s1"]).toBeUndefined();
+	expect(stub.store["target.tabId.s1"]).toBeUndefined();
+});
+
+it("forgetClosedWindow: target 已切回本会话窗口时只清接管记录", async () => {
+	const stub = stubTabsChrome();
+	const { open, windows } = liveBrowser(stub, [
+		{ id: 5, active: true, windowId: 1, title: "User", url: "https://user/" },
+	]);
+	const own = await targetFor({ sessionKey: "s1", action: "page.navigate" });
+	await attachUserWindow({
+		sessionKey: "s1",
+		windowId: 1,
+		expectedUrl: "https://user/",
+	});
+	await switchTarget({ sessionKey: "s1", tabId: own });
+	windows.delete(1);
+	open.delete(5);
+
+	await forgetClosedWindow(1);
+
+	expect(stub.store["target.attachedWindow.s1"]).toBeUndefined();
+	expect(stub.store["target.tabId.s1"]).toBe(own);
+	expect(await targetFor({ sessionKey: "s1", action: "page.snapshot" })).toBe(
+		own,
+	);
 });

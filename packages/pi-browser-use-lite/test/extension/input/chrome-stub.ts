@@ -33,7 +33,11 @@ export interface ChromeStub {
 		query: Mock;
 		onRemoved: { addListener: Mock };
 	};
-	windows: { get: Mock; update: Mock };
+	windows: {
+		get: Mock;
+		update: Mock;
+		onRemoved: { addListener: Mock; removeListener: Mock };
+	};
 	scripting: { executeScript: Mock };
 	runtime: {
 		getURL: Mock;
@@ -53,6 +57,8 @@ export interface ChromeStub {
 	emitDetach: (source: { tabId?: number }, reason: string) => void;
 	/** 向已注册的 tabs.onRemoved 监听器报一次关闭。 */
 	emitTabRemoved: (tabId: number) => void;
+	/** 向已注册的 windows.onRemoved 监听器报一次关闭。 */
+	emitWindowRemoved: (windowId: number) => void;
 	/** 向已注册的 onEvent 监听器发一条调试器事件。 */
 	emit: (
 		source: { tabId?: number; targetId?: string },
@@ -180,12 +186,21 @@ export function stubChrome(options: StubOptions = {}): ChromeStub {
 			return [{ result: 1 }] as unknown;
 		}),
 	};
+	const windowRemovedListeners = new Set<(windowId: number) => void>();
 	const windows = {
 		get: vi.fn(async (id: number) => ({
 			id,
 			state: options.windowState ?? "normal",
 		})),
 		update: vi.fn(async () => ({})),
+		onRemoved: {
+			addListener: vi.fn((listener: (windowId: number) => void) => {
+				windowRemovedListeners.add(listener);
+			}),
+			removeListener: vi.fn((listener: (windowId: number) => void) => {
+				windowRemovedListeners.delete(listener);
+			}),
+		},
 	};
 	const removedListeners = new Set<(tabId: number) => void>();
 	const tabs = {
@@ -252,6 +267,9 @@ export function stubChrome(options: StubOptions = {}): ChromeStub {
 		tabs,
 		emitTabRemoved: (tabId: number) => {
 			for (const listener of [...removedListeners]) listener(tabId);
+		},
+		emitWindowRemoved: (windowId: number) => {
+			for (const listener of [...windowRemovedListeners]) listener(windowId);
 		},
 		windows,
 		scripting,

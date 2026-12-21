@@ -48,8 +48,8 @@ vi.mock(extensionUrl("capture.js"), () => ({
 	listConsole: vi.fn(async () => ({ records: [{ level: "log" }] })),
 	listNetwork: vi.fn(async () => ({ records: [{ id: "r1" }] })),
 	networkRequest: vi.fn(async () => ({ id: "r1", responseBody: "body" })),
-	releaseCapture: vi.fn(async () => true),
-	resetCapture: vi.fn(async () => {}),
+	releaseWindowCapture: vi.fn(async () => {}),
+	resetWindowCapture: vi.fn(async () => {}),
 }));
 
 vi.mock(extensionUrl("target.js"), () => ({
@@ -59,12 +59,13 @@ vi.mock(extensionUrl("target.js"), () => ({
 	closeSessionTab: vi.fn(async () => ({ closed: 9 })),
 	cleanupAutomation: vi.fn(async () => ({ closed: [7] })),
 	attachCandidates: vi.fn(async () => [
-		{ id: 8, title: "User", url: "https://user/" },
+		{ id: 5, title: "User", url: "https://user/", httpTabs: 2 },
 	]),
-	attachUserTab: vi.fn(async () => ({
+	attachUserWindow: vi.fn(async () => ({
+		windowId: 5,
 		tab: { id: 8, active: true, title: "User", url: "https://user/" },
+		httpTabs: 2,
 	})),
-	detachUserTab: vi.fn(async () => ({ tabId: 8 })),
 }));
 
 vi.mock(extensionUrl("page/waitFor.js"), () => ({
@@ -170,12 +171,12 @@ it("AC7: automation.cleanup 走 cleanupAutomation", async () => {
 	expect(result).toEqual({ closed: [7] });
 });
 
-it("cleanup: 释放了接管标签时一起清日志与调试器，不把内部字段放进结果", async () => {
+it("cleanup: 释放了接管窗口时一起清窗口日志与调试器，不把内部字段放进结果", async () => {
 	const target = await moduleOf("target.js");
 	const capture = await moduleOf("capture.js");
 	target.cleanupAutomation?.mockResolvedValueOnce({
 		closed: [7],
-		released: 8,
+		releasedWindow: 11,
 	});
 
 	const result = await dispatch("automation.cleanup", {
@@ -183,79 +184,66 @@ it("cleanup: 释放了接管标签时一起清日志与调试器，不把内部�
 		closeOwnTabs: true,
 	});
 
-	expect(capture.releaseCapture).toHaveBeenCalledWith(8);
+	expect(capture.releaseWindowCapture).toHaveBeenCalledWith(11);
 	expect(result).toStrictEqual({ closed: [7] });
 });
 
-it("tab.candidates 返回候选清单信封", async () => {
+it("window.candidates 返回候选窗口信封", async () => {
 	const target = await moduleOf("target.js");
 
-	const result = await dispatch("tab.candidates", { sessionKey: "s1" });
+	const result = await dispatch("window.candidates", { sessionKey: "s1" });
 
 	expect(target.attachCandidates).toHaveBeenCalledWith({ sessionKey: "s1" });
 	expect(result).toEqual({
-		tabs: [{ id: 8, title: "User", url: "https://user/" }],
+		windows: [{ id: 5, title: "User", url: "https://user/", httpTabs: 2 }],
 	});
 });
 
-it("tab.attach 清旧接管与目标标签的日志，回标签本身", async () => {
+it("window.attach 换窗口时释放旧窗口日志与调试器，重新接管时清窗口日志，回接管结果", async () => {
 	const target = await moduleOf("target.js");
 	const capture = await moduleOf("capture.js");
 	const attached = { id: 8, active: true, title: "User", url: "https://user/" };
-	target.attachUserTab?.mockResolvedValueOnce({ tab: attached, replaced: 5 });
+	target.attachUserWindow?.mockResolvedValueOnce({
+		windowId: 5,
+		tab: attached,
+		httpTabs: 2,
+		replaced: 3,
+	});
 
-	const result = await dispatch("tab.attach", {
+	const result = await dispatch("window.attach", {
 		sessionKey: "s1",
-		tabId: 8,
+		windowId: 5,
 		expectedUrl: "https://user/",
 	});
 
-	expect(target.attachUserTab).toHaveBeenCalledWith({
+	expect(target.attachUserWindow).toHaveBeenCalledWith({
 		sessionKey: "s1",
-		tabId: 8,
+		windowId: 5,
 		expectedUrl: "https://user/",
 	});
-	expect(capture.releaseCapture).toHaveBeenCalledWith(5);
-	expect(capture.resetCapture).toHaveBeenCalledWith(8);
-	expect(result).toStrictEqual(attached);
+	expect(capture.releaseWindowCapture).toHaveBeenCalledWith(3);
+	expect(capture.resetWindowCapture).toHaveBeenCalledWith(5);
+	expect(result).toStrictEqual({ windowId: 5, tab: attached, httpTabs: 2 });
 });
 
-it("tab.attach 首次接管时不清别人的日志，但要清待接管标签的旧日志", async () => {
+it("window.attach 首次接管时不清别人的日志，但要清待接管窗口的旧日志", async () => {
 	const target = await moduleOf("target.js");
 	const capture = await moduleOf("capture.js");
 	const attached = { id: 8, active: true, title: "User", url: "https://user/" };
-	target.attachUserTab?.mockResolvedValueOnce({ tab: attached });
+	target.attachUserWindow?.mockResolvedValueOnce({
+		windowId: 5,
+		tab: attached,
+		httpTabs: 2,
+	});
 
-	await dispatch("tab.attach", {
+	await dispatch("window.attach", {
 		sessionKey: "s1",
-		tabId: 8,
+		windowId: 5,
 		expectedUrl: "https://user/",
 	});
 
-	expect(capture.releaseCapture).not.toHaveBeenCalled();
-	expect(capture.resetCapture).toHaveBeenCalledWith(8);
-});
-
-it("tab.detach 释放接管标签的日志与调试器，回 removed id", async () => {
-	const target = await moduleOf("target.js");
-	const capture = await moduleOf("capture.js");
-
-	const result = await dispatch("tab.detach", { sessionKey: "s1" });
-
-	expect(target.detachUserTab).toHaveBeenCalledWith({ sessionKey: "s1" });
-	expect(capture.releaseCapture).toHaveBeenCalledWith(8);
-	expect(result).toStrictEqual({ detached: 8 });
-});
-
-it("tab.detach 没有接管标签时不清任何日志，回 null", async () => {
-	const target = await moduleOf("target.js");
-	const capture = await moduleOf("capture.js");
-	target.detachUserTab?.mockResolvedValueOnce({});
-
-	const result = await dispatch("tab.detach", { sessionKey: "s1" });
-
-	expect(capture.releaseCapture).not.toHaveBeenCalled();
-	expect(result).toStrictEqual({ detached: null });
+	expect(capture.releaseWindowCapture).not.toHaveBeenCalled();
+	expect(capture.resetWindowCapture).toHaveBeenCalledWith(5);
 });
 
 it("AC8: tab.new 走 createTarget，回标签 id", async () => {

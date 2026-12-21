@@ -25,6 +25,8 @@ interface CaptureModule {
 	) => Promise<Record<string, unknown>>;
 	resetCapture: (tabId: number) => Promise<void>;
 	releaseCapture: (tabId: number) => Promise<boolean>;
+	releaseWindowCapture: (windowId: number) => Promise<void>;
+	resetWindowCapture: (windowId: number) => Promise<void>;
 }
 
 /**
@@ -670,4 +672,62 @@ it("releaseCapture 在标签不再被跟踪时清日志并摘掉调试器", asyn
 
 	expect((await capture.listConsole(7)).records).toEqual([]);
 	expect(stub.debugger.detach).toHaveBeenCalledWith({ tabId: 7 });
+});
+
+it("releaseCapture 保留接管窗口里不是 target 的标签，释放窗口后才摘掉", async () => {
+	const { stub, capture } = await setup(7, {
+		storage: { "target.attachedWindow.s1": { windowId: 1 } },
+	});
+
+	expect(await capture.releaseCapture(8)).toBe(false);
+	expect(stub.debugger.detach).not.toHaveBeenCalled();
+
+	await (
+		stub.storage.session.remove as unknown as (key: string) => Promise<void>
+	)("target.attachedWindow.s1");
+
+	expect(await capture.releaseCapture(8)).toBe(true);
+	expect(stub.debugger.detach).toHaveBeenCalledWith({ tabId: 8 });
+});
+
+it("resetWindowCapture 清掉窗口内标签的旧日志但不摘调试器", async () => {
+	const { stub, capture } = await setup(7);
+	stub.tabs.query.mockResolvedValueOnce([
+		{ id: 7, windowId: 1, active: true, title: "", url: "https://a/" },
+	]);
+	await capture.startCapture(7);
+	stub.emit({ tabId: 7 }, "Runtime.consoleAPICalled", {
+		type: "log",
+		args: [{ value: "old" }],
+		timestamp: 1,
+	});
+
+	await capture.resetWindowCapture(1);
+
+	expect(stub.tabs.query).toHaveBeenCalledWith({ windowId: 1 });
+	expect((await capture.listConsole(7)).records).toEqual([]);
+	expect(stub.debugger.detach).not.toHaveBeenCalled();
+});
+
+it("releaseWindowCapture 释放窗口里不再受控的标签", async () => {
+	const { stub, capture } = await setup(7, {
+		storage: { "target.attachedWindow.s1": { windowId: 1 } },
+	});
+	stub.tabs.query.mockResolvedValueOnce([
+		{ id: 7, windowId: 1, active: true, title: "", url: "https://a/" },
+		{ id: 8, windowId: 1, active: false, title: "", url: "https://b/" },
+	]);
+	await capture.startCapture(7);
+	await (
+		stub.storage.session.remove as unknown as (key: string) => Promise<void>
+	)("target.attachedWindow.s1");
+	await (
+		stub.storage.session.remove as unknown as (key: string) => Promise<void>
+	)("target.tabId.s1");
+
+	await capture.releaseWindowCapture(1);
+
+	expect(stub.tabs.query).toHaveBeenCalledWith({ windowId: 1 });
+	expect(stub.debugger.detach).toHaveBeenCalledWith({ tabId: 7 });
+	expect(stub.debugger.detach).toHaveBeenCalledWith({ tabId: 8 });
 });

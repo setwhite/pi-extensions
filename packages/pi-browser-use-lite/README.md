@@ -59,7 +59,7 @@ Authorize the tools, then ask for something that needs your session:
 Open the dashboard tab and read the three account balances.
 ```
 
-The model lists tabs with `chrome_tab`, picks the one you named, and reads it with `chrome_see`. Every session gets its own browser window, so the tools never touch your own tabs unless you explicitly attach one with `/chrome attach`.
+The model lists tabs with `chrome_tab`, picks the one you named, and reads it with `chrome_see`. Every session gets its own browser window, so the tools never touch your own tabs unless you explicitly attach one of your windows with `/chrome attach`.
 
 The check that costs nothing is `/chrome status`: it prints one `field: value` line per field, and `connected: yes` means the bridge sees the extension. When `connected` is `no`, the reply also prints the directory to load and the three install steps.
 
@@ -77,7 +77,7 @@ A session runs through these steps:
 flowchart TD
   A["/chrome authorize on<br/>or policy.authorizeOnStart: true"] --> B["five chrome_* tools<br/>join the model's tool list"]
   B --> C["tool call: act / see / tab / vision / cdp"]
-  C --> D["this session's own window and target<br/>(plus a tab you explicitly attach)"]
+  C --> D["this session's own window and target<br/>(plus a user window you explicitly attach)"]
   D --> E["local bridge; the Chrome extension<br/>picks the command up by polling /next"]
   E --> F["the action runs in the page"]
   F --> G["result, or error with class and optional hint"]
@@ -87,7 +87,7 @@ flowchart TD
 ```
 
 1. **Authorize the tools.** The five tools are inactive by default. `/chrome authorize on` puts them into the model's tool list and `/chrome authorize off` removes them again.
-2. **Each session drives its own window.** The session gets its own browser window and target, separate from your own tabs; the tools never touch the tabs you opened unless you run `/chrome attach` and confirm a tab. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true (the default). An attached tab is only released and never closed; `/chrome detach` does the same earlier.
+2. **Each session drives its own window.** The session gets its own browser window and target, separate from your own tabs; the tools never touch the tabs you opened unless you run `/chrome attach` and confirm a window. The session can then drive the HTTP(S) tabs in that window, including tabs opened there later, and switch between them with `chrome_tab`. Run `/chrome attach` again to move to another window. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true (the default). Your tabs are only released and never closed.
 3. **A call crosses the local bridge.** The pi extension posts a command to the bridge; the companion Chrome extension picks it up by polling `/next` and dispatches it to the page. Commands can queue for up to 120 seconds. The execution timeout starts at pickup.
 4. **Five tools, one job each.** `chrome_act` interacts (navigate, click, type, fill, press, hover, drag, scroll, upload, eval, wait, batch), `chrome_see` reads snapshots (with text search and paging) and console or network logs (filterable to the last action), `chrome_tab` lists, opens, switches and closes tabs, `chrome_vision` saves a screenshot under `screenshot.dir` and returns its path, and `chrome_cdp` sends raw CDP calls.
 5. **Input is trusted; reads are not emulated.** Click and key input goes through trusted CDP events, so pages that reject synthetic events still react. The window opens unfocused; when a click or key targets a hidden page, the extension turns on focus emulation so Chrome accepts it without raising the window. Reads never enable it. Scroll reports actual movement. Visible tabs correct short wheel movements; hidden tabs scroll directly and verify the position in up to three attempts. Refs check control identity and draft state before acting, so a replaced row or user-edited field fails instead of clicking the wrong element or overwriting input.
@@ -180,8 +180,7 @@ The CDP result comes back unchanged, cut at `output.evalChars`.
 | `/chrome status` | Print the bridge and session state. |
 | `/chrome authorize on` | Put the five tools into the model's tool list. |
 | `/chrome authorize off` | Take them out again. |
-| `/chrome attach` | Pick and confirm an HTTP(S) tab in another window to drive as this session's target. Never closes it. |
-| `/chrome detach` | Release the attached user tab without closing it. |
+| `/chrome attach` | Pick and confirm a user window with HTTP(S) tabs to drive in this session. Run again to switch to another window; your tabs are never closed. |
 
 `/chrome status` prints these fields:
 

@@ -1,8 +1,12 @@
 import { onCommitted } from "./capture.js";
 import { dispatch } from "./dispatch.js";
 import { forgetPrefixes } from "./ledger.js";
-import { ATTACHED_KEY_PREFIX, WINDOW_KEY_PREFIX } from "./tabs.js";
-import { OWNED_KEY_PREFIX, TARGET_KEY_PREFIX } from "./target.js";
+import { ATTACHED_WINDOW_KEY_PREFIX, WINDOW_KEY_PREFIX } from "./tabs.js";
+import {
+	forgetClosedWindow,
+	OWNED_KEY_PREFIX,
+	TARGET_KEY_PREFIX,
+} from "./target.js";
 import { ensurePortDefault, startTransport } from "./transport.js";
 
 const POLL_ALARM_NAME = "pi-browser-use:poll";
@@ -51,7 +55,7 @@ async function onBrowserStart() {
 		await forgetPrefixes([
 			TARGET_KEY_PREFIX,
 			OWNED_KEY_PREFIX,
-			ATTACHED_KEY_PREFIX,
+			ATTACHED_WINDOW_KEY_PREFIX,
 			WINDOW_KEY_PREFIX,
 		]);
 	} catch (error) {
@@ -67,7 +71,15 @@ function onPollAlarm(alarm) {
 	onWake();
 }
 
+/** 用户关掉窗口后，清掉指向它的接管记录。 */
+function onWindowRemoved(windowId) {
+	void forgetClosedWindow(windowId).catch((error) => {
+		console.warn("could not forget the closed window:", error);
+	});
+}
+
 chrome.webNavigation.onCommitted.addListener(onCommitted);
+chrome.windows.onRemoved.addListener(onWindowRemoved);
 chrome.runtime.onInstalled.addListener(onInstalled);
 chrome.runtime.onStartup.addListener(onBrowserStart);
 chrome.alarms.onAlarm.addListener(onPollAlarm);

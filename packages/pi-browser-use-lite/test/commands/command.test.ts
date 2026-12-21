@@ -77,15 +77,15 @@ function commandOf(
 	};
 }
 
-it("AC2: 不带参数时列出 4 个子命令，不含 doctor 与 onboard", async () => {
+it("AC2: 不带参数时列出 3 个子命令，不含 detach、doctor 与 onboard", async () => {
 	const { run } = commandOf(fakeBridge());
 
 	const text = await run("");
 
 	expect(text).toContain("/chrome authorize on|off");
 	expect(text).toContain("/chrome attach");
-	expect(text).toContain("/chrome detach");
 	expect(text).toContain("/chrome status");
+	expect(text).not.toContain("/chrome detach");
 	expect(text).not.toContain("doctor");
 	expect(text).not.toContain("onboard");
 });
@@ -207,12 +207,7 @@ it("入口: /chrome 注册进扩展，打印走 ui.notify", async () => {
 	const text = await runCommand("chrome", "");
 
 	expect(text).toBe(
-		[
-			"/chrome authorize on|off",
-			"/chrome attach",
-			"/chrome detach",
-			"/chrome status",
-		].join("\n"),
+		["/chrome authorize on|off", "/chrome attach", "/chrome status"].join("\n"),
 	);
 });
 
@@ -231,7 +226,6 @@ it("补全: 空前缀列全部子命令，去掉 on|off 的写法", () => {
 		"authorize on",
 		"authorize off",
 		"attach",
-		"detach",
 		"status",
 	]);
 });
@@ -267,11 +261,11 @@ it("入口: /chrome 注册了参数补全", async () => {
 });
 
 const CANDIDATES = [
-	{ id: 11, title: "First", url: "https://first/" },
-	{ id: 22, title: "Second", url: "https://second/" },
+	{ id: 11, title: "First", url: "https://first/", httpTabs: 2 },
+	{ id: 22, title: "Second", url: "https://second/", httpTabs: 1 },
 ];
-const FIRST_LABEL = "#11 First — https://first/";
-const SECOND_LABEL = "#22 Second — https://second/";
+const FIRST_LABEL = "window #11 — 2 HTTP(S) tabs — First — https://first/";
+const SECOND_LABEL = "window #22 — 1 HTTP(S) tab — Second — https://second/";
 
 function attachUi(choice: string | undefined, confirmed: boolean) {
 	const select = vi.fn(async (_title: string, _options: string[]) => choice);
@@ -327,15 +321,15 @@ it("attach: 没有 sessionKey 时不发命令", async () => {
 	expect(bridge.send).not.toHaveBeenCalled();
 });
 
-it("attach: 没有候选标签时给出空结果", async () => {
-	const bridge = fakeBridge({}, async () => ({ tabs: [] }));
+it("attach: 没有候选窗口时给出空结果", async () => {
+	const bridge = fakeBridge({}, async () => ({ windows: [] }));
 	const { run } = commandOf(bridge);
 	await run("authorize on");
 	const { select, confirm, ui } = attachUi(SECOND_LABEL, true);
 
 	const text = await run("attach", { sessionKey: "s1", ui });
 
-	expect(text).toBe("no attachable HTTP(S) tabs");
+	expect(text).toBe("no attachable HTTP(S) windows");
 	expect(select).not.toHaveBeenCalled();
 	expect(confirm).not.toHaveBeenCalled();
 	expect(bridge.send).toHaveBeenCalledTimes(1);
@@ -346,7 +340,7 @@ it("attach: 用户取消选择或确认时不发 attach，目标不变", async (
 		[undefined, true, false],
 		[SECOND_LABEL, false, true],
 	] as const) {
-		const bridge = fakeBridge({}, async () => ({ tabs: CANDIDATES }));
+		const bridge = fakeBridge({}, async () => ({ windows: CANDIDATES }));
 		const target = {
 			get: vi.fn(() => undefined),
 			set: vi.fn(),
@@ -366,17 +360,16 @@ it("attach: 用户取消选择或确认时不发 attach，目标不变", async (
 	}
 });
 
-it("attach: 只把用户选中的标签报回，并写入会话目标", async () => {
+it("attach: 只把用户选中的窗口报回，并写入会话目标", async () => {
 	const sent: Array<[string, unknown]> = [];
 	const bridge = fakeBridge({}, async (action, params) => {
 		sent.push([action, params]);
-		if (action === "tab.candidates") return { tabs: CANDIDATES };
-		if (action === "tab.attach")
+		if (action === "window.candidates") return { windows: CANDIDATES };
+		if (action === "window.attach")
 			return {
-				id: 22,
-				title: "Second",
-				url: "https://second/",
-				active: true,
+				windowId: 22,
+				tab: { id: 220, active: true, title: "Second", url: "https://second/" },
+				httpTabs: 1,
 			};
 		throw new Error(`unexpected action ${action}`);
 	});
@@ -394,30 +387,31 @@ it("attach: 只把用户选中的标签报回，并写入会话目标", async ()
 	expect(text).toBe(`attached: ${SECOND_LABEL}`);
 	expect(text).not.toContain("First");
 	expect(select).toHaveBeenCalledWith(
-		"Choose a tab to attach to this Pi session:",
+		"Choose a window to attach to this Pi session:",
 		[FIRST_LABEL, SECOND_LABEL],
 	);
 	expect(confirm.mock.calls[0]?.[1]).toContain(SECOND_LABEL);
 	expect(confirm.mock.calls[0]?.[1]).not.toContain("First");
+	expect(confirm.mock.calls[0]?.[1]).toContain("switching windows");
 	expect(sent).toStrictEqual([
-		["tab.candidates", { sessionKey: "s1" }],
+		["window.candidates", { sessionKey: "s1" }],
 		[
-			"tab.attach",
-			{ sessionKey: "s1", tabId: 22, expectedUrl: "https://second/" },
+			"window.attach",
+			{ sessionKey: "s1", windowId: 22, expectedUrl: "https://second/" },
 		],
 	]);
-	expect(target.set).toHaveBeenCalledWith(22);
+	expect(target.set).toHaveBeenCalledWith(220);
 });
 
-it("attach: 页面在确认后变化时报告扩展错误，不写目标", async () => {
+it("attach: 窗口在确认后变化时报告扩展错误，不写目标", async () => {
 	const bridge = fakeBridge({}, async (action) => {
-		if (action === "tab.candidates") return { tabs: CANDIDATES };
+		if (action === "window.candidates") return { windows: CANDIDATES };
 		throw {
 			details: {
 				error: {
 					class: "tab_not_found",
 					message:
-						"the selected tab changed before attach; run /chrome attach again",
+						"the selected window changed before attach; run /chrome attach again",
 				},
 			},
 		};
@@ -434,54 +428,7 @@ it("attach: 页面在确认后变化时报告扩展错误，不写目标", async
 	const text = await run("attach", { sessionKey: "s1", ui });
 
 	expect(text).toBe(
-		"tab_not_found: the selected tab changed before attach; run /chrome attach again",
+		"tab_not_found: the selected window changed before attach; run /chrome attach again",
 	);
 	expect(target.set).not.toHaveBeenCalled();
-});
-
-it("detach: 未授权也能释放，只清目标不关标签", async () => {
-	const bridge = fakeBridge({}, async () => ({ detached: 42 }));
-	const target = {
-		get: vi.fn(() => 42),
-		set: vi.fn(),
-		clear: vi.fn(),
-	};
-	const { policy, run } = commandOf(bridge, { target });
-
-	expect(policy.authorized).toBe(false);
-	const text = await run("detach", { sessionKey: "s1" });
-
-	expect(text).toBe("detached: 42 (tab left open)");
-	expect(bridge.send).toHaveBeenCalledWith("tab.detach", { sessionKey: "s1" });
-	expect(target.clear).toHaveBeenCalledTimes(1);
-});
-
-it("detach: 没有接管标签时说没有，不清目标", async () => {
-	const bridge = fakeBridge({}, async () => ({ detached: null }));
-	const target = {
-		get: vi.fn(() => 42),
-		set: vi.fn(),
-		clear: vi.fn(),
-	};
-	const { run } = commandOf(bridge, { target });
-
-	const text = await run("detach", { sessionKey: "s1" });
-
-	expect(text).toBe("no attached tab");
-	expect(target.clear).not.toHaveBeenCalled();
-});
-
-it("detach: 桥未连上或缺 sessionKey 时不发命令", async () => {
-	const offline = commandOf(fakeBridge({ connected: false }));
-	expect(await offline.run("detach", { sessionKey: "s1" })).toContain(
-		"bridge_unreachable: no extension is connected",
-	);
-	expect(offline.policy.authorized).toBe(false);
-
-	const bridge = fakeBridge();
-	const online = commandOf(bridge);
-	expect(await online.run("detach", {})).toBe(
-		"bad_args: sessionKey is required",
-	);
-	expect(bridge.send).not.toHaveBeenCalled();
 });

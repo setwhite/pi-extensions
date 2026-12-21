@@ -236,8 +236,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | 命令 | 作用 |
 |---|---|
 | `/chrome authorize on`、`off` | 开关授权。`on` 只改策略，不看扩展连没连上，也不打印连接状态；连接与装扩展的三步由 `status` 报 |
-| `/chrome attach` | 已授权且有交互 UI 时，列出其他窗口的 HTTP(S) 标签（排除所有会话控制的标签），用户选择并确认后接管为当前 target |
-| `/chrome detach` | 释放当前会话接管的用户标签；不关标签，target 指向它时一并清掉 |
+| `/chrome attach` | 已授权且有交互 UI 时，列出含 HTTP(S) 标签且未被任何会话控制的窗口，用户选择并确认后接管整个窗口：窗口里的 HTTP(S) 标签都能操作，之后新开的也算；默认 target 是活动 HTTP(S) 标签。再次执行换窗口并释放旧窗口；用户标签永不关闭 |
 | `/chrome status` | 报版本、授权、桥角色、端口、连接状态、在途命令数、本会话 target。不探测页面 |
 
 没有 `doctor`，没有 `onboard`。诊断信息由错误消息给出。装扩展的步骤由 `status` 在未连接时打印。
@@ -246,7 +245,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 见 [ARCHITECTURE.md](../ARCHITECTURE.md) §1.2。`background/` 是 ES 模块，`page/` 两个文件自包含。
 
-以下动作不进工具面，只由内部调用：`tab.version`（连接握手时对版本号）、`tab.candidates` / `tab.attach` / `tab.detach`（`/chrome attach` 与 `detach`）、`automation.cleanup`（会话结束）。
+以下动作不进工具面，只由内部调用：`tab.version`（连接握手时对版本号）、`window.candidates` / `window.attach`（`/chrome attach`）、`automation.cleanup`（会话结束）。
 
 ### 非功能
 

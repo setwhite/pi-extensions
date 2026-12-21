@@ -1,6 +1,6 @@
 /**
- * `/chrome` 命令：authorize、attach、detach 与 status。
- * 只有 attach/detach 会发浏览器命令；attach 必须由已授权且有交互 UI 的用户选择并确认页面。
+ * `/chrome` 命令：authorize、attach 与 status。
+ * 只有 attach 会发浏览器命令；attach 必须由已授权且有交互 UI 的用户选择并确认窗口。
  * 子命令文本由 {@link ChromeCommand.run} 返回，打印交给入口的 ui.notify。
  */
 
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { Bridge } from "../bridge/index.ts";
 import type { SessionPolicy } from "../policy/index.ts";
 
-/** 命令层用到的桥：起桥、问状态与 attach/detach 的内部命令。 */
+/** 命令层用到的桥：起桥、问状态与 attach 的内部命令。 */
 export type ChromeBridge = Pick<Bridge, "start" | "describe" | "send">;
 
 /** 命令层读写的会话 target，与 tools/exec 的 SessionTarget 结构一致。 */
@@ -35,7 +35,7 @@ export interface ChromeCommandDeps {
 	bridge: ChromeBridge;
 	/** 宿主版本，用 `HOST_VERSION`。 */
 	hostVersion: string;
-	/** 本会话的自动化 target。attach 写、detach 清、status 读。 */
+	/** 本会话的自动化 target。attach 写、status 读。 */
 	target?: CommandTarget;
 	/** 兼容只读的调用方：没有 target 对象时用来报告状态。 */
 	targetId?: () => number | undefined;
@@ -57,7 +57,6 @@ export const INSTALL_STEPS = [
 const SUBCOMMANDS = [
 	"/chrome authorize on|off",
 	"/chrome attach",
-	"/chrome detach",
 	"/chrome status",
 ].join("\n");
 
@@ -72,8 +71,7 @@ export interface ChromeCompletion {
 const COMPLETIONS: ReadonlyArray<readonly [string, string]> = [
 	["authorize on", "unlock the tools for this session"],
 	["authorize off", "lock the tools until the next authorize on"],
-	["attach", "choose one user HTTP(S) tab to control in this session"],
-	["detach", "release the attached user tab without closing it"],
+	["attach", "choose one user window to control in this session"],
 	["status", "print host, extension, authorization, bridge and target state"],
 ];
 
@@ -98,8 +96,7 @@ export function createChromeCommand(deps: ChromeCommandDeps): ChromeCommand {
 			if (trimmed === "") return SUBCOMMANDS;
 			const [verb, value] = trimmed.split(/\s+/);
 			if (verb === "authorize") return toggleAuthorize(deps, value);
-			if (verb === "attach") return attachTab(deps, context);
-			if (verb === "detach") return detachTab(deps, context);
+			if (verb === "attach") return attachWindow(deps, context);
 			if (verb === "status") return statusOf(deps);
 			return `bad_args: unknown subcommand: ${trimmed}\nhint: run /chrome for the list`;
 		},
@@ -125,7 +122,14 @@ async function toggleAuthorize(
 	return "authorized: on";
 }
 
-interface TabCandidate {
+interface WindowCandidate {
+	id: number;
+	title: string;
+	url: string;
+	httpTabs: number;
+}
+
+interface TabInfo {
 	id: number;
 	title: string;
 	url: string;
@@ -133,9 +137,10 @@ interface TabCandidate {
 
 /**
  * 用户显式接管：只在已授权且有交互 UI 时打开选择与确认对话框。
- * 候选清单只给用户看；任何失败或成功文本都只提到选中的标签，不回显其他页面。
+ * 候选清单只给用户看；任何失败或成功文本都只提到选中的窗口，不回显其他窗口。
+ * 再次执行会接管另一个窗口并释放旧窗口，因此不提供 detach。
  */
-async function attachTab(
+async function attachWindow(
 	deps: ChromeCommandDeps,
 	context: ChromeCommandContext,
 ): Promise<string> {
@@ -148,18 +153,18 @@ async function attachTab(
 	if (!(await deps.bridge.describe()).connected)
 		return "bridge_unreachable: no extension is connected\nhint: run /chrome status";
 
-	let candidates: TabCandidate[];
+	let candidates: WindowCandidate[];
 	try {
-		candidates = candidatesOf(
-			await deps.bridge.send("tab.candidates", { sessionKey }),
+		candidates = windowsOf(
+			await deps.bridge.send("window.candidates", { sessionKey }),
 		);
 	} catch (cause) {
 		return commandError(cause);
 	}
-	if (candidates.length === 0) return "no attachable HTTP(S) tabs";
-	const labels = candidates.map(candidateLabel);
+	if (candidates.length === 0) return "no attachable HTTP(S) windows";
+	const labels = candidates.map(windowLabel);
 	const choice = await ui.select(
-		"Choose a tab to attach to this Pi session:",
+		"Choose a window to attach to this Pi session:",
 		labels,
 	);
 	if (choice === undefined) return "attach cancelled";
@@ -167,47 +172,35 @@ async function attachTab(
 	if (selected === undefined) return "attach cancelled";
 	if (!deps.policy.authorized) return lockedText();
 	const confirmed = await ui.confirm(
-		"Attach this tab?",
+		"Attach this window?",
 		[
-			candidateLabel(selected),
-			"This session can read and act on the tab through the tools and raw CDP; this is not a sandbox.",
-			"The tab will stay open after /chrome detach and when the session ends.",
+			windowLabel(selected),
+			"This session can read and act on HTTP(S) tabs in the window, including tabs opened there later, through the tools and raw CDP; this is not a sandbox.",
+			"The tabs will stay open after switching windows and when the session ends.",
 		].join("\n"),
 	);
 	if (!confirmed) return "attach cancelled";
 	if (!deps.policy.authorized) return lockedText();
 	try {
-		const result = await deps.bridge.send("tab.attach", {
+		const result = await deps.bridge.send("window.attach", {
 			sessionKey,
-			tabId: selected.id,
+			windowId: selected.id,
 			expectedUrl: selected.url,
 		});
-		const attached = candidateOf(result);
-		if (attached === undefined)
-			return "page_error: the extension did not report the attached tab";
+		const record = recordOf(result);
+		const attached = tabOf(record?.tab);
+		const windowId = record?.windowId;
+		const httpTabs = record?.httpTabs;
+		if (
+			typeof windowId !== "number" ||
+			!Number.isInteger(windowId) ||
+			attached === undefined ||
+			typeof httpTabs !== "number" ||
+			!Number.isInteger(httpTabs)
+		)
+			return "page_error: the extension did not report the attached window";
 		deps.target?.set(attached.id);
-		return `attached: ${candidateLabel(attached)}`;
-	} catch (cause) {
-		return commandError(cause);
-	}
-}
-
-/** 释放接管的用户标签；不要求授权仍开着，方便用户随时撤销。 */
-async function detachTab(
-	deps: ChromeCommandDeps,
-	context: ChromeCommandContext,
-): Promise<string> {
-	const { sessionKey } = context;
-	if (!sessionKey) return "bad_args: sessionKey is required";
-	await deps.bridge.start();
-	if (!(await deps.bridge.describe()).connected)
-		return "bridge_unreachable: no extension is connected\nhint: run /chrome status";
-	try {
-		const result = await deps.bridge.send("tab.detach", { sessionKey });
-		const detached = recordOf(result)?.detached;
-		if (typeof detached !== "number") return "no attached tab";
-		if (deps.target?.get() === detached) deps.target.clear();
-		return `detached: ${detached} (tab left open)`;
+		return `attached: ${windowLabel({ id: windowId, title: attached.title, url: attached.url, httpTabs })}`;
 	} catch (cause) {
 		return commandError(cause);
 	}
@@ -217,28 +210,52 @@ function lockedText(): string {
 	return "locked: browser control is locked\nhint: Run /chrome authorize on";
 }
 
-function candidateLabel(tab: TabCandidate): string {
-	const clip = (value: string, max: number) => {
-		const line = value.replace(/\s+/g, " ").trim();
-		return line.length > max ? `${line.slice(0, max)}…` : line;
-	};
-	return `#${tab.id} ${clip(tab.title || "(no title)", 80)} — ${clip(tab.url, 160)}`;
+function clip(value: string, max: number): string {
+	const line = value.replace(/\s+/g, " ").trim();
+	return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
-function candidatesOf(result: unknown): TabCandidate[] {
-	const tabs = recordOf(result)?.tabs;
-	if (!Array.isArray(tabs)) return [];
-	return tabs.flatMap((item) => {
-		const candidate = candidateOf(item);
+function windowLabel(candidate: WindowCandidate): string {
+	const count = `${candidate.httpTabs} HTTP(S) tab${candidate.httpTabs === 1 ? "" : "s"}`;
+	return `window #${candidate.id} — ${count} — ${clip(candidate.title || "(no title)", 80)} — ${clip(candidate.url, 160)}`;
+}
+
+function windowsOf(result: unknown): WindowCandidate[] {
+	const windows = recordOf(result)?.windows;
+	if (!Array.isArray(windows)) return [];
+	return windows.flatMap((item) => {
+		const candidate = windowCandidateOf(item);
 		return candidate === undefined ? [] : [candidate];
 	});
 }
 
-function candidateOf(value: unknown): TabCandidate | undefined {
+function windowCandidateOf(value: unknown): WindowCandidate | undefined {
 	const record = recordOf(value);
 	if (
 		record === undefined ||
 		typeof record.id !== "number" ||
+		!Number.isInteger(record.id) ||
+		typeof record.url !== "string" ||
+		!/^https?:\/\//i.test(record.url) ||
+		typeof record.httpTabs !== "number" ||
+		!Number.isInteger(record.httpTabs) ||
+		record.httpTabs < 1
+	)
+		return undefined;
+	return {
+		id: record.id,
+		title: typeof record.title === "string" ? record.title : "",
+		url: record.url,
+		httpTabs: record.httpTabs,
+	};
+}
+
+function tabOf(value: unknown): TabInfo | undefined {
+	const record = recordOf(value);
+	if (
+		record === undefined ||
+		typeof record.id !== "number" ||
+		!Number.isInteger(record.id) ||
 		typeof record.url !== "string" ||
 		!/^https?:\/\//i.test(record.url)
 	)

@@ -3,25 +3,30 @@ import { readRecord, removeRecord, writeRecord } from "./ledger.js";
 
 /** 台账里存会话窗口 id 的键前缀，后面接 sessionKey。 */
 export const WINDOW_KEY_PREFIX = "tabs.windowId.";
-/** 台账里存用户明确接管标签的键前缀，值是 { tabId }。 */
-export const ATTACHED_KEY_PREFIX = "target.attached.";
+/** 台账里存本会话接管用户窗口的键前缀，值是 { windowId }。 */
+export const ATTACHED_WINDOW_KEY_PREFIX = "target.attachedWindow.";
 
 /**
- * 列出本会话窗口里的标签。
+ * 列出本会话窗口与接管窗口里的标签。
  * @param {object} params
  * @param {string} params.sessionKey 会话标识
  * @returns {Promise<Array<{ id: number, active: boolean, title: string, url: string }>>}
  */
 export async function listTabs({ sessionKey } = {}) {
 	requireSessionKey(sessionKey);
-	const windowId = await sessionWindowId(sessionKey);
-	const tabs =
-		windowId === undefined ? [] : await chrome.tabs.query({ windowId });
-	const attached = await readAttachedTab(sessionKey);
-	if (attached !== undefined && !tabs.some((tab) => tab.id === attached)) {
-		const tab = await chrome.tabs.get(attached).catch(() => null);
-		if (tab !== null) tabs.push(tab);
-	}
+	const tabs = [];
+	const seen = new Set();
+	const addWindow = async (windowId) => {
+		if (windowId === undefined) return;
+		for (const tab of await chrome.tabs.query({ windowId })) {
+			if (seen.has(tab.id)) continue;
+			seen.add(tab.id);
+			tabs.push(tab);
+		}
+	};
+	await addWindow(await sessionWindowId(sessionKey));
+	const attachedWindow = await readAttachedWindow(sessionKey);
+	if (attachedWindow !== undefined) await addWindow(attachedWindow);
 	return tabs.map(formatTab);
 }
 
@@ -174,13 +179,13 @@ export async function forgetSessionWindow(sessionKey) {
 }
 
 /**
- * 本会话接管的用户标签 id。不是合法的整数记录就当作没有。
+ * 本会话接管的用户窗口 id。不是合法的整数记录就当作没有。
  * @param {string} sessionKey 会话标识
  * @returns {Promise<number | undefined>}
  */
-export async function readAttachedTab(sessionKey) {
-	const stored = await readRecord(ATTACHED_KEY_PREFIX + sessionKey);
-	return Number.isInteger(stored?.tabId) ? stored.tabId : undefined;
+export async function readAttachedWindow(sessionKey) {
+	const stored = await readRecord(ATTACHED_WINDOW_KEY_PREFIX + sessionKey);
+	return Number.isInteger(stored?.windowId) ? stored.windowId : undefined;
 }
 
 /** 台账里的窗口还在不在。被用户关掉时返回 undefined，下次新建重来。 */

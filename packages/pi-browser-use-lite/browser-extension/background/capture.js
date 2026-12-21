@@ -4,7 +4,7 @@
  */
 
 import { attach, detachTab, sendCommand } from "./input/debugger.js";
-import { trackedTabIds } from "./target.js";
+import { isTabControlled, trackedTabIds } from "./target.js";
 
 const KEY_PREFIX = "capture.logs.";
 const CONSOLE_LIMIT = 500;
@@ -73,16 +73,38 @@ export async function resetCapture(tabId) {
 }
 
 /**
- * 释放不再属于任何会话 target 的标签：清日志并摘下调试器。
- * 还有别的会话跟踪这个标签时什么都不动。
+ * 释放不再被任何会话控制的标签：清日志并摘下调试器。
+ * 还有会话控制这个标签时什么都不动。
  * @param {number} tabId 标签 id
  * @returns {Promise<boolean>} 是否已释放
  */
 export async function releaseCapture(tabId) {
-	if ((await trackedTabIds()).has(tabId)) return false;
+	if (await isTabControlled(tabId)) return false;
 	await resetCapture(tabId);
 	await detachTab(tabId);
 	return true;
+}
+
+/**
+ * 释放一个窗口里不再被任何会话控制的标签。
+ * @param {number} windowId 窗口 id
+ * @returns {Promise<void>}
+ */
+export async function releaseWindowCapture(windowId) {
+	for (const tab of await tabsOfWindow(windowId)) {
+		if (Number.isInteger(tab.id)) await releaseCapture(tab.id);
+	}
+}
+
+/** 清掉一个窗口里所有标签的旧日志，不碰调试器。 @param {number} windowId 窗口 id */
+export async function resetWindowCapture(windowId) {
+	for (const tab of await tabsOfWindow(windowId)) {
+		if (Number.isInteger(tab.id)) await resetCapture(tab.id);
+	}
+}
+
+async function tabsOfWindow(windowId) {
+	return await chrome.tabs.query({ windowId }).catch(() => []);
 }
 
 /**

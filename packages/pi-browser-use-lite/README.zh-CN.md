@@ -59,7 +59,7 @@ User packages:
 Open the dashboard tab and read the three account balances.
 ```
 
-模型会用 `chrome_tab` 列出标签页，选中你点名的那一个，再用 `chrome_see` 读内容。每个会话开自己的浏览器窗口，除非你用 `/chrome attach` 明确接管，工具不碰你自己的标签页。
+模型会用 `chrome_tab` 列出标签页，选中你点名的那一个，再用 `chrome_see` 读内容。每个会话开自己的浏览器窗口，除非你用 `/chrome attach` 明确接管一个窗口，工具不碰你自己的标签页。
 
 不花任何代价的检查是 `/chrome status`：它逐行打印 `字段: 值`，出现 `connected: yes` 说明桥看到了扩展。`connected` 是 `no` 时，回复还会附上要加载的目录和那三步。
 
@@ -77,7 +77,7 @@ Open the dashboard tab and read the three account balances.
 flowchart TD
   A["/chrome authorize on<br/>或 policy.authorizeOnStart: true"] --> B["五个 chrome_* 工具<br/>进入模型的工具列表"]
   B --> C["工具调用：act / see / tab / vision / cdp"]
-  C --> D["本会话自己的窗口与 target<br/>（或你明确接管的标签页）"]
+  C --> D["本会话自己的窗口与 target<br/>（或你明确接管的窗口）"]
   D --> E["本地桥；Chrome 扩展轮询 /next<br/>取走命令"]
   E --> F["动作在页面里执行"]
   F --> G["结果，或带错误类与可选提示的失败"]
@@ -87,7 +87,7 @@ flowchart TD
 ```
 
 1. **先授权。** 五个工具默认不活动。`/chrome authorize on` 把它们放进模型的工具列表，`/chrome authorize off` 再移出。
-2. **每个会话开自己的窗口。** 会话有自己的浏览器窗口与 target，与你自己的标签页分开；除非你运行 `/chrome attach` 并确认一个标签页，工具从不碰你自己开的标签页。会话结束时，本会话开的标签页按 `policy.closeOwnTabsOnExit` 关闭，默认开。接管的标签页只释放、永不关闭；`/chrome detach` 可以提前释放。
+2. **每个会话开自己的窗口。** 会话有自己的浏览器窗口与 target，与你自己的标签页分开；除非你运行 `/chrome attach` 并确认一个窗口，工具从不碰你自己开的标签页。会话会操作该窗口里的 HTTP(S) 标签页，包括之后新开的，需要时用 `chrome_tab` 切换。再运行一次 `/chrome attach` 可换到另一个窗口。会话结束时，本会话开的标签页按 `policy.closeOwnTabsOnExit` 关闭，默认开；你的标签页只释放、永不关闭。
 3. **调用经本地桥过去。** pi 扩展把命令交给本地桥，配套 Chrome 扩展轮询 `/next` 取走命令并分发到页面。排队最多 120 秒，取走时才开始计算执行超时。
 4. **五个工具各管一件事。** `chrome_act` 负责交互（navigate、click、type、fill、press、hover、drag、scroll、upload、eval、wait、batch），`chrome_see` 读取页面快照（支持正文搜索与分页）和控制台或网络日志（可只看上次动作之后的请求），`chrome_tab` 列出、打开、切换与关闭标签页，`chrome_vision` 截图存到 `screenshot.dir` 并返回路径，`chrome_cdp` 发原始 CDP 调用。
 5. **输入走可信 CDP 事件，读取不做模拟。** 点击与按键走可信 CDP 事件，拒收合成事件的页面照样有反应。窗口不抢焦点；点击或按键落到隐藏页面时，扩展临时开启焦点模拟，让 Chrome 收下输入而不抬升窗口。读取路径不开。滚动回报实际位移。可见页滚轮移动不足时补齐，隐藏页直接滚动并核对位置，最多尝试 3 次。动作前核对控件身份与草稿状态，行被复用或字段已被用户编辑时报错，不点错元素、不覆盖草稿。
@@ -180,8 +180,7 @@ CDP 结果原样返回，按 `output.evalChars` 截断。
 | `/chrome status` | 打印桥与会话状态。 |
 | `/chrome authorize on` | 把五个工具放进模型的工具列表。 |
 | `/chrome authorize off` | 再收回。 |
-| `/chrome attach` | 从其他窗口选择并确认一个 HTTP(S) 标签页作为本会话 target。永不关闭该标签。 |
-| `/chrome detach` | 释放接管的用户标签，不关闭它。 |
+| `/chrome attach` | 选择并确认一个有 HTTP(S) 标签页的用户窗口作为本会话的接管范围。再次执行可换到另一个窗口；永不关闭你的标签页。 |
 
 `/chrome status` 打印这些字段：
 
