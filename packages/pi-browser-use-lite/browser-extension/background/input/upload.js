@@ -1,7 +1,41 @@
 import { evaluate, isAttached, sendCommand } from "./debugger.js";
 
-/** 页面里第一个文件输入。 */
-const FILE_INPUT = `document.querySelector('input[type="file"]')`;
+/**
+ * 点击目标文件输入。给了 ref 或 selector 时交给快照页脚本解析；都能定位时 ref 优先。
+ * 没给定位时只接受页面里唯一一个文件输入，多个会报错避免传错地方。
+ */
+function clickExpression({ ref, selector }) {
+	return `(() => {
+	const locator = ${JSON.stringify({ ref, selector })};
+	const page = globalThis.__piChromeSnapshotPage;
+	let input;
+	if (locator.ref || locator.selector) {
+		if (!page || typeof page.resolve !== "function")
+			throw new Error("page script did not install __piChromeSnapshotPage.resolve");
+		input = page.resolve(locator);
+	} else {
+		const inputs = document.querySelectorAll('input[type="file"]');
+		if (inputs.length === 0)
+			throw new Error("page has no input[type=file]");
+		if (inputs.length > 1)
+			throw new Error("page has " + inputs.length + " input[type=file]; pass ref or selector to choose one");
+		input = inputs[0];
+	}
+	const isFile =
+		input?.tagName?.toLowerCase() === "input" &&
+		(input.getAttribute("type") || "").toLowerCase() === "file";
+	if (!isFile) {
+		const label = locator.ref
+			? "ref " + locator.ref
+			: "selector " + locator.selector;
+		throw new Error(
+			"target " + label + " is not input[type=file]; pass the ref or selector of a file input",
+		);
+	}
+	input.click();
+	return true;
+})()`;
+}
 
 /**
  * 上传文件：截获 file chooser，把路径挂到页面报告的文件输入上。不弹系统对话框。
@@ -9,9 +43,11 @@ const FILE_INPUT = `document.querySelector('input[type="file"]')`;
  * @param {number} params.tabId 标签 id
  * @param {string[]} params.paths 宿主机上的绝对路径
  * @param {number} params.timeoutMs 等 file chooser 的上限
+ * @param {string} [params.ref] 目标文件输入的快照 ref
+ * @param {string} [params.selector] 目标文件输入的 CSS 选择器，同时给 ref 时以 ref 为准
  * @returns {Promise<{ uploaded: string[] }>}
  */
-export async function upload({ tabId, paths, timeoutMs } = {}) {
+export async function upload({ tabId, paths, timeoutMs, ref, selector } = {}) {
 	requirePaths(paths);
 	if (
 		typeof timeoutMs !== "number" ||
@@ -19,6 +55,8 @@ export async function upload({ tabId, paths, timeoutMs } = {}) {
 		timeoutMs <= 0
 	)
 		throw new Error("bad_args: timeoutMs must be a positive number");
+	requireOptionalString(ref, "ref");
+	requireOptionalString(selector, "selector");
 	await sendCommand(tabId, "Page.enable");
 	await sendCommand(tabId, "Page.setInterceptFileChooserDialog", {
 		enabled: true,
@@ -27,7 +65,7 @@ export async function upload({ tabId, paths, timeoutMs } = {}) {
 	try {
 		const activated = await evaluate(
 			tabId,
-			`(() => { const input = ${FILE_INPUT}; if (!input) return false; input.click(); return true; })()`,
+			clickExpression({ ref, selector }),
 			{ userGesture: true },
 		);
 		if (activated !== true)
@@ -103,4 +141,9 @@ function requirePaths(paths) {
 		if (typeof path !== "string" || path === "")
 			throw new Error("bad_args: every path must be a non-empty string");
 	}
+}
+
+function requireOptionalString(value, name) {
+	if (value !== undefined && typeof value !== "string")
+		throw new Error(`bad_args: ${name} must be a string`);
 }

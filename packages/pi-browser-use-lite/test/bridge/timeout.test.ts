@@ -104,14 +104,14 @@ it("AC5: AbortSignal 触发时以 aborted 拒绝，且命令不再出现在 /nex
 	expect(await next(bridge)).toStrictEqual({ type: "none" });
 });
 
-it("AC6: timeout 与 bridge_unreachable 的 details.error 带 class 与非空 hint", async () => {
+it("AC6: 只有 bridge_unreachable 提示检查连接", async () => {
 	const bridge = await startBridge(100);
 	const timeout = await catchError(
 		bridge.send("tab.list", undefined, { timeoutMs: 30 }),
 	);
 
 	expect(timeout.details.error.class).toBe("timeout");
-	expect(timeout.details.error.hint).not.toBe("");
+	expect(timeout.details.error.hint).toBe("");
 
 	await bridge.stop();
 	const unreachable = await catchError(bridge.send("tab.list"));
@@ -120,7 +120,7 @@ it("AC6: timeout 与 bridge_unreachable 的 details.error 带 class 与非空 hi
 	expect(unreachable.details.error.hint).not.toBe("");
 });
 
-it("AC6: aborted 的 class 为 aborted，hint 指出可以重试", async () => {
+it("AC6: aborted 保留类别，避免提示盲目重试", async () => {
 	const bridge = await startBridge(100);
 	const controller = new AbortController();
 	const pending = bridge.send("tab.list", undefined, {
@@ -131,7 +131,7 @@ it("AC6: aborted 的 class 为 aborted，hint 指出可以重试", async () => {
 	const error = await catchError(pending);
 
 	expect(error.details.error.class).toBe("aborted");
-	expect(error.details.error.hint).toBe("retry if you still need it");
+	expect(error.details.error.hint).toBe("");
 });
 
 it("AC6: 扩展回传 ok 为 false 时原样抛出类别、原因与 hint", async () => {
@@ -150,7 +150,7 @@ it("AC6: 扩展回传 ok 为 false 时原样抛出类别、原因与 hint", asyn
 	expect(error.details.error).toStrictEqual({
 		class: "bad_args",
 		message: "js is required",
-		hint: "fix the arguments and retry",
+		hint: "",
 	});
 });
 

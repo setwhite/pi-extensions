@@ -39,7 +39,7 @@ pi install npm:pi-browser-use-lite
 /chrome authorize on
 ```
 
-`/chrome authorize off` 收回五个工具。Pi 按会话 id 记住开关，`/reload` 保留，退出后清除。没有记录的新会话会继承**同进程内任一运行中会话**的授权，包括子代理，但不限于父子关系。要默认授权新会话，把 `policy.authorizeOnStart` 设成 true。输入 `/chrome ` 后按 Tab 列出子命令。
+`/chrome authorize off` 收回五个工具。同一会话执行 `/reload` 会保留授权选择和目标页。其他会话（包括子代理）不继承授权。要默认授权新会话，把 `policy.authorizeOnStart` 设成 true。输入 `/chrome ` 后按 Tab 列出子命令。
 
 用 `pi list` 确认装上：
 
@@ -80,7 +80,7 @@ flowchart TD
   C --> D["本会话自己的窗口与 target<br/>（不碰你自己的标签页）"]
   D --> E["本地桥；Chrome 扩展轮询 /next<br/>取走命令"]
   E --> F["动作在页面里执行"]
-  F --> G["结果，或带错误类与 hint 的失败"]
+  F --> G["结果，或带错误类与可选提示的失败"]
   G --> C
   F --> H["导航开始控制台与网络抓包"]
   E --> I["会话结束：按 policy.closeOwnTabsOnExit<br/>关掉本会话开的标签页"]
@@ -90,13 +90,15 @@ flowchart TD
 2. **每个会话开自己的窗口。** 会话有自己的浏览器窗口与 target，与你自己的标签页分开；工具从不碰你自己开的标签页。会话结束时，本会话开的标签页按 `policy.closeOwnTabsOnExit` 关闭，默认开。
 3. **调用经本地桥过去。** pi 扩展把命令交给本地桥，配套 Chrome 扩展轮询 `/next` 取走命令并分发到页面。排队最多 120 秒，取走时才开始计算执行超时。
 4. **五个工具各管一件事。** `chrome_act` 负责交互（navigate、click、type、fill、press、hover、drag、scroll、upload、eval、wait、batch），`chrome_see` 读取页面快照与控制台或网络日志，`chrome_tab` 列出、打开、切换与关闭标签页，`chrome_vision` 截图存到 `screenshot.dir` 并返回路径，`chrome_cdp` 发原始 CDP 调用。
-5. **输入走可信 CDP 事件，读取不做模拟。** 点击与按键走可信 CDP 事件，拒收合成事件的页面照样有反应。窗口不抢焦点；点击或按键落到隐藏页面时，扩展临时开启焦点模拟，让 Chrome 收下输入而不抬升窗口。读取路径不开。隐藏页直接滚动文档并核对位置，最多尝试 3 次。
+5. **输入走可信 CDP 事件，读取不做模拟。** 点击与按键走可信 CDP 事件，拒收合成事件的页面照样有反应。窗口不抢焦点；点击或按键落到隐藏页面时，扩展临时开启焦点模拟，让 Chrome 收下输入而不抬升窗口。读取路径不开。滚动回报实际位移。可见页滚轮移动不足时补齐，隐藏页直接滚动并核对位置，最多尝试 3 次。
 6. **抓包从导航开始。** 控制台与网络抓包在页面导航时开始，不是从第一次读取开始。
-7. **失败都指下一步。** 每次失败带错误类与一句 `hint`。`/chrome status` 打印桥与会话状态，扩展在轮询时 `connected: yes`。
+7. **先看动作是否成功。** 附加快照失败不改变动作的成功结果。只有能指出具体下一步时，错误才附 `hint`。`/chrome status` 打印桥与会话状态，扩展在轮询时 `connected: yes`。
 
 ## 使用
 
 ### 工具
+
+纯数字 `tab` 只匹配标签页 id。其他字符串匹配完整 URL 或标题，即使列表显示时已缩短。
 
 `chrome_act({ action, ... })`
 
@@ -107,7 +109,8 @@ flowchart TD
 | `see` | string | 否 | 全部 | 动作后追加快照：`refs`、`text`、`changes` 或 `full`。`changes` 最省。 |
 | `url` | string | `navigate` 必填 | `navigate` | 绝对 http(s) 地址。 |
 | `init_script` | string | 否 | `navigate` | 新文档加载前执行的脚本。 |
-| `ref` `selector` `x`+`y` | string / string / number | `click`、`hover` 和单字段 `fill` 必填；`type`、`press` 可选 | 定位方式：快照里的 ref、CSS 选择器，或视口 CSS 像素坐标。`type`/`press` 给了就先点击目标，省略则作用于当前焦点。 |
+| `ref` `selector` `x`+`y` | string / string / number | `click`、`hover` 和单字段 `fill` 必填；`type`、`press` 可选 | `click`、`hover`、`fill`、`type`、`press` | 用最新快照的 ref、CSS 选择器或视口 CSS 像素坐标定位。`type`/`press` 给了定位就先点击。 |
+| `ref` 或 `selector` | string | 否 | `scroll`、`upload` | 指定滚动容器或文件输入框。省略时滚动文档或使用唯一的文件输入框。 |
 | `text` | string | 否 | `type` | 要输入的文本；`type` 需要 `text` 或 `key`。 |
 | `perCharacter` | boolean | 否 | `type` | 逐字符发键。默认 `type` 和 `fill` 对每个非空值只调一次 `Input.insertText`。 |
 | `replace` | boolean | 否 | `type` | 输入前清空。 |
@@ -116,25 +119,30 @@ flowchart TD
 | `key` | string | `press` 必填 | `type`、`press` | 键或组合键。`type` 在输入后发送，`press` 单独发送。 |
 | `from`, `to` | object | `drag` 必填 | `drag` | 各为 `{ ref }`、`{ selector }` 或视口 CSS 像素 `{ x, y }`。 |
 | `dx` `dy` | number | 否 | `scroll` | 滚动量，CSS 像素，默认 0。`dy` 为正向下，`dx` 为正向右。 |
-| `paths` | string[] | `upload` 必填 | `upload` | 绝对路径，交给下一个文件选择框。 |
+| `paths` | string[] | `upload` 必填 | `upload` | 绝对路径。多个文件输入框时须指定目标。 |
 | `js` | string | `eval` 必填 | `eval` | 在页面里 await 的 JavaScript，可以返回 promise。 |
-| `kind` `timeout_ms` | string / number | `kind` 在 `wait` 必填 | `wait` | `kind` 取 `selector`、`expression` 或 `text`；`timeout_ms` 默认 15000。 |
+| `kind` | string | 是 | `wait` | `selector`、`expression` 或 `text`。 |
+| `timeout_ms` | integer | 否 | `wait`、`eval` | 条件等待（默认 15000）或页面求值含 Promise（默认 30000）的期限，不是休眠时间。 |
 | `steps` | array | `batch` 必填 | `batch` | 1–50 个单动作对象，例如 `{ action: "click", ref: "e1" }`。省略 `tab` 时继承外层。不能嵌套 batch。某步失败即停，除非该步标了 `optional`。 |
 
+整批动作共用 30 秒。codemode 的 `timeout_ms` 默认不设，设置后单独限制整段脚本。超时不会撤销已发生的页面操作。需要观察动作结果时用 `see`，不用再调一次工具。
+
 `chrome_see({ mode?, ... })`
+
+用 `refs` 找控件，`text` 读正文，`changes` 与上一次快照比较，`full` 看完整上下文。ref 覆盖开放的 shadow root 和最多三层同源 iframe。导航后重新获取 ref。表单只显示状态，不显示输入值；`type` 不回显输入。
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `mode` | string | 否 | `refs`（默认）、`text`、`changes` 或 `full`。 |
-| `query` | string | 否 | 用自然语言说要找什么，返回 ref。 |
+| `query` | string | 否 | 按标签、文本、标签名、角色或类型找控件。配合 `logs: "network"` 按 URL 子串过滤，不区分大小写。 |
 | `ref` | string | 否 | 深入查看某个 ref。 |
 | `selector` | string | 否 | 用 CSS 选择器代替 ref。 |
-| `logs` | string | 否 | `console` 或 `network`。不能与快照字段同用。 |
+| `logs` | string | 否 | `console` 或 `network`。只有网络列表可用 `query`，不能与其他快照字段同用。 |
 | `request_id` | string | 否 | 读一条网络请求及其抓到的请求体。不能与快照字段同用。 |
-| `clear` | boolean | 否 | 读完清空该日志列表。要求有 `logs` 且没有 `request_id`。 |
+| `clear` | boolean | 否 | 读完只清除匹配的日志。要求有 `logs` 且没有 `request_id`。 |
 | `tab` | string | 否 | 标签页 id、URL 片段或标题片段。 |
 
-日志列表是含 `records` 和可选 `note` 的 JSON 对象。请求详情标明请求体和响应体是否截断。日志、eval 返回值和 CDP 结果都保持合法 JSON：先去掉缩进，再缩短长字符串，最后丢弃最旧数组项并在根对象加 `_truncated`。
+日志列表是含 `records` 和可选 `note` 的 JSON 对象。网络列表不含请求头、请求体和响应体。用 `request_id` 读取已捕获的正文和截断标记。日志、eval 返回值和 CDP 结果都保持合法 JSON：先去掉缩进，再缩短长字符串，最后丢弃最旧数组项并在根对象加 `_truncated`。
 
 `chrome_tab({ action, tab?, url? })`
 

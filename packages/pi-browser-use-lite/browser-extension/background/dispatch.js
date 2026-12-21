@@ -19,8 +19,10 @@ import { evaluatePage } from "./page/evaluate.js";
 import { screenshotPage } from "./page/screenshot.js";
 import {
 	changesSince,
+	collectPage,
 	elementAt,
 	markBaseline,
+	snapshotFromPayload,
 	snapshotPage,
 } from "./page/snapshot.js";
 import { waitFor } from "./page/waitFor.js";
@@ -129,7 +131,10 @@ export const routes = new Map([
 		"page.inspect",
 		({ tabId, ref, selector } = {}) => elementAt(tabId, { ref, selector }),
 	],
-	["page.evaluate", ({ tabId, js } = {}) => evaluatePage({ tabId, js })],
+	[
+		"page.evaluate",
+		({ tabId, js, timeoutMs } = {}) => evaluatePage({ tabId, js, timeoutMs }),
+	],
 	["page.click", async (params) => click(await atPoint(params))],
 	["page.hover", async (params) => hover(await atPoint(params))],
 	[
@@ -144,7 +149,8 @@ export const routes = new Map([
 	],
 	[
 		"page.upload",
-		({ tabId, paths, timeoutMs } = {}) => upload({ tabId, paths, timeoutMs }),
+		({ tabId, paths, timeoutMs, ref, selector } = {}) =>
+			upload({ tabId, paths, timeoutMs, ref, selector }),
 	],
 	[
 		"page.type",
@@ -209,7 +215,8 @@ export const routes = new Map([
 	],
 	[
 		"page.scroll",
-		({ tabId, dx, dy, steps } = {}) => scroll({ tabId, dx, dy, steps }),
+		({ tabId, dx, dy, steps, ref, selector } = {}) =>
+			scroll({ tabId, dx, dy, steps, ref, selector }),
 	],
 	[
 		"page.screenshot",
@@ -222,7 +229,8 @@ export const routes = new Map([
 	],
 	[
 		"page.network.list",
-		({ tabId, clear } = {}) => listNetwork(tabId, { clear: clear === true }),
+		({ tabId, clear, query } = {}) =>
+			listNetwork(tabId, { clear: clear === true, query }),
 	],
 	[
 		"page.network.get",
@@ -268,27 +276,33 @@ export async function dispatch(action, params = {}) {
 		? await windowTabIds(tabId)
 		: undefined;
 	const result = await route(withTab);
-	const changed = await changedOrNothing(tabId, baseline);
-	const opened = before === undefined ? [] : await openedSince(tabId, before);
-	// 没开就不带这个字段：多一个恒为空的键，读结果的人要判断两次。
-	const extra = changed === undefined ? {} : { changed };
-	if (opened.length === 0) return { ...result, ...extra };
-	return { ...result, ...extra, opened };
-}
-
-/**
- * 动作之后的变更量。点击点掉一个新页面、回车提交表单、标签被关掉时，
- * 这一层拍不到快照：动作已经生效，丢掉变更行就好，不能把一次成功的点击判成失败。
- * 只有「页面不在了」才降级，其它错误照抛。
- * @returns {Promise<{ added: number, removed: number, updated: number } | undefined>} 变更量
- */
-async function changedOrNothing(tabId, baseline) {
+	// 到这里动作已经生效。观察失败单独报告，不能让调用方重做一次点击。
+	const reply = { ...result };
 	try {
-		return await changesSince(tabId, baseline);
+		const payload = params.snapshot
+			? await collectPage(tabId, params.snapshot)
+			: undefined;
+		reply.changed = await changesSince(tabId, baseline, payload);
+		if (payload)
+			reply.snapshot = await snapshotFromPayload(
+				tabId,
+				payload,
+				params.snapshot,
+			);
 	} catch (error) {
-		if (PAGE_GONE.test(messageOf(error))) return undefined;
-		throw error;
+		const message = messageOf(error);
+		if (params.snapshot || !PAGE_GONE.test(message))
+			reply.snapshotError = message;
 	}
+	if (before) {
+		try {
+			const opened = await openedSince(tabId, before);
+			if (opened.length > 0) reply.opened = opened;
+		} catch (error) {
+			reply.note = `opened tabs unavailable: ${messageOf(error)}`;
+		}
+	}
+	return reply;
 }
 
 function messageOf(error) {

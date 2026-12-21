@@ -26,6 +26,33 @@ it("list 每行一个标签", async () => {
 	expect(result.details?.tabs).toStrictEqual(TABS);
 });
 
+it("数字只匹配 id，失效后不回退到其他标签的 URL 或标题", async () => {
+	const { run, sent } = harness({ reply: () => ({ tabs: TABS }) });
+	const result = await run("chrome_tab", { action: "close", tab: "7" });
+	expect(result.details?.error).toMatchObject({ class: "tab_not_found" });
+	expect(sent.map((item) => item.action)).toEqual(["tab.list"]);
+	const exact = harness({ reply: () => ({ tabs: [...TABS, { id: 7 }] }) });
+	await exact.run("chrome_tab", { action: "close", tab: "7" });
+	expect(exact.sent[1]).toMatchObject({
+		action: "tab.close",
+		params: { tabId: 7 },
+	});
+});
+
+it("裁剪长标题与 URL 时仍显示后续标签", async () => {
+	const { run } = harness({
+		reply: () => ({
+			tabs: [
+				{ id: 3, title: "t".repeat(33000), url: "u".repeat(33000) },
+				...TABS,
+			],
+		}),
+	});
+	const result = await run("chrome_tab", { action: "list" });
+	expect(textOf(result)).toContain("14 Docs");
+	expect(textOf(result).length).toBeLessThan(500);
+});
+
 it("AC7: tab 命中两个时返回 tab_ambiguous 并列出两个候选", async () => {
 	const { run } = harness({ reply: () => ({ tabs: TABS }) });
 

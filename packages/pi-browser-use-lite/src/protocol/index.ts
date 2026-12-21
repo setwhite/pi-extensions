@@ -107,7 +107,7 @@ export const ERROR_CLASSES = [
 
 export type ErrorClass = (typeof ERROR_CLASSES)[number];
 
-/** 每类的下一步动作，取自 SPEC-0001 错误表。 */
+/** 只在类别能指出具体下一步时提供提示。 */
 export const ERROR_HINTS: Record<ErrorClass, string> = {
 	locked: "Run /chrome authorize on",
 	bridge_unreachable: "Run /chrome status, or change bridge.port",
@@ -117,11 +117,11 @@ export const ERROR_HINTS: Record<ErrorClass, string> = {
 	no_target: "run chrome_act navigate or chrome_tab new first",
 	tab_not_found: "run chrome_tab list",
 	tab_ambiguous: "pass a longer match or a tab id",
-	bad_args: "fix the arguments and retry",
-	timeout: "Run /chrome status",
+	bad_args: "",
+	timeout: "",
 	cdp_unavailable: "close DevTools or the other debugger on that tab",
-	page_error: "fix the cause, then retry",
-	aborted: "retry if you still need it",
+	page_error: "",
+	aborted: "",
 };
 
 export const INPUT_HINTS = {

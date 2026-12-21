@@ -151,12 +151,14 @@ export async function resolveTabId(
 ): Promise<number> {
 	const tabs = await listTabs(ctx, timeoutMs);
 	const needle = tab.trim().toLowerCase();
-	const hits = tabs.filter(
-		(item) =>
-			String(item.id) === needle ||
-			(item.url ?? "").toLowerCase().includes(needle) ||
-			(item.title ?? "").toLowerCase().includes(needle),
-	);
+	// 纯数字是 id。过期 id 不能命中其他标签的 URL 或标题。
+	const hits = /^\d+$/.test(needle)
+		? tabs.filter((item) => String(item.id) === needle)
+		: tabs.filter(
+				(item) =>
+					(item.url ?? "").toLowerCase().includes(needle) ||
+					(item.title ?? "").toLowerCase().includes(needle),
+			);
 	const [only] = hits;
 	if (hits.length === 1 && only !== undefined) return only.id;
 	if (hits.length === 0)

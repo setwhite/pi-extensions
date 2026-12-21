@@ -26,14 +26,20 @@ const CLASSES: ErrorClass[] = [
 	"aborted",
 ];
 
-it("AC12: 12 个类别逐个有 details.error.class 与非空 hint", () => {
+it("AC12: 只有类别能给出具体下一步时才带 hint", () => {
 	for (const errorClass of CLASSES) {
 		const result = errorResult(errorInfo(errorClass, "something failed"));
 
 		expect(result.details?.error).toMatchObject({ class: errorClass });
-		expect((result.details as { error: { hint: string } }).error.hint).not.toBe(
-			"",
-		);
+		const actionable = ![
+			"bad_args",
+			"timeout",
+			"page_error",
+			"aborted",
+		].includes(errorClass);
+		const text = (result.content[0] as { text: string }).text;
+		expect(text.includes("hint:")).toBe(actionable);
+		expect(text.length).toBeLessThanOrEqual(300);
 		expect(result.isError).toBe(true);
 	}
 });
@@ -70,7 +76,7 @@ it("AC12: 桥的错误类别与 hint 原样透传", () => {
 	expect(info).toStrictEqual({
 		class: "timeout",
 		message: "the tab never loaded",
-		hint: "Run /chrome status",
+		hint: "",
 	});
 });
 

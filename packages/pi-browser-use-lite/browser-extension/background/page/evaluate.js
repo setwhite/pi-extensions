@@ -11,9 +11,10 @@ const HELPERS = "globalThis.__piHelpers";
  * @param {object} params
  * @param {number} params.tabId 标签 id
  * @param {string} params.js 要执行的源码
+ * @param {number} [params.timeoutMs] 包括等待 Promise 的求值期限
  * @returns {Promise<{ value: unknown, note?: string }>} 结果值；`note` 是要转给模型的一行提示
  */
-export async function evaluatePage({ tabId, js } = {}) {
+export async function evaluatePage({ tabId, js, timeoutMs } = {}) {
 	if (typeof js !== "string" || js.trim() === "")
 		throw new Error("bad_args: js must be a non-empty string");
 	await executeScriptWithFallback({
@@ -21,20 +22,49 @@ export async function evaluatePage({ tabId, js } = {}) {
 		func: installPageHelpers,
 		world: "MAIN",
 	});
-	const value = unwrap(await run(tabId, js));
-	return omitLongData(value);
+	if (timeoutMs === undefined)
+		return omitLongData(unwrap(await run(tabId, js)));
+	if (
+		!Number.isSafeInteger(timeoutMs) ||
+		timeoutMs <= 0 ||
+		timeoutMs > 2_147_483_647
+	)
+		throw new Error("bad_args: invalid eval timeoutMs");
+	// CDP 的 timeout 管同步执行，awaitPromise 仍可能一直挂起。
+	const expired = new Error(`timeout: eval exceeded ${timeoutMs}ms`);
+	let timer;
+	try {
+		const value = await Promise.race([
+			run(tabId, js, timeoutMs),
+			new Promise((_, reject) => {
+				timer = setTimeout(() => reject(expired), timeoutMs);
+			}),
+		]);
+		return omitLongData(unwrap(value));
+	} catch (error) {
+		if (
+			/execution was terminated|execution timed out/i.test(errorMessage(error))
+		)
+			throw expired;
+		throw error;
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /**
  * 先按表达式求值；页面报 SyntaxError 时改按语句体求值。
  * @returns {Promise<unknown>} 页面给的值
  */
-async function run(tabId, js) {
+async function run(tabId, js, timeoutMs) {
 	try {
-		return await evaluate(tabId, wrap(js, false), { awaitPromise: true });
+		return await evaluate(tabId, wrap(js, false), {
+			awaitPromise: true,
+			timeoutMs,
+		});
 	} catch (error) {
 		if (!/SyntaxError/.test(errorMessage(error))) throw error;
-		return evaluate(tabId, wrap(js, true), { awaitPromise: true });
+		return evaluate(tabId, wrap(js, true), { awaitPromise: true, timeoutMs });
 	}
 }
 

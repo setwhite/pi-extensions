@@ -14,6 +14,8 @@ const FULL_LIMIT = 30_000;
 /** `changes` 的字符与条目上限。 */
 const CHANGES_CHARS = 600;
 const CHANGES_MAX = 20;
+/** 参与变更比较的状态位；值不参与，也不输出。 */
+const STATE_KEYS = ["checked", "disabled", "selected", "expanded", "filled"];
 /** 基线在 storage.session 里的键前缀，后面接标签 id。 */
 const BASELINE_PREFIX = "snapshot.baseline.";
 
@@ -43,13 +45,13 @@ export async function snapshotPage({
 	maxElements,
 	textChars,
 } = {}) {
-	if (!MODES.has(mode)) throw new Error(`bad_args: unknown mode: ${mode}`);
-	requirePositive(maxElements, "maxElements");
-	requirePositive(textChars, "textChars");
-	requireOptionalString(query, "query");
 	requireOptionalString(ref, "ref");
 	requireOptionalString(selector, "selector");
 	if (ref || selector) {
+		if (!MODES.has(mode)) throw new Error(`bad_args: unknown mode: ${mode}`);
+		requirePositive(maxElements, "maxElements");
+		requirePositive(textChars, "textChars");
+		requireOptionalString(query, "query");
 		const target = await runPage(tabId, "inspect", { ref, selector });
 		return {
 			mode,
@@ -58,9 +60,43 @@ export async function snapshotPage({
 			element: target.element,
 		};
 	}
-	const payload = await runPage(tabId, "collect", {});
+	const payload = await collectPage(tabId, { mode, query });
+	return await snapshotFromPayload(tabId, payload, {
+		mode,
+		query,
+		maxElements,
+		textChars,
+	});
+}
+
+/**
+ * 用已经采到的 payload 生成快照并推进读取基线。动作后的快照复用它，少采一次。
+ * @param {number} tabId 标签 id
+ * @param {object} payload 页面采集结果
+ * @param {{ mode?: string, query?: string, maxElements: number, textChars: number }} options 模式与上限
+ * @returns {Promise<object>} 按模式裁剪过的快照
+ */
+export async function snapshotFromPayload(
+	tabId,
+	payload,
+	{ mode = "refs", query, maxElements, textChars } = {},
+) {
+	if (!MODES.has(mode)) throw new Error(`bad_args: unknown mode: ${mode}`);
+	requirePositive(maxElements, "maxElements");
+	requirePositive(textChars, "textChars");
+	requireOptionalString(query, "query");
 	const changes = await takeChanges(tabId, payload);
 	return format(payload, { mode, query, maxElements, textChars, changes });
+}
+
+/**
+ * 采一次完整 payload。供请求复用与外部调用。
+ * @param {number} tabId 标签 id
+ * @returns {Promise<object>} 页面采集结果
+ */
+export async function collectPage(tabId, { mode = "refs", query } = {}) {
+	const light = mode === "changes" || (mode === "refs" && !!query);
+	return await runPage(tabId, "collect", light ? { light } : {});
 }
 
 /**
@@ -83,52 +119,91 @@ export async function elementAt(tabId, { ref, selector, scroll } = {}) {
  * @param {number} tabId 标签 id
  */
 export async function markBaseline(tabId) {
-	const payload = await runPage(tabId, "collect", {});
-	return payload.elements.map(tripleOf);
+	const payload = await runPage(tabId, "collect", { light: true });
+	return rowsOf(payload);
 }
 
 /**
  * 与动作前的临时基线比出增删改，不推进读取快照的基线。
+ * 传入动作后的 payload 时不再重新采集。
  * @param {number} tabId 标签 id
- * @param {ReturnType<typeof tripleOf>[]} baseline 动作前的元素
+ * @param {ReturnType<typeof rowsOf>} baseline 动作前的元素
+ * @param {object} [payload] 动作后已经采到的完整 payload
  * @returns {Promise<{ added: number, removed: number, updated: number }>} 变更量
  */
-export async function changesSince(tabId, baseline) {
-	const payload = await runPage(tabId, "collect", {});
+export async function changesSince(tabId, baseline, payload) {
+	const current = payload ?? (await runPage(tabId, "collect", { light: true }));
 	const { added, removed, updated } = summarizeChanges(
 		baseline,
-		payload.elements.map(tripleOf),
+		rowsOf(current),
 	);
 	return { added, removed, updated };
 }
 
-/** 按模式裁剪采集结果。 */
+/** 按模式裁剪采集结果。空字段不出现，refs 不重复 fields/headings/changes。 */
 function format(payload, { mode, query, maxElements, textChars, changes }) {
 	const head = { mode, url: payload.url, title: payload.title };
-	if (mode === "changes") return { ...head, changes };
-	if (mode === "text")
-		return {
+	if (mode === "changes") return { ...head, changes: pruneChanges(changes) };
+	if (mode === "text") {
+		const body = String(payload.bodyText ?? "");
+		const snapshot = {
 			...head,
 			text: withHeadings(payload, textChars),
-			truncated: payload.bodyText.length > textChars,
+			truncated: body.length > textChars,
 		};
-	const ranked = rank(payload.elements, query);
+		const blocked = blockedFrameHints(payload);
+		if (blocked.length > 0) snapshot.hints = blocked;
+		return snapshot;
+	}
+	const all = Array.isArray(payload.elements) ? payload.elements : [];
+	const ranked = rank(all, query);
 	const elements = ranked.slice(0, maxElements);
-	const snapshot = {
-		...head,
-		summary: payload.bodyText.slice(0, SUMMARY_LIMIT),
-		headings: payload.headings,
-		elements,
-		fields: payload.fields,
-		hints: hintsFor(payload, ranked, elements, { query, maxElements }),
-		changes,
+	const hints = hintsFor(payload, ranked, elements, { query, maxElements });
+	if (mode === "refs" && (query || elements.length > 0)) {
+		return withOptionalHints({ ...head, elements }, hints);
+	}
+	if (mode === "refs") {
+		const summary = String(payload.bodyText ?? "").slice(0, SUMMARY_LIMIT);
+		const snapshot = { ...head, elements };
+		if (summary !== "") snapshot.summary = summary;
+		return withOptionalHints(snapshot, hints);
+	}
+	const snapshot = { ...head, elements };
+	if (Array.isArray(payload.headings) && payload.headings.length > 0)
+		snapshot.headings = payload.headings;
+	withOptionalHints(snapshot, hints);
+	const pruned = pruneChanges(changes);
+	if (hasChangeMatter(pruned)) snapshot.changes = pruned;
+	const body = String(payload.bodyText ?? "");
+	snapshot.text = body.slice(0, FULL_LIMIT);
+	snapshot.truncated = body.length > FULL_LIMIT;
+	return snapshot;
+}
+
+function withOptionalHints(snapshot, hints) {
+	if (hints.length > 0) snapshot.hints = hints;
+	return snapshot;
+}
+
+function pruneChanges(changes) {
+	const pruned = {
+		added: changes?.added ?? 0,
+		removed: changes?.removed ?? 0,
+		updated: changes?.updated ?? 0,
 	};
-	if (mode !== "full") return snapshot;
-	return {
-		...snapshot,
-		text: payload.bodyText.slice(0, FULL_LIMIT),
-		truncated: payload.bodyText.length > FULL_LIMIT,
-	};
+	const lines = (changes?.lines ?? []).filter((line) => line !== "");
+	if (lines.length > 0) pruned.lines = lines;
+	if (changes?.note !== undefined && changes.note !== "")
+		pruned.note = changes.note;
+	return pruned;
+}
+
+function hasChangeMatter(changes) {
+	return (
+		changes.added + changes.removed + changes.updated > 0 ||
+		(changes.lines?.length ?? 0) > 0 ||
+		changes.note !== undefined
+	);
 }
 
 /**
@@ -137,21 +212,31 @@ function format(payload, { mode, query, maxElements, textChars, changes }) {
  */
 function hintsFor(payload, ranked, elements, { query, maxElements }) {
 	const hints = [];
-	if (payload.elements.length === 0) return ["no interactive elements found"];
-	if (elements.length === 0) return [`no element matched query "${query}"`];
-	if (ranked.length > elements.length)
+	const total = Array.isArray(payload.elements) ? payload.elements.length : 0;
+	if (query && elements.length === 0)
+		hints.push(`no element matched query "${query.slice(0, 60)}"`);
+	else if (total === 0) hints.push("no interactive elements found");
+	else if (ranked.length > elements.length)
 		hints.push(
 			`${ranked.length - elements.length} more elements omitted; narrow with query or raise maxElements (${maxElements})`,
 		);
+	hints.push(...blockedFrameHints(payload));
 	return hints;
+}
+
+function blockedFrameHints(payload) {
+	const count = Number(payload.blockedFrames ?? 0);
+	if (!Number.isFinite(count) || count <= 0) return [];
+	return [`${count} cross-origin frame${count === 1 ? "" : "s"} not inspected`];
 }
 
 /** 标题树在前，正文在后。正文截到 `textChars`。 */
 function withHeadings(payload, textChars) {
-	const tree = payload.headings.map(
+	const headings = Array.isArray(payload.headings) ? payload.headings : [];
+	const tree = headings.map(
 		(heading) => `${"#".repeat(heading.level)} ${heading.text}`,
 	);
-	const body = payload.bodyText.slice(0, textChars);
+	const body = String(payload.bodyText ?? "").slice(0, textChars);
 	return [...tree, body].filter(Boolean).join("\n");
 }
 
@@ -177,7 +262,7 @@ function rank(elements, query) {
 function scoreOf(element, needle, tokens) {
 	const name = String(element.name ?? "").toLowerCase();
 	const haystack =
-		`${name} ${element.text ?? ""} ${element.tag} ${element.role ?? ""}`.toLowerCase();
+		`${name} ${element.text ?? ""} ${element.tag} ${element.role ?? ""} ${element.type ?? ""}`.toLowerCase();
 	if (
 		!haystack.includes(needle) &&
 		!tokens.some((token) => haystack.includes(token))
@@ -232,10 +317,10 @@ function runPageScript({ op, args }) {
  */
 async function takeChanges(tabId, payload) {
 	const key = `${BASELINE_PREFIX}${tabId}`;
-	const current = payload.elements.map(tripleOf);
+	const current = rowsOf(payload);
 	const previous = (await chrome.storage.session.get(key))?.[key];
 	await writeBaseline(tabId, current);
-	if (!Array.isArray(previous))
+	if (!Array.isArray(previous) || !previous.every(Array.isArray))
 		return {
 			added: 0,
 			removed: 0,
@@ -252,109 +337,84 @@ async function writeBaseline(tabId, rows) {
 	});
 }
 
-/** 元素三元组：标签、角色、可见文本。位置不参与比较。 */
-function tripleOf(element) {
-	return {
-		tag: element.tag,
-		role: element.role ?? "",
-		text: element.text ?? "",
-	};
+/** 以 ref 区分同名控件。只存可见标签与状态，不保存坐标或输入值。 */
+function rowsOf(payload) {
+	return (payload.elements ?? []).map((element) => {
+		const { ref, role, tag, name, text } = element;
+		const label =
+			name && name !== text ? [name, text].filter(Boolean).join(" ") : text;
+		const states = STATE_KEYS.filter((key) => element[key] === true);
+		return [
+			ref,
+			[role || tag, label && JSON.stringify(label), ...states]
+				.filter(Boolean)
+				.join(" "),
+		];
+	});
 }
 
-/** 先配平完全相同的三元组，再按标签加角色配对，剩下的算增删。 */
 function summarizeChanges(previous, current) {
-	const left = countBy(previous);
-	const right = countBy(current);
-	for (const [key, count] of [...left]) {
-		const shared = Math.min(count, right.get(key) ?? 0);
-		if (shared === 0) continue;
-		left.set(key, count - shared);
-		right.set(key, (right.get(key) ?? 0) - shared);
-	}
-	const before = groupByTagAndRole(left);
-	const after = groupByTagAndRole(right);
+	const before = new Map(previous);
 	const lines = [];
 	let added = 0;
-	let removed = 0;
 	let updated = 0;
-	for (const key of new Set([...before.keys(), ...after.keys()])) {
-		const old = before.get(key) ?? [];
-		const now = after.get(key) ?? [];
-		const pairs = Math.min(old.length, now.length);
-		for (let index = 0; index < pairs; index += 1) {
-			updated += 1;
-			lines.push(lineOf("~", now[index]));
+	for (const [ref, label] of current) {
+		if (!before.has(ref)) {
+			added++;
+			lines.push(`+ ${ref} ${label}`);
+		} else if (before.get(ref) !== label) {
+			updated++;
+			lines.push(`~ ${ref} ${label}`);
 		}
-		for (const row of now.slice(pairs)) {
-			added += 1;
-			lines.push(lineOf("+", row));
-		}
-		for (const row of old.slice(pairs)) {
-			removed += 1;
-			lines.push(lineOf("-", row));
-		}
+		before.delete(ref);
 	}
-	return { added, removed, updated, lines: limitLines(lines) };
+	for (const [ref, label] of before) lines.push(`- ${ref} ${label}`);
+	const counts = { added, removed: before.size, updated };
+	return { ...counts, lines: limitLines(lines, changedHeader(counts)) };
 }
 
-/** 一批三元组按标签加角色分组；计数表还原成行。 */
-function groupByTagAndRole(counts) {
-	const groups = new Map();
-	for (const row of expand(counts)) {
-		const key = `${row.tag}|${row.role}`;
-		groups.set(key, [...(groups.get(key) ?? []), row]);
-	}
-	return groups;
+function changedHeader({ added, removed, updated }) {
+	return `changed: +${added} -${removed} ~${updated}`;
 }
 
 function noteOf(dropped) {
 	return `note: ${dropped} more changes dropped`;
 }
 
-function lineOf(mark, row) {
-	return `${mark} ${row.tag} ${row.role} "${row.text}"`;
-}
-
-/** 一行一个三元组，超出 600 字符就停下，末行注明丢了几条。 */
-function limitLines(lines) {
+/**
+ * 溢出时停止。预算把首行 `changed:` 与每行缩进都算进去，整块不超过 600 字符；
+ * 末行注明丢了几条，也占预算。
+ */
+function limitLines(lines, header) {
+	const budget = CHANGES_CHARS - header.length;
 	const kept = [];
 	let used = 0;
 	for (const line of lines) {
 		if (kept.length >= CHANGES_MAX) break;
-		if (used + line.length + 1 > CHANGES_CHARS) break;
+		const cost = renderedLineCost(line);
+		if (used + cost > budget) break;
 		kept.push(line);
-		used += line.length + 1;
+		used += cost;
 	}
 	let dropped = lines.length - kept.length;
-	// 末行的说明也算进 600 字符，所以放不下就再退一条。
-	while (dropped > 0 && used + noteOf(dropped).length + 1 > CHANGES_CHARS) {
+	while (dropped > 0) {
+		const note = noteOf(dropped);
+		const noteCost = renderedLineCost(note);
+		if (used + noteCost <= budget) {
+			kept.push(note);
+			break;
+		}
+		if (kept.length === 0) break;
 		const last = kept.pop();
-		used -= last.length + 1;
+		used -= renderedLineCost(last);
 		dropped += 1;
 	}
-	if (dropped > 0) kept.push(noteOf(dropped));
 	return kept;
 }
 
-function countBy(rows) {
-	const counts = new Map();
-	for (const row of rows) {
-		const key = `${row.tag}|${row.role}|${row.text}`;
-		counts.set(key, (counts.get(key) ?? 0) + 1);
-	}
-	return counts;
-}
-
-/** 把 `tag|role|text` 还原成行；计数表只存个数。 */
-function expand(counts) {
-	const rows = [];
-	for (const [key, count] of counts) {
-		const [tag, role, ...rest] = key.split("|");
-		const text = rest.join("|");
-		for (let index = 0; index < count; index += 1)
-			rows.push({ tag, role, text });
-	}
-	return rows;
+/** 续行：换行、两格缩进，加行本身。 */
+function renderedLineCost(line) {
+	return line.length + 3;
 }
 
 function requirePositive(value, name) {

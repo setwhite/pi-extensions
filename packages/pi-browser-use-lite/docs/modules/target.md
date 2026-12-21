@@ -7,4 +7,4 @@
 - 顺手建 target 的动作只有 `page.navigate`；`tab.new` 走 `createTarget`，`tab.activate` 走 `switchTarget` 更新 target，`tab.close` 走 `closeSessionTab` 清理被关标签的台账。
 - 台账只记本会话建的标签，清理不碰用户的标签。`closeOwnTabs` 为 false 时只清台账。
 - `trackedTabIds()` 供日志抓取筛选，别把调试器挂到用户的标签上。
-- 会话结束时由宿主发 `automation.cleanup`；只在本会话建过 target 或扩展连着时才发。
+- 会话结束时由宿主发 `automation.cleanup`；只在本会话建过 target 或扩展连着时才发。`reload` 交还 target 时不清理标签。

@@ -6,7 +6,11 @@ import {
 } from "../input/chrome-stub.ts";
 
 interface EvaluateModule {
-	evaluatePage: (params: { tabId: number; js?: unknown }) => Promise<{
+	evaluatePage: (params: {
+		tabId: number;
+		js?: unknown;
+		timeoutMs?: number;
+	}) => Promise<{
 		value: unknown;
 		note?: string;
 	}>;
@@ -40,6 +44,19 @@ it("AC2: 求值调 Runtime.evaluate，辅助函数以 MAIN world 注入", async 
 	expect(
 		stub.calls.filter((call) => call.method === "Runtime.evaluate"),
 	).toHaveLength(1);
+});
+
+it("求值期限传入 CDP，也限制不兑现的 Promise", async () => {
+	const stub = stubChrome({ evaluate: () => new Promise(() => {}) });
+	await expect(
+		evaluatePage({ tabId: 211, js: "new Promise(()=>{})", timeoutMs: 20 }),
+	).rejects.toThrow("timeout: eval exceeded 20ms");
+	expect(stub.calls).toContainEqual(
+		expect.objectContaining({
+			method: "Runtime.evaluate",
+			params: expect.objectContaining({ timeout: 20, awaitPromise: true }),
+		}),
+	);
 });
 
 it("AC3: chrome.scripting 被权限拒绝时改走 CDP，不抛错", async () => {

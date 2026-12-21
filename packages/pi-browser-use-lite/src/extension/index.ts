@@ -13,7 +13,7 @@ import { createExecutors } from "../tools/exec/index.ts";
 import { buildSurface } from "../tools/index.ts";
 import { cleanupTabs } from "./cleanup.ts";
 import { registerable, syncToolVisibility } from "./register.ts";
-import { sessionKeyOf } from "./session.ts";
+import { reloadState, sessionKeyOf } from "./session.ts";
 import { createTargetHolder } from "./target.ts";
 
 export function createExtension(pi: ExtensionAPI): void {
@@ -52,17 +52,29 @@ export function createExtension(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.on("session_start", async (_event, ctx) => {
-		policy.startSession(sessionKeyOf(ctx));
+	pi.on("session_start", async (event, ctx) => {
+		const id = sessionKeyOf(ctx);
+		const saved = reloadState.get(id);
+		reloadState.delete(id);
+		const restored = event.reason === "reload" ? saved : undefined;
+		policy.authorize(restored?.authorized ?? config.policy.authorizeOnStart);
+		if (restored?.targetId !== undefined) target.set(restored.targetId);
+		else target.clear();
 		syncToolVisibility(pi, policy, toolNames);
 		// 先起桥，给扩展留出第一次轮询的时间；授权与首个工具调用不再和它抢跑。
 		await bridge.start();
 	});
 
 	pi.on("session_shutdown", async (event, ctx) => {
-		policy.endSession(event.reason === "reload");
+		const reload = event.reason === "reload";
+		if (reload)
+			reloadState.set(sessionKeyOf(ctx), {
+				authorized: policy.authorized,
+				targetId: target.get(),
+			});
+		policy.endSession();
 		try {
-			await cleanupTabs(bridge, config, target, ctx);
+			if (!reload) await cleanupTabs(bridge, config, target, ctx);
 		} finally {
 			await bridge.stop();
 		}

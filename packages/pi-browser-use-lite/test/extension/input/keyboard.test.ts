@@ -39,6 +39,28 @@ function stubKeyboard(
 				);
 			return { x: 10, y: 20 };
 		},
+		executeScript: (spec) => {
+			if (!spec.func) return [{ result: undefined }];
+			return [
+				{
+					result: {
+						ok: true,
+						value: {
+							url: "https://example.test/",
+							title: "Test",
+							element: {
+								ref: "e1",
+								tag: "input",
+								role: "textbox",
+								name: "",
+								text: "",
+								rect: { x: 10, y: 20, width: 0, height: 0 },
+							},
+						},
+					},
+				},
+			];
+		},
 	});
 }
 

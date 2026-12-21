@@ -1,5 +1,14 @@
 import type { Bridge } from "../bridge/index.ts";
 
+// 只在同一次 /reload 的两个模块实例之间交接，不借用其他运行中会话的授权。
+const key = Symbol.for("pi-browser-use-lite.reloadState");
+type ReloadState = { authorized: boolean; targetId?: number };
+const shared = globalThis as typeof globalThis & {
+	[key]?: Map<string, ReloadState>;
+};
+shared[key] ??= new Map<string, ReloadState>();
+export const reloadState = shared[key];
+
 /** 本会话的 key：扩展按它分 target 台账。 */
 export function sessionKeyOf(ctx: {
 	sessionManager: { getSessionId(): string };

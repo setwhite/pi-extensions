@@ -95,6 +95,48 @@ it("fitJson 对普通字符串、根数组和剪不动的对象也给合法 JSON
 	});
 });
 
+it("fitJson 按结构剪超长的 JSON 编码字符串，外层与二次解析都合法", () => {
+	const encoded = JSON.stringify({
+		ok: true,
+		items: Array.from({ length: 200 }, (_, id) => ({
+			id,
+			text: `item ${id}`,
+		})),
+	});
+	const cut = fitJson(encoded, 220);
+
+	expect(cut.truncated).toBe(true);
+	expect(cut.text.length).toBeLessThanOrEqual(220);
+	const first = JSON.parse(cut.text);
+	expect(typeof first).toBe("string");
+	const second = JSON.parse(first);
+	expect(second._truncated).toBe(true);
+	expect(second.items.at(-1)).toEqual({ id: 199, text: "item 199" });
+});
+
+it("fitJson 先缩短字符串保住日志记录，并更新已有的截断标记", () => {
+	const responseBody = JSON.stringify({
+		items: Array.from({ length: 100 }, (_, id) => ({ id })),
+	});
+	const record = {
+		id: "r1",
+		url: "https://a",
+		requestBody: "x".repeat(5_000),
+		requestBodyTruncated: false,
+		responseBody,
+		responseBodyTruncated: false,
+	};
+	const cut = fitJson({ records: [record] }, 600);
+
+	expect(cut.truncated).toBe(true);
+	expect(cut.text.length).toBeLessThanOrEqual(600);
+	const parsed = JSON.parse(cut.text);
+	expect(parsed.records).toHaveLength(1);
+	expect(parsed.records[0].requestBodyTruncated).toBe(true);
+	expect(parsed.records[0].responseBodyTruncated).toBe(true);
+	expect(() => JSON.parse(parsed.records[0].responseBody)).not.toThrow();
+});
+
 it("limitElements 按渲染后的行长度裁，整块不超过预算", () => {
 	const elements = Array.from({ length: 12 }, (_, index) => ({
 		ref: `e${index + 1}`,

@@ -62,6 +62,33 @@ it("元素超过 output.refsChars 时裁掉，并说明是配置剪的", async (
 	expect(result.details?.elements).toHaveLength(shown.length);
 });
 
+it("query 结果同样按 output.refsChars 裁剪", async () => {
+	const elements = Array.from({ length: 40 }, (_, index) => ({
+		ref: `tok${index}e${index + 1}`,
+		role: "button",
+		name: `匹配 ${index}`,
+		text: "x".repeat(300),
+	}));
+	const { run } = harness({
+		reply: () => ({
+			mode: "refs",
+			url: "https://a",
+			title: "A",
+			elements,
+		}),
+	});
+
+	const result = await run("chrome_see", { query: "匹配" });
+	const text = textOf(result);
+	const shown = text.split("\n").filter((line) => line.startsWith("  tok"));
+
+	expect(shown.length).toBeLessThan(elements.length);
+	expect(text).toContain(
+		`hint: ${elements.length - shown.length} more elements omitted (output.refsChars=${CONFIG.output.refsChars}); narrow with query`,
+	);
+	expect(result.details?.elements).toHaveLength(shown.length);
+});
+
 it("元素在预算内时不加 hint", async () => {
 	const { run } = harness({
 		reply: () => ({
@@ -102,10 +129,14 @@ it("logs 走网络或控制台清单，不读快照", async () => {
 		reply: () => ({ records: [{ status: 200, url: "https://a" }] }),
 	});
 
-	const result = await run("chrome_see", { logs: "network", clear: true });
+	const result = await run("chrome_see", {
+		logs: "network",
+		clear: true,
+		query: "/api/",
+	});
 
 	expect(nth(sent, 0).action).toBe("page.network.list");
-	expect(nth(sent, 0).params).toMatchObject({ clear: true });
+	expect(nth(sent, 0).params).toMatchObject({ clear: true, query: "/api/" });
 	expect(JSON.parse(textOf(result))).toEqual({
 		records: [{ status: 200, url: "https://a" }],
 	});

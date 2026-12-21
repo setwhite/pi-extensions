@@ -92,10 +92,10 @@ it("AC5: 会话结束回调后授权回到未授权，源码里没有定时器",
 	);
 });
 
-async function start(id: string) {
+async function start(id: string, reason: "startup" | "reload" = "startup") {
 	const session = fakeApi();
 	piBrowserUseLite(session.api);
-	await session.startup(id);
+	await session.startup(id, reason);
 	return session;
 }
 
@@ -105,7 +105,7 @@ it("reload 恢复同一会话的授权和工具，退出清除记录", async () 
 	const first = await start("reloaded");
 	await first.runCommand("chrome", "authorize on");
 	await first.shutdown("reload");
-	const restored = await start("reloaded");
+	const restored = await start("reloaded", "reload");
 	expect(restored.activeTools).toHaveLength(5);
 	await restored.shutdown();
 	const fresh = await start("reloaded");
@@ -113,16 +113,20 @@ it("reload 恢复同一会话的授权和工具，退出清除记录", async () 
 	await fresh.shutdown();
 });
 
-it("新会话继承运行中的授权，显式关闭后 reload 不会重新继承", async () => {
+it("独立会话不继承授权，显式关闭在 reload 后保留", async () => {
 	useConfig();
 	stubBridge();
 	const parent = await start("parent");
 	await parent.runCommand("chrome", "authorize on");
 	const child = await start("child");
-	expect(child.activeTools).toHaveLength(5);
+	expect(child.activeTools).toHaveLength(0);
+	expect((await callTool(nth(child.registered, 0))).details).toEqual({
+		error: LOCKED,
+	});
+	await child.runCommand("chrome", "authorize on");
 	await child.runCommand("chrome", "authorize off");
 	await child.shutdown("reload");
-	const restored = await start("child");
+	const restored = await start("child", "reload");
 	expect(restored.activeTools).toHaveLength(0);
 	expect((await callTool(nth(restored.registered, 0))).details).toEqual({
 		error: LOCKED,

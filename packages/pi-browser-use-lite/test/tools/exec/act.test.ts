@@ -17,6 +17,31 @@ it("AC9: wait 不传 timeout_ms 时按 15 秒", async () => {
 	expect(nth(sent, 0).timeoutMs).toBe(30_000);
 });
 
+it("eval 的求值期限独立于桥和整批预算", async () => {
+	const { run, sent } = harness();
+	await run("chrome_act", { action: "eval", js: "1", timeout_ms: 45_000 });
+	expect(sent[0]).toMatchObject({
+		params: { timeoutMs: 45_000 },
+		timeoutMs: 47_000,
+	});
+	await run("chrome_act", {
+		action: "batch",
+		steps: [{ action: "eval", js: "1", timeout_ms: 45_000 }],
+	});
+	expect(nth(sent, 1).params.timeoutMs).toBeLessThanOrEqual(30_000);
+});
+
+it.each([
+	{ action: "scroll", ref: "e1", selector: "#a" },
+	{ action: "upload", paths: ["/tmp/a"], ref: "e1", selector: "#a" },
+	{ action: "eval", js: "1", timeout_ms: 0 },
+])("预检拒绝非法定位或期限 %j", async (params) => {
+	const { run, sent } = harness();
+	const result = await run("chrome_act", { ...params, tab: "7" });
+	expect(result.details?.error).toMatchObject({ class: "bad_args" });
+	expect(sent).toEqual([]);
+});
+
 it("AC13: 单次调用 30 秒，navigate 按配置加 2 秒", async () => {
 	const { run, sent } = harness({
 		reply: (action) =>
@@ -52,7 +77,7 @@ it("判定行与变更行", async () => {
 	const result = await run("chrome_act", { action: "click", ref: "e12" });
 
 	expect(textOf(result).split("\n")).toStrictEqual([
-		"ok: click ref=e12",
+		"ok: click e12",
 		"changed: +1 -0 ~2",
 	]);
 	expect(result.details).toMatchObject({
@@ -74,14 +99,68 @@ it("AC9: 动作顺带开的新标签在变更行之后报出来", async () => {
 	const result = await run("chrome_act", { action: "click", ref: "e9" });
 
 	expect(textOf(result).split("\n")).toStrictEqual([
-		"ok: click ref=e9",
-		"changed: +0 -0 ~0",
+		"ok: click e9",
 		"opened: +1 8 * 黑猫道 https://s?q=x (next: tab=8)",
 	]);
 	expect(result.details?.opened).toStrictEqual([
 		{ id: 8, active: true, title: "黑猫道", url: "https://s?q=x" },
 	]);
 });
+
+it("type 不回显输入值，无变化时只留判定行", async () => {
+	const { run } = harness({
+		reply: () => ({ changed: { added: 0, removed: 0, updated: 0 } }),
+	});
+	const result = await run("chrome_act", {
+		action: "type",
+		text: "secret".repeat(200),
+	});
+	expect(textOf(result)).toBe("ok: type");
+	expect(textOf(result).length).toBeLessThanOrEqual(80);
+	expect(JSON.stringify(result)).not.toContain("secret");
+});
+
+it("带 see 时直接使用扩展附回的快照", async () => {
+	const { run, sent } = harness({
+		reply: () => ({ snapshot: { mode: "text", text: "done" } }),
+	});
+	const result = await run("chrome_act", {
+		action: "click",
+		ref: "e1",
+		see: "text",
+	});
+	expect(sent).toHaveLength(1);
+	expect(sent[0]?.params.snapshot).toMatchObject({
+		mode: "text",
+		textChars: CONFIG.output.textChars,
+	});
+	expect(textOf(result)).toContain("done");
+});
+
+it.each(["inline", "separate", "batch"])(
+	"动作已生效后快照失败不提示重试：%s",
+	async (mode) => {
+		const { run, sent } = harness({
+			reply: (action) => {
+				if (action === "page.snapshot")
+					throw new Error("page_error: context gone");
+				return mode === "inline" ? { snapshotError: "context gone" } : {};
+			},
+		});
+		const step = { action: "click", ref: "e1" };
+		const result = await run("chrome_act", {
+			...(mode === "batch" ? { action: "batch", steps: [step] } : step),
+			see: "refs",
+		});
+		expect(textOf(result)).toContain("ok: click e1");
+		expect(textOf(result)).toContain("snapshot unavailable: context gone");
+		expect(result.details).toMatchObject({
+			ok: true,
+			snapshotError: "context gone",
+		});
+		expect(sent).toHaveLength(mode === "inline" ? 1 : 2);
+	},
+);
 
 it("AC3: see 在判定行与变更行之后附快照", async () => {
 	const { run, sent } = harness({
@@ -104,7 +183,7 @@ it("AC3: see 在判定行与变更行之后附快照", async () => {
 	]);
 	expect(nth(sent, 1).params.mode).toBe("text");
 	expect(textOf(result).split("\n").slice(0, 2)).toStrictEqual([
-		"ok: click ref=e1",
+		"ok: click e1",
 		"changed: +0 -0 ~1",
 	]);
 	expect(textOf(result)).toContain("body");
@@ -242,6 +321,51 @@ it("scroll 把目标标签、位移和步数交给扩展", async () => {
 	});
 });
 
+it("滚动报告实际位移，上传和滚动都能定位", async () => {
+	const { run, sent } = harness({ reply: () => ({ deltaX: 0, deltaY: 34 }) });
+	const result = await run("chrome_act", {
+		action: "scroll",
+		ref: "e3",
+		dy: 200,
+	});
+	expect(sent[0]?.params.ref).toBe("e3");
+	expect(textOf(result)).toBe("ok: scroll dy=34");
+	await run("chrome_act", {
+		action: "upload",
+		selector: "#photo",
+		paths: ["/tmp/a"],
+	});
+	expect(sent[1]?.params.selector).toBe("#photo");
+});
+
+it.each([false, true])(
+	"batch 在步骤边界截断，不切坏 eval JSON，失败=%s",
+	async (fail) => {
+		const { run } = harness({
+			reply: (action) => {
+				if (action === "page.click") throw new Error("page_error: gone");
+				return { value: { data: "a".repeat(3500) } };
+			},
+		});
+		const steps: Record<string, unknown>[] = Array.from({ length: 12 }, () => ({
+			action: "eval",
+			js: "data",
+		}));
+		if (fail) steps.push({ action: "click", ref: "e1" });
+		const result = await run("chrome_act", { action: "batch", steps });
+		const text = textOf(result);
+		expect(text.length).toBeLessThanOrEqual(32_000);
+		expect(text).toContain("step results omitted");
+		expect(text).toContain(fail ? "step 13 of 13 failed" : "ok: batch");
+		const values = text.split("ok: eval\n").slice(1);
+		expect(values.length).toBeGreaterThan(0);
+		for (const value of values)
+			expect(JSON.parse(value.split("\n[truncated:")[0] ?? "")).toHaveProperty(
+				"data",
+			);
+	},
+);
+
 it("eval 省掉超长字段时把 note 放进正文", async () => {
 	const note = "data omitted (200 chars); use chrome_vision to look at images";
 	const { run } = harness({ reply: () => ({ value: { src: "x" }, note }) });
@@ -367,8 +491,8 @@ it.each([
 	[{ action: "click", ref: "e1", kind: "text" }, "click does not take kind"],
 	[{ action: "click", ref: "e1", text: "Save" }, "click does not take text"],
 	[
-		{ action: "eval", js: "1", timeout_ms: 20_000 },
-		"eval does not take timeout_ms",
+		{ action: "scroll", dy: 3, timeout_ms: 20_000 },
+		"scroll does not take timeout_ms",
 	],
 ])("拒绝其他动作的参数 %j，且不发命令", async (params, message) => {
 	const { run, sent } = harness();

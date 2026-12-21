@@ -16,7 +16,7 @@ interface CaptureModule {
 	) => Promise<{ records: Record<string, unknown>[]; note?: string }>;
 	listNetwork: (
 		tabId: number,
-		options?: { clear?: boolean },
+		options?: { clear?: boolean; query?: string },
 	) => Promise<{ records: Record<string, unknown>[]; note?: string }>;
 	networkRequest: (
 		tabId: number,
@@ -108,19 +108,24 @@ it("console 的级别按宿主认的名字归一", async () => {
 	expect(levels).toEqual(["warn", "error", "info"]);
 });
 
-it("AC4: network 记方法、URL、状态与耗时；请求体截断并注明", async () => {
+it("AC4: network 列表给摘要，详情记方法、URL、状态、耗时与截断的请求体", async () => {
 	const { stub, capture } = await setup(7);
 	await capture.startCapture(7);
 	const body = "x".repeat(200_500);
 
 	stub.emit({ tabId: 7 }, "Network.requestWillBeSent", {
 		requestId: "r1",
-		request: { method: "POST", url: "https://a/api", postData: body },
+		request: {
+			method: "POST",
+			url: "https://a/api",
+			postData: body,
+			headers: { authorization: "secret" },
+		},
 		timestamp: 10,
 	});
 	stub.emit({ tabId: 7 }, "Network.responseReceived", {
 		requestId: "r1",
-		response: { status: 201 },
+		response: { status: 201, headers: { "content-type": "text/plain" } },
 		timestamp: 10.1,
 	});
 	stub.emit({ tabId: 7 }, "Network.loadingFinished", {
@@ -128,10 +133,24 @@ it("AC4: network 记方法、URL、状态与耗时；请求体截断并注明", 
 		timestamp: 10.25,
 	});
 
-	const [record] = (await capture.listNetwork(7)).records;
-	const sent = String(record?.requestBody ?? "");
+	const [summary] = (await capture.listNetwork(7)).records;
 
-	expect(record).toMatchObject({
+	expect(summary).toMatchObject({
+		id: "r1",
+		method: "POST",
+		url: "https://a/api",
+		status: 201,
+		durationMs: 250,
+	});
+	expect(summary).not.toHaveProperty("requestBody");
+	expect(summary).not.toHaveProperty("requestBodyTruncated");
+	expect(summary).not.toHaveProperty("requestHeaders");
+	expect(summary).not.toHaveProperty("responseHeaders");
+
+	const detail = await capture.networkRequest(7, "r1");
+	const sent = String(detail?.requestBody ?? "");
+
+	expect(detail).toMatchObject({
 		id: "r1",
 		method: "POST",
 		url: "https://a/api",
@@ -194,6 +213,84 @@ it("重定向的各跳保留各自的状态与耗时，响应体只属于最后�
 	expect(await capture.networkRequest(7, "r1")).toMatchObject({
 		url: "https://a/final",
 		responseBody: "final",
+	});
+});
+
+it("网络列表按 URL 子串过滤，query 与 clear 同时只清命中项", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	for (const [id, url] of [
+		["r1", "https://a/API/users"],
+		["r2", "https://a/static/app.js"],
+		["r3", "https://b/api/status"],
+	])
+		stub.emit({ tabId: 7 }, "Network.requestWillBeSent", {
+			requestId: id,
+			request: { method: "GET", url },
+			timestamp: 1,
+		});
+
+	expect(
+		(await capture.listNetwork(7, { query: "api" })).records.map(
+			(record) => record.id,
+		),
+	).toEqual(["r1", "r3"]);
+	expect(await capture.listNetwork(7, { query: "nope" })).toMatchObject({
+		records: [],
+	});
+	expect(
+		(await capture.listNetwork(7, { query: "api", clear: true })).records.map(
+			(record) => record.id,
+		),
+	).toEqual(["r1", "r3"]);
+
+	const { network, starts } = await storedBuffer(stub, 7);
+	expect(network).toEqual([expect.objectContaining({ id: "r2" })]);
+	expect(Object.keys(starts)).toEqual(["r2"]);
+	expect((await capture.listNetwork(7)).records).toEqual([
+		expect.objectContaining({ id: "r2", url: "https://a/static/app.js" }),
+	]);
+});
+
+it("网络摘要滤掉已存记录的请求体与请求头，详情原样保留", async () => {
+	const { capture } = await setup(7, {
+		storage: {
+			"capture.logs.7": {
+				console: [],
+				network: [
+					{
+						id: "r1",
+						method: "POST",
+						url: "https://a/api",
+						status: 200,
+						durationMs: 5,
+						requestBody: "payload",
+						requestBodyTruncated: false,
+						responseBody: "answer",
+						responseBodyTruncated: false,
+						requestHeaders: { authorization: "secret" },
+						responseHeaders: { "content-type": "text/plain" },
+					},
+				],
+				starts: {},
+			},
+		},
+	});
+
+	const [summary] = (await capture.listNetwork(7)).records;
+
+	expect(summary).toEqual({
+		id: "r1",
+		method: "POST",
+		url: "https://a/api",
+		status: 200,
+		durationMs: 5,
+	});
+	expect(await capture.networkRequest(7, "r1")).toMatchObject({
+		requestBody: "payload",
+		responseBody: "answer",
+		requestHeaders: { authorization: "secret" },
+		responseHeaders: { "content-type": "text/plain" },
 	});
 });
 

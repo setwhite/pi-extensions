@@ -34,8 +34,8 @@ export const TOOL_SPECS = {
 		description: "Control the user's browser.",
 		parameters: ACT_PARAMETERS,
 		promptGuidelines: [
-			"Confirm before destructive actions. Use the latest snapshot's refs.",
-			"Filter eval results to avoid truncation.",
+			"Confirm destructive actions. Prefer fresh refs; set see for a snapshot after acting.",
+			"Use eval only if needed; filter its result.",
 		],
 	},
 	chrome_see: {
@@ -43,7 +43,7 @@ export const TOOL_SPECS = {
 		description: "Read a snapshot or logs.",
 		parameters: SEE_PARAMETERS,
 		promptGuidelines: [
-			"Use query for refs by label and changes to compare with the last snapshot.",
+			"Use query to find controls, text to read, changes to compare snapshots.",
 		],
 	},
 	chrome_tab: {

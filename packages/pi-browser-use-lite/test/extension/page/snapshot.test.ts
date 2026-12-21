@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { nth } from "../../helpers/nth.ts";
+import { harness, textOf } from "../../tools/exec/harness.ts";
 import {
 	extensionUrl,
 	stubChrome,
@@ -8,9 +9,20 @@ import {
 } from "../input/chrome-stub.ts";
 import { append, el, loadSnapshotPage, PAGE_SOURCE } from "./fake-page.ts";
 
+interface SnapshotOptions {
+	mode?: string;
+	query?: string;
+	maxElements?: number;
+	textChars?: number;
+}
+
 interface SnapshotModule {
 	markBaseline: (tabId: number) => Promise<unknown>;
-	changesSince: (tabId: number, baseline: unknown) => Promise<unknown>;
+	changesSince: (
+		tabId: number,
+		baseline: unknown,
+		payload?: unknown,
+	) => Promise<unknown>;
 	snapshotPage: (params: {
 		tabId: number;
 		mode?: string;
@@ -20,6 +32,12 @@ interface SnapshotModule {
 		maxElements?: number;
 		textChars?: number;
 	}) => Promise<Record<string, unknown>>;
+	snapshotFromPayload: (
+		tabId: number,
+		payload: unknown,
+		options: SnapshotOptions,
+	) => Promise<Record<string, unknown>>;
+	collectPage: (tabId: number) => Promise<Record<string, unknown>>;
 }
 
 const PAGE_GLOBAL = globalThis as { __piChromeSnapshotPage?: unknown };
@@ -52,6 +70,28 @@ afterEach(() => {
 	delete PAGE_GLOBAL.__piChromeSnapshotPage;
 });
 
+it("300 个控件和长标题下，query 单一命中不超过 300 字，无命中不超过 150 字", async () => {
+	const buttons = Array.from({ length: 300 }, (_, i) =>
+		el("button", {}, [i === 299 ? "Checkout" : `Buy ${i}`]),
+	);
+	PAGE_GLOBAL.__piChromeSnapshotPage = loadSnapshotPage({
+		title: "Long title ".repeat(300),
+		url: `https://example.test/${"a".repeat(500)}`,
+		body: el("body", {}, buttons),
+	}).page;
+	stubChrome({ executeScript: runInPage });
+	const module = await loadSnapshot();
+	const { run } = harness({
+		reply: (_, params) => module.snapshotPage({ ...params, tabId: 316 }),
+	});
+	const hit = textOf(await run("chrome_see", { query: "Checkout" }));
+	const miss = textOf(await run("chrome_see", { query: "Refund" }));
+	expect(hit).toMatch(/\w+e300 button "Checkout"/);
+	expect(hit.length).toBeLessThanOrEqual(300);
+	expect(miss).toContain('no element matched query "Refund"');
+	expect(miss.length).toBeLessThanOrEqual(150);
+});
+
 it("AC4: 同一元素连续两次快照得到同一 ref", () => {
 	const button = el("button", {}, ["Save"]);
 	const page = loadSnapshotPage({ body: el("body", {}, [button]) });
@@ -74,8 +114,9 @@ it("AC4: 新元素拿更大的 ref，删掉的元素 ref 不复用", () => {
 	const third = page.collect();
 
 	expect(nth(second.elements, 1).ref).not.toBe(nth(first.elements, 0).ref);
-	expect(Number(nth(second.elements, 1).ref.slice(1))).toBeGreaterThan(
-		Number(nth(first.elements, 0).ref.slice(1)),
+	const refNumber = (ref: string) => Number(/e(\d+)$/.exec(ref)?.[1]);
+	expect(refNumber(nth(second.elements, 1).ref)).toBeGreaterThan(
+		refNumber(nth(first.elements, 0).ref),
 	);
 	expect(nth(third.elements, 0).ref).toBe(nth(second.elements, 1).ref);
 	expect(nth(third.elements, 0).ref).not.toBe(nth(first.elements, 0).ref);
@@ -193,7 +234,7 @@ it("AC6: 页面没装上全局时抛错，消息里有名字", async () => {
 	expect(call[0].files).toEqual(["page/snapshot.js"]);
 });
 
-it("AC2: refs 模式不含正文，含 500 字摘要与最多 80 个元素", async () => {
+it("AC2: refs 有元素时不重复正文摘要，最多 80 个元素", async () => {
 	const body = el("body");
 	for (let index = 0; index < 100; index += 1)
 		append(body, el("button", {}, [`Action ${index}`]));
@@ -206,7 +247,7 @@ it("AC2: refs 模式不含正文，含 500 字摘要与最多 80 个元素", asy
 	);
 
 	expect(result.elements as unknown[]).toHaveLength(80);
-	expect(String(result.summary)).toHaveLength(500);
+	expect(result).not.toHaveProperty("summary");
 	expect(result).not.toHaveProperty("text");
 	expect(result).not.toHaveProperty("bodyText");
 });
@@ -279,7 +320,7 @@ it("AC5: query 整词命中的元素排第一并过滤掉不相关的", async ()
 	expect(names).not.toContain("Delete");
 });
 
-it("AC7: 位置移动不算变化，条目只报三元组", async () => {
+it("AC7: 位置移动不算变化", async () => {
 	const button = el("button", {}, ["Save"]);
 	mountPage(el("body", {}, [button]));
 	stubChrome({ executeScript: runInPage });
@@ -301,7 +342,7 @@ it("AC7: 位置移动不算变化，条目只报三元组", async () => {
 	};
 
 	expect(changes).toMatchObject({ added: 0, removed: 0, updated: 0 });
-	expect(changes.lines).toEqual([]);
+	expect(changes.lines ?? []).toEqual([]);
 });
 
 it("AC8: 第一次快照的 changes 为空并注明没有上一次", async () => {
@@ -309,16 +350,21 @@ it("AC8: 第一次快照的 changes 为空并注明没有上一次", async () =>
 	stubChrome({ executeScript: runInPage });
 
 	const result = await loadSnapshot().then((module) =>
-		module.snapshotPage({ tabId: 307, maxElements: 80, textChars: 18_000 }),
+		module.snapshotPage({
+			tabId: 307,
+			mode: "changes",
+			maxElements: 80,
+			textChars: 18_000,
+		}),
 	);
 	const changes = result.changes as {
 		added: number;
-		lines: string[];
+		lines?: string[];
 		note?: string;
 	};
 
 	expect(changes.added).toBe(0);
-	expect(changes.lines).toEqual([]);
+	expect(changes.lines ?? []).toEqual([]);
 	expect(changes.note).toBe("no previous snapshot");
 });
 
@@ -402,11 +448,19 @@ it("AC10: changes 不超过 600 字符，超出时末行注明丢弃条数", asy
 		maxElements: 80,
 		textChars: 18_000,
 	});
-	const lines = (result.changes as { lines: string[] }).lines;
-
+	const changes = result.changes as {
+		added: number;
+		removed: number;
+		updated: number;
+		lines: string[];
+	};
+	const lines = changes.lines;
 	const kept = lines.length - 1;
+	const header = `changed: +${changes.added} -${changes.removed} ~${changes.updated}`;
+	const rendered = [header, ...lines.map((line) => `  ${line}`)].join("\n");
 
 	expect(lines.join("\n").length).toBeLessThanOrEqual(600);
+	expect(rendered.length).toBeLessThanOrEqual(600);
 	expect(kept).toBeLessThanOrEqual(20);
 	expect(lines.at(-1)).toBe(`note: ${40 - kept} more changes dropped`);
 });
@@ -538,11 +592,366 @@ it("AC6: scripting 被拒时读源码改走 CDP 注入", async () => {
 
 it("document.body 为 null 时快照返回空，不抛", () => {
 	const page = loadSnapshotPage({ body: null });
+	const payload = page.collect();
 
-	expect(page.collect()).toMatchObject({
+	expect(payload).toMatchObject({
 		headings: [],
 		elements: [],
-		fields: [],
 		bodyText: "",
+		blockedFrames: 0,
 	});
+	expect(payload).not.toHaveProperty("fields");
+});
+
+it("正常采集带布局与字段状态，light 采集省略布局和正文", () => {
+	const accept = el("label", {}, ["Accept"]);
+	const checkbox = el(
+		"input",
+		{ checked: true, labels: [accept], attrs: { type: "checkbox" } },
+		[],
+	);
+	const input = el("input", {
+		value: "secret",
+		attrs: { type: "text", placeholder: "Name" },
+	});
+	const disabled = el("button", { disabled: true }, ["Send"]);
+	const expanded = el("button", { expanded: true }, ["More"]);
+	const option = el("option", { selected: true, attrs: { role: "option" } }, [
+		"A",
+	]);
+	const body = el("body", {}, [
+		el("h1", {}, ["Title"]),
+		checkbox,
+		input,
+		disabled,
+		expanded,
+		option,
+		el("p", {}, ["Body text"]),
+	]);
+	const page = loadSnapshotPage({ body });
+
+	const full = page.collect();
+	expect(full).not.toHaveProperty("fields");
+	expect(full.blockedFrames).toBe(0);
+	expect(full.headings).toContainEqual({ level: 1, text: "Title" });
+	expect(full.bodyText).toContain("Body text");
+	expect(
+		full.elements.find((element) => element.type === "checkbox"),
+	).toMatchObject({
+		name: "Accept",
+		role: "checkbox",
+		checked: true,
+	});
+	const textField = full.elements.find((element) => element.type === "text");
+	expect(textField).toMatchObject({
+		filled: true,
+		name: "Name",
+		role: "textbox",
+	});
+	expect(textField).not.toHaveProperty("value");
+	expect(
+		full.elements.find((element) => element.name === "Send"),
+	).toMatchObject({ disabled: true, role: "button" });
+	expect(
+		full.elements.find((element) => element.name === "More"),
+	).toMatchObject({ expanded: true, role: "button" });
+	expect(
+		full.elements.find((element) => element.role === "option"),
+	).toMatchObject({
+		name: "A",
+		selected: true,
+	});
+	expect(
+		full.elements.find((element) => element.role === "button")?.rect,
+	).toBeDefined();
+
+	const light = page.collect({ light: true });
+	expect(light).not.toHaveProperty("fields");
+	expect(light).not.toHaveProperty("headings");
+	expect(light).not.toHaveProperty("bodyText");
+	const lightCheckbox = light.elements.find(
+		(element) => element.type === "checkbox",
+	);
+	expect(lightCheckbox).toMatchObject({ checked: true });
+	expect(lightCheckbox).not.toHaveProperty("rect");
+	expect(JSON.stringify(light)).not.toContain("secret");
+});
+
+it("refs 紧凑输出只带元素，不含 fields、headings、changes", async () => {
+	stubChrome({ executeScript: runInPage });
+	mountPage(
+		el("body", {}, [
+			el("h1", {}, ["Title"]),
+			el("button", {}, ["Save"]),
+			el("p", {}, ["Body text"]),
+		]),
+	);
+	const result = await loadSnapshot().then((module) =>
+		module.snapshotPage({ tabId: 400, maxElements: 80, textChars: 18_000 }),
+	);
+
+	expect(result).not.toHaveProperty("fields");
+	expect(result).not.toHaveProperty("headings");
+	expect(result).not.toHaveProperty("changes");
+	expect(result.hints).toBeUndefined();
+	expect(result).not.toHaveProperty("summary");
+	expect(result.elements).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ name: "Save", role: "button", tag: "button" }),
+		]),
+	);
+});
+
+it("query 只返回命中元素，无命中时给短提示", async () => {
+	stubChrome({ executeScript: runInPage });
+	mountPage(
+		el("body", {}, [
+			el("h1", {}, ["Title"]),
+			el("button", {}, ["Save draft"]),
+			el("button", {}, ["Publish"]),
+			el("p", {}, ["Body text"]),
+		]),
+	);
+	const module = await loadSnapshot();
+
+	const matched = await module.snapshotPage({
+		tabId: 401,
+		maxElements: 80,
+		textChars: 18_000,
+		query: "publish",
+	});
+	expect(matched).not.toHaveProperty("summary");
+	expect(matched).not.toHaveProperty("headings");
+	expect(matched).not.toHaveProperty("changes");
+	expect(matched.elements).toEqual([
+		expect.objectContaining({ name: "Publish" }),
+	]);
+
+	const missed = await module.snapshotPage({
+		tabId: 401,
+		maxElements: 80,
+		textChars: 18_000,
+		query: "missing",
+	});
+	expect(missed).not.toHaveProperty("summary");
+	expect(missed).not.toHaveProperty("headings");
+	expect(missed).not.toHaveProperty("changes");
+	expect(missed.elements).toEqual([]);
+	expect(missed.hints).toEqual(['no element matched query "missing"']);
+});
+
+it("full 保留标题、正文与结构，并省略空字段", async () => {
+	stubChrome({ executeScript: runInPage });
+	mountPage(
+		el("body", {}, [
+			el("h1", {}, ["Title"]),
+			el("button", {}, ["Save"]),
+			el("p", {}, ["Body text"]),
+		]),
+	);
+	const result = await loadSnapshot().then((module) =>
+		module.snapshotPage({
+			tabId: 402,
+			mode: "full",
+			maxElements: 80,
+			textChars: 18_000,
+		}),
+	);
+	expect(result).not.toHaveProperty("fields");
+	expect(result.headings).toEqual([{ level: 1, text: "Title" }]);
+	expect(result).not.toHaveProperty("summary");
+	expect(result.text).toContain("Body text");
+	expect(result.elements).toEqual(
+		expect.arrayContaining([expect.objectContaining({ name: "Save" })]),
+	);
+
+	stubChrome({ executeScript: runInPage });
+	mountPage(el("body", {}, [el("button", {}, ["Only"])]));
+	const noHeadings = await loadSnapshot().then((module) =>
+		module.snapshotPage({
+			tabId: 403,
+			mode: "full",
+			maxElements: 80,
+			textChars: 18_000,
+		}),
+	);
+	expect(noHeadings).not.toHaveProperty("headings");
+});
+
+it("changes 只报状态变化，不输出字段值", async () => {
+	const checkbox = el(
+		"input",
+		{
+			checked: false,
+			labels: [el("label", {}, ["Accept"])],
+			attrs: { type: "checkbox" },
+		},
+		[],
+	);
+	const input = el("input", {
+		value: "",
+		attrs: { type: "text", placeholder: "Name" },
+	});
+	const disabled = el("button", { disabled: false }, ["Send"]);
+	const expanded = el("button", { expanded: false }, ["More"]);
+	const option = el("option", { selected: false, attrs: { role: "option" } }, [
+		"A",
+	]);
+	const body = el("body", {}, [checkbox, input, disabled, expanded, option]);
+	const page = loadSnapshotPage({ body });
+	PAGE_GLOBAL.__piChromeSnapshotPage = page.page;
+	stubChrome({ executeScript: runInPage });
+	const module = await loadSnapshot();
+	await module.snapshotPage({
+		tabId: 404,
+		maxElements: 80,
+		textChars: 18_000,
+	});
+
+	(checkbox as unknown as { checked?: boolean }).checked = true;
+	(input as unknown as { value?: string }).value = "secret";
+	disabled.disabled = true;
+	(expanded as unknown as { attributes: Map<string, string> }).attributes.set(
+		"aria-expanded",
+		"true",
+	);
+	option.selected = true;
+
+	const result = await module.snapshotPage({
+		tabId: 404,
+		mode: "changes",
+		maxElements: 80,
+		textChars: 18_000,
+	});
+	const changes = result.changes as {
+		added: number;
+		removed: number;
+		updated: number;
+		lines: string[];
+	};
+	const lines = changes.lines.join("\n");
+	expect(changes).toMatchObject({ added: 0, removed: 0, updated: 5 });
+	expect(lines).toContain('checkbox "Accept" checked');
+	expect(lines).toContain("disabled");
+	expect(lines).toContain("selected");
+	expect(lines).toContain("expanded");
+	expect(lines).toContain("filled");
+	expect(JSON.stringify(result)).not.toContain("secret");
+});
+
+it("markBaseline 与 changesSince 走 light 采集，不推进公开基线", async () => {
+	const button = el("button", {}, ["Save"]);
+	const body = el("body", {}, [button]);
+	const page = loadSnapshotPage({ body });
+	const collectCalls: unknown[] = [];
+	PAGE_GLOBAL.__piChromeSnapshotPage = {
+		...page.page,
+		collect: (options?: { light?: boolean }) => {
+			collectCalls.push(options);
+			return page.page.collect(options);
+		},
+	};
+	const stub = stubChrome({ executeScript: runInPage });
+	const module = await loadSnapshot();
+	const readStored = stub.storage.session.get as unknown as (
+		key: string,
+	) => Promise<Record<string, unknown>>;
+	const readBaseline = async () =>
+		(await readStored("snapshot.baseline.405"))["snapshot.baseline.405"];
+
+	await module.snapshotPage({
+		tabId: 405,
+		maxElements: 80,
+		textChars: 18_000,
+	});
+	const publicBaseline = await readBaseline();
+	collectCalls.length = 0;
+
+	const baseline = await module.markBaseline(405);
+	expect(collectCalls).toEqual([{ light: true }]);
+	expect(await readBaseline()).toEqual(publicBaseline);
+
+	append(body, el("button", {}, ["Extra"]));
+	collectCalls.length = 0;
+	const changes = await module.changesSince(405, baseline);
+	expect(collectCalls).toEqual([{ light: true }]);
+	expect(changes).toMatchObject({ added: 1, removed: 0, updated: 0 });
+	expect(await readBaseline()).toEqual(publicBaseline);
+});
+
+it("collectPage 返回完整 payload，changesSince 可直接消费不再采集", async () => {
+	const body = el("body", {}, [el("button", {}, ["Save"])]);
+	const page = loadSnapshotPage({ body });
+	const collectCalls: unknown[] = [];
+	PAGE_GLOBAL.__piChromeSnapshotPage = {
+		...page.page,
+		collect: (options?: { light?: boolean }) => {
+			collectCalls.push(options);
+			return page.page.collect(options);
+		},
+	};
+	stubChrome({ executeScript: runInPage });
+	const module = await loadSnapshot();
+	const baseline = await module.markBaseline(406);
+	append(body, el("button", {}, ["Extra"]));
+
+	collectCalls.length = 0;
+	const payload = await module.collectPage(406);
+	expect(collectCalls).toEqual([{}]);
+	expect(payload).not.toHaveProperty("fields");
+	const elements = payload.elements as Array<{ rect?: unknown }>;
+	expect(elements[0]?.rect).toBeDefined();
+
+	collectCalls.length = 0;
+	const changes = await module.changesSince(406, baseline, payload);
+	expect(collectCalls).toEqual([]);
+	expect(changes).toMatchObject({ added: 1, removed: 0, updated: 0 });
+});
+
+it("snapshotFromPayload 复用已有 payload，不执行脚本", async () => {
+	const body = el("body", {}, [el("button", {}, ["Save"])]);
+	const page = loadSnapshotPage({ body });
+	const collectCalls: unknown[] = [];
+	PAGE_GLOBAL.__piChromeSnapshotPage = {
+		...page.page,
+		collect: (options?: { light?: boolean }) => {
+			collectCalls.push(options);
+			return page.page.collect(options);
+		},
+	};
+	const stub = stubChrome({ executeScript: runInPage });
+	const module = await loadSnapshot();
+	const payload = await module.collectPage(407);
+
+	collectCalls.length = 0;
+	const result = await module.snapshotFromPayload(407, payload, {
+		mode: "refs",
+		maxElements: 80,
+		textChars: 18_000,
+	});
+	expect(collectCalls).toEqual([]);
+	expect(result.mode).toBe("refs");
+	expect(result.elements).toEqual([expect.objectContaining({ name: "Save" })]);
+	expect(result).not.toHaveProperty("fields");
+
+	const readStored = stub.storage.session.get as unknown as (
+		key: string,
+	) => Promise<Record<string, unknown>>;
+	const stored = await readStored("snapshot.baseline.407");
+	expect(stored["snapshot.baseline.407"]).toBeDefined();
+});
+
+it("跨域 iframe 计入 blockedFrames 并给出提示", async () => {
+	mountPage(
+		el("body", {}, [
+			el("button", {}, ["Save"]),
+			el("iframe", { contentDocument: null }),
+		]),
+	);
+	stubChrome({ executeScript: runInPage });
+	const result = await loadSnapshot().then((module) =>
+		module.snapshotPage({ tabId: 408, maxElements: 80, textChars: 18_000 }),
+	);
+
+	expect(result.hints).toEqual([expect.stringMatching(/1.*cross-origin/)]);
 });

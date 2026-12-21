@@ -61,51 +61,73 @@ export interface Cut {
 	truncated: boolean;
 }
 
+interface JsonStringField {
+	parent: Record<string, unknown>;
+	key: string;
+	original: string;
+	current: string;
+	encoded: number;
+}
+
 /** 预算只约束模型看到的 JSON，不改变 details 里的原值。 */
 export function fitJson(value: unknown, limit: number): Cut {
-	const pretty = JSON.stringify(value ?? null, null, 2);
-	if (pretty.length <= limit) return { text: pretty, truncated: false };
-	let text = JSON.stringify(value ?? null);
-	if (text.length <= limit) return { text, truncated: false };
+	const target = value ?? null;
+	// 先序列化紧凑形式：超限时缩进版一定更长，不必为大结果再造一份缩进文本。
+	const compact = JSON.stringify(target) ?? "null";
+	if (compact.length <= limit) {
+		const pretty = JSON.stringify(target, null, 2) ?? "null";
+		return pretty.length <= limit
+			? { text: pretty, truncated: false }
+			: { text: compact, truncated: false };
+	}
 
-	const root: Record<string, unknown> = { value: JSON.parse(text) };
-	const strings: {
-		parent: Record<string, unknown>;
-		key: string;
-		raw: string;
-	}[] = [];
+	const root: Record<string, unknown> = { value: JSON.parse(compact) };
+	const strings: JsonStringField[] = [];
 	const arrays: unknown[][] = [];
-	function collect(parent: Record<string, unknown>, key: string) {
-		const child = parent[key];
-		if (typeof child === "string") strings.push({ parent, key, raw: child });
-		if (typeof child !== "object" || child === null) return;
-		if (Array.isArray(child)) arrays.push(child);
-		for (const name of Object.keys(child))
-			collect(child as Record<string, unknown>, name);
-	}
-	collect(root, "value");
+	collectJsonFields(root, "value", strings, arrays);
 
-	// 一轮同时缩短超过阈值的长串，避免每裁一条日志都重新序列化全部记录。
-	let longest = strings.reduce(
-		(max, field) => Math.max(max, field.raw.length),
-		0,
-	);
-	const floor = arrays.length ? 32 : 1;
-	while (text.length > limit && longest > floor) {
-		longest = Math.max(
-			floor,
-			Math.ceil(longest / 2),
-			longest - (text.length - limit),
-		);
-		for (const { parent, key, raw } of strings) {
-			if (raw.length <= longest) continue;
-			parent[key] = `${raw.slice(0, longest - 1)}…`;
-			const flag = `${key}Truncated`;
-			if (Object.hasOwn(parent, flag)) parent[flag] = true;
+	let length = compact.length;
+	let shortened = false;
+	const shortenPass = (minLength: number): void => {
+		while (length > limit) {
+			let longest = 0;
+			for (const field of strings) {
+				if (field.current.length > longest) longest = field.current.length;
+			}
+			if (longest <= minLength) break;
+			const next = Math.max(
+				minLength,
+				Math.ceil(longest / 2),
+				longest - (length - limit),
+			);
+			let changed = false;
+			for (const field of strings) {
+				if (field.current.length <= next) continue;
+				const replacement = shortenJsonString(field.original, next);
+				if (replacement.length >= field.current.length) continue;
+				const encoded = JSON.stringify(replacement).length;
+				field.parent[field.key] = replacement;
+				length += encoded - field.encoded;
+				field.current = replacement;
+				field.encoded = encoded;
+				changed = true;
+				shortened = true;
+				// 只更新本来就有的 Truncated 标记，不为普通字段新增标记。
+				const flag = `${field.key}Truncated`;
+				if (Object.hasOwn(field.parent, flag) && field.parent[flag] !== true) {
+					const oldFlag = JSON.stringify(field.parent[flag]).length;
+					field.parent[flag] = true;
+					length += JSON.stringify(true).length - oldFlag;
+				}
+			}
+			if (!changed) break;
 		}
-		text = JSON.stringify(root.value);
-	}
-	if (text.length <= limit) return { text, truncated: true };
+	};
+
+	// 有数组时先只缩超过 32 字符的长串；短字段留给后面的丢旧数组项保住。
+	shortenPass(arrays.length > 0 ? 32 : 1);
+	let text = JSON.stringify(root.value);
+	if (text.length <= limit) return { text, truncated: shortened };
 
 	if (
 		root.value !== null &&
@@ -114,22 +136,91 @@ export function fitJson(value: unknown, limit: number): Cut {
 	) {
 		Object.assign(root.value, { _truncated: true });
 		text = JSON.stringify(root.value);
+		if (text.length <= limit) return { text, truncated: true };
 	}
 	for (const items of arrays) {
+		if (text.length <= limit) break;
 		let excess = text.length - limit;
 		let start = 0;
-		while (excess > 0 && start < items.length) {
+		// 先保留每列最新一项；还不够再缩最后一项里的字符串。
+		while (excess > 0 && start < items.length - 1) {
 			excess -=
 				JSON.stringify(items[start]).length +
 				(start + 1 < items.length ? 1 : 0);
 			start++;
 		}
+		if (start === 0) continue;
 		items.splice(0, start);
+		text = JSON.stringify(root.value);
+		if (text.length <= limit) return { text, truncated: true };
+	}
+
+	strings.length = 0;
+	collectJsonFields(root, "value", strings, []);
+	length = text.length;
+	shortenPass(1);
+	text = JSON.stringify(root.value);
+	if (text.length <= limit) return { text, truncated: true };
+
+	for (const items of arrays) {
+		if (text.length <= limit) break;
+		if (items.length === 0) continue;
+		items.length = 0;
 		text = JSON.stringify(root.value);
 		if (text.length <= limit) return { text, truncated: true };
 	}
 	const marker = JSON.stringify({ _truncated: true });
 	return { text: marker.length <= limit ? marker : "0", truncated: true };
+}
+
+function collectJsonFields(
+	parent: Record<string, unknown>,
+	key: string,
+	strings: JsonStringField[],
+	arrays: unknown[][],
+): void {
+	const child = parent[key];
+	if (typeof child === "string") {
+		strings.push({
+			parent,
+			key,
+			original: child,
+			current: child,
+			encoded: JSON.stringify(child).length,
+		});
+	}
+	if (typeof child !== "object" || child === null) return;
+	if (Array.isArray(child)) arrays.push(child);
+	for (const name of Object.keys(child))
+		collectJsonFields(child as Record<string, unknown>, name, strings, arrays);
+}
+
+/**
+ * 缩到 maxLength 字符以内。本身是 JSON 对象或数组的字符串（如 eval 返回的
+ * JSON.stringify 结果）按结构剪并编码回字符串，第二次 JSON.parse 仍合法。
+ */
+function shortenJsonString(raw: string, maxLength: number): string {
+	const parsed = jsonContainerOf(raw);
+	if (parsed !== undefined) return fitJson(parsed, maxLength).text;
+	return `${raw.slice(0, maxLength - 1)}…`;
+}
+
+function jsonContainerOf(raw: string): object | undefined {
+	let start = 0;
+	let end = raw.length;
+	while (start < end && raw.charCodeAt(start) <= 32) start++;
+	while (end > start && raw.charCodeAt(end - 1) <= 32) end--;
+	if (end - start < 2) return undefined;
+	const first = raw[start];
+	const last = raw[end - 1];
+	if (!((first === "{" && last === "}") || (first === "[" && last === "]")))
+		return undefined;
+	try {
+		const parsed: unknown = JSON.parse(raw.slice(start, end));
+		return typeof parsed === "object" && parsed !== null ? parsed : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** 值转文本：字符串原样给，其余按 JSON。`undefined` 按 `null`，与 JSON 一致。 */
@@ -163,13 +254,6 @@ export interface Snapshot {
 	summary?: string;
 	headings?: { level: number; text: string }[];
 	elements?: SnapshotElement[];
-	fields?: {
-		ref: string;
-		tag?: string;
-		name?: string;
-		value?: string;
-		checked?: boolean;
-	}[];
 	hints?: string[];
 	changes?: Changed & { lines?: string[]; note?: string };
 	text?: string;
@@ -184,6 +268,14 @@ export interface SnapshotElement {
 	role?: string;
 	name?: string;
 	text?: string;
+	type?: string;
+	frame?: string;
+	checked?: boolean;
+	disabled?: boolean;
+	selected?: boolean;
+	expanded?: boolean;
+	filled?: boolean;
+	rect?: { x: number; y: number; width: number; height: number };
 }
 
 /** 元素块的表头。预算按渲染后的整块算，所以表头与换行也要计入。 */
@@ -208,24 +300,31 @@ export function limitElements(
 	return { elements: kept, omitted: elements.length - kept.length };
 }
 
-/** 快照的正文：标题行、摘要、标题树、元素、表单、hints、变更，最后是正文或深查结果。 */
-export function snapshotText(snapshot: Snapshot): string {
+/** 快照的正文：页面身份、摘要、标题树、元素状态、hints、变更，最后是正文或深查结果。 */
+export function snapshotText(snapshot: Snapshot, queryOnly = false): string {
 	const lines: string[] = [];
-	if (snapshot.url !== undefined) lines.push(`url: ${snapshot.url}`);
-	if (snapshot.title !== undefined) lines.push(`title: ${snapshot.title}`);
+	if (!queryOnly && snapshot.mode !== "changes") {
+		if (snapshot.url !== undefined && snapshot.url !== "")
+			lines.push(`url: ${shortUrl(snapshot.url)}`);
+		if (snapshot.title !== undefined && snapshot.title !== "")
+			lines.push(`title: ${shortTitle(snapshot.title)}`);
+	}
 	if (snapshot.summary !== undefined && snapshot.summary !== "")
 		lines.push(`summary: ${snapshot.summary}`);
 	pushBlock(lines, "headings", snapshot.headings?.map(headingLine));
 	pushBlock(lines, "elements", snapshot.elements?.map(elementLine));
-	pushBlock(lines, "fields", snapshot.fields?.map(fieldLine));
-	for (const hint of snapshot.hints ?? []) lines.push(`hint: ${hint}`);
+	for (const hint of snapshot.hints ?? [])
+		if (hint !== "") lines.push(`hint: ${hint}`);
 	const changes = snapshot.changes;
 	if (changes !== undefined) {
 		lines.push(changedLine(changes));
-		for (const line of changes.lines ?? []) lines.push(`  ${line}`);
-		if (changes.note !== undefined) lines.push(`note: ${changes.note}`);
+		for (const line of changes.lines ?? [])
+			if (line !== "") lines.push(`  ${line}`);
+		if (changes.note !== undefined && changes.note !== "")
+			lines.push(`note: ${changes.note}`);
 	}
-	if (snapshot.text !== undefined) lines.push(snapshot.text);
+	if (snapshot.text !== undefined && snapshot.text !== "")
+		lines.push(snapshot.text);
 	if (snapshot.element !== undefined)
 		lines.push(`element: ${JSON.stringify(snapshot.element)}`);
 	if (snapshot.truncated === true) lines.push("[truncated]");
@@ -252,7 +351,11 @@ function headingLine(heading: { level: number; text: string }): string {
 }
 
 function elementLine(element: SnapshotElement): string {
-	const parts = [element.ref, element.role || element.tag || ""];
+	const role =
+		element.type === "password" || element.type === "file"
+			? element.type
+			: element.role;
+	const parts = [element.ref, role || element.tag || ""];
 	if (element.name !== undefined && element.name !== "") {
 		parts.push(quote(element.name));
 	}
@@ -263,31 +366,41 @@ function elementLine(element: SnapshotElement): string {
 	) {
 		parts.push(quote(element.text));
 	}
+	for (const state of elementStates(element)) parts.push(state);
+	if (element.frame !== undefined && element.frame !== "")
+		parts.push(`frame=${quote(element.frame)}`);
 	return parts.filter((part) => part !== "").join(" ");
 }
 
-function fieldLine(field: {
-	ref: string;
-	tag?: string;
-	name?: string;
-	value?: string;
-	checked?: boolean;
-}): string {
-	const name =
-		field.name === undefined || field.name === "" ? "" : `[${field.name}]`;
-	const state =
-		field.checked === undefined
-			? `=${quote(field.value ?? "")}`
-			: `=${field.checked ? "checked" : "unchecked"}`;
-	return `${field.ref} ${field.tag ?? "field"}${name}${state}`;
+function elementStates(element: SnapshotElement): string[] {
+	const states: string[] = [];
+	if (element.checked === true) states.push("checked");
+	if (element.disabled === true) states.push("disabled");
+	if (element.selected === true) states.push("selected");
+	if (element.expanded === true) states.push("expanded");
+	if (element.filled === true) states.push("filled");
+	return states;
 }
 
 function quote(text: string): string {
 	return `"${text}"`;
 }
 
+export function shortTitle(title: string): string {
+	return shorten(title, 96);
+}
+
+export function shortUrl(url: string): string {
+	return shorten(url, 180);
+}
+
+function shorten(value: string, limit: number): string {
+	const line = value.replace(/\s+/g, " ").trim();
+	return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
+}
+
 function tabLine(tab: TabInfo): string {
 	const parts = [String(tab.id), tab.active ? "*" : ""];
-	parts.push(tab.title ?? "", tab.url ?? "");
+	parts.push(shortTitle(tab.title ?? ""), shortUrl(tab.url ?? ""));
 	return parts.filter((part) => part !== "").join(" ");
 }

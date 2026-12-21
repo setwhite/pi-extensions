@@ -47,13 +47,19 @@ export interface FakeApi {
 	/** 跑一条已注册的命令，返回它 `ui.notify` 打印的文本。 */
 	runCommand: (name: string, args: string) => Promise<string>;
 	/** 触发 `session_start`。 */
-	startup: (id?: string) => Promise<void>;
+	startup: (
+		id?: string,
+		reason?: "startup" | "reload" | "new" | "fork" | "resume",
+	) => Promise<void>;
 	/** 触发 `session_shutdown`。 */
-	shutdown: (reason?: "reload" | "quit") => Promise<void>;
+	shutdown: (
+		reason?: "reload" | "quit" | "new" | "fork" | "resume",
+	) => Promise<void>;
 }
 
 /** 只记注册项、命令与 session 事件的假 `ExtensionAPI`。 */
 export function fakeApi(): FakeApi {
+	let sessionId = "s1";
 	const registered: ToolDefinition[] = [];
 	const activeTools: string[] = [];
 	const commands = new Map<string, (args: string) => Promise<string>>();
@@ -105,16 +111,23 @@ export function fakeApi(): FakeApi {
 			if (run === undefined) throw new Error(`no command registered: ${name}`);
 			return await run(args);
 		},
-		startup: async (id = "s1") => {
+		startup: async (id = "s1", reason = "startup") => {
+			sessionId = id;
 			for (const handler of startups)
 				await handler(
-					{ type: "session_start", reason: "startup" },
+					{ type: "session_start", reason },
 					{ sessionManager: { getSessionId: () => id } },
 				);
 		},
 		shutdown: async (reason = "quit") => {
 			for (const handler of shutdowns)
-				await handler({ type: "session_shutdown", reason }, FAKE_CTX);
+				await handler(
+					{ type: "session_shutdown", reason },
+					{
+						sessionManager: { getSessionId: () => sessionId },
+						ui: { notify: notifyMock },
+					},
+				);
 		},
 	};
 }

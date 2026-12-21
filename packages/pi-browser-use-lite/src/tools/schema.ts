@@ -29,31 +29,30 @@ const required = (...fields: string[]) => ({ required: fields });
 const forbid = (...fields: string[]) => ({
 	not: { anyOf: fields.map((field) => required(field)) },
 });
-const locatorOneOf = [
-	{ ...required("ref"), ...forbid("selector", "x", "y") },
-	{ ...required("selector"), ...forbid("ref", "x", "y") },
-	{ ...required("x", "y"), ...forbid("ref", "selector") },
-];
 const locator = { $ref: "#/$defs/locator" };
 const optionalLocator = { $ref: "#/$defs/optionalLocator" };
-const locatorSchema = { oneOf: locatorOneOf };
-const optionalLocatorSchema = {
-	oneOf: [{ ...forbid("ref", "selector", "x", "y") }, ...locatorOneOf],
+const locatorSchema = {
+	oneOf: [required("ref"), required("selector"), required("x", "y")],
+	dependentRequired: { x: ["y"], y: ["x"] },
 };
-const displayTarget = Type.Object(locatorFields, {
-	additionalProperties: false,
-});
-const validatedTarget = Type.Object(locatorFields, {
-	additionalProperties: false,
-	allOf: [locator],
-});
-const displayField = Type.Object(
+const optionalLocatorSchema = {
+	anyOf: [locator, forbid("ref", "selector", "x", "y")],
+};
+const targetOptions = { additionalProperties: false, allOf: [locator] };
+const target = Type.Object(locatorFields, targetOptions);
+const field = Type.Object(
 	{ ...locatorFields, value: Type.String() },
-	{ additionalProperties: false },
+	targetOptions,
 );
-const validatedField = Type.Object(
-	{ ...locatorFields, value: Type.String() },
-	{ additionalProperties: false, allOf: [locator] },
+const elementFields = {
+	ref: locatorFields.ref,
+	selector: locatorFields.selector,
+};
+const timeout = Type.Optional(
+	Type.Integer({
+		minimum: 1,
+		description: `Eval or condition wait (default ${DEFAULT_WAIT_MS} for wait). Not a sleep.`,
+	}),
 );
 const key = Type.String({
 	minLength: 1,
@@ -82,7 +81,7 @@ const ACTION_FIELDS = {
 		...locatorFields,
 		value: Type.Optional(value),
 		fields: Type.Optional(
-			Type.Array(displayField, {
+			Type.Array(field, {
 				minItems: 1,
 				description: "Multiple fields: each needs a locator and value.",
 			}),
@@ -90,27 +89,27 @@ const ACTION_FIELDS = {
 	},
 	press: { ...locatorFields, key },
 	hover: locatorFields,
-	drag: { from: displayTarget, to: displayTarget },
+	drag: { from: target, to: target },
 	scroll: {
+		...elementFields,
 		dy: Type.Optional(Type.Number({ description: "CSS pixels down." })),
 		dx: Type.Optional(Type.Number({ description: "CSS pixels right." })),
 	},
 	upload: {
+		...elementFields,
 		paths: Type.Array(Type.String(), {
 			minItems: 1,
-			description: "Absolute paths for the next file chooser.",
+			description: "Absolute paths. Pick a file input if multiple.",
 		}),
 	},
-	eval: { js: Type.String({ description: "Await JS in the page." }) },
+	eval: {
+		js: Type.String({ description: "Await JS in the page." }),
+		timeout_ms: timeout,
+	},
 	wait: {
 		kind: Type.Enum(WAIT_KINDS, { description: "Wait for value." }),
 		value,
-		timeout_ms: Type.Optional(
-			Type.Integer({
-				minimum: 1,
-				description: `Wait only. Maximum condition wait. Default: ${DEFAULT_WAIT_MS}. Not a sleep.`,
-			}),
-		),
+		timeout_ms: timeout,
 	},
 };
 
@@ -125,72 +124,41 @@ const actCommon = {
 	),
 };
 
-const constraints: Partial<Record<StepAction, object>> = {
+const constraints: Record<StepAction, object> = {
+	navigate: required("url"),
 	click: { allOf: [locator] },
 	hover: { allOf: [locator] },
 	type: {
 		allOf: [optionalLocator],
-		anyOf: [{ required: ["text"] }, { required: ["key"] }],
+		anyOf: [required("text"), required("key")],
 	},
-	press: { allOf: [optionalLocator], required: ["key"] },
+	press: { allOf: [optionalLocator], ...required("key") },
 	fill: {
 		oneOf: [
 			{
-				required: ["fields"],
-				not: {
-					anyOf: ["ref", "selector", "x", "y", "value"].map((field) => ({
-						required: [field],
-					})),
-				},
-				allOf: [
-					{
-						properties: {
-							fields: { items: { $ref: "#/$defs/validatedField" } },
-						},
-					},
-				],
+				...required("fields"),
+				...forbid("ref", "selector", "x", "y", "value"),
 			},
-			{
-				allOf: [locator],
-				required: ["value"],
-				not: { required: ["fields"] },
-			},
+			{ allOf: [locator], ...required("value"), not: required("fields") },
 		],
 	},
-	drag: {
-		allOf: [
-			{
-				properties: {
-					from: { $ref: "#/$defs/validatedTarget" },
-					to: { $ref: "#/$defs/validatedTarget" },
-				},
-			},
-		],
-	},
+	drag: required("from", "to"),
+	scroll: { not: required("ref", "selector") },
+	upload: { ...required("paths"), not: required("ref", "selector") },
+	eval: required("js"),
+	wait: required("kind", "value"),
 };
 
-function actionBranch(action: string, required: object, step: boolean) {
-	const fields =
-		action === "batch"
-			? ["steps"]
-			: Object.keys(ACTION_FIELDS[action as StepAction]);
+function actionBranch(action: StepAction | "batch") {
+	const batch = action === "batch";
+	const fields = batch ? ["steps"] : Object.keys(ACTION_FIELDS[action]);
 	return {
 		properties: { action: { const: action } },
 		propertyNames: {
-			enum: ["action", "tab", "see", ...(step ? ["optional"] : []), ...fields],
+			enum: ["action", "tab", "see", ...(batch ? [] : ["optional"]), ...fields],
 		},
-		...constraints[action as StepAction],
-		...required,
+		...(batch ? required("steps") : constraints[action]),
 	};
-}
-
-function requiredFields(action: StepAction): object {
-	if (action === "navigate") return { required: ["url"] };
-	if (action === "drag") return { required: ["from", "to"] };
-	if (action === "upload") return { required: ["paths"] };
-	if (action === "eval") return { required: ["js"] };
-	if (action === "wait") return { required: ["kind", "value"] };
-	return {};
 }
 
 // Keep the public root flat for providers; conditions reject mixed action fields.
@@ -225,7 +193,7 @@ export const ACT_PARAMETERS = Type.Object(
 	{
 		action: Type.Enum(ACT_ACTIONS, {
 			description:
-				"Locator: ref, selector or x+y. click/hover/fill need one; type/press click it first. wait needs kind and value.",
+				"Locator: ref, selector or x+y. click/hover/fill need one; type/press click it first. scroll/upload: optional ref or selector. wait needs kind and value.",
 		}),
 		...actCommon,
 		...actionFields,
@@ -243,21 +211,14 @@ export const ACT_PARAMETERS = Type.Object(
 		$defs: {
 			locator: locatorSchema,
 			optionalLocator: optionalLocatorSchema,
-			validatedTarget,
-			validatedField,
 			validatedStep,
 			actionBranches: {
-				oneOf: ACT_STEP_ACTIONS.map((action) =>
-					actionBranch(action, requiredFields(action), true),
-				),
+				oneOf: ACT_STEP_ACTIONS.map(actionBranch),
 			},
 		},
 		dependentSchemas: {
 			action: {
-				oneOf: [
-					actionBranch("batch", { required: ["steps"] }, false),
-					{ $ref: "#/$defs/actionBranches" },
-				],
+				oneOf: [actionBranch("batch"), { $ref: "#/$defs/actionBranches" }],
 			},
 		},
 	},
@@ -291,7 +252,7 @@ const snapshotFields = {
 	),
 	query: Type.Optional(
 		Type.String({
-			description: "Refs/full: match name, text, tag or role.",
+			description: "Match controls or network URLs.",
 		}),
 	),
 	ref: Type.Optional(Type.String({ description: "Inspect one element." })),
@@ -303,7 +264,7 @@ export const SEE_PARAMETERS = Type.Object(
 		...snapshotFields,
 		logs: Type.Optional(
 			Type.Enum(["console", "network"] as const, {
-				description: "Omit mode, query, ref, and selector.",
+				description: "No snapshot fields except network query.",
 			}),
 		),
 		request_id: Type.Optional(
@@ -323,7 +284,14 @@ export const SEE_PARAMETERS = Type.Object(
 		additionalProperties: false,
 		// A root oneOf hides the object fields in codemode's api().
 		dependentSchemas: {
-			logs: { propertyNames: { enum: ["logs", "clear", "request_id", "tab"] } },
+			logs: {
+				propertyNames: {
+					enum: ["logs", "clear", "request_id", "tab", "query"],
+				},
+				dependentSchemas: {
+					query: { properties: { logs: { const: "network" } } },
+				},
+			},
 			request_id: {
 				propertyNames: { enum: ["request_id", "logs", "tab"] },
 				properties: { logs: { const: "network" } },

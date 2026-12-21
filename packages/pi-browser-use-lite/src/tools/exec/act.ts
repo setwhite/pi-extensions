@@ -5,8 +5,11 @@
 
 import {
 	changedLine,
+	errorText,
 	fitJson,
 	openedLine,
+	type Snapshot,
+	shortUrl,
 	snapshotText,
 	valueText,
 } from "../../format/index.ts";
@@ -39,7 +42,7 @@ import {
 	tabParams,
 	targetIdOf,
 } from "./common.ts";
-import { snapshotOf } from "./see.ts";
+import { snapshotOf, snapshotOptions, withElementBudget } from "./see.ts";
 
 /** `chrome_act` 的参数。字段名按 SPEC-0001 的动作表。 */
 export interface ActParams {
@@ -82,14 +85,23 @@ export async function runAct(
 
 async function runOne(ctx: RunContext, params: ActParams): Promise<ToolResult> {
 	const plan = await planOf(ctx, params);
+	if (params.see) plan.params.snapshot = snapshotOptions(ctx, params.see);
 	const result = await call(ctx, plan.command, plan.params, plan.timeoutMs);
 	if (plan.recordsTarget) {
 		const id = targetIdOf(result);
 		if (id !== undefined) ctx.deps.target.set(id);
 	}
+	const response = isRecord(result) ? result : {};
 	const lines = [plan.line];
+	if (
+		params.action === "scroll" &&
+		typeof response.deltaX === "number" &&
+		typeof response.deltaY === "number"
+	)
+		lines[0] = `ok: scroll ${formatDelta(response.deltaX, response.deltaY)}`;
 	const changed = changedOf(result);
-	if (changed !== undefined) lines.push(changedLine(changed));
+	if (changed && (changed.added || changed.removed || changed.updated))
+		lines.push(changedLine(changed));
 	const opened = openedOf(result);
 	if (opened.length > 0) lines.push(openedLine(opened));
 	const value = resultValue(result);
@@ -123,7 +135,7 @@ async function runOne(ctx: RunContext, params: ActParams): Promise<ToolResult> {
 	if (value !== undefined) details.value = value;
 	if (evalTruncated) details.truncated = true;
 	if (plan.ref !== undefined) details.ref = plan.ref;
-	await appendSnapshot(ctx, lines, details, params);
+	await appendSnapshot(ctx, lines, details, params, response);
 	return okResult(lines.join("\n"), details);
 }
 
@@ -161,18 +173,37 @@ async function runSteps(
 ): Promise<ToolResult> {
 	const { deadline } = batch;
 	const done: string[] = [];
+	let truncated = false;
 	let failed = 0;
+	function outputAfter(header: string) {
+		let remaining = CONTENT_LIMIT - header.length - CLIP_NOTE_RESERVE;
+		const lines: string[] = [];
+		for (const [index, text] of done.entries()) {
+			// 只收完整步骤，不能让信封截断把 eval 的 JSON 切成两半。
+			if (text.length + 1 > remaining) {
+				truncated = true;
+				lines.push(`[truncated: ${done.length - index} step results omitted]`);
+				break;
+			}
+			remaining -= text.length + 1;
+			lines.push(text);
+		}
+		return lines.join("\n");
+	}
+	function failure(info: ReturnType<typeof errorInfo>) {
+		return new ExecError(info, outputAfter(errorText(info)));
+	}
 	for (const [index, step] of steps.entries()) {
 		const remaining = deadline - Date.now();
 		const where = `step ${index + 1} of ${steps.length}`;
 		if (remaining <= 0)
-			throw new ExecError(
+			throw failure(
 				errorInfo("timeout", `batch ran out of its budget at ${where}`),
-				done.join("\n"),
 			);
 		try {
 			const result = await runOne(batch, step.params);
 			done.push(textOf(result));
+			if (result.details?.truncated) truncated = true;
 		} catch (cause) {
 			const info = cause instanceof ExecError ? cause.info : classify(cause);
 			if (step.optional === true && !batch.signal?.aborted) {
@@ -180,19 +211,18 @@ async function runSteps(
 				done.push(`${where} skipped: ${info.class}: ${info.message}`);
 				continue;
 			}
-			throw new ExecError(
-				{ ...info, message: `${where} failed: ${info.message}` },
-				done.join("\n"),
-			);
+			throw failure({ ...info, message: `${where} failed: ${info.message}` });
 		}
 	}
-	const lines = [`ok: batch ${steps.length} steps`, ...done];
+	const header = `ok: batch ${steps.length} steps`;
+	const lines = [header, outputAfter(header)];
 	const details: Record<string, unknown> = {
 		ok: true,
 		action: "batch",
 		steps: steps.length,
 		failed,
 	};
+	if (truncated) details.truncated = true;
 	await appendSnapshot(batch, lines, details, params);
 	return okResult(lines.join("\n"), details);
 }
@@ -254,11 +284,25 @@ async function appendSnapshot(
 	lines: string[],
 	details: Record<string, unknown>,
 	params: ActParams,
+	response: Record<string, unknown> = {},
 ): Promise<void> {
-	if (params.see === undefined) return;
-	const snapshot = await snapshotOf(ctx, { mode: params.see, tab: params.tab });
-	lines.push("", snapshotText(snapshot));
-	details.snapshot = { mode: params.see };
+	try {
+		if (typeof response.snapshotError === "string")
+			throw new Error(response.snapshotError);
+		if (params.see === undefined) return;
+		const snapshot = response.snapshot
+			? withElementBudget(
+					response.snapshot as Snapshot,
+					ctx.deps.config.output.refsChars,
+				)
+			: await snapshotOf(ctx, { mode: params.see, tab: params.tab });
+		lines.push("", snapshotText(snapshot));
+		details.snapshot = { mode: params.see };
+	} catch (cause) {
+		const error = cause instanceof ExecError ? cause.info : classify(cause);
+		lines.push(`snapshot unavailable: ${error.message}`);
+		details.snapshotError = error.message;
+	}
 }
 
 /** 参数失败的构造点。类别与 hint 走同一条路，信封形状与其它失败一致。 */
@@ -306,10 +350,12 @@ function assertArgs(params: ActParams): void {
 			targetOf(params.to, "drag to");
 			return;
 		case "scroll":
+			optionalTargetOf(params, "scroll");
 			optionalNumber(params.dx, "scroll dx");
 			optionalNumber(params.dy, "scroll dy");
 			return;
 		case "upload": {
+			optionalTargetOf(params, "upload");
 			const paths = params.paths;
 			if (!Array.isArray(paths) || paths.length === 0)
 				throw badArgs("upload needs a non-empty paths array");
@@ -319,6 +365,7 @@ function assertArgs(params: ActParams): void {
 		}
 		case "eval":
 			requiredText(params.js, "eval js");
+			optionalInteger(params.timeout_ms, "eval timeout_ms");
 			return;
 		case "wait":
 			if (!WAIT_KINDS.some((kind) => kind === params.kind))
@@ -389,7 +436,7 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 					initScript: params.init_script,
 					timeoutMs: loadMs,
 				},
-				line: `ok: navigate ${String(params.url)}`,
+				line: `ok: navigate ${shortUrl(String(params.url))}`,
 				timeoutMs: navigateTimeoutMs(config),
 				recordsTarget: true,
 			};
@@ -417,7 +464,7 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 					perCharacter: params.perCharacter === true,
 					key: params.key,
 				},
-				line: `ok: type ${JSON.stringify(params.text ?? "")}`,
+				line: "ok: type",
 				timeoutMs: limit,
 			};
 		}
@@ -454,27 +501,36 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 				command: "page.scroll",
 				params: {
 					...tab,
+					...optionalTargetOf(params, "scroll"),
 					dx: params.dx ?? 0,
 					dy: params.dy ?? 0,
 					steps: config.input.scrollSteps,
 				},
-				line: `ok: scroll ${formatDelta(params)}`,
+				line: "ok: scroll",
 				timeoutMs: limit,
 			};
 		case "upload":
 			return {
 				command: "page.upload",
-				params: { ...tab, paths: params.paths, timeoutMs: limit },
+				params: {
+					...tab,
+					...optionalTargetOf(params, "upload"),
+					paths: params.paths,
+					timeoutMs: limit,
+				},
 				line: `ok: upload ${(params.paths as unknown[] | undefined)?.length ?? 0} files`,
 				timeoutMs: limit,
 			};
-		case "eval":
+		case "eval": {
+			const timeoutMs =
+				typeof params.timeout_ms === "number" ? params.timeout_ms : limit;
 			return {
 				command: "page.evaluate",
-				params: { ...tab, js: params.js },
+				params: { ...tab, js: params.js, timeoutMs },
 				line: "ok: eval",
-				timeoutMs: limit,
+				timeoutMs: timeoutMs + 2_000,
 			};
+		}
 		case "wait": {
 			const waitMs =
 				typeof params.timeout_ms === "number"
@@ -568,17 +624,15 @@ function targetOf(input: unknown, where: string): Locator {
 }
 
 function targetLabel(locator: Locator): string {
-	if ("ref" in locator) return `ref=${locator.ref}`;
+	if ("ref" in locator) return locator.ref;
 	if ("selector" in locator) return `selector=${locator.selector}`;
 	return `x=${locator.x} y=${locator.y}`;
 }
 
-function formatDelta(params: ActParams): string {
+function formatDelta(dx: number, dy: number): string {
 	const parts: string[] = [];
-	if (typeof params.dy === "number" && params.dy !== 0)
-		parts.push(`dy=${params.dy}`);
-	if (typeof params.dx === "number" && params.dx !== 0)
-		parts.push(`dx=${params.dx}`);
+	if (dy !== 0) parts.push(`dy=${dy}`);
+	if (dx !== 0) parts.push(`dx=${dx}`);
 	return parts.length === 0 ? "dx=0 dy=0" : parts.join(" ");
 }
 

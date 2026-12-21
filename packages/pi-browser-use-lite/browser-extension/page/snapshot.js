@@ -2,9 +2,18 @@
  * 页面快照采集。经典脚本，注入 MAIN world 后挂 globalThis.__piChromeSnapshotPage。
  */
 (() => {
-	const REF_OF_ELEMENT = "__piSnapshotRefOfElement";
-	const ELEMENT_OF_REF = "__piSnapshotElementOfRef";
-	const REF_COUNT = "__piSnapshotRefCount";
+	const STATE_KEY = "__piSnapshotState";
+	/** 同源 iframe 嵌套最多进 3 层。 */
+	const MAX_FRAME_DEPTH = 3;
+	const DISABLEABLE_TAGS = new Set([
+		"button",
+		"input",
+		"select",
+		"textarea",
+		"option",
+		"optgroup",
+		"fieldset",
+	]);
 	/** 跳过整棵子树的标签。 */
 	const SKIP_TAGS = new Set([
 		"script",
@@ -45,6 +54,77 @@
 		return text.length > limit ? text.slice(0, limit) : text;
 	}
 
+	/** 顶层文档导航后计数器重置，用独立前缀隔开新旧 ref。 */
+	function makeToken() {
+		const [id] = crypto.getRandomValues(new Uint32Array(1));
+		return id.toString(36).padStart(7, "0");
+	}
+
+	/** 页面脚本状态挂在 globalThis，重复注入沿用同一份映射。 */
+	function state() {
+		let current = globalThis[STATE_KEY];
+		if (!current?.docs) {
+			current = {
+				token: makeToken(),
+				nextDoc: 1,
+				docs: new WeakMap(),
+				refOf: new WeakMap(),
+				refs: new Map(),
+			};
+			globalThis[STATE_KEY] = current;
+		}
+		return current;
+	}
+
+	/** 每个 Document 一个短前缀；顶层文档序号 0，iframe 文档从 1 递增。 */
+	function docRecord(doc, frameElement, parentDoc) {
+		const current = state();
+		let record = current.docs.get(doc);
+		if (!record) {
+			const ordinal = doc === document ? 0 : current.nextDoc++;
+			record = {
+				doc,
+				prefix: `${current.token}${ordinal.toString(36)}`,
+				frame: ordinal === 0 ? undefined : `f${ordinal.toString(36)}`,
+				next: 0,
+				frameElement: frameElement ?? null,
+				parentDoc: parentDoc ?? null,
+			};
+			current.docs.set(doc, record);
+		} else if (frameElement && record.frameElement !== frameElement) {
+			record.frameElement = frameElement;
+			record.parentDoc = parentDoc ?? null;
+		}
+		return record;
+	}
+
+	function childDocumentOf(frame) {
+		try {
+			return frame.contentDocument ?? frame.contentWindow?.document ?? null;
+		} catch {
+			return null;
+		}
+	}
+
+	function documentIsLive(record) {
+		if (record.doc === document) return true;
+		const frame = record.frameElement;
+		const parentDoc = record.parentDoc;
+		if (!frame || !parentDoc) return false;
+		if (frame.isConnected === false) return false;
+		if (frame.ownerDocument && frame.ownerDocument !== parentDoc) return false;
+		const parentRecord = state().docs.get(parentDoc);
+		if (!parentRecord || !documentIsLive(parentRecord)) return false;
+		return childDocumentOf(frame) === record.doc;
+	}
+
+	function elementIsLive(element, record) {
+		if (element.isConnected === false) return false;
+		if (element.ownerDocument && element.ownerDocument !== record.doc)
+			return false;
+		return documentIsLive(record);
+	}
+
 	function inputType(element) {
 		return (element.getAttribute("type") || "text").toLowerCase();
 	}
@@ -62,7 +142,7 @@
 		if (tag === "input") return ROLE_BY_INPUT[inputType(element)] ?? "textbox";
 		if (tag === "a") return element.getAttribute("href") ? "link" : undefined;
 		if (/^h[1-6]$/.test(tag)) return "heading";
-		if (element.getAttribute("contenteditable") === "true") return "textbox";
+		if (isEditable(element)) return "textbox";
 		return ROLE_BY_TAG[tag];
 	}
 
@@ -84,6 +164,13 @@
 		return tabindex !== null && tabindex !== "-1";
 	}
 
+	function isEditable(element) {
+		return (
+			element.isContentEditable ||
+			element.getAttribute("contenteditable") === "true"
+		);
+	}
+
 	function isField(element) {
 		const tag = element.tagName.toLowerCase();
 		if (tag === "textarea" || tag === "select") return true;
@@ -92,126 +179,263 @@
 				inputType(element),
 			);
 		}
-		return element.getAttribute("contenteditable") === "true";
+		return isEditable(element);
+	}
+
+	function isPassword(element) {
+		return (
+			element.tagName.toLowerCase() === "input" &&
+			inputType(element) === "password"
+		);
+	}
+
+	/** 祖先元素的 textContent 也含 textarea 初值与嵌套编辑区的输入。 */
+	function staticText(element) {
+		if (
+			!element ||
+			isField(element) ||
+			SKIP_TAGS.has(element.tagName.toLowerCase())
+		)
+			return "";
+		if (!element.children.length) return element.textContent;
+		let text = "";
+		for (const child of element.childNodes) {
+			if (child.nodeType === 3) text += child.textContent;
+			else if (child.nodeType === 1) text += staticText(child);
+		}
+		return text;
 	}
 
 	function labelText(element) {
-		let current = element.parentElement;
-		for (let depth = 0; current && depth < 3; depth += 1) {
-			if (current.tagName.toLowerCase() === "label")
-				return compact(current.textContent, TEXT_LIMIT);
-			current = current.parentElement;
+		const labels = element.labels;
+		if (!labels) return "";
+		const parts = [];
+		for (const label of labels) {
+			const text = compact(staticText(label), TEXT_LIMIT);
+			if (text) parts.push(text);
 		}
-		return "";
+		return compact(parts.join(" "), TEXT_LIMIT);
 	}
 
-	function nameOf(element) {
+	function nameOf(element, text) {
+		const doc = element.ownerDocument || document;
 		const labelledBy = element.getAttribute("aria-labelledby");
 		const labelledText = labelledBy
 			? labelledBy
 					.split(/\s+/)
-					.map((id) => document.getElementById(id)?.textContent ?? "")
+					.map((id) => staticText(doc.getElementById?.(id)))
 					.join(" ")
 					.trim()
 			: "";
 		const ariaLabel = element.getAttribute("aria-label") || labelledText;
-		const direct =
-			ariaLabel ||
-			element.getAttribute("alt") ||
-			labelText(element) ||
-			element.getAttribute("placeholder") ||
-			(typeof element.value === "string" ? element.value : "");
-		return compact(direct || element.textContent, TEXT_LIMIT);
+		const labels = labelText(element);
+		const alt = element.getAttribute("alt");
+		// 密码框不拿 placeholder、正文或输入值兜底，避免把敏感内容写进名字。
+		if (isPassword(element))
+			return compact(ariaLabel || alt || labels, TEXT_LIMIT);
+		const placeholder = element.getAttribute("placeholder") || "";
+		// 字段只用显式标签或占位提示，绝不回读输入值或可编辑正文。
+		if (isField(element))
+			return compact(ariaLabel || alt || labels || placeholder, TEXT_LIMIT);
+		return compact(
+			ariaLabel || alt || labels || placeholder || text,
+			TEXT_LIMIT,
+		);
 	}
 
-	function rectOf(element) {
+	/** iframe 里元素的视口偏移：逐层加上父文档里 frame 的盒子与 client 边框。 */
+	function offsetOfRecord(record) {
+		const docs = state().docs;
+		let x = 0;
+		let y = 0;
+		let current = record;
+		while (current && current.doc !== document) {
+			const frame = current.frameElement;
+			if (!frame) break;
+			const rect = frame.getBoundingClientRect();
+			x += rect.x + (frame.clientLeft || 0);
+			y += rect.y + (frame.clientTop || 0);
+			current = current.parentDoc ? docs.get(current.parentDoc) : null;
+		}
+		return { x, y };
+	}
+
+	function rectInTop(element, record) {
 		const rect = element.getBoundingClientRect();
+		const offset = offsetOfRecord(record);
 		return {
-			x: Math.round(rect.x),
-			y: Math.round(rect.y),
+			x: Math.round(rect.x + offset.x),
+			y: Math.round(rect.y + offset.y),
 			width: Math.round(rect.width),
 			height: Math.round(rect.height),
 		};
 	}
 
-	/** 元素不完全在视口里时才滚到中间：把页面滚动当成副作用尽量少做。 */
-	function bringIntoView(element) {
+	/** 顶层坐标落在屏内时，控件仍可能被某一层 iframe 的视口裁掉。 */
+	function inViewport(element, record) {
 		const rect = element.getBoundingClientRect();
-		const visible =
-			rect.x >= 0 &&
-			rect.y >= 0 &&
-			rect.x + rect.width <= innerWidth &&
-			rect.y + rect.height <= innerHeight;
-		if (!visible) element.scrollIntoView({ block: "center", inline: "center" });
+		const frame = record.frameElement;
+		const bounds = frame?.getBoundingClientRect();
+		const width = frame?.clientWidth ?? bounds?.width ?? innerWidth;
+		const height = frame?.clientHeight ?? bounds?.height ?? innerHeight;
+		if (
+			rect.x < 0 ||
+			rect.y < 0 ||
+			rect.x + rect.width > width ||
+			rect.y + rect.height > height
+		)
+			return false;
+		return !frame || inViewport(frame, state().docs.get(record.parentDoc));
 	}
 
-	/** 掉出文档的元素不会再被点到，留着只让 ref map 变大。 */
+	function bringIntoView(element, record) {
+		if (inViewport(element, record)) return;
+		element.scrollIntoView({
+			block: "center",
+			inline: "center",
+			behavior: "instant",
+		});
+		if (record.frameElement)
+			bringIntoView(record.frameElement, state().docs.get(record.parentDoc));
+	}
+
+	/** 掉出文档或所在 frame 已换页的元素不会再被点到，顺手清掉。 */
 	function forgetDetached() {
-		const elementOf = globalThis[ELEMENT_OF_REF];
-		if (!elementOf) return;
-		for (const [ref, element] of elementOf) {
-			if (element.isConnected === false) elementOf.delete(ref);
+		const current = state();
+		for (const [ref, entry] of current.refs) {
+			if (!elementIsLive(entry.element, entry.record)) {
+				current.refs.delete(ref);
+				if (current.refOf.get(entry.element) === ref)
+					current.refOf.delete(entry.element);
+			}
 		}
 	}
 
-	function refFor(element) {
-		if (!globalThis[REF_OF_ELEMENT]) globalThis[REF_OF_ELEMENT] = new WeakMap();
-		const refOf = globalThis[REF_OF_ELEMENT];
-		const known = refOf.get(element);
-		if (known) return known;
-		const next = (globalThis[REF_COUNT] ?? 0) + 1;
-		globalThis[REF_COUNT] = next;
-		const ref = `e${next}`;
-		refOf.set(element, ref);
-		if (!globalThis[ELEMENT_OF_REF]) globalThis[ELEMENT_OF_REF] = new Map();
-		globalThis[ELEMENT_OF_REF].set(ref, element);
+	function refFor(element, record) {
+		const current = state();
+		const known = current.refOf.get(element);
+		if (known) {
+			const entry = current.refs.get(known);
+			if (entry && entry.element === element && entry.record.doc === record.doc)
+				return known;
+			current.refOf.delete(element);
+			if (entry && entry.element === element) current.refs.delete(known);
+		}
+		record.next += 1;
+		const ref = `${record.prefix}e${record.next}`;
+		current.refOf.set(element, ref);
+		current.refs.set(ref, { element, record });
 		return ref;
 	}
 
+	function isFilled(element, tag) {
+		if (tag === "input" || tag === "textarea" || tag === "select") {
+			const value = element.value;
+			if (typeof value === "string") return value.length > 0;
+			return (element.getAttribute("value") ?? "").length > 0;
+		}
+		return normalize(element.textContent).length > 0;
+	}
+
+	/** 字段状态只给布尔与类型，绝不回传输入值。 */
 	function fieldState(element) {
 		const tag = element.tagName.toLowerCase();
 		const type = tag === "input" ? inputType(element) : undefined;
-		if (type === "checkbox" || type === "radio")
-			return { checked: element.checked === true };
-		const value =
-			typeof element.value === "string"
-				? element.value
-				: (element.getAttribute("value") ?? "");
-		return { value: compact(value, TEXT_LIMIT) };
+		const role = roleOf(element);
+		const state = {};
+		if (tag === "input") state.type = type;
+		if (
+			(tag === "input" && (type === "checkbox" || type === "radio")) ||
+			role === "checkbox" ||
+			role === "radio" ||
+			role === "switch"
+		) {
+			state.checked =
+				element.checked === true ||
+				element.getAttribute("aria-checked") === "true";
+		}
+		if (
+			DISABLEABLE_TAGS.has(tag) ||
+			typeof element.disabled === "boolean" ||
+			element.getAttribute("aria-disabled") !== null ||
+			element.hasAttribute?.("disabled") === true
+		) {
+			state.disabled =
+				element.disabled === true ||
+				element.getAttribute("aria-disabled") === "true" ||
+				element.hasAttribute?.("disabled") === true;
+		}
+		if (tag === "option" || element.getAttribute("aria-selected") !== null) {
+			state.selected =
+				element.selected === true ||
+				element.getAttribute("aria-selected") === "true";
+		}
+		if (element.getAttribute("aria-expanded") !== null || tag === "details") {
+			state.expanded =
+				tag === "details"
+					? element.open === true
+					: element.getAttribute("aria-expanded") === "true";
+		}
+		if (isField(element) && type !== "checkbox" && type !== "radio")
+			state.filled = isFilled(element, tag);
+		return state;
 	}
 
-	function readElement(element) {
-		return {
-			ref: refFor(element),
-			tag: element.tagName.toLowerCase(),
+	function readElement(element, record, light) {
+		const tag = element.tagName.toLowerCase();
+		const text = compact(staticText(element), TEXT_LIMIT);
+		const out = {
+			ref: refFor(element, record),
+			tag,
 			role: roleOf(element),
-			name: nameOf(element),
-			text: compact(element.textContent, TEXT_LIMIT),
-			rect: rectOf(element),
+			name: nameOf(element, text),
+			text,
 		};
+		if (record.frame) out.frame = record.frame;
+		if (!light) out.rect = rectInTop(element, record);
+		return Object.assign(out, fieldState(element));
+	}
+
+	function isFrameTag(tag) {
+		return tag === "iframe" || tag === "frame";
+	}
+
+	function visitFrame(element, doc, depth, ctx, frames) {
+		if (depth >= MAX_FRAME_DEPTH) return;
+		const childDoc = childDocumentOf(element);
+		if (!childDoc) {
+			ctx.blockedFrames += 1;
+			return;
+		}
+		const record = docRecord(childDoc, element, doc);
+		frames.push({ doc: childDoc, record });
 	}
 
 	/**
 	 * 先序遍历可见子树。隐藏子树整棵跳过，与 Chrome 的可见性一致。
 	 * 有影子树就先走影子树：组件把内容放在 shadow root 里，不进去只能看到空壳。
 	 * 关闭的 shadow root 读出来是 null，静默跳过。
+	 * 同源 iframe 先记下，当前文档走完再按文档顺序进子文档，保证顶层优先。
 	 */
-	function walk(element, visit) {
-		for (const child of element.children ?? []) {
+	function walkChildren(root, doc, depth, record, ctx, frames) {
+		for (const child of root.children ?? []) {
 			if (child.nodeType !== 1) continue;
-			if (SKIP_TAGS.has(child.tagName.toLowerCase())) continue;
+			const tag = child.tagName.toLowerCase();
+			if (SKIP_TAGS.has(tag)) continue;
 			if (!isVisible(child)) continue;
-			visit(child);
-			if (child.shadowRoot) walk(child.shadowRoot, visit);
-			walk(child, visit);
+			if (isFrameTag(tag)) visitFrame(child, doc, depth, ctx, frames);
+			if (!ctx.light && isHeading(child))
+				ctx.headings.push({
+					level: headingLevel(child),
+					text: compact(staticText(child), TEXT_LIMIT),
+				});
+			if (isInteractive(child))
+				ctx.elements.push(readElement(child, record, ctx.light));
+			if (isEditable(child)) continue;
+			if (child.shadowRoot)
+				walkChildren(child.shadowRoot, doc, depth, record, ctx, frames);
+			walkChildren(child, doc, depth, record, ctx, frames);
 		}
-	}
-
-	/** 可见子树的文本，跳过脚本、样式与隐藏的子树。 */
-	function textOf(element) {
-		const parts = [];
-		readText(element, parts);
-		return parts.join(" ");
 	}
 
 	function readText(element, parts) {
@@ -223,70 +447,117 @@
 				continue;
 			}
 			if (child.nodeType !== 1) continue;
-			if (SKIP_TAGS.has(child.tagName.toLowerCase())) continue;
+			const tag = child.tagName.toLowerCase();
+			if (SKIP_TAGS.has(tag)) continue;
+			if (isFrameTag(tag)) continue;
 			if (!isVisible(child)) continue;
+			// 表单控件与可编辑正文不把输入内容并进页面正文。
+			if (isField(child)) continue;
 			if (child.shadowRoot) readText(child.shadowRoot, parts);
 			readText(child, parts);
 		}
 	}
 
-	function collect() {
+	function processDocument(doc, depth, record, ctx, parts) {
+		const body = doc.body;
+		const frames = [];
+		if (body !== null && !isEditable(body)) {
+			if (parts) readText(body, parts);
+			walkChildren(body, doc, depth, record, ctx, frames);
+		}
+		for (const frame of frames)
+			processDocument(frame.doc, depth + 1, frame.record, ctx, parts);
+	}
+
+	function collect(options = {}) {
+		const light = options?.light === true;
 		forgetDetached();
-		const headings = [];
-		const elements = [];
-		const fields = [];
-		// document.body 可能是 null：XML 文档没有 body，导航换文档的那一瞬也读不到。
-		// 这时页面就是空的，报错只会让一次读操作失败在一个没有内容的页面上。
-		const body = document.body;
-		if (body !== null)
-			walk(body, (element) => {
-				if (isHeading(element))
-					headings.push({
-						level: headingLevel(element),
-						text: compact(element.textContent, TEXT_LIMIT),
-					});
-				if (isInteractive(element)) elements.push(readElement(element));
-				if (isField(element))
-					fields.push({
-						ref: refFor(element),
-						tag: element.tagName.toLowerCase(),
-						name: nameOf(element),
-						...fieldState(element),
-					});
-			});
-		return {
-			title: document.title,
-			url: location.href,
-			headings,
-			elements,
-			fields,
-			bodyText: body === null ? "" : textOf(body),
+		const headers = { headings: [], elements: [], blockedFrames: 0, light };
+		const parts = light ? null : [];
+		const topRecord = docRecord(document);
+		processDocument(document, 0, topRecord, headers, parts);
+		const payload = { title: document.title, url: location.href };
+		if (!light) payload.headings = headers.headings;
+		payload.elements = headers.elements;
+		if (!light) payload.bodyText = parts.join(" ");
+		payload.blockedFrames = headers.blockedFrames;
+		return payload;
+	}
+
+	function collectFrameElements(root) {
+		const frames = [];
+		const visit = (node) => {
+			for (const child of node.children ?? []) {
+				if (child.nodeType !== 1) continue;
+				const tag = child.tagName.toLowerCase();
+				if (SKIP_TAGS.has(tag)) continue;
+				if (isFrameTag(tag)) frames.push(child);
+				if (child.shadowRoot) visit(child.shadowRoot);
+				visit(child);
+			}
 		};
+		visit(root);
+		return frames;
+	}
+
+	/** 同源子文档按顶层优先、文档顺序深度优先逐个交给回调。 */
+	function walkFrameDocs(doc, depth, visit) {
+		if (depth >= MAX_FRAME_DEPTH || doc.body === null) return;
+		for (const frame of collectFrameElements(doc.body)) {
+			const childDoc = childDocumentOf(frame);
+			if (!childDoc) continue;
+			const record = docRecord(childDoc, frame, doc);
+			visit(childDoc, record);
+			walkFrameDocs(childDoc, depth + 1, visit);
+		}
+	}
+
+	/** ref 优先于 selector；selector 只走 light tree，但会按顶层优先找同源 iframe。 */
+	function locate({ ref, selector } = {}) {
+		if (ref) {
+			const current = state();
+			const entry = current.refs.get(ref);
+			if (!entry || !elementIsLive(entry.element, entry.record)) {
+				// 元素已经被换掉：旧坐标落在别的元素上，静默点下去就是错的动作。
+				if (entry) {
+					current.refs.delete(ref);
+					if (current.refOf.get(entry.element) === ref)
+						current.refOf.delete(entry.element);
+				}
+				throw new Error(`ref ${ref} is stale; take a new snapshot`);
+			}
+			return { element: entry.element, record: entry.record };
+		}
+		const topRecord = docRecord(document);
+		const direct = document.querySelector(selector);
+		if (direct) return { element: direct, record: topRecord };
+		let found = null;
+		walkFrameDocs(document, 0, (doc, record) => {
+			if (found) return;
+			const candidate = doc.querySelector(selector);
+			if (candidate) found = { element: candidate, record };
+		});
+		if (found) return found;
+		throw new Error(
+			`selector matched no element: ${selector}; shadow DOM content needs a ref from the snapshot`,
+		);
+	}
+
+	/** 把 ref 或 selector 解成页面里的真实 DOM 节点，滚动与上传直接调用。 */
+	function resolve(target) {
+		return locate(target).element;
 	}
 
 	/** 深查一个元素。ref 优先于 selector；`scroll` 让指针动作先把元素带进视口。 */
-	function inspect({ ref, selector, scroll }) {
-		const elementOf = globalThis[ELEMENT_OF_REF];
-		const element = ref
-			? elementOf?.get(ref)
-			: document.querySelector(selector);
-		if (!element || element.isConnected === false) {
-			// 元素已经被换掉：旧坐标落在别的元素上，静默点下去就是错的动作。
-			if (ref) elementOf?.delete(ref);
-			throw new Error(
-				ref
-					? `ref ${ref} is stale; take a new snapshot`
-					: `selector matched no element: ${selector}; shadow DOM content needs a ref from the snapshot`,
-			);
-		}
-		// rect 是视口坐标。折叠线外先滚到中间，指针动作才点得到；已经看得见就别动页面。
-		if (scroll) bringIntoView(element);
+	function inspect({ ref, selector, scroll } = {}) {
+		const { element, record } = locate({ ref, selector });
+		if (scroll) bringIntoView(element, record);
 		return {
 			title: document.title,
 			url: location.href,
-			element: readElement(element),
+			element: readElement(element, record, false),
 		};
 	}
 
-	globalThis.__piChromeSnapshotPage = { collect, inspect };
+	globalThis.__piChromeSnapshotPage = { collect, inspect, resolve };
 })();

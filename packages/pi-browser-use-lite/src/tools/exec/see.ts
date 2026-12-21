@@ -7,6 +7,7 @@
 import {
 	limitElements,
 	type Snapshot,
+	shortUrl,
 	snapshotText,
 } from "../../format/index.ts";
 import { errorInfo } from "../errors.ts";
@@ -35,7 +36,7 @@ export async function runSee(
 	const hasRequest = params.request_id !== undefined;
 	const hasSnapshot = [
 		params.mode,
-		params.query,
+		params.logs === "network" && !hasRequest ? undefined : params.query,
 		params.ref,
 		params.selector,
 	].some((value) => value !== undefined);
@@ -52,7 +53,9 @@ export async function runSee(
 	if (hasLogs || hasRequest) return runLogs(ctx, params, timeoutMs);
 
 	const snapshot = await snapshotOf(ctx, params, timeoutMs);
-	return okResult(snapshotText(snapshot), detailsOf(snapshot));
+	const queryOnly =
+		snapshot.mode === "refs" && !!params.query && !snapshot.element;
+	return okResult(snapshotText(snapshot, queryOnly), detailsOf(snapshot));
 }
 
 /**
@@ -69,23 +72,32 @@ export async function snapshotOf(
 		"page.snapshot",
 		{
 			...(await tabParams(ctx, params.tab, timeoutMs)),
-			mode: params.mode ?? "refs",
+			...snapshotOptions(ctx, params.mode ?? "refs"),
 			query: params.query,
 			ref: params.ref,
 			selector: params.selector,
-			maxElements: ctx.deps.config.output.maxElements,
-			textChars: ctx.deps.config.output.textChars,
 		},
 		timeoutMs,
 	)) as Snapshot;
 	return withElementBudget(snapshot, ctx.deps.config.output.refsChars);
 }
 
+export function snapshotOptions(
+	ctx: RunContext,
+	mode: NonNullable<SeeParams["mode"]>,
+) {
+	const { maxElements, textChars } = ctx.deps.config.output;
+	return { mode, maxElements, textChars };
+}
+
 /**
  * 元素清单按 `output.refsChars` 裁一遍，剪过就补一行 hint。
  * 不补的话模型会把「只看到 40 个」当成「页面只有 40 个」，漏掉被裁掉的元素。
  */
-function withElementBudget(snapshot: Snapshot, refsChars: number): Snapshot {
+export function withElementBudget(
+	snapshot: Snapshot,
+	refsChars: number,
+): Snapshot {
 	if (snapshot.elements === undefined) return snapshot;
 	const limited = limitElements(snapshot.elements, refsChars);
 	if (limited.omitted === 0) return snapshot;
@@ -119,10 +131,24 @@ async function runLogs(
 	const result = (await call(
 		ctx,
 		logs === "console" ? "page.console.list" : "page.network.list",
-		{ ...tab, clear: params.clear === true },
+		{
+			...tab,
+			clear: params.clear === true,
+			...(params.query === undefined ? {} : { query: params.query }),
+		},
 		timeoutMs,
 	)) as { records?: unknown[]; note?: string };
-	const records = result.records ?? [];
+	const records = (result.records ?? []).map((record) => {
+		if (
+			logs !== "network" ||
+			!record ||
+			typeof record !== "object" ||
+			!("url" in record) ||
+			typeof record.url !== "string"
+		)
+			return record;
+		return { ...record, url: shortUrl(record.url) };
+	});
 	return jsonResult(
 		{ records, note: result.note },
 		{ logs, count: records.length },

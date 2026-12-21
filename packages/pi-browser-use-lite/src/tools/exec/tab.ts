@@ -3,7 +3,7 @@
  * `tab` 参数在这里解析成标签 id，命中 0 个或多个都在这里报错。
  */
 
-import { type TabInfo, tabsText } from "../../format/index.ts";
+import { shortUrl, type TabInfo, tabsText } from "../../format/index.ts";
 import { errorInfo } from "../errors.ts";
 import { okResult, type ToolResult } from "../result.ts";
 import {
@@ -38,7 +38,7 @@ export async function runTab(
 			const id = targetIdOf(result);
 			if (id !== undefined) ctx.deps.target.set(id);
 			return okResult(
-				`ok: new ${[id, result?.url].filter(Boolean).join(" ")}`.trim(),
+				`ok: new ${[id, shortUrl(result?.url ?? "")].filter(Boolean).join(" ")}`.trim(),
 				{ result },
 			);
 		}

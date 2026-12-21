@@ -39,7 +39,7 @@ Then authorize the tools for this session:
 /chrome authorize on
 ```
 
-`/chrome authorize off` hides the five tools. Pi remembers on and off by session ID across `/reload`, not after exit. A new session without a saved choice inherits access if **any running session in the same process** has access. This includes subagents and is not limited to child sessions. Set `policy.authorizeOnStart` to authorize new sessions by default. Type `/chrome ` and press Tab to list the subcommands.
+`/chrome authorize off` hides the five tools. Only `/reload` in the same session preserves the choice and target tab. Other sessions, including subagents, do not inherit access. Set `policy.authorizeOnStart` to authorize new sessions by default. Type `/chrome ` and press Tab to list the subcommands.
 
 Check the install with `pi list`:
 
@@ -80,7 +80,7 @@ flowchart TD
   C --> D["this session's own window and target<br/>(never your own tabs)"]
   D --> E["local bridge; the Chrome extension<br/>picks the command up by polling /next"]
   E --> F["the action runs in the page"]
-  F --> G["result, or error with class + hint"]
+  F --> G["result, or error with class and optional hint"]
   G --> C
   F --> H["navigate starts console<br/>and network capture"]
   E --> I["session ends: close own tabs<br/>if policy.closeOwnTabsOnExit"]
@@ -90,13 +90,15 @@ flowchart TD
 2. **Each session drives its own window.** The session gets its own browser window and target, separate from your own tabs; the tools never touch the tabs you opened. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true (the default).
 3. **A call crosses the local bridge.** The pi extension posts a command to the bridge; the companion Chrome extension picks it up by polling `/next` and dispatches it to the page. Commands can queue for up to 120 seconds. The execution timeout starts at pickup.
 4. **Five tools, one job each.** `chrome_act` interacts (navigate, click, type, fill, press, hover, drag, scroll, upload, eval, wait, batch), `chrome_see` reads snapshots and console or network logs, `chrome_tab` lists, opens, switches and closes tabs, `chrome_vision` saves a screenshot under `screenshot.dir` and returns its path, and `chrome_cdp` sends raw CDP calls.
-5. **Input is trusted; reads are not emulated.** Click and key input goes through trusted CDP events, so pages that reject synthetic events still react. The window opens unfocused; when a click or key targets a hidden page, the extension turns on focus emulation so Chrome accepts it without raising the window. Reads never enable it. Hidden tabs scroll the document directly and verify the position in at most three attempts.
+5. **Input is trusted; reads are not emulated.** Click and key input goes through trusted CDP events, so pages that reject synthetic events still react. The window opens unfocused; when a click or key targets a hidden page, the extension turns on focus emulation so Chrome accepts it without raising the window. Reads never enable it. Scroll reports actual movement. Visible tabs correct short wheel movements; hidden tabs scroll directly and verify the position in up to three attempts.
 6. **Capture starts at navigation.** Console and network capture begins when the page navigates, not at the first read.
-7. **Failures say what to do next.** Every failure carries a class and a `hint`. `/chrome status` prints the bridge and session state, including `connected: yes` when the extension is polling.
+7. **Check the action result first.** A failed follow-up snapshot does not undo a successful action. Errors include a `hint` only when there is a specific next step. `/chrome status` prints the bridge and session state, including `connected: yes` when the extension is polling.
 
 ## Usage
 
 ### Tools
+
+Numeric `tab` strings match IDs only. Use other strings to match a URL or title, even when the displayed text is shortened.
 
 `chrome_act({ action, ... })`
 
@@ -107,7 +109,8 @@ flowchart TD
 | `see` | string | no | all | Append a snapshot after the action: `refs`, `text`, `changes` or `full`. `changes` is the cheapest. |
 | `url` | string | yes for `navigate` | `navigate` | Absolute http(s) URL. |
 | `init_script` | string | no | `navigate` | Script to run before the new document loads. |
-| `ref` `selector` `x`+`y` | string / string / number | required for `click`, `hover` and single `fill`; optional for `type`, `press` | Locator across actions: a ref from a snapshot, a CSS selector, or viewport CSS pixels. `type`/`press` click it first when given; omit to use current focus. |
+| `ref` `selector` `x`+`y` | string / string / number | required for `click`, `hover` and single `fill`; optional for `type`, `press` | `click`, `hover`, `fill`, `type`, `press` | Use a fresh ref, CSS selector or viewport CSS pixels. `type`/`press` click first if given a locator. |
+| `ref` or `selector` | string | no | `scroll`, `upload` | Target a scrollable container or file input. Omit for the document or a single file input. |
 | `text` | string | no | `type` | Text to type. `type` needs `text` or `key`. |
 | `perCharacter` | boolean | no | `type` | Send key events per character. By default, `type` and `fill` insert each nonempty value in one `Input.insertText` call. |
 | `replace` | boolean | no | `type` | Clear the field before typing. |
@@ -116,25 +119,30 @@ flowchart TD
 | `key` | string | yes for `press` | `type`, `press` | Key or chord. `type` sends it after text; `press` sends it alone. |
 | `from`, `to` | object | yes for `drag` | `drag` | Each is `{ ref }`, `{ selector }` or `{ x, y }` in viewport CSS pixels. |
 | `dx` `dy` | number | no | `scroll` | Scroll delta in CSS pixels; default 0. Positive `dy` scrolls down, positive `dx` scrolls right. |
-| `paths` | string[] | yes for `upload` | `upload` | Absolute paths; the next file chooser receives them. |
+| `paths` | string[] | yes for `upload` | `upload` | Absolute paths. Choose the input when there is more than one. |
 | `js` | string | yes for `eval` | `eval` | JavaScript awaited in the page, so it may return a promise. |
-| `kind` `timeout_ms` | string / number | `kind` yes for `wait` | `wait` | `kind` is `selector`, `expression` or `text`; `timeout_ms` defaults to 15000. |
+| `kind` | string | yes for `wait` | `wait` | `selector`, `expression` or `text`. |
+| `timeout_ms` | integer | no | `wait`, `eval` | Condition wait (default 15000) or page evaluation including promises (default 30000). Not a sleep. |
 | `steps` | array | yes for `batch` | `batch` | 1–50 single-action objects, such as `{ action: "click", ref: "e1" }`. Steps inherit `tab` if omitted. No nested batch. A failure stops the batch unless the step is `optional`. |
 
+A batch shares a 30-second deadline. A codemode `timeout_ms`, if set, limits the whole script independently. Timing out does not roll back page effects. Use `see` to inspect the result without another tool call.
+
 `chrome_see({ mode?, ... })`
+
+Use `refs` to find controls, `text` to read, `changes` to compare with the last snapshot, and `full` for context. Refs cover open shadow roots and same-origin frames up to three levels deep. Get new refs after navigation. Fields show state rather than raw values; `type` does not echo its input.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `mode` | string | no | `refs` (default), `text`, `changes` or `full`. |
-| `query` | string | no | What you are looking for, in natural language; returns refs. |
+| `query` | string | no | Search controls by label, text, tag, role or type. With `logs: "network"`, filter by case-insensitive URL substring. |
 | `ref` | string | no | Ref to inspect in depth. |
 | `selector` | string | no | CSS selector to inspect instead of a ref. |
-| `logs` | string | no | `console` or `network`. Do not combine with snapshot fields. |
+| `logs` | string | no | `console` or `network`. Only network lists accept `query`; omit other snapshot fields. |
 | `request_id` | string | no | Read one network request with its captured bodies. Do not combine with snapshot fields. |
-| `clear` | boolean | no | Empty a log list after reading it. Requires `logs` without `request_id`. |
+| `clear` | boolean | no | Clear only matching entries after reading. Requires `logs` without `request_id`. |
 | `tab` | string | no | Tab id, URL substring or title substring. |
 
-Log lists return JSON with `records` and an optional `note`. Request details include truncation flags for captured text bodies. Logs, eval values and CDP results stay valid JSON: compact first, shorten long strings, then drop the oldest array entries. The root object gets `_truncated` when entries are dropped.
+Log lists return JSON with `records` and an optional `note`. Network lists omit headers and bodies. Use `request_id` for captured text bodies and truncation flags. Logs, eval values and CDP results stay valid JSON: compact first, shorten long strings, then drop the oldest array entries. The root object gets `_truncated` when entries are dropped.
 
 `chrome_tab({ action, tab?, url? })`
 

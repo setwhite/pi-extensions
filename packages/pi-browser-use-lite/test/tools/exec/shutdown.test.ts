@@ -8,6 +8,7 @@ import {
 	cleanupConfig,
 	fakeApi,
 	notifyMock,
+	stubBridge,
 	useConfig,
 } from "../../helpers/extension-api.ts";
 
@@ -33,6 +34,32 @@ afterEach(() => {
 	vi.restoreAllMocks();
 	notifyMock.mockClear();
 	cleanupConfig();
+});
+
+it("reload 交接授权和 target，只有真正退出才清理", async () => {
+	useConfig();
+	stubBridge({ connected: true });
+	const send = vi.mocked(Bridge.prototype.send).mockResolvedValue({ id: 19 });
+	const first = fakeApi();
+	piBrowserUseLite(first.api);
+	await first.startup();
+	await first.runCommand("chrome", "authorize on");
+	const act = first.registered.find((tool) => tool.name === "chrome_act");
+	if (!act) throw new Error("chrome_act missing");
+	await callTool(act, { action: "navigate", url: "https://a" });
+	await first.shutdown("reload");
+	expect(send).toHaveBeenCalledTimes(1);
+	const second = fakeApi();
+	piBrowserUseLite(second.api);
+	await second.startup("s1", "reload");
+	expect(second.activeTools).toHaveLength(5);
+	expect(await second.runCommand("chrome", "status")).toContain("target: 19");
+	await second.shutdown();
+	expect(send).toHaveBeenLastCalledWith(
+		"automation.cleanup",
+		expect.objectContaining({ sessionKey: "s1" }),
+		expect.anything(),
+	);
 });
 
 it("AC14: 会话结束时按 closeOwnTabsOnExit 发 automation.cleanup", async () => {

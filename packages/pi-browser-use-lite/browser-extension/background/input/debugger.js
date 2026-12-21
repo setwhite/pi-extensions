@@ -137,7 +137,7 @@ export async function sendCommand(tabId, method, params) {
  * 在页面里求值一次，返回结果值。
  * @param {number} tabId 标签 id
  * @param {string} expression JavaScript 表达式
- * @param {{ userGesture?: boolean, awaitPromise?: boolean }} [options] `userGesture` 给页面一次用户激活，`awaitPromise` 等 Promise
+ * @param {{ userGesture?: boolean, awaitPromise?: boolean, timeoutMs?: number }} [options] `userGesture` 给页面一次用户激活，`awaitPromise` 等 Promise
  * @returns {Promise<unknown>} 求值结果
  */
 export async function evaluate(tabId, expression, options = {}) {
@@ -146,6 +146,7 @@ export async function evaluate(tabId, expression, options = {}) {
 		returnByValue: true,
 		userGesture: options.userGesture === true,
 		awaitPromise: options.awaitPromise === true,
+		...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs }),
 	});
 	if (response?.exceptionDetails)
 		throw new Error(

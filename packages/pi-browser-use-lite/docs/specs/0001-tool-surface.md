@@ -18,13 +18,13 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 ### 工具面
 
-5 个工具。公共参数只有 `tab`（可选字符串：标签页 id、URL 子串或标题子串）。可选 `tab` 为空或只有空白时按省略处理，默认使用本会话的自动化 target。
+5 个工具。公共参数只有 `tab`（可选字符串：标签页 id、URL 子串或标题子串）。纯数字的 `tab` 只按标签 id 精确匹配，不回退到 URL 或标题子串。可选 `tab` 为空或只有空白时按省略处理，默认使用本会话的自动化 target。
 
 按配置注册：可逐个关闭，可改名，可整段替换文案（见「工具开关与提示词」）。默认全开，名字不变。
 
 `host` 写死 `127.0.0.1`。`port` 移进配置文件。`background` 不要：页面不可见时由输入路径先开焦点模拟，仍不可见才报错。`promptSnippet` 默认不发。
 
-**`chrome_act`** — 交互分派器。`action` 必填。共享参数只有 `see`：值为 `chrome_see` 的 `mode`，动作完成后附一次快照；`batch` 也在整批跑完后附一次。
+**`chrome_act`** — 交互分派器。`action` 必填。共享参数只有 `see`：值为 `chrome_see` 的 `mode`，动作完成后附一次快照；执行器把快照选项随动作一起发给扩展，复用同一次采集。动作已生效后快照失败不把动作判失败，正文写 `snapshot unavailable: <原因>`，`details.snapshotError` 记原因。`batch` 也在整批跑完后附一次。
 
 | action | 关键参数 | 行为 |
 |---|---|---|
@@ -35,9 +35,9 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | `press` | `key`，可带可选定位 | 单键或组合键。组合键写成 `Ctrl+A`。带定位先点击目标。单字符键按 `KeyboardEvent.key` 区分大小写：`a` 与 `A` 是两个键。除表里的键名外支持 `Space`、`" "` 与 `F1`-`F12` |
 | `hover` | `ref` / `selector` / 坐标 | 指针移动 |
 | `drag` | `from`、`to` | 指针拖拽。每端选 `{ ref }`、`{ selector }` 或 `{ x, y }` |
-| `scroll` | `dy`、`dx` | 可见页发滚轮事件；隐藏页直接滚动文档并核对位置，最多 3 轮 |
-| `upload` | `paths` | 截获 file chooser |
-| `eval` | `js` | 页面求值 |
+| `scroll` | `dy`、`dx`，可选 `ref` / `selector` | 可见页发滚轮事件，停稳后核对并用 DOM 补齐余量；隐藏页直接滚动文档或目标容器，按固定终点最多 3 轮；返回实际位移 |
+| `upload` | `paths`，可选 `ref` / `selector` | 截获 file chooser。给了定位就点目标文件输入；省略定位时页面只能有一个文件输入，否则报错要求传定位；目标必须是 `input[type=file]` |
+| `eval` | `js`、`timeout_ms` | 页面求值并等 Promise。默认 30 秒；`timeout_ms` 覆盖求值期限，桥侧多留 2 秒 |
 | `wait` | `kind`、`value`、`timeout_ms` | `kind` 取 `selector` / `expression` / `text` |
 | `batch` | `steps`、`see` | 顺序执行。步骤与单步用同一组字段，不套 `args`。步骤可带 `optional`，不能再是 `batch`，未写 `tab` 时用顶层的 |
 
@@ -45,27 +45,29 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 | mode | 给什么 | 默认上限 |
 |---|---|---|
-| `refs` | 标题、500 字摘要、标题树、元素、表单状态、hints、变化 | 元素 80 个。不给正文 |
-| `text` | 标题树在前，正文在后 | 18,000 字符 |
-| `changes` | 只给上次快照之后的差异 | 600 字符 |
-| `full` | 全部字段，含布局与正文 | 30,000 字符 |
+| `refs` | 页面身份、元素（含状态与 frame）、hints；无元素时附 500 字摘要。带 `query` 时只给命中元素和提示 | 元素 80 个。不给标题树、变化或正文 |
+| `text` | 标题树在前，正文在后；跨域 iframe 计数写入 hints | 18,000 字符 |
+| `changes` | 只给上次快照之后的差异，不重复页面身份 | 600 字符 |
+| `full` | 页面身份、标题树、元素、非空变化与正文，不重复摘要 | 30,000 字符 |
 
-`refs` 不带正文。这是默认值。省 token 主要靠这一条。
+`refs` 不带正文、标题树与变化。这是默认值。省 token 主要靠这一条。`full` 省略空字段与空行。
 
-`changes` 只比元素的三元组：标签、角色、可见文本。只报增、删、改。不报位置移动。上限 20 条。
+`changes` 按 ref 配对，比较角色或标签名、可见标签与布尔状态（checked、disabled、selected、expanded、filled）。只报增、删、改。不报位置移动与值变化。上限 20 条。
 
-`changes` 的输出不超过 600 字符。超出时从上到下逐条丢弃，末行注明丢弃条数。
+`changes` 的整块输出不超过 600 字符，表头与缩进也计入。超出时从上到下逐条丢弃，末行注明丢弃条数。
+
+快照只输出元素类型与布尔状态，不回传输入值、可编辑正文或字段正文；password 的名称不取 placeholder、正文或输入值；页面正文跳过表单控件与可编辑内容。`changes` 同样不含值。
 
 | 参数 | 作用 |
 |---|---|
-| `query` | 按自然语言查找并排序，返回 ref |
+| `query` | 快照按自然语言查找并排序，返回 ref；`logs: network` 时按 URL 子串过滤 |
 | `ref` | 深查单个元素 |
 | `selector` | 按 CSS 选择器深查单个元素 |
-| `logs` | `console` 或 `network` |
+| `logs` | `console` 或 `network`；`query` 只允许与 `network` 一起传 |
 | `request_id` | 取单条请求详情 |
-| `clear` | 读完清空日志列表；不能和 `request_id` 一起传 |
+| `clear` | 读完清空日志列表；带 `query` 的 network 只清命中请求；不能和 `request_id` 一起传 |
 
-日志按标签页各存一份，从该标签页本次导航的 `webNavigation.onCommitted` 起抓，跨后续同标签页的导航保留，直到 `clear`。`console` 记级别、文本、时间，上限 500 条，满了丢最旧的。`network` 记方法、URL、状态、耗时，上限 1,000 条，满了丢最旧的。请求体与响应体各截到 200,000 字符。`request_id` 取单条详情。文本体附 `requestBodyTruncated` 或 `responseBodyTruncated`，原文超限或输出时再裁短均为 true。抓不到就在 `logs` 的 `note` 里说明，不阻塞导航。
+日志按标签页各存一份，从该标签页本次导航的 `webNavigation.onCommitted` 起抓，跨后续同标签页的导航保留，直到 `clear`。`console` 记级别、文本、时间，上限 500 条，满了丢最旧的。`network` 记方法、URL、状态、耗时，上限 1,000 条，满了丢最旧的。`network` 列表只回 id、方法、URL（显示最多 180 字符）、状态、耗时和为真时的 `redirected`，不含请求体、响应体与请求头；`request_id` 详情保留完整记录，请求体与响应体各截到 200,000 字符。文本体附 `requestBodyTruncated` 或 `responseBodyTruncated`，原文超限或输出时再裁短均为 true。`query` 按 URL 子串不分大小写过滤；`clear` 无 `query` 时清空全部并清起点表，带 `query` 只删命中项，未命中请求与起点保留。抓不到就在 `logs` 的 `note` 里说明，不阻塞导航。
 
 抓取从本扩展接管标签起生效：`tab.new` 带 `url` 时页面已在加载，页头最早执行的脚本可能赶不上。
 
@@ -91,8 +93,9 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 | 工具 | `content` | `details` |
 |---|---|---|
-| `chrome_act` 的交互类 | 判定行（`ok: click ref=e12`）、变更行（`changed: +1 -0 ~2`）、新标签行（`opened: +1 8 * 标题 url (next: tab=8)`，只在开了新页时出现）、可选快照 | `{ ok, action, changed: { added, removed, updated }, opened?, snapshot?, ref? }` |
-| `chrome_act` 的 `eval`、`wait` | 判定行，接返回值（`eval` 的值用 `fitJson` 收进 `output.evalChars`：先缩进再紧凑，仍超限先缩短长字符串，再丢最旧数组项，根对象标 `_truncated`；`wait` 给耗时） | `{ ok, action, value?, truncated? }` |
+| `chrome_act` 的交互类 | 判定行（`ok: click e12`、`ok: scroll dy=34`；`type` 不回显输入文本）、非零变更行（`changed: +1 -0 ~2`）、新标签行（`opened: +1 8 * 短标题 短URL (next: tab=8)`，只在开了新页时出现）、可选快照（失败时 `snapshot unavailable: <原因>`） | `{ ok, action, changed?, opened?, snapshot?, snapshotError?, ref? }` |
+| `chrome_act` 的 `batch` | `ok: batch N steps` 与各步结果；超过正文预算时只留完整步骤，随后注明省略步数 | `{ ok, action, steps, failed, truncated? }` |
+| `chrome_act` 的 `eval`、`wait` | 判定行，接返回值（`eval` 的值用 `fitJson` 收进 `output.evalChars`：先缩进再紧凑，仍超限先缩短长字符串（是 JSON 容器时按结构剪并保持二次解析合法），再丢最旧数组项，根对象标 `_truncated`；`wait` 给耗时） | `{ ok, action, value?, truncated? }` |
 | `chrome_see` | 该 `mode` 的正文 | `{ mode, url, title, elements?, text?, changes?, truncated }` |
 | `chrome_see` 的 `logs` | 列表为 `{ records, note? }`，请求详情为单个对象。按正文预算走 `fitJson` | `{ logs, count?, truncated? }` |
 | `chrome_tab` 的 `list` | 每行一个标签：id、`*` 表示活动页、标题、URL | `{ tabs }` |
@@ -100,17 +103,19 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | `chrome_vision` | `Saved <path>`。分块时每个文件一行 | `{ path, tiles? }` |
 | `chrome_cdp` | 返回值的 JSON，超 `output.evalChars` 时与 `eval` 同一套剪法 | `{ result, truncated? }` |
 
-变更量是元素三元组的计数：标签、角色、可见文本。比较器与 `chrome_see` 的 `changes` 共用一份实现。变更量只给数字，不给明细。要明细就在 `chrome_act` 里传 `see: changes`。
+变更量是元素行的计数：标签、角色、可见文本与状态布尔。比较器与 `chrome_see` 的 `changes` 共用一份实现，动作前后用 light 采集，不推进读取基线。变更量只给数字，零值不渲染变更行；要明细就在 `chrome_act` 里传 `see: changes`。
 
 `navigate` 与 `hover` 不给变更行：前者换了文档，后者不改 DOM。导航后要变更量就传 `see`。
+
+动作已生效后观察失败不让动作失败：变更量或快照失败归 `snapshotError`（没有附带快照时才因页面消失丢变更行），查新标签失败归 `note`。
 
 点、输入、填、按键这四个动作会顺带开出新标签（`target=_blank`）。此时目标标签的 URL 不变，所以扩展在动作前后各查一次目标窗口的标签 id，把新增的连同 `{ id, active, title, url }` 一起回给宿主。`opened` 只在真的多出标签时才有。行尾带 `(next: tab=8)`：id 就在这一行里，模型不必再调一次 `chrome_tab list` 才拿到它。
 
 ### 错误
 
-错误消息是 `/chrome doctor` 的替代品。删掉 `doctor` 的依据就是这张表。所以每条错误必须分类，并给出下一步。
+错误消息是 `/chrome doctor` 的替代品。删掉 `doctor` 的依据就是这张表。所以每条错误必须分类；能指出具体下一步时给 hint，否则只给一行。
 
-格式：第一行 `<class>: <一句话原因>`，第二行 `hint: <下一步动作>`。`details.error` 放 `{ class, message, hint }`。
+格式：第一行 `<class>: <一句话原因>`；有下一步时第二行 `hint: <下一步动作>`。`details.error` 放 `{ class, message, hint }`，没有下一步时 `hint` 为空字符串，正文省略第二行。
 
 | `class` | 触发条件 | `hint` |
 |---|---|---|
@@ -121,13 +126,13 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | `no_target` | 本会话还没有自动化 target | 先 `chrome_act navigate` 或 `chrome_tab new` |
 | `tab_not_found` | `tab` 参数匹配 0 个标签 | 列出最多 5 个候选 |
 | `tab_ambiguous` | `tab` 参数匹配多个标签 | 列出最多 5 个候选 |
-| `bad_args` | 参数不合法，例如缺定位方式、`batch` 超过 50 步 | 指出该补哪个参数 |
-| `timeout` | 四种：扩展没在轮询、轮询了没取走、取走后没回结果、扩展到期放弃（带 `the debugger was detached`） | 前三种 `Run /chrome status`；第四种重试或换定位方式 |
+| `bad_args` | 参数不合法，例如缺定位方式、`batch` 超过 50 步 | 输入动作的参数纠错给具体补参提示；其余省略 |
+| `timeout` | 四种：扩展没在轮询、轮询了没取走、取走后没回结果、扩展到期放弃（带 `the debugger was detached`） | （省略） |
 | `cdp_unavailable` | debugger 挂不上，被别的调试器或其它扩展 target 占用 | 关掉该页的开发者工具或密码管理器扩展 |
-| `page_error` | 页面内求值或注入抛错 | 给原始消息的首行 |
-| `aborted` | 调用方取消 | `retry if you still need it` |
+| `page_error` | 页面内求值或注入抛错 | （省略），原因给原始消息的首行 |
+| `aborted` | 调用方取消 | （省略） |
 
-每条消息要能单独读懂，不依赖上文。模型拿到 `hint` 就能自己恢复。
+每条消息要能单独读懂，不依赖上文。有 hint 时模型照做即可恢复；没有下一步的类别不编造 hint。
 
 `hint` 只写下一步动作，不写原因、不复述消息：原因在消息里，已经在模型眼前。
 
@@ -158,8 +163,8 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 | 策略 | 行为 |
 |---|---|
-| 授权 | `/chrome authorize on` 与 `off`。工具注册为不活动，授权后才进模型工具表与 codemode 描述，`off` 再摘掉。进程内按会话 id 保留开关，`reload` 恢复，其他结束原因删除。无记录时按 `policy.authorizeOnStart` 或同进程运行中的已授权会话放行，不限父子关系。显式 `off` 优先。锁覆盖全部 5 个工具，只读的 `chrome_see`、`chrome_vision` 也要解锁——读页面等于读用户的隐私 |
-| 目标隔离 | 每个 Pi 会话一个浏览器窗口，窗口里放本会话的自动化 target。认「这是本会话的标签」要两条同时成立：它是台账里的 target，且它在本会话的窗口里。台账存扩展的 `storage.session` 与 `storage.local`，浏览器启动时整份作废——标签 id 与窗口 id 都会被重新分配。会话结束只关本会话创建的标签；`policy.closeOwnTabsOnExit` 为 `false` 时保留。会话结束时，只有本会话建过 target 或扩展此刻连着才发 `automation.cleanup`；两样都没有就跳过，不发也不提示——那条命令唯一的结局是等满 5 秒超时 |
+| 授权 | `/chrome authorize on` 与 `off`。工具注册为不活动，授权后才进模型工具表与 codemode 描述，`off` 再摘掉。开关只在当前会话策略对象里：新会话按 `policy.authorizeOnStart` 初始化，不继承同进程其它会话。`reload` 通过入口按会话 id 交接授权与 target，显式 `off` 也保留；其它结束原因丢弃。不落盘。锁覆盖全部 5 个工具，只读的 `chrome_see`、`chrome_vision` 也要解锁——读页面等于读用户的隐私 |
+| 目标隔离 | 每个 Pi 会话一个浏览器窗口，窗口里放本会话的自动化 target。认「这是本会话的标签」要两条同时成立：它是台账里的 target，且它在本会话的窗口里。台账存扩展的 `storage.session` 与 `storage.local`，浏览器启动时整份作废——标签 id 与窗口 id 都会被重新分配。会话结束只关本会话创建的标签；`policy.closeOwnTabsOnExit` 为 `false` 时保留；`reload` 不清理标签并把 target 交给下一次模块实例。会话结束时，只有本会话建过 target 或扩展此刻连着才发 `automation.cleanup`；两样都没有就跳过，不发也不提示——那条命令唯一的结局是等满 5 秒超时 |
 
 ### 配置
 
@@ -239,10 +244,11 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 ### 非功能
 
-- 默认工具面序列化体积 ≤ 12,000 字符。其中工具描述合计 ≤ 4,000 字符，参数描述合计 ≤ 5,500 字符。配置覆盖的文案不受此限。
-- 单条命令默认执行超时 30 秒，排队另计。`navigate` 按 `timing.navigateTimeoutMs` 加 2 秒。整页截图 120 秒。
-- 快照：`refs` 摘要 500 字符、元素 80 个；`text` 18,000 字符；`full` 30,000 字符；元素清单 8,000 字符。`content` 截断线 32,000 字符，比 `full` 留 2,000 字符信封余量。console 500 条。请求体 200,000 字符。
-- 采集范围是文档与 open shadow root：closed root 与 iframe 里的内容进不去。shadow root 里的元素只认 ref，selector 停在 light tree。
+- 默认工具面序列化体积 ≤ 9,500 字符。其中工具描述合计 ≤ 4,000 字符，参数描述合计 ≤ 5,500 字符。配置覆盖的文案不受此限。
+- 单条命令默认执行超时 30 秒，排队另计。`navigate` 按 `timing.navigateTimeoutMs` 加 2 秒；`eval` 默认 30 秒并支持 `timeout_ms`，桥侧多留 2 秒；`batch` 整批共用 30 秒，步骤期限受剩余预算夹住。整页截图 120 秒。
+- 快照：`refs` 摘要 500 字符（仅无 `query` 且无元素时）、元素 80 个；`text` 18,000 字符；`full` 30,000 字符；元素清单 8,000 字符。`content` 截断线 32,000 字符，比 `full` 留 2,000 字符信封余量。console 500 条。请求体 200,000 字符。
+- 采集范围是文档、open shadow root 与同源 iframe（最多 3 层）：closed root 与跨域 iframe 里的内容进不去，跨域 iframe 计数写进 hints。顶层优先，ref 前缀按标签页与文档隔离并带 `frame`。shadow root 里的元素只认 ref；selector 走顶层及同源 iframe 的 light tree。
+- 快照隐私：只输出元素的 type 与 checked/disabled/selected/expanded/filled 状态布尔，不回传输入值、可编辑正文或字段正文；password 的名称不取 placeholder、正文或输入值；页面正文跳过表单控件与可编辑内容；`changes` 不含值；network 摘要滤掉请求/响应体与头。
 - 元素清单的字符预算在宿主算：只有拼正文的地方知道一行最后多长。裁过就补一行 hint 说明是 `output.refsChars` 裁的，不留「页面只有这些元素」的误读空间。
 - 写死但配置可覆盖：拖动 10 步（`input.dragSteps`）、滚动 5 步（`input.scrollSteps`）、导航 15 秒（`timing.navigateTimeoutMs`）、元素清单 8,000 字符（`output.refsChars`）、`eval` 与 `cdp` 返回值 4,000 字符（`output.evalChars`）。
 - 整页截图高度超过 4 倍视口时按屏分段。

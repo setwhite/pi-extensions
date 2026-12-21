@@ -62,6 +62,8 @@ vi.mock(extensionUrl("page/waitFor.js"), () => ({
 }));
 
 vi.mock(extensionUrl("page/snapshot.js"), () => ({
+	collectPage: vi.fn(async () => ({ elements: [] })),
+	snapshotFromPayload: vi.fn(async () => ({ mode: "refs" })),
 	snapshotPage: vi.fn(async () => ({ mode: "refs", url: "https://a" })),
 	elementAt: vi.fn(async () => ({
 		url: "https://a",
@@ -682,7 +684,31 @@ it("后置变更量因导航失败时只丢变更行，不把动作判成失败"
 	expect(result).toStrictEqual({ x: 1, y: 2 });
 });
 
-it("后置变更量的其它错误照抛", async () => {
+it("动作后复用同一份采集结果计算变更量和快照", async () => {
+	stubChrome();
+	const page = await moduleOf("page/snapshot.js");
+	const snapshot = { mode: "refs", maxElements: 10, textChars: 500 };
+	const result = await dispatch("page.click", {
+		sessionKey: "s1",
+		ref: "e1",
+		snapshot,
+	});
+	expect(page.collectPage).toHaveBeenCalledTimes(1);
+	expect(page.changesSince).toHaveBeenCalledWith(7, undefined, {
+		elements: [],
+	});
+	expect(page.snapshotFromPayload).toHaveBeenCalledWith(
+		7,
+		{ elements: [] },
+		snapshot,
+	);
+	expect(result).toMatchObject({
+		snapshot: { mode: "refs" },
+		changed: { added: 1 },
+	});
+});
+
+it("后置变更量失败不掩盖动作成功", async () => {
 	stubChrome();
 	const snapshot = await moduleOf("page/snapshot.js");
 	(snapshot.changesSince as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
@@ -691,5 +717,5 @@ it("后置变更量的其它错误照抛", async () => {
 
 	await expect(
 		dispatch("page.click", { sessionKey: "s1", ref: "e1" }),
-	).rejects.toThrow("page_error: boom");
+	).resolves.toMatchObject({ x: 1, y: 2, snapshotError: "page_error: boom" });
 });

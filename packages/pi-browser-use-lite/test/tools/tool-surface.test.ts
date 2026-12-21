@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { TOOL_IDS } from "../../src/config/index.ts";
 import { buildSurface, TOOL_SPECS } from "../../src/tools/index.ts";
 
-const SURFACE_BUDGET = 12_000;
+const SURFACE_BUDGET = 9_500;
 const RULES_BUDGET = 1_000;
 
 /** 默认配置下的工具开关：全开、名字等于原名。 */
@@ -119,7 +119,9 @@ it.each([
 	{ action: "navigate", url: "https://example.org" },
 	{ action: "scroll", dy: 120 },
 	{ action: "upload", paths: ["/tmp/a"] },
-	{ action: "eval", js: "1" },
+	{ action: "eval", js: "1", timeout_ms: 50 },
+	{ action: "scroll", ref: "e1", dy: 300 },
+	{ action: "upload", paths: ["/tmp/a"], selector: "#file" },
 ])("单步与 batch 接受相同动作 %j", (step) => {
 	const { parameters } = TOOL_SPECS.chrome_act;
 	expect(Value.Check(parameters, step)).toBe(true);
@@ -146,8 +148,11 @@ it.each([
 	{ action: "fill", fields: [{ ref: "e1", selector: "#q", value: "x" }] },
 	{ action: "drag", from: {}, to: { ref: "e1" } },
 	{ action: "wait", kind: "text" },
-	{ action: "eval", js: "1", timeout_ms: 50 },
-	{ action: "scroll", ref: "e1" },
+	{ action: "eval", js: "1", timeout_ms: 0 },
+	{ action: "scroll", ref: "e1", selector: "body" },
+	{ action: "upload", paths: ["/tmp/a"], selector: "#file", ref: "e1" },
+	{ action: "scroll", x: 2, y: 2 },
+	{ action: "drag", from: { ref: "e1", y: 1 }, to: { selector: "#q" } },
 	{ action: "upload", paths: [] },
 ])("单步与 batch 都拒绝动作参数混用或缺失 %j", (step) => {
 	const { parameters } = TOOL_SPECS.chrome_act;
@@ -233,6 +238,7 @@ it("chrome_see 把参数作为顶层对象字段交给 codemode", () => {
 
 it.each([
 	{ query: "Settings" },
+	{ logs: "network", query: "api", clear: true },
 	{ logs: "console", clear: true },
 	{ request_id: "r1" },
 	{ logs: "network", request_id: "r1" },
@@ -243,6 +249,7 @@ it.each([
 it.each([
 	{ query: "Settings", logs: "console" },
 	{ mode: "text", request_id: "r1" },
+	{ query: "api", logs: "network", request_id: "r1" },
 	{ clear: false },
 	{ logs: "network", request_id: "r1", clear: true },
 	{ logs: "console", request_id: "r1" },

@@ -145,7 +145,7 @@ it("AC5: type 发出成对的 keydown/keyup，Ctrl+A 全选", async () => {
 		replace: true,
 		perCharacter: true,
 	});
-	expect(textOf(typed).split("\n")[0]).toBe('ok: type "ab"');
+	expect(textOf(typed).split("\n")[0]).toBe("ok: type");
 	const afterType = await readKbd();
 	expect(afterType.value).toBe("ab");
 	expect(afterType.up).toBe(afterType.down);
@@ -154,10 +154,8 @@ it("AC5: type 发出成对的 keydown/keyup，Ctrl+A 全选", async () => {
 		afterType.keys.filter((key) => key === "a").length,
 	).toBeGreaterThanOrEqual(2);
 
-	// 按键在 CHANGED_ACTIONS 里，所以就算什么都没变也带一行全零的变更量：
-	// 「按了但页面没动」比「没有这一行」信息多。
 	const pressed = await run({ action: "press", key: "Ctrl+A" });
-	expect(textOf(pressed)).toBe("ok: press Ctrl+A\nchanged: +0 -0 ~0");
+	expect(textOf(pressed)).toBe("ok: press Ctrl+A");
 	const selected = await readKbd();
 	expect([selected.start, selected.end]).toEqual([0, 2]);
 	expect(selected.ctrlUp).toBeGreaterThanOrEqual(1);
@@ -225,6 +223,45 @@ it("AC5: 截屏落盘且文件存在", async () => {
 	expect(textOf(result)).toContain("Saved ");
 	expect(typeof saved, textOf(result)).toBe("string");
 	expect((await stat(saved as string)).size).toBeGreaterThan(0);
+});
+
+it("同源 iframe：用 ref 滚动子框容器，再点击被裁掉的按钮", async () => {
+	await ready();
+	await run({ action: "navigate", url: `${origin}/` });
+	const setup = await run({
+		action: "eval",
+		js: `(() => {
+		const frame = document.createElement("iframe");
+		frame.style.cssText="position:fixed;left:50px;top:20px;width:260px;height:130px;border:5px solid;z-index:9999";
+		document.body.append(frame);
+		const doc=frame.contentDocument;
+		doc.body.innerHTML='<section tabindex="0" aria-label="Panel" style="height:100px;overflow:auto"><div style="height:500px"></div><button>FrameSubmit</button></section>';
+		doc.querySelector("button").onclick=event=>{window.__frameClicked=event.isTrusted};
+		return true;
+	})()`,
+	});
+	expect(detailsOf(setup).value, textOf(setup)).toBe(true);
+	const seen = await executors.execute("chrome_see", {}, SESSION);
+	const elements = detailsOf(seen).elements as { name: string; ref: string }[];
+	const panel = elements.find((e) => e.name === "Panel");
+	const button = elements.find((e) => e.name === "FrameSubmit");
+	expect(panel, textOf(seen)).toBeDefined();
+	expect(button, textOf(seen)).toBeDefined();
+	const scrolled = await run({ action: "scroll", ref: panel?.ref, dy: 80 });
+	expect(detailsOf(scrolled).ok, textOf(scrolled)).toBe(true);
+	expect(
+		detailsOf(
+			await run({
+				action: "eval",
+				js: 'document.querySelector("iframe").contentDocument.querySelector("section").scrollTop',
+			}),
+		).value,
+	).toBe(80);
+	const clicked = await run({ action: "click", ref: button?.ref });
+	expect(detailsOf(clicked).ok, textOf(clicked)).toBe(true);
+	expect(
+		detailsOf(await run({ action: "eval", js: "window.__frameClicked" })).value,
+	).toBe(true);
 });
 
 it("隐藏页滚动后仍隐藏，实际位移等于请求值", async () => {

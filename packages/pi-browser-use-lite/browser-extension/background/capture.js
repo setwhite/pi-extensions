@@ -83,21 +83,50 @@ export async function listConsole(tabId, { clear = false } = {}) {
 }
 
 /**
- * 读网络请求，最早的在前。
+ * 读网络请求摘要，最早的在前。列表不带请求体、响应体与请求头，详情保留原记录。
  * @param {number} tabId 标签 id
- * @param {{ clear?: boolean }} [options] `clear` 读完清空
+ * @param {{ clear?: boolean, query?: string }} [options] `clear` 清掉读到的记录，`query` 只按 URL 子串过滤
  * @returns {Promise<{ records: object[], note?: string }>} 请求与说明
  */
-export async function listNetwork(tabId, { clear = false } = {}) {
+export async function listNetwork(tabId, { clear = false, query } = {}) {
 	const buffer = await bufferOf(tabId);
-	const records = buffer.network.map((record) => ({ ...record }));
+	const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
+	const matches = (record) =>
+		needle === "" ||
+		String(record.url ?? "")
+			.toLowerCase()
+			.includes(needle);
+	const matched = buffer.network.filter(matches);
+	const records = matched.map(networkSummary);
 	if (clear) {
-		buffer.network.length = 0;
-		// 起点时间是 network 的附属数据：请求清掉了，它也不能留着占 storage.session。
-		buffer.starts.clear();
-		await save(tabId, buffer);
+		if (needle === "") {
+			buffer.network.length = 0;
+			// 起点时间是 network 的附属数据：请求清掉了，它也不能留着占 storage.session。
+			buffer.starts.clear();
+			await save(tabId, buffer);
+		} else if (matched.length > 0) {
+			// 带 query 时只清命中的记录，未命中的请求与起点时间都留着。
+			const removed = new Set(matched);
+			buffer.network = buffer.network.filter((record) => !removed.has(record));
+			const keptIds = new Set(buffer.network.map((record) => record.id));
+			for (const record of matched)
+				if (!keptIds.has(record.id)) buffer.starts.delete(record.id);
+			await save(tabId, buffer);
+		}
 	}
 	return withNote(records, buffer);
+}
+
+/** 列表只给摘要字段；请求体、响应体与请求头留在单条详情里。 */
+function networkSummary({ id, method, url, status, durationMs, redirected }) {
+	return {
+		id,
+		method,
+		url,
+		status,
+		durationMs,
+		...(redirected ? { redirected } : {}),
+	};
 }
 
 /**
