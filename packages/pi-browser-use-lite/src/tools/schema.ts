@@ -8,7 +8,7 @@ export const DEFAULT_WAIT_MS = 15_000;
 export function tabParam() {
 	return Type.Optional(
 		Type.String({
-			description: "ID or URL/title substring. Default: target.",
+			description: "ID or URL/title match. Default: target.",
 		}),
 	);
 }
@@ -27,7 +27,7 @@ const locatorFields = optionalFields({
 });
 const required = (...fields: string[]) => ({ required: fields });
 const forbid = (...fields: string[]) => ({
-	not: { anyOf: fields.map((field) => required(field)) },
+	propertyNames: { not: { enum: fields } },
 });
 const locator = { $ref: "#/$defs/locator" };
 const optionalLocator = { $ref: "#/$defs/optionalLocator" };
@@ -68,10 +68,10 @@ const ACTION_FIELDS = {
 	click: locatorFields,
 	type: {
 		...locatorFields,
-		text: Type.Optional(Type.String({ description: "Type text." })),
+		text: Type.Optional(Type.String()),
 		key: Type.Optional(key),
 		perCharacter: Type.Optional(
-			Type.Boolean({ description: "Type per key instead of one insert." }),
+			Type.Boolean({ description: "Send individual keys." }),
 		),
 		replace: Type.Optional(
 			Type.Boolean({ description: "Clear before typing." }),
@@ -83,7 +83,7 @@ const ACTION_FIELDS = {
 		fields: Type.Optional(
 			Type.Array(field, {
 				minItems: 1,
-				description: "Multiple fields: each needs a locator and value.",
+				description: "Locator + value per field.",
 			}),
 		),
 	},
@@ -99,7 +99,7 @@ const ACTION_FIELDS = {
 		...elementFields,
 		paths: Type.Array(Type.String(), {
 			minItems: 1,
-			description: "Absolute paths. Pick a file input if multiple.",
+			description: "Absolute paths. Target one input.",
 		}),
 	},
 	eval: {
@@ -193,7 +193,7 @@ export const ACT_PARAMETERS = Type.Object(
 	{
 		action: Type.Enum(ACT_ACTIONS, {
 			description:
-				"Locator: ref, selector or x+y. click/hover/fill need one; type/press click it first. scroll/upload: optional ref or selector. wait needs kind and value.",
+				"click/hover/fill: ref, selector or x+y; type/press click first. scroll/upload: ref or selector optional. wait needs kind and value.",
 		}),
 		...actCommon,
 		...actionFields,
@@ -201,8 +201,7 @@ export const ACT_PARAMETERS = Type.Object(
 			Type.Array({ $ref: "#/$defs/validatedStep" } as TSchema, {
 				minItems: 1,
 				maxItems: MAX_BATCH_STEPS,
-				description:
-					"Batch: same actions in order. Inherit tab; optional skips failures.",
+				description: "Inherit tab; optional skips known failures.",
 			}),
 		),
 	},
@@ -247,12 +246,12 @@ export function extraActField(
 const snapshotFields = {
 	mode: Type.Optional(
 		Type.Enum(SEE_MODES, {
-			description: "Default: refs.",
+			description: "Default refs.",
 		}),
 	),
 	query: Type.Optional(
 		Type.String({
-			description: "Match controls or network URLs.",
+			description: "Match controls, text lines or network URLs.",
 		}),
 	),
 	ref: Type.Optional(Type.String({ description: "Inspect one element." })),
@@ -262,20 +261,30 @@ const snapshotFields = {
 export const SEE_PARAMETERS = Type.Object(
 	{
 		...snapshotFields,
+		offset: Type.Optional(
+			Type.Integer({ minimum: 0, description: "Text offset after query." }),
+		),
+		limit: Type.Optional(
+			Type.Integer({ minimum: 1, description: "Text chars." }),
+		),
+		since: Type.Optional(
+			Type.Literal("action", {
+				description: "Network starts since last action.",
+			}),
+		),
 		logs: Type.Optional(
 			Type.Enum(["console", "network"] as const, {
-				description: "No snapshot fields except network query.",
+				description: "No snapshot except query.",
 			}),
 		),
 		request_id: Type.Optional(
 			Type.String({
-				description:
-					"Read network bodies. Omit snapshot fields and clear. Logs: network only.",
+				description: "Network body; omit filters and clear.",
 			}),
 		),
 		clear: Type.Optional(
 			Type.Boolean({
-				description: "Log lists only. Clear after reading.",
+				description: "Clear listed logs.",
 			}),
 		),
 		tab: tabParam(),
@@ -286,7 +295,7 @@ export const SEE_PARAMETERS = Type.Object(
 		dependentSchemas: {
 			logs: {
 				propertyNames: {
-					enum: ["logs", "clear", "request_id", "tab", "query"],
+					enum: ["logs", "clear", "request_id", "tab", "query", "since"],
 				},
 				dependentSchemas: {
 					query: { properties: { logs: { const: "network" } } },
@@ -297,6 +306,7 @@ export const SEE_PARAMETERS = Type.Object(
 				properties: { logs: { const: "network" } },
 			},
 			clear: { required: ["logs"] },
+			since: { required: ["logs"], properties: { logs: { const: "network" } } },
 		},
 	},
 );

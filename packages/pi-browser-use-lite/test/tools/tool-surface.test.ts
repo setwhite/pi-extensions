@@ -238,6 +238,8 @@ it("chrome_see 把参数作为顶层对象字段交给 codemode", () => {
 
 it.each([
 	{ query: "Settings" },
+	{ mode: "text", query: "row", offset: 0, limit: 5 },
+	{ logs: "network", since: "action" },
 	{ logs: "network", query: "api", clear: true },
 	{ logs: "console", clear: true },
 	{ request_id: "r1" },
@@ -248,6 +250,9 @@ it.each([
 
 it.each([
 	{ query: "Settings", logs: "console" },
+	{ logs: "console", since: "action" },
+	{ logs: "network", request_id: "r", since: "action" },
+	{ mode: "text", limit: 0 },
 	{ mode: "text", request_id: "r1" },
 	{ query: "api", logs: "network", request_id: "r1" },
 	{ clear: false },

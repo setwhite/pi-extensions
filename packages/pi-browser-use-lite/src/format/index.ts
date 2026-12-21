@@ -23,8 +23,11 @@ export function errorText(error: {
 	class: string;
 	message: string;
 	hint: string;
+	execution?: string;
 }): string {
-	const first = `${error.class}: ${error.message}`;
+	const status =
+		error.execution === "not_executed" ? " (command not executed)" : "";
+	const first = `${error.class}: ${error.message}${status}`;
 	return error.hint === "" ? first : `${first}\nhint: ${error.hint}`;
 }
 
@@ -258,6 +261,7 @@ export interface Snapshot {
 	changes?: Changed & { lines?: string[]; note?: string };
 	text?: string;
 	truncated?: boolean;
+	nextOffset?: number;
 	element?: Record<string, unknown>;
 }
 
@@ -327,7 +331,9 @@ export function snapshotText(snapshot: Snapshot, queryOnly = false): string {
 		lines.push(snapshot.text);
 	if (snapshot.element !== undefined)
 		lines.push(`element: ${JSON.stringify(snapshot.element)}`);
-	if (snapshot.truncated === true) lines.push("[truncated]");
+	if (snapshot.nextOffset !== undefined)
+		lines.push(`[next offset=${snapshot.nextOffset}]`);
+	else if (snapshot.truncated === true) lines.push("[truncated]");
 	return lines.join("\n");
 }
 

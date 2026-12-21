@@ -46,7 +46,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | mode | 给什么 | 默认上限 |
 |---|---|---|
 | `refs` | 页面身份、元素（含状态与 frame）、hints；无元素时附 500 字摘要。带 `query` 时只给命中元素和提示 | 元素 80 个。不给标题树、变化或正文 |
-| `text` | 标题树在前，正文在后；跨域 iframe 计数写入 hints | 18,000 字符 |
+| `text` | 标题树在前，正文在后；跨域 iframe 计数写入 hints。带 `query` 按行过滤，带 `offset` / `limit` 分页，截断时末尾给 `[next offset=N]` | 18,000 字符 |
 | `changes` | 只给上次快照之后的差异，不重复页面身份 | 600 字符 |
 | `full` | 页面身份、标题树、元素、非空变化与正文，不重复摘要 | 30,000 字符 |
 
@@ -58,16 +58,20 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 快照只输出元素类型与布尔状态，不回传输入值、可编辑正文或字段正文；password 的名称不取 placeholder、正文或输入值；页面正文跳过表单控件与可编辑内容。`changes` 同样不含值。
 
+快照保存控件身份（角色、名称、文本、行键、表单与关键属性）。动作前重新核对：元素被替换或复用行内容变了报 ref stale；点击前核对实际命中元素，被遮挡或移动就报错；`type replace` 在清空前核对字段仍有焦点且内容未被用户改动。`refs` 采集发现字段草稿变化时换新 ref，不把旧值暴露给模型。
+
 | 参数 | 作用 |
 |---|---|
-| `query` | 快照按自然语言查找并排序，返回 ref；`logs: network` 时按 URL 子串过滤 |
+| `query` | 快照按自然语言查找并排序，返回 ref；`mode: text` 按行子串过滤；`logs: network` 时按 URL 子串过滤 |
+| `offset`、`limit` | 仅 `mode: text`：从正文偏移读一段，默认 `limit` 等于 `output.textChars` |
+| `since` | 仅 `logs: network` 列表：`action` 只给上次动作之后观察到的请求 |
 | `ref` | 深查单个元素 |
 | `selector` | 按 CSS 选择器深查单个元素 |
 | `logs` | `console` 或 `network`；`query` 只允许与 `network` 一起传 |
 | `request_id` | 取单条请求详情 |
 | `clear` | 读完清空日志列表；带 `query` 的 network 只清命中请求；不能和 `request_id` 一起传 |
 
-日志按标签页各存一份，从该标签页本次导航的 `webNavigation.onCommitted` 起抓，跨后续同标签页的导航保留，直到 `clear`。`console` 记级别、文本、时间，上限 500 条，满了丢最旧的。`network` 记方法、URL、状态、耗时，上限 1,000 条，满了丢最旧的。`network` 列表只回 id、方法、URL（显示最多 180 字符）、状态、耗时和为真时的 `redirected`，不含请求体、响应体与请求头；`request_id` 详情保留完整记录，请求体与响应体各截到 200,000 字符。文本体附 `requestBodyTruncated` 或 `responseBodyTruncated`，原文超限或输出时再裁短均为 true。`query` 按 URL 子串不分大小写过滤；`clear` 无 `query` 时清空全部并清起点表，带 `query` 只删命中项，未命中请求与起点保留。抓不到就在 `logs` 的 `note` 里说明，不阻塞导航。
+日志按标签页各存一份，从该标签页本次导航的 `webNavigation.onCommitted` 起抓，跨后续同标签页的导航保留，直到 `clear`。`console` 记级别、文本、时间，上限 500 条，满了丢最旧的。`network` 记方法、URL、状态、耗时，上限 1,000 条，满了丢最旧的。`network` 列表只回 id、方法、URL（显示最多 180 字符）、状态、耗时和为真时的 `redirected`，不含请求体、响应体与请求头；`request_id` 详情保留完整记录，请求体与响应体各截到 200,000 字符。文本体附 `requestBodyTruncated` 或 `responseBodyTruncated`，原文超限或输出时再裁短均为 true。`query` 按 URL 子串不分大小写过滤；`clear` 无 `query` 时清空全部并清起点表，带 `query` 只删命中项，未命中请求与起点保留。`since: action` 只标记上次动作开始的请求，重定向继承首跳归属；`clear` 与 `since` 同时用时只清列出的命中项。抓不到就在 `logs` 的 `note` 里说明，不阻塞导航。
 
 抓取从本扩展接管标签起生效：`tab.new` 带 `url` 时页面已在加载，页头最早执行的脚本可能赶不上。
 
@@ -96,7 +100,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | `chrome_act` 的交互类 | 判定行（`ok: click e12`、`ok: scroll dy=34`；`type` 不回显输入文本）、非零变更行（`changed: +1 -0 ~2`）、新标签行（`opened: +1 8 * 短标题 短URL (next: tab=8)`，只在开了新页时出现）、可选快照（失败时 `snapshot unavailable: <原因>`） | `{ ok, action, changed?, opened?, snapshot?, snapshotError?, ref? }` |
 | `chrome_act` 的 `batch` | `ok: batch N steps` 与各步结果；超过正文预算时只留完整步骤，随后注明省略步数 | `{ ok, action, steps, failed, truncated? }` |
 | `chrome_act` 的 `eval`、`wait` | 判定行，接返回值（`eval` 的值用 `fitJson` 收进 `output.evalChars`：先缩进再紧凑，仍超限先缩短长字符串（是 JSON 容器时按结构剪并保持二次解析合法），再丢最旧数组项，根对象标 `_truncated`；`wait` 给耗时） | `{ ok, action, value?, truncated? }` |
-| `chrome_see` | 该 `mode` 的正文 | `{ mode, url, title, elements?, text?, changes?, truncated }` |
+| `chrome_see` | 该 `mode` 的正文 | `{ mode, url, title, elements?, text?, changes?, nextOffset?, truncated }` |
 | `chrome_see` 的 `logs` | 列表为 `{ records, note? }`，请求详情为单个对象。按正文预算走 `fitJson` | `{ logs, count?, truncated? }` |
 | `chrome_tab` 的 `list` | 每行一个标签：id、`*` 表示活动页、标题、URL | `{ tabs }` |
 | `chrome_tab` 其余动作 | 一行结果 | `{ result }` |
@@ -115,7 +119,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 错误消息是 `/chrome doctor` 的替代品。删掉 `doctor` 的依据就是这张表。所以每条错误必须分类；能指出具体下一步时给 hint，否则只给一行。
 
-格式：第一行 `<class>: <一句话原因>`；有下一步时第二行 `hint: <下一步动作>`。`details.error` 放 `{ class, message, hint }`，没有下一步时 `hint` 为空字符串，正文省略第二行。
+格式：第一行 `<class>: <一句话原因>`；有下一步时第二行 `hint: <下一步动作>`。`details.error` 放 `{ class, message, hint, execution? }`，没有下一步时 `hint` 为空字符串，正文省略第二行。`execution: not_executed` 表示命令未执行，正文在原因后标 `(command not executed)`；`execution: unknown` 表示可能已生效，hint 固定提示先查页面状态再重试。
 
 | `class` | 触发条件 | `hint` |
 |---|---|---|
@@ -164,7 +168,7 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | 策略 | 行为 |
 |---|---|
 | 授权 | `/chrome authorize on` 与 `off`。工具注册为不活动，授权后才进模型工具表与 codemode 描述，`off` 再摘掉。开关只在当前会话策略对象里：新会话按 `policy.authorizeOnStart` 初始化，不继承同进程其它会话。`reload` 通过入口按会话 id 交接授权与 target，显式 `off` 也保留；其它结束原因丢弃。不落盘。锁覆盖全部 5 个工具，只读的 `chrome_see`、`chrome_vision` 也要解锁——读页面等于读用户的隐私 |
-| 目标隔离 | 每个 Pi 会话一个浏览器窗口，窗口里放本会话的自动化 target。认「这是本会话的标签」要两条同时成立：它是台账里的 target，且它在本会话的窗口里。台账存扩展的 `storage.session` 与 `storage.local`，浏览器启动时整份作废——标签 id 与窗口 id 都会被重新分配。会话结束只关本会话创建的标签；`policy.closeOwnTabsOnExit` 为 `false` 时保留；`reload` 不清理标签并把 target 交给下一次模块实例。会话结束时，只有本会话建过 target 或扩展此刻连着才发 `automation.cleanup`；两样都没有就跳过，不发也不提示——那条命令唯一的结局是等满 5 秒超时 |
+| 目标隔离 | 每个 Pi 会话一个浏览器窗口，窗口里放本会话的自动化 target。默认认「这是本会话的标签」要两条同时成立：它是台账里的 target，且它在本会话的窗口里。唯一例外是用户通过 `/chrome attach` 明确接管的 HTTP(S) 标签：它在别的窗口也可以当 target，其他会话不能再接管它，模型不能自行选择或扩大接管范围。台账存扩展的 `storage.session` 与 `storage.local`，浏览器启动时整份作废——标签 id 与窗口 id 都会被重新分配。会话结束只关本会话创建的标签，接管的用户标签永远不关、只释放记录；`policy.closeOwnTabsOnExit` 为 `false` 时保留自有标签；`reload` 不清理标签并把 target 交给下一次模块实例。会话结束时，只有本会话建过 target 或扩展此刻连着才发 `automation.cleanup`；两样都没有就跳过，不发也不提示——那条命令唯一的结局是等满 5 秒超时 |
 
 ### 配置
 
@@ -232,6 +236,8 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 | 命令 | 作用 |
 |---|---|
 | `/chrome authorize on`、`off` | 开关授权。`on` 只改策略，不看扩展连没连上，也不打印连接状态；连接与装扩展的三步由 `status` 报 |
+| `/chrome attach` | 已授权且有交互 UI 时，列出其他窗口的 HTTP(S) 标签（排除所有会话控制的标签），用户选择并确认后接管为当前 target |
+| `/chrome detach` | 释放当前会话接管的用户标签；不关标签，target 指向它时一并清掉 |
 | `/chrome status` | 报版本、授权、桥角色、端口、连接状态、在途命令数、本会话 target。不探测页面 |
 
 没有 `doctor`，没有 `onboard`。诊断信息由错误消息给出。装扩展的步骤由 `status` 在未连接时打印。
@@ -240,13 +246,13 @@ pi-chrome 有 23 个工具，实测占 19,151 字符（[RESEARCH-0001](../resear
 
 见 [ARCHITECTURE.md](../ARCHITECTURE.md) §1.2。`background/` 是 ES 模块，`page/` 两个文件自包含。
 
-以下动作不进工具面，只由内部调用：`tab.version`（连接握手时对版本号）、`automation.cleanup`（会话结束）。
+以下动作不进工具面，只由内部调用：`tab.version`（连接握手时对版本号）、`tab.candidates` / `tab.attach` / `tab.detach`（`/chrome attach` 与 `detach`）、`automation.cleanup`（会话结束）。
 
 ### 非功能
 
 - 默认工具面序列化体积 ≤ 9,500 字符。其中工具描述合计 ≤ 4,000 字符，参数描述合计 ≤ 5,500 字符。配置覆盖的文案不受此限。
 - 单条命令默认执行超时 30 秒，排队另计。`navigate` 按 `timing.navigateTimeoutMs` 加 2 秒；`eval` 默认 30 秒并支持 `timeout_ms`，桥侧多留 2 秒；`batch` 整批共用 30 秒，步骤期限受剩余预算夹住。整页截图 120 秒。
-- 快照：`refs` 摘要 500 字符（仅无 `query` 且无元素时）、元素 80 个；`text` 18,000 字符；`full` 30,000 字符；元素清单 8,000 字符。`content` 截断线 32,000 字符，比 `full` 留 2,000 字符信封余量。console 500 条。请求体 200,000 字符。
+- 快照：`refs` 摘要 500 字符（仅无 `query` 且无元素时）、元素 80 个；`text` 18,000 字符、带 `nextOffset` 可分页续读；`full` 30,000 字符；元素清单 8,000 字符。`content` 截断线 32,000 字符，比 `full` 留 2,000 字符信封余量。console 500 条。请求体 200,000 字符。
 - 采集范围是文档、open shadow root 与同源 iframe（最多 3 层）：closed root 与跨域 iframe 里的内容进不去，跨域 iframe 计数写进 hints。顶层优先，ref 前缀按标签页与文档隔离并带 `frame`。shadow root 里的元素只认 ref；selector 走顶层及同源 iframe 的 light tree。
 - 快照隐私：只输出元素的 type 与 checked/disabled/selected/expanded/filled 状态布尔，不回传输入值、可编辑正文或字段正文；password 的名称不取 placeholder、正文或输入值；页面正文跳过表单控件与可编辑内容；`changes` 不含值；network 摘要滤掉请求/响应体与头。
 - 元素清单的字符预算在宿主算：只有拼正文的地方知道一行最后多长。裁过就补一行 hint 说明是 `output.refsChars` 裁的，不留「页面只有这些元素」的误读空间。

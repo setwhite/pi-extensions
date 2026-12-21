@@ -44,9 +44,12 @@ vi.mock(extensionUrl("tabs.js"), () => ({
 
 vi.mock(extensionUrl("capture.js"), () => ({
 	startCapture: vi.fn(async () => {}),
+	markAction: vi.fn(),
 	listConsole: vi.fn(async () => ({ records: [{ level: "log" }] })),
 	listNetwork: vi.fn(async () => ({ records: [{ id: "r1" }] })),
 	networkRequest: vi.fn(async () => ({ id: "r1", responseBody: "body" })),
+	releaseCapture: vi.fn(async () => true),
+	resetCapture: vi.fn(async () => {}),
 }));
 
 vi.mock(extensionUrl("target.js"), () => ({
@@ -55,6 +58,13 @@ vi.mock(extensionUrl("target.js"), () => ({
 	switchTarget: vi.fn(async () => ({ id: 9 })),
 	closeSessionTab: vi.fn(async () => ({ closed: 9 })),
 	cleanupAutomation: vi.fn(async () => ({ closed: [7] })),
+	attachCandidates: vi.fn(async () => [
+		{ id: 8, title: "User", url: "https://user/" },
+	]),
+	attachUserTab: vi.fn(async () => ({
+		tab: { id: 8, active: true, title: "User", url: "https://user/" },
+	})),
+	detachUserTab: vi.fn(async () => ({ tabId: 8 })),
 }));
 
 vi.mock(extensionUrl("page/waitFor.js"), () => ({
@@ -158,6 +168,94 @@ it("AC7: automation.cleanup 走 cleanupAutomation", async () => {
 		closeOwnTabs: false,
 	});
 	expect(result).toEqual({ closed: [7] });
+});
+
+it("cleanup: 释放了接管标签时一起清日志与调试器，不把内部字段放进结果", async () => {
+	const target = await moduleOf("target.js");
+	const capture = await moduleOf("capture.js");
+	target.cleanupAutomation?.mockResolvedValueOnce({
+		closed: [7],
+		released: 8,
+	});
+
+	const result = await dispatch("automation.cleanup", {
+		sessionKey: "s1",
+		closeOwnTabs: true,
+	});
+
+	expect(capture.releaseCapture).toHaveBeenCalledWith(8);
+	expect(result).toStrictEqual({ closed: [7] });
+});
+
+it("tab.candidates 返回候选清单信封", async () => {
+	const target = await moduleOf("target.js");
+
+	const result = await dispatch("tab.candidates", { sessionKey: "s1" });
+
+	expect(target.attachCandidates).toHaveBeenCalledWith({ sessionKey: "s1" });
+	expect(result).toEqual({
+		tabs: [{ id: 8, title: "User", url: "https://user/" }],
+	});
+});
+
+it("tab.attach 清旧接管与目标标签的日志，回标签本身", async () => {
+	const target = await moduleOf("target.js");
+	const capture = await moduleOf("capture.js");
+	const attached = { id: 8, active: true, title: "User", url: "https://user/" };
+	target.attachUserTab?.mockResolvedValueOnce({ tab: attached, replaced: 5 });
+
+	const result = await dispatch("tab.attach", {
+		sessionKey: "s1",
+		tabId: 8,
+		expectedUrl: "https://user/",
+	});
+
+	expect(target.attachUserTab).toHaveBeenCalledWith({
+		sessionKey: "s1",
+		tabId: 8,
+		expectedUrl: "https://user/",
+	});
+	expect(capture.releaseCapture).toHaveBeenCalledWith(5);
+	expect(capture.resetCapture).toHaveBeenCalledWith(8);
+	expect(result).toStrictEqual(attached);
+});
+
+it("tab.attach 首次接管时不清别人的日志，但要清待接管标签的旧日志", async () => {
+	const target = await moduleOf("target.js");
+	const capture = await moduleOf("capture.js");
+	const attached = { id: 8, active: true, title: "User", url: "https://user/" };
+	target.attachUserTab?.mockResolvedValueOnce({ tab: attached });
+
+	await dispatch("tab.attach", {
+		sessionKey: "s1",
+		tabId: 8,
+		expectedUrl: "https://user/",
+	});
+
+	expect(capture.releaseCapture).not.toHaveBeenCalled();
+	expect(capture.resetCapture).toHaveBeenCalledWith(8);
+});
+
+it("tab.detach 释放接管标签的日志与调试器，回 removed id", async () => {
+	const target = await moduleOf("target.js");
+	const capture = await moduleOf("capture.js");
+
+	const result = await dispatch("tab.detach", { sessionKey: "s1" });
+
+	expect(target.detachUserTab).toHaveBeenCalledWith({ sessionKey: "s1" });
+	expect(capture.releaseCapture).toHaveBeenCalledWith(8);
+	expect(result).toStrictEqual({ detached: 8 });
+});
+
+it("tab.detach 没有接管标签时不清任何日志，回 null", async () => {
+	const target = await moduleOf("target.js");
+	const capture = await moduleOf("capture.js");
+	target.detachUserTab?.mockResolvedValueOnce({});
+
+	const result = await dispatch("tab.detach", { sessionKey: "s1" });
+
+	expect(capture.releaseCapture).not.toHaveBeenCalled();
+	expect(result).toStrictEqual({ detached: null });
 });
 
 it("AC8: tab.new 走 createTarget，回标签 id", async () => {
@@ -267,7 +365,12 @@ it("AC4: ref 换成坐标再交给 pointer，pointer 从不见 ref", async () =>
 		ref: "e12",
 		scroll: true,
 	});
-	expect(pointer.click).toHaveBeenCalledWith({ tabId: 7, x: 25, y: 40 });
+	expect(pointer.click).toHaveBeenCalledWith({
+		tabId: 7,
+		x: 25,
+		y: 40,
+		verify: expect.any(Function),
+	});
 });
 
 it("AC4: fill 给 ref 字段挂上 locator，点击前才换坐标", async () => {
@@ -290,7 +393,11 @@ it("AC4: fill 给 ref 字段挂上 locator，点击前才换坐标", async () =>
 	);
 	expect(field).toMatchObject({ ref: "e1", value: "pi" });
 	// 解析会滚动页面，所以它必须在每次点击前发生，不能提前批量做完。
-	expect(await field.locate()).toEqual({ x: 25, y: 40 });
+	expect(await field.locate()).toEqual({
+		x: 25,
+		y: 40,
+		verify: expect.any(Function),
+	});
 });
 
 it("AC4: selector 与坐标直接透传", async () => {
@@ -366,6 +473,7 @@ it("AC4: page.type 与 page.key 的 ref 和 click 一样换成元素中心坐标
 		text: "hi",
 		replace: undefined,
 		perCharacter: undefined,
+		verify: expect.any(Function),
 		x: 25,
 		y: 40,
 	});
@@ -376,6 +484,7 @@ it("AC4: page.type 与 page.key 的 ref 和 click 一样换成元素中心坐标
 	expect(keyboard.press).toHaveBeenLastCalledWith({
 		tabId: 7,
 		key: "Enter",
+		verify: expect.any(Function),
 		x: 25,
 		y: 40,
 	});

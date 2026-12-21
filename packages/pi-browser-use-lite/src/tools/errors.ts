@@ -7,6 +7,7 @@ import {
 	BridgeError,
 	ERROR_HINTS,
 	type ErrorClass,
+	type Execution,
 	isErrorClass,
 } from "../protocol/index.ts";
 
@@ -17,6 +18,7 @@ export interface ErrorInfo {
 	class: ErrorClass;
 	message: string;
 	hint: string;
+	execution?: Execution;
 }
 
 /** 用类别与原因造一条失败，hint 从表里取。 */
@@ -30,8 +32,7 @@ export function errorInfo(errorClass: ErrorClass, message: string): ErrorInfo {
  */
 export function classify(cause: unknown): ErrorInfo {
 	if (cause instanceof BridgeError) {
-		const error = cause.details.error;
-		return { class: error.class, message: error.message, hint: error.hint };
+		return cause.details.error;
 	}
 	const message = cause instanceof Error ? cause.message : String(cause);
 	const match = /^([a-z_]+): (.*)$/s.exec(message);

@@ -20,6 +20,7 @@ export async function click({ tabId, ...target } = {}) {
 	await assertVisible(tabId);
 	const point = await resolvePoint(tabId, kind, target);
 	await movePointer(tabId, point);
+	await target.verify?.(point);
 	await dispatchMouse(tabId, "mousePressed", point, {
 		button: "left",
 		buttons: 1,

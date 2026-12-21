@@ -27,6 +27,8 @@ interface SnapshotModule {
 		tabId: number;
 		mode?: string;
 		query?: string;
+		offset?: number;
+		limit?: number;
 		ref?: string;
 		selector?: string;
 		maxElements?: number;
@@ -250,6 +252,36 @@ it("AC2: refs 有元素时不重复正文摘要，最多 80 个元素", async ()
 	expect(result).not.toHaveProperty("summary");
 	expect(result).not.toHaveProperty("text");
 	expect(result).not.toHaveProperty("bodyText");
+});
+
+it("正文按块过滤再分页，保留行内文字，上限来自配置", async () => {
+	mountPage(
+		el("body", {}, [
+			el("h1", {}, ["Private heading"]),
+			el("p", {}, ["Fee", el("span", {}, ["USD"])]),
+			el("div", {}, ["not relevant"]),
+			el("p", {}, ["fee CNY"]),
+		]),
+	);
+	stubChrome({ executeScript: runInPage });
+	const module = await loadSnapshot();
+	const options = {
+		tabId: 910,
+		mode: "text",
+		query: "FEE",
+		limit: 99,
+		textChars: 8,
+		maxElements: 80,
+	};
+	const first = await module.snapshotPage(options);
+	expect(first).toMatchObject({
+		text: "Fee USD\n",
+		nextOffset: 8,
+		truncated: true,
+	});
+	const last = await module.snapshotPage({ ...options, offset: 8 });
+	expect(last).toMatchObject({ text: "fee CNY", truncated: false });
+	expect(last).not.toHaveProperty("nextOffset");
 });
 
 it("AC3: text 模式标题树在前，正文不超过 textChars", async () => {

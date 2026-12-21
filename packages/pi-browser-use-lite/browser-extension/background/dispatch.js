@@ -8,7 +8,10 @@
 import {
 	listConsole,
 	listNetwork,
+	markAction,
 	networkRequest,
+	releaseCapture,
+	resetCapture,
 	startCapture,
 } from "./capture.js";
 import { sendCommand } from "./input/debugger.js";
@@ -28,9 +31,12 @@ import {
 import { waitFor } from "./page/waitFor.js";
 import { listTabs, navigateTab } from "./tabs.js";
 import {
+	attachCandidates,
+	attachUserTab,
 	cleanupAutomation,
 	closeSessionTab,
 	createTarget,
+	detachUserTab,
 	switchTarget,
 	targetFor,
 } from "./target.js";
@@ -110,22 +116,40 @@ export const routes = new Map([
 		({ sessionKey, tabId } = {}) => closeSessionTab({ sessionKey, tabId }),
 	],
 	[
+		"tab.candidates",
+		async ({ sessionKey } = {}) => ({
+			tabs: await attachCandidates({ sessionKey }),
+		}),
+	],
+	[
+		"tab.attach",
+		async ({ sessionKey, tabId, expectedUrl } = {}) => {
+			const { tab, replaced } = await attachUserTab({
+				sessionKey,
+				tabId,
+				expectedUrl,
+			});
+			if (replaced !== undefined) await releaseCapture(replaced);
+			await resetCapture(tab.id);
+			return tab;
+		},
+	],
+	[
+		"tab.detach",
+		async ({ sessionKey } = {}) => {
+			const { tabId } = await detachUserTab({ sessionKey });
+			if (tabId !== undefined) await releaseCapture(tabId);
+			return { detached: tabId ?? null };
+		},
+	],
+	[
 		"page.navigate",
 		({ tabId, url, initScript, timeoutMs } = {}) =>
 			navigateTab({ tabId, url, initScript, timeoutMs }),
 	],
 	[
 		"page.snapshot",
-		({ tabId, mode, query, ref, selector, maxElements, textChars } = {}) =>
-			snapshotPage({
-				tabId,
-				mode,
-				query,
-				ref,
-				selector,
-				maxElements,
-				textChars,
-			}),
+		({ sessionKey: _sessionKey, ...params } = {}) => snapshotPage(params),
 	],
 	[
 		"page.inspect",
@@ -229,8 +253,8 @@ export const routes = new Map([
 	],
 	[
 		"page.network.list",
-		({ tabId, clear, query } = {}) =>
-			listNetwork(tabId, { clear: clear === true, query }),
+		({ tabId, clear, query, since } = {}) =>
+			listNetwork(tabId, { clear: clear === true, query, since }),
 	],
 	[
 		"page.network.get",
@@ -249,8 +273,11 @@ export const routes = new Map([
 	],
 	[
 		"automation.cleanup",
-		({ sessionKey, closeOwnTabs } = {}) =>
-			cleanupAutomation({ sessionKey, closeOwnTabs }),
+		async ({ sessionKey, closeOwnTabs } = {}) => {
+			const result = await cleanupAutomation({ sessionKey, closeOwnTabs });
+			if (result.released !== undefined) await releaseCapture(result.released);
+			return { closed: result.closed };
+		},
 	],
 ]);
 
@@ -270,11 +297,16 @@ export async function dispatch(action, params = {}) {
 	const tabId = await tabIdOf(action, params);
 	await startCapture(tabId);
 	const withTab = { ...params, tabId };
-	if (!CHANGED_ACTIONS.has(action)) return await route(withTab);
+	if (!CHANGED_ACTIONS.has(action)) {
+		if (["page.navigate", "page.evaluate", "page.hover"].includes(action))
+			markAction(tabId);
+		return await route(withTab);
+	}
 	const baseline = await markBaseline(tabId);
 	const before = OPENING_ACTIONS.has(action)
 		? await windowTabIds(tabId)
 		: undefined;
+	markAction(tabId);
 	const result = await route(withTab);
 	// 到这里动作已经生效。观察失败单独报告，不能让调用方重做一次点击。
 	const reply = { ...result };
@@ -359,5 +391,9 @@ async function locator(tabId, target = {}) {
 	const { element } = await elementAt(tabId, { ref, scroll: true });
 	const rect = element?.rect;
 	if (!rect) throw new Error(`page_error: ref ${ref} is not on the page`);
-	return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+	return {
+		x: rect.x + rect.width / 2,
+		y: rect.y + rect.height / 2,
+		verify: (point) => elementAt(tabId, { ref, point, replacing: !point }),
+	};
 }

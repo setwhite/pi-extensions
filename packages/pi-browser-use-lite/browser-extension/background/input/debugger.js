@@ -58,6 +58,20 @@ export async function releaseAll() {
 	}
 }
 
+/**
+ * 只摘掉一个标签的调试器，用于释放用户接管的标签。清掉缓存，
+ * 已经不在的会话不算失败。
+ * @param {number} tabId 标签 id
+ */
+export async function detachTab(tabId) {
+	attachedTabs.delete(tabId);
+	try {
+		await chrome.debugger.detach({ tabId });
+	} catch {
+		// 标签已经关掉或调试器已被用户关掉，正是想要的状态。
+	}
+}
+
 /** chrome.scripting 因权限拒绝时的文案。Chrome 在不同页面上报的四种。 */
 const SCRIPTING_DENIED =
 	/Cannot access contents of url|Cannot access .+ at origin|Extension manifest must request permission|matchAboutBlank must be true/i;

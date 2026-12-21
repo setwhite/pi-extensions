@@ -129,7 +129,10 @@ export async function type({
 		throw new Error("bad_args: text must be a string");
 	if (hasTarget(target)) await click({ tabId, ...target });
 	else await assertVisible(tabId);
-	if (replace) await selectAllAndDelete(tabId);
+	if (replace) {
+		await target.verify?.();
+		await selectAllAndDelete(tabId);
+	}
 	const chars = Array.from(text);
 	if (chars.length === 0) return { length: 0, mode: "none" };
 	// 点击落在字段中间，光标就在中间。不先移到末尾，追加会变成插进正文。
@@ -165,8 +168,7 @@ export async function fill({ tabId, fields } = {}) {
 			typeof field.locate === "function"
 				? await field.locate()
 				: fieldTarget(field);
-		await click({ tabId, ...target });
-		await type({ tabId, text: field.value, replace: true });
+		await type({ tabId, ...target, text: field.value, replace: true });
 		filled.push(field.selector ?? field.ref ?? `${target.x},${target.y}`);
 	}
 	return { filled };

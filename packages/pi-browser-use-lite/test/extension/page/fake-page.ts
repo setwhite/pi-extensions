@@ -269,6 +269,8 @@ export function loadSnapshotPage(options: {
 			ref?: string;
 			selector?: string;
 			scroll?: boolean;
+			point?: { x: number; y: number };
+			replacing?: boolean;
 		}) => { url: string; title: string; element: SnapshotElement };
 		resolve: (target: { ref?: string; selector?: string }) => FakeElement;
 	};

@@ -8,6 +8,7 @@ import {
 } from "./input/chrome-stub.ts";
 
 interface CaptureModule {
+	markAction: (tabId: number) => void;
 	startCapture: (tabId: number) => Promise<void>;
 	onCommitted: (details: { tabId: number; frameId: number }) => Promise<void>;
 	listConsole: (
@@ -16,12 +17,14 @@ interface CaptureModule {
 	) => Promise<{ records: Record<string, unknown>[]; note?: string }>;
 	listNetwork: (
 		tabId: number,
-		options?: { clear?: boolean; query?: string },
+		options?: { clear?: boolean; query?: string; since?: "action" },
 	) => Promise<{ records: Record<string, unknown>[]; note?: string }>;
 	networkRequest: (
 		tabId: number,
 		requestId: string,
 	) => Promise<Record<string, unknown>>;
+	resetCapture: (tabId: number) => Promise<void>;
+	releaseCapture: (tabId: number) => Promise<boolean>;
 }
 
 /**
@@ -43,6 +46,43 @@ async function setup(
 
 afterEach(() => {
 	uninstallChrome();
+});
+
+it("动作后的请求按开始顺序，慢响应与旧请求重定向不跨界，清除只清匹配项", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	const request = (requestId: string, url: string, redirect = false) =>
+		stub.emit({ tabId: 7 }, "Network.requestWillBeSent", {
+			requestId,
+			request: { url },
+			...(redirect && { redirectResponse: { status: 302 } }),
+		});
+	request("old", "/orders");
+	await capture.listNetwork(7);
+	expect((await capture.listNetwork(7, { since: "action" })).note).toBeTruthy();
+	capture.markAction(7);
+	request("old", "/orders/next", true);
+	request("new", "/orders/new");
+	request("other", "/status");
+	stub.emit({ tabId: 7 }, "Network.responseReceived", {
+		requestId: "old",
+		response: { status: 409 },
+	});
+	const list = await capture.listNetwork(7, {
+		since: "action",
+		query: "orders",
+		clear: true,
+	});
+	expect(list.records.map((r) => r.id)).toEqual(["new"]);
+	expect((await capture.listNetwork(7)).records.map((r) => r.id)).toEqual([
+		"old:redirect:1",
+		"old",
+		"other",
+	]);
+	capture.markAction(7);
+	expect((await capture.listNetwork(7, { since: "action" })).records).toEqual(
+		[],
+	);
 });
 
 it("AC2: 导航一提交就挂上调试器并开两个域，随后的 console 被记到", async () => {
@@ -580,4 +620,54 @@ it("AC3: network 停在 1,000 条，丢最旧的", async () => {
 	expect(records).toHaveLength(1_000);
 	expect(records[0]).toMatchObject({ id: "r1", url: "https://a/1" });
 	expect(records.at(-1)).toMatchObject({ id: "r1000" });
+});
+
+it("resetCapture 清掉内存与持久化的旧日志，但不动调试器", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	stub.emit({ tabId: 7 }, "Runtime.consoleAPICalled", {
+		type: "log",
+		args: [{ value: "old" }],
+		timestamp: 1,
+	});
+	expect((await capture.listConsole(7)).records).toHaveLength(1);
+
+	await capture.resetCapture(7);
+
+	expect((await capture.listConsole(7)).records).toEqual([]);
+	expect(stub.debugger.detach).not.toHaveBeenCalled();
+});
+
+it("releaseCapture 在标签仍被某个会话跟踪时不动日志与调试器", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	stub.emit({ tabId: 7 }, "Runtime.consoleAPICalled", {
+		type: "log",
+		args: [{ value: "keep" }],
+		timestamp: 1,
+	});
+
+	expect(await capture.releaseCapture(7)).toBe(false);
+
+	expect((await capture.listConsole(7)).records).toHaveLength(1);
+	expect(stub.debugger.detach).not.toHaveBeenCalled();
+});
+
+it("releaseCapture 在标签不再被跟踪时清日志并摘掉调试器", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	stub.emit({ tabId: 7 }, "Runtime.consoleAPICalled", {
+		type: "log",
+		args: [{ value: "drop" }],
+		timestamp: 1,
+	});
+	expect((await capture.listConsole(7)).records).toHaveLength(1);
+	await (
+		stub.storage.session.remove as unknown as (key: string) => Promise<void>
+	)("target.tabId.s1");
+
+	expect(await capture.releaseCapture(7)).toBe(true);
+
+	expect((await capture.listConsole(7)).records).toEqual([]);
+	expect(stub.debugger.detach).toHaveBeenCalledWith({ tabId: 7 });
 });

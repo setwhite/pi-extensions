@@ -2,6 +2,27 @@ import { expect, it } from "vitest";
 import { nth } from "../../helpers/nth.ts";
 import { CONFIG, harness, textOf } from "./harness.ts";
 
+it("正文分页给出续读位置，网络起点透传，混用在过桥前拒绝", async () => {
+	const { run, sent } = harness({
+		reply: () => ({ mode: "text", text: "hi", truncated: true, nextOffset: 4 }),
+	});
+	const page = { mode: "text", query: "hi", offset: 2, limit: 2 };
+	expect(textOf(await run("chrome_see", page))).toContain("[next offset=4]");
+	expect(nth(sent, 0).params).toMatchObject(page);
+	await run("chrome_see", { logs: "network", since: "action" });
+	expect(nth(sent, 1).params).toMatchObject({ since: "action" });
+	for (const bad of [
+		{ offset: 1 },
+		{ ...page, limit: 0 },
+		{ ...page, ref: "e1" },
+		{ logs: "console", since: "action" },
+		{ logs: "network", request_id: "r1", since: "action" },
+	]) {
+		expect((await run("chrome_see", bad)).isError).toBe(true);
+	}
+	expect(sent).toHaveLength(2);
+});
+
 it("refs 是默认模式，上限取配置", async () => {
 	const { run, sent } = harness({
 		reply: () => ({

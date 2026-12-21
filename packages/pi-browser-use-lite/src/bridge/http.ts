@@ -181,6 +181,7 @@ async function handleCommand(
 			error: {
 				class: bridgeError.details.error.class,
 				message: bridgeError.message,
+				execution: bridgeError.details.error.execution,
 			},
 		};
 		sendJson(response, 504, payload);
@@ -238,12 +239,14 @@ async function handleNext(
 	// 认应答端的 close：请求端的 close 在请求读完时就发，会把一次正常的挂起当成断线。
 	response.once("close", onClose);
 
-	const entry = await host.commands.take(
+	const picked = await host.commands.take(
 		host.holdMs,
 		(waiter) => (active = waiter),
 	);
 
 	response.off("close", onClose);
+	// take 唤醒与投递之间仍可取消。不能把已报告未执行的命令发给扩展。
+	const entry = picked && host.commands.isPending(picked) ? picked : undefined;
 	// 写回前再看一眼应答：这条长轮询可能已经被别的路径收掉了。
 	if (closed || response.writableEnded) {
 		// 长轮询在投递前断线：把取走的命令放回队首，别丢。
@@ -300,7 +303,12 @@ function sendJson(
 export function bridgeErrorFrom(error: unknown): Error {
 	if (typeof error === "string") return new Error(error);
 	if (typeof error === "object" && error !== null) {
-		const { class: errorClass, message } = error as {
+		const {
+			class: errorClass,
+			message,
+			execution,
+		} = error as {
+			execution?: unknown;
 			class?: unknown;
 			message?: unknown;
 		};
@@ -308,6 +316,11 @@ export function bridgeErrorFrom(error: unknown): Error {
 			return new BridgeError(
 				isErrorClass(errorClass) ? errorClass : "page_error",
 				message,
+				execution === "not_executed" || execution === "unknown"
+					? execution
+					: errorClass === "timeout"
+						? "unknown"
+						: undefined,
 			);
 	}
 	return new BridgeError("page_error", "the extension sent no message");

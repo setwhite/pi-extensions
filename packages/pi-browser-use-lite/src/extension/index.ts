@@ -29,7 +29,7 @@ export function createExtension(pi: ExtensionAPI): void {
 		policy,
 		bridge,
 		hostVersion: HOST_VERSION,
-		targetId: () => target.get(),
+		target,
 	});
 	const executors = createExecutors({ bridge, config, target });
 
@@ -47,7 +47,16 @@ export function createExtension(pi: ExtensionAPI): void {
 		description: "authorize the tools, or report the bridge state",
 		getArgumentCompletions: completeChromeArgument,
 		handler: async (args, ctx) => {
-			ctx.ui.notify(await chrome.run(args));
+			const ui = {
+				hasUI: ctx.hasUI,
+				select: (title: string, options: string[]) =>
+					ctx.ui.select(title, options),
+				confirm: (title: string, message: string) =>
+					ctx.ui.confirm(title, message),
+			};
+			ctx.ui.notify(
+				await chrome.run(args, { ui, sessionKey: sessionKeyOf(ctx) }),
+			);
 			syncToolVisibility(pi, policy, toolNames);
 		},
 	});

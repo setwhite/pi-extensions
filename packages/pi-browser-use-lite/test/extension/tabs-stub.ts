@@ -75,10 +75,12 @@ export function stubTabsChrome(
 	};
 	const storage = {
 		session: {
-			get: vi.fn(
-				async (key: string) =>
-					({ [key]: store[key] }) as Record<string, unknown>,
-			),
+			get: vi.fn(async (key: string | string[] | null) => {
+				if (key === null) return { ...store };
+				if (Array.isArray(key))
+					return Object.fromEntries(key.map((name) => [name, store[name]]));
+				return { [key]: store[key] };
+			}),
 			set: vi.fn(async (entries: Record<string, unknown>) => {
 				Object.assign(store, entries);
 			}),
@@ -88,10 +90,14 @@ export function stubTabsChrome(
 			}),
 		},
 		local: {
-			get: vi.fn(
-				async (key: string) =>
-					({ [key]: localStore[key] }) as Record<string, unknown>,
-			),
+			get: vi.fn(async (key: string | string[] | null) => {
+				if (key === null) return { ...localStore };
+				if (Array.isArray(key))
+					return Object.fromEntries(
+						key.map((name) => [name, localStore[name]]),
+					);
+				return { [key]: localStore[key] };
+			}),
 			set: vi.fn(async (entries: Record<string, unknown>) => {
 				Object.assign(localStore, entries);
 			}),

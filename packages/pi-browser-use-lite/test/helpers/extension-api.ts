@@ -57,8 +57,15 @@ export interface FakeApi {
 	) => Promise<void>;
 }
 
+/** 命令对话框的默认返回值与可选 UI 开关，测试 attach 时可覆盖。 */
+export interface FakeApiOptions {
+	hasUI?: boolean;
+	select?: (title: string, options: string[]) => Promise<string | undefined>;
+	confirm?: (title: string, message: string) => Promise<boolean>;
+}
+
 /** 只记注册项、命令与 session 事件的假 `ExtensionAPI`。 */
-export function fakeApi(): FakeApi {
+export function fakeApi(options: FakeApiOptions = {}): FakeApi {
 	let sessionId = "s1";
 	const registered: ToolDefinition[] = [];
 	const activeTools: string[] = [];
@@ -81,15 +88,20 @@ export function fakeApi(): FakeApi {
 		// 签名取自 SDK：它改了这里就跟着红，不用手抄。
 		registerCommand: (
 			name: string,
-			options: Parameters<ExtensionAPI["registerCommand"]>[1],
+			command: Parameters<ExtensionAPI["registerCommand"]>[1],
 		) => {
-			commandOptions.set(name, options);
-			const { handler } = options;
+			commandOptions.set(name, command);
+			const { handler } = command;
 			commands.set(name, async (args) => {
 				const printed: string[] = [];
-				// 命令上下文只用到 ui.notify，其余成员测试不碰。
 				const ctx = {
-					ui: { notify: (text: string) => void printed.push(text) },
+					hasUI: options.hasUI ?? false,
+					sessionManager: { getSessionId: () => sessionId },
+					ui: {
+						notify: (text: string) => void printed.push(text),
+						select: options.select ?? (async () => undefined),
+						confirm: options.confirm ?? (async () => false),
+					},
 				} as unknown as Parameters<typeof handler>[1];
 				await handler(args, ctx);
 				return printed.join("\n");

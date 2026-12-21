@@ -29,6 +29,56 @@ function withFrame(
 	return frame;
 }
 
+it("复用列表行或换表单时，旧 ref 不能点击新对象", () => {
+	const button = el("button", {}, ["Delete"]);
+	const row = el("tr", { attrs: { "data-id": "184" } }, [button]);
+	const { page, collect } = loadSnapshotPage({ body: el("body", {}, [row]) });
+	const old = byName(collect().elements, "Delete").ref;
+	(row.attributes as Map<string, string>).set("data-id", "185");
+	collect({ light: true });
+	expect(() => page.resolve({ ref: old })).toThrow("stale");
+	const ref = byName(collect().elements, "Delete").ref;
+	button.form = { action: "/submit" };
+	expect(() => page.resolve({ ref })).toThrow("stale");
+});
+
+it("内部采集不确认新草稿，替换前重新核对焦点和值，不回显输入", () => {
+	const field = el("input", {
+		value: "old-private",
+		attrs: { placeholder: "Memo" },
+	});
+	const { document, collect, page } = loadSnapshotPage({
+		body: el("body", {}, [field]),
+	});
+	const ref = byName(collect().elements, "Memo").ref;
+	expect(() => page.inspect({ ref, replacing: true })).toThrow("lost focus");
+	Object.assign(document, { activeElement: field });
+	field.value = "new-private";
+	collect({ light: true });
+	expect(() => page.inspect({ ref, replacing: true })).toThrow("field changed");
+	const next = collect();
+	expect(JSON.stringify(next)).not.toContain("private");
+	const fresh = byName(next.elements, "Memo").ref;
+	expect(fresh).not.toBe(ref);
+	expect(() => page.inspect({ ref: fresh, replacing: true })).not.toThrow();
+});
+
+it("点击前检查 iframe 内外命中，外层遮罩也拒绝", () => {
+	const button = el("button", {}, ["Submit"]);
+	const inner = fakeDocument({ body: el("body", {}, [button]) });
+	const frame = withFrame(inner);
+	const { document, collect, page } = loadSnapshotPage({
+		body: el("body", {}, [frame]),
+	});
+	Object.assign(inner, { elementFromPoint: () => button });
+	Object.assign(document, { elementFromPoint: () => frame });
+	const ref = byName(collect().elements, "Submit").ref;
+	const check = () => page.inspect({ ref, point: { x: 20, y: 5 } });
+	expect(check).not.toThrow();
+	Object.assign(document, { elementFromPoint: () => el("div") });
+	expect(check).toThrow("covered");
+});
+
 function stripRect(element: SnapshotElement) {
 	const copy = { ...element };
 	delete copy.rect;

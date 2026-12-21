@@ -9,10 +9,12 @@ import {
 	writeRecord,
 } from "./ledger.js";
 import {
+	ATTACHED_KEY_PREFIX,
 	activateTab,
 	closeTab,
 	forgetSessionWindow,
 	newTab,
+	readAttachedTab,
 	sessionWindowId,
 } from "./tabs.js";
 
@@ -29,6 +31,11 @@ export const OWNED_KEY_PREFIX = "target.owned.";
 export async function createTarget({ sessionKey, url } = {}) {
 	requireSessionKey(sessionKey);
 
+	const attached = await readAttachedTab(sessionKey);
+	if (attached !== undefined) {
+		const live = await chrome.tabs.get(attached).catch(() => null);
+		if (live === null) await removeRecord(ATTACHED_KEY_PREFIX + sessionKey);
+	}
 	const tab = await newTab({ sessionKey, url });
 	await writeRecord(TARGET_KEY_PREFIX + sessionKey, tab.id);
 	const owned = await readOwned(sessionKey);
@@ -87,6 +94,10 @@ export async function switchTarget({ sessionKey, tabId } = {}) {
 export async function closeSessionTab({ sessionKey, tabId } = {}) {
 	requireSessionKey(sessionKey);
 	requireTabId(tabId);
+	if ((await readAttachedTab(sessionKey)) === tabId)
+		throw new Error(
+			`bad_args: cannot close attached user tab ${tabId}; run /chrome detach first`,
+		);
 	if (!(await isTarget(sessionKey, tabId)))
 		throw new Error(
 			`tab_not_found: tab ${tabId} is not in session ${sessionKey}'s window`,
@@ -106,19 +117,22 @@ export async function closeSessionTab({ sessionKey, tabId } = {}) {
 
 /**
  * 会话结束：清掉本会话的台账。`closeOwnTabs` 为真时连本会话创建的标签一起关。
+ * 用户明确接管的标签只释放状态，永远不关。
  * @param {object} params
  * @param {string} params.sessionKey 会话标识
  * @param {boolean} params.closeOwnTabs 关不关本会话创建的标签，来自配置 policy.closeOwnTabsOnExit
- * @returns {Promise<{ closed: number[] }>} 这次关掉的标签 id
+ * @returns {Promise<{ closed: number[], released?: number }>} 这次关掉的标签 id 与被释放的接管标签 id
  */
 export async function cleanupAutomation({ sessionKey, closeOwnTabs } = {}) {
 	requireSessionKey(sessionKey);
 	if (typeof closeOwnTabs !== "boolean")
 		throw new Error("closeOwnTabs is required");
 
+	const attached = await readAttachedTab(sessionKey);
 	const closed = [];
 	if (closeOwnTabs) {
 		for (const tabId of await readOwned(sessionKey)) {
+			if (tabId === attached) continue;
 			if (await isTarget(sessionKey, tabId)) closed.push(tabId);
 		}
 	}
@@ -126,26 +140,129 @@ export async function cleanupAutomation({ sessionKey, closeOwnTabs } = {}) {
 
 	await removeRecord(TARGET_KEY_PREFIX + sessionKey);
 	await removeRecord(OWNED_KEY_PREFIX + sessionKey);
+	await removeRecord(ATTACHED_KEY_PREFIX + sessionKey);
 	await forgetSessionWindow(sessionKey);
-	return { closed };
-}
-
-/** 标签还在，且仍在本会话的窗口里。 */
-async function isTarget(sessionKey, tabId) {
-	if (!Number.isInteger(tabId)) return false;
-	const windowId = await sessionWindowId(sessionKey);
-	if (windowId === undefined) return false;
-	const tab = await chrome.tabs.get(tabId).catch(() => null);
-	return tab !== null && tab.windowId === windowId;
+	return attached === undefined ? { closed } : { closed, released: attached };
 }
 
 /**
- * 台账里所有会话的 target 标签 id。日志抓取只挂这些标签，不动用户自己的标签。
+ * 用户明确接管的候选标签：其他窗口里的 HTTP(S) 页面，排除本会话窗口与任何会话的 target。
+ * 结果只供 /chrome attach 的选择对话框使用，不会进入模型工具结果。
+ * @param {object} params
+ * @param {string} params.sessionKey 会话标识
+ * @returns {Promise<Array<{ id: number, title: string, url: string }>>}
+ */
+export async function attachCandidates({ sessionKey } = {}) {
+	requireSessionKey(sessionKey);
+	const windowId = await sessionWindowId(sessionKey);
+	const tracked = await trackedTabIds();
+	const tabs = await chrome.tabs.query({});
+	return tabs
+		.filter(
+			(tab) =>
+				Number.isInteger(tab.id) &&
+				!tracked.has(tab.id) &&
+				(windowId === undefined || tab.windowId !== windowId) &&
+				isHttpUrl(tab.url),
+		)
+		.map((tab) => ({
+			id: tab.id,
+			title: tab.title ?? "",
+			url: tab.url ?? "",
+		}));
+}
+
+/**
+ * 记下用户确认接管的标签，并把它设为本会话 target。
+ * 只接受仍然存在且地址未变的 HTTP(S) 页面；不会把标签加入 owned 台账。
+ * @param {object} params
+ * @param {string} params.sessionKey 会话标识
+ * @param {number} params.tabId 用户选择的标签 id
+ * @param {string} params.expectedUrl 确认对话框里展示过的地址
+ * @returns {Promise<{ tab: { id: number, active: boolean, title: string, url: string }, replaced?: number }>}
+ */
+export async function attachUserTab({ sessionKey, tabId, expectedUrl } = {}) {
+	requireSessionKey(sessionKey);
+	requireTabId(tabId);
+	if (typeof expectedUrl !== "string")
+		throw new Error("bad_args: expectedUrl is required");
+	const tab = await chrome.tabs.get(tabId).catch(() => null);
+	if (tab === null)
+		throw new Error(`tab_not_found: tab ${tabId} is no longer open`);
+	if (!isHttpUrl(tab.url))
+		throw new Error("bad_args: only http(s) tabs can be attached");
+	if (tab.url !== expectedUrl)
+		throw new Error(
+			"bad_args: the selected tab changed before attach; run /chrome attach again",
+		);
+	const windowId = await sessionWindowId(sessionKey);
+	if (windowId !== undefined && tab.windowId === windowId)
+		throw new Error(
+			"bad_args: pick a tab outside this session's automation window",
+		);
+	const previous = await readAttachedTab(sessionKey);
+	if ((await trackedTabIds()).has(tabId) && previous !== tabId)
+		throw new Error(
+			`bad_args: tab ${tabId} is already controlled by a session`,
+		);
+
+	await writeRecord(ATTACHED_KEY_PREFIX + sessionKey, { tabId });
+	await writeRecord(TARGET_KEY_PREFIX + sessionKey, tabId);
+	return {
+		tab: {
+			id: tab.id,
+			active: Boolean(tab.active),
+			title: tab.title ?? "",
+			url: tab.url ?? "",
+		},
+		...(previous !== undefined && previous !== tabId
+			? { replaced: previous }
+			: {}),
+	};
+}
+
+/**
+ * 释放本会话对用户标签的接管。只清台账，不关标签；target 指向它时一并清掉。
+ * @param {object} params
+ * @param {string} params.sessionKey 会话标识
+ * @returns {Promise<{ tabId?: number }>} 被释放的标签 id
+ */
+export async function detachUserTab({ sessionKey } = {}) {
+	requireSessionKey(sessionKey);
+	const attached = await readAttachedTab(sessionKey);
+	if (attached === undefined) return {};
+	await removeRecord(ATTACHED_KEY_PREFIX + sessionKey);
+	const current = await readRecord(TARGET_KEY_PREFIX + sessionKey);
+	if (current === attached) await removeRecord(TARGET_KEY_PREFIX + sessionKey);
+	return { tabId: attached };
+}
+
+/** 标签还在，且仍在本会话的窗口里，或在本会话显式接管的台账里。 */
+async function isTarget(sessionKey, tabId) {
+	if (!Number.isInteger(tabId)) return false;
+	const tab = await chrome.tabs.get(tabId).catch(() => null);
+	if (tab === null) return false;
+	if ((await readAttachedTab(sessionKey)) === tabId) return true;
+	const windowId = await sessionWindowId(sessionKey);
+	return windowId !== undefined && tab.windowId === windowId;
+}
+
+/**
+ * 台账里所有会话正在控制的标签 id：target 与显式接管的用户标签都算。
+ * 日志抓取只挂这些标签；候选也会排除它们，避免两个会话控制同一个用户标签。
  * @returns {Promise<Set<number>>} 标签 id
  */
 export async function trackedTabIds() {
-	const values = await valuesWithPrefix(TARGET_KEY_PREFIX);
-	return new Set(values.filter((value) => Number.isInteger(value)));
+	const ids = new Set();
+	for (const value of await valuesWithPrefix(TARGET_KEY_PREFIX))
+		if (Number.isInteger(value)) ids.add(value);
+	for (const record of await valuesWithPrefix(ATTACHED_KEY_PREFIX))
+		if (Number.isInteger(record?.tabId)) ids.add(record.tabId);
+	return ids;
+}
+
+function isHttpUrl(url) {
+	return typeof url === "string" && /^https?:\/\//i.test(url);
 }
 
 function requireSessionKey(sessionKey) {

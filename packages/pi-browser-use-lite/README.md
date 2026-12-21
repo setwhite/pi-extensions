@@ -59,7 +59,7 @@ Authorize the tools, then ask for something that needs your session:
 Open the dashboard tab and read the three account balances.
 ```
 
-The model lists tabs with `chrome_tab`, picks the one you named, and reads it with `chrome_see`. Every session gets its own browser window, so the tools never touch your own tabs.
+The model lists tabs with `chrome_tab`, picks the one you named, and reads it with `chrome_see`. Every session gets its own browser window, so the tools never touch your own tabs unless you explicitly attach one with `/chrome attach`.
 
 The check that costs nothing is `/chrome status`: it prints one `field: value` line per field, and `connected: yes` means the bridge sees the extension. When `connected` is `no`, the reply also prints the directory to load and the three install steps.
 
@@ -77,7 +77,7 @@ A session runs through these steps:
 flowchart TD
   A["/chrome authorize on<br/>or policy.authorizeOnStart: true"] --> B["five chrome_* tools<br/>join the model's tool list"]
   B --> C["tool call: act / see / tab / vision / cdp"]
-  C --> D["this session's own window and target<br/>(never your own tabs)"]
+  C --> D["this session's own window and target<br/>(plus a tab you explicitly attach)"]
   D --> E["local bridge; the Chrome extension<br/>picks the command up by polling /next"]
   E --> F["the action runs in the page"]
   F --> G["result, or error with class and optional hint"]
@@ -87,12 +87,12 @@ flowchart TD
 ```
 
 1. **Authorize the tools.** The five tools are inactive by default. `/chrome authorize on` puts them into the model's tool list and `/chrome authorize off` removes them again.
-2. **Each session drives its own window.** The session gets its own browser window and target, separate from your own tabs; the tools never touch the tabs you opened. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true (the default).
+2. **Each session drives its own window.** The session gets its own browser window and target, separate from your own tabs; the tools never touch the tabs you opened unless you run `/chrome attach` and confirm a tab. When the session ends, the tabs this session opened are closed if `policy.closeOwnTabsOnExit` is true (the default). An attached tab is only released and never closed; `/chrome detach` does the same earlier.
 3. **A call crosses the local bridge.** The pi extension posts a command to the bridge; the companion Chrome extension picks it up by polling `/next` and dispatches it to the page. Commands can queue for up to 120 seconds. The execution timeout starts at pickup.
-4. **Five tools, one job each.** `chrome_act` interacts (navigate, click, type, fill, press, hover, drag, scroll, upload, eval, wait, batch), `chrome_see` reads snapshots and console or network logs, `chrome_tab` lists, opens, switches and closes tabs, `chrome_vision` saves a screenshot under `screenshot.dir` and returns its path, and `chrome_cdp` sends raw CDP calls.
-5. **Input is trusted; reads are not emulated.** Click and key input goes through trusted CDP events, so pages that reject synthetic events still react. The window opens unfocused; when a click or key targets a hidden page, the extension turns on focus emulation so Chrome accepts it without raising the window. Reads never enable it. Scroll reports actual movement. Visible tabs correct short wheel movements; hidden tabs scroll directly and verify the position in up to three attempts.
+4. **Five tools, one job each.** `chrome_act` interacts (navigate, click, type, fill, press, hover, drag, scroll, upload, eval, wait, batch), `chrome_see` reads snapshots (with text search and paging) and console or network logs (filterable to the last action), `chrome_tab` lists, opens, switches and closes tabs, `chrome_vision` saves a screenshot under `screenshot.dir` and returns its path, and `chrome_cdp` sends raw CDP calls.
+5. **Input is trusted; reads are not emulated.** Click and key input goes through trusted CDP events, so pages that reject synthetic events still react. The window opens unfocused; when a click or key targets a hidden page, the extension turns on focus emulation so Chrome accepts it without raising the window. Reads never enable it. Scroll reports actual movement. Visible tabs correct short wheel movements; hidden tabs scroll directly and verify the position in up to three attempts. Refs check control identity and draft state before acting, so a replaced row or user-edited field fails instead of clicking the wrong element or overwriting input.
 6. **Capture starts at navigation.** Console and network capture begins when the page navigates, not at the first read.
-7. **Check the action result first.** A failed follow-up snapshot does not undo a successful action. Errors include a `hint` only when there is a specific next step. `/chrome status` prints the bridge and session state, including `connected: yes` when the extension is polling.
+7. **Check the action result first.** A failed follow-up snapshot does not undo a successful action. Errors include a `hint` only when there is a specific next step; timeouts say whether the command never ran or its outcome is unknown. `/chrome status` prints the bridge and session state, including `connected: yes` when the extension is polling.
 
 ## Usage
 
@@ -125,16 +125,18 @@ Numeric `tab` strings match IDs only. Use other strings to match a URL or title,
 | `timeout_ms` | integer | no | `wait`, `eval` | Condition wait (default 15000) or page evaluation including promises (default 30000). Not a sleep. |
 | `steps` | array | yes for `batch` | `batch` | 1–50 single-action objects, such as `{ action: "click", ref: "e1" }`. Steps inherit `tab` if omitted. No nested batch. A failure stops the batch unless the step is `optional`. |
 
-A batch shares a 30-second deadline. A codemode `timeout_ms`, if set, limits the whole script independently. Timing out does not roll back page effects. Use `see` to inspect the result without another tool call.
+A batch shares a 30-second deadline. A codemode `timeout_ms`, if set, limits the whole script independently. Timing out does not roll back page effects and reports an unknown outcome; `optional` does not skip such a step, so inspect the page before retrying. Use `see` to inspect the result without another tool call.
 
 `chrome_see({ mode?, ... })`
 
-Use `refs` to find controls, `text` to read, `changes` to compare with the last snapshot, and `full` for context. Refs cover open shadow roots and same-origin frames up to three levels deep. Get new refs after navigation. Fields show state rather than raw values; `type` does not echo its input.
+Use `refs` to find controls, `text` to read, `changes` to compare with the last snapshot, and `full` for context. Refs cover open shadow roots and same-origin frames up to three levels deep. Get new refs after navigation. Fields show state rather than raw values; `type` does not echo its input. In `text` mode, `query` filters by line and `offset`/`limit` page long output; a truncated result ends with the next offset. In network logs, `since: "action"` keeps only requests observed after the last action.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `mode` | string | no | `refs` (default), `text`, `changes` or `full`. |
-| `query` | string | no | Search controls by label, text, tag, role or type. With `logs: "network"`, filter by case-insensitive URL substring. |
+| `query` | string | no | Search controls by label, text, tag, role or type. With `mode: "text"`, filter body lines. With `logs: "network"`, filter by case-insensitive URL substring. |
+| `offset` `limit` | integer | no | `mode: "text"` only: read a body slice. Default `limit` is `output.textChars`. |
+| `since` | string | no | `logs: "network"` lists only: `"action"` keeps requests observed after the last action. |
 | `ref` | string | no | Ref to inspect in depth. |
 | `selector` | string | no | CSS selector to inspect instead of a ref. |
 | `logs` | string | no | `console` or `network`. Only network lists accept `query`; omit other snapshot fields. |
@@ -178,6 +180,8 @@ The CDP result comes back unchanged, cut at `output.evalChars`.
 | `/chrome status` | Print the bridge and session state. |
 | `/chrome authorize on` | Put the five tools into the model's tool list. |
 | `/chrome authorize off` | Take them out again. |
+| `/chrome attach` | Pick and confirm an HTTP(S) tab in another window to drive as this session's target. Never closes it. |
+| `/chrome detach` | Release the attached user tab without closing it. |
 
 `/chrome status` prints these fields:
 
@@ -229,7 +233,7 @@ A wrong type or an unknown key fails startup and names every bad field at once. 
   "output": {
     "maxElements": 80,          // snapshot element cap
     "refsChars": 8000,          // character budget for the element list in see mode=refs/full; the rest is dropped with a hint
-    "textChars": 18000,         // body text cap in see mode=text; the rest is dropped with a note
+    "textChars": 18000,         // body text cap in see mode=text; longer output is paged with nextOffset
     "evalChars": 4000           // cap for values chrome_act eval and chrome_cdp return; long JSON is pruned, not chopped
   },
 

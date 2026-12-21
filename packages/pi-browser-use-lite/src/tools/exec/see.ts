@@ -18,6 +18,9 @@ import { call, ExecError, type RunContext, tabParams } from "./common.ts";
 export interface SeeParams {
 	mode?: "refs" | "text" | "changes" | "full";
 	query?: string;
+	offset?: number;
+	limit?: number;
+	since?: "action";
 	ref?: string;
 	selector?: string;
 	logs?: "console" | "network";
@@ -34,6 +37,28 @@ export async function runSee(
 ): Promise<ToolResult> {
 	const hasLogs = params.logs !== undefined;
 	const hasRequest = params.request_id !== undefined;
+	if (
+		params.since !== undefined &&
+		(params.since !== "action" || params.logs !== "network" || hasRequest)
+	)
+		throw new ExecError(
+			errorInfo("bad_args", "since: action needs a network list"),
+		);
+	if (params.offset !== undefined || params.limit !== undefined) {
+		const { offset = 0, limit = 1 } = params;
+		if (
+			params.mode !== "text" ||
+			params.ref !== undefined ||
+			params.selector !== undefined ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			!Number.isSafeInteger(limit) ||
+			limit < 1
+		)
+			throw new ExecError(
+				errorInfo("bad_args", "use mode=text with offset >= 0 and limit >= 1"),
+			);
+	}
 	const hasSnapshot = [
 		params.mode,
 		params.logs === "network" && !hasRequest ? undefined : params.query,
@@ -74,6 +99,8 @@ export async function snapshotOf(
 			...(await tabParams(ctx, params.tab, timeoutMs)),
 			...snapshotOptions(ctx, params.mode ?? "refs"),
 			query: params.query,
+			...(params.offset === undefined ? {} : { offset: params.offset }),
+			...(params.limit === undefined ? {} : { limit: params.limit }),
 			ref: params.ref,
 			selector: params.selector,
 		},
@@ -134,6 +161,7 @@ async function runLogs(
 		{
 			...tab,
 			clear: params.clear === true,
+			...(params.since === undefined ? {} : { since: params.since }),
 			...(params.query === undefined ? {} : { query: params.query }),
 		},
 		timeoutMs,
@@ -167,6 +195,8 @@ function detailsOf(snapshot: Snapshot): Record<string, unknown> {
 	if (snapshot.mode === "text" || snapshot.mode === "full")
 		details.text = snapshot.text;
 	if (snapshot.mode === "changes") details.changes = snapshot.changes;
+	if (snapshot.nextOffset !== undefined)
+		details.nextOffset = snapshot.nextOffset;
 	if (snapshot.truncated === true) details.truncated = true;
 	return details;
 }

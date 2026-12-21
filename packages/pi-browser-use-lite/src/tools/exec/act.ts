@@ -155,11 +155,17 @@ async function runBatch(
 	try {
 		return await runSteps({ ...ctx, deadline, signal }, params, steps);
 	} catch (cause) {
-		if (budget.signal.aborted)
+		if (budget.signal.aborted) {
+			const info = cause instanceof ExecError ? cause.info : classify(cause);
 			throw new ExecError(
-				errorInfo("timeout", "batch ran out of its budget"),
+				{
+					...info,
+					class: "timeout",
+					message: `batch ran out of its budget: ${info.message}`,
+				},
 				cause instanceof ExecError ? cause.extra : undefined,
 			);
+		}
 		throw cause;
 	} finally {
 		clearTimeout(timer);
@@ -206,7 +212,11 @@ async function runSteps(
 			if (result.details?.truncated) truncated = true;
 		} catch (cause) {
 			const info = cause instanceof ExecError ? cause.info : classify(cause);
-			if (step.optional === true && !batch.signal?.aborted) {
+			if (
+				step.optional === true &&
+				info.execution !== "unknown" &&
+				!batch.signal?.aborted
+			) {
 				failed += 1;
 				done.push(`${where} skipped: ${info.class}: ${info.message}`);
 				continue;

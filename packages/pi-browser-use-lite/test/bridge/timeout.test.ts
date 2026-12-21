@@ -64,6 +64,7 @@ it("AC2: 扩展从未轮询时，超时消息含 not polling", async () => {
 	);
 
 	expect(error.message).toContain("not polling");
+	expect(error.details.error.execution).toBe("not_executed");
 });
 
 it("AC3: 扩展轮询过但没取走命令时，超时消息含 did not pick up", async () => {
@@ -209,6 +210,10 @@ it("排队不消耗执行预算，取走才启动超时", async () => {
 	await sleep(120);
 	const delivered = await next(bridge);
 	expect(delivered.command?.remainingMs).toBe(80);
+	expect((await rejection).details.error).toMatchObject({
+		execution: "unknown",
+		hint: expect.stringContaining("before retrying"),
+	});
 	expect((await rejection).message).toContain("never returned a result");
 });
 

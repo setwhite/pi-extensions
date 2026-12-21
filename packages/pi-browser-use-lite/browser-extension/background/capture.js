@@ -3,7 +3,7 @@
  * 缓冲区在后台而不是页面里，所以同一标签再导航一次也不会丢。
  */
 
-import { attach, sendCommand } from "./input/debugger.js";
+import { attach, detachTab, sendCommand } from "./input/debugger.js";
 import { trackedTabIds } from "./target.js";
 
 const KEY_PREFIX = "capture.logs.";
@@ -56,6 +56,36 @@ export async function startCapture(tabId) {
 }
 
 /**
+ * 清掉一个标签的日志缓冲区与持久化副本，不碰调试器。
+ * 用户接管的标签在换会话复用前必须清掉旧记录。
+ * @param {number} tabId 标签 id
+ * @returns {Promise<void>}
+ */
+export async function resetCapture(tabId) {
+	buffers.delete(tabId);
+	pending.delete(tabId);
+	saves.delete(tabId);
+	try {
+		await chrome.storage.session.remove(KEY_PREFIX + tabId);
+	} catch {
+		// 存储不可用不挡接管或清理，内存缓冲区已经丢掉。
+	}
+}
+
+/**
+ * 释放不再属于任何会话 target 的标签：清日志并摘下调试器。
+ * 还有别的会话跟踪这个标签时什么都不动。
+ * @param {number} tabId 标签 id
+ * @returns {Promise<boolean>} 是否已释放
+ */
+export async function releaseCapture(tabId) {
+	if ((await trackedTabIds()).has(tabId)) return false;
+	await resetCapture(tabId);
+	await detachTab(tabId);
+	return true;
+}
+
+/**
  * `chrome.webNavigation.onCommitted` 的处理。只抓本会话台账里的标签。
  * @param {{ tabId?: number, frameId?: number }} details 导航详情
  * @returns {Promise<void>}
@@ -82,24 +112,33 @@ export async function listConsole(tabId, { clear = false } = {}) {
 	return withNote(records, buffer);
 }
 
+// 只标记本次动作开始后观察到的请求。完成时间不改变归属，重定向继承首跳。
+export function markAction(tabId) {
+	const buffer = buffers.get(tabId);
+	if (buffer) buffer.sinceAction = new WeakSet();
+}
+
 /**
  * 读网络请求摘要，最早的在前。列表不带请求体、响应体与请求头，详情保留原记录。
  * @param {number} tabId 标签 id
- * @param {{ clear?: boolean, query?: string }} [options] `clear` 清掉读到的记录，`query` 只按 URL 子串过滤
+ * @param {{ clear?: boolean, query?: string, since?: "action" }} [options] `clear` 清掉读到的记录，`query` 只按 URL 子串过滤
  * @returns {Promise<{ records: object[], note?: string }>} 请求与说明
  */
-export async function listNetwork(tabId, { clear = false, query } = {}) {
+export async function listNetwork(tabId, { clear = false, query, since } = {}) {
 	const buffer = await bufferOf(tabId);
 	const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
+	if (since && !buffer.sinceAction)
+		return { records: [], note: "no action observed on this tab" };
 	const matches = (record) =>
-		needle === "" ||
-		String(record.url ?? "")
-			.toLowerCase()
-			.includes(needle);
+		(!since || buffer.sinceAction.has(record)) &&
+		(needle === "" ||
+			String(record.url ?? "")
+				.toLowerCase()
+				.includes(needle));
 	const matched = buffer.network.filter(matches);
 	const records = matched.map(networkSummary);
 	if (clear) {
-		if (needle === "") {
+		if (!since && needle === "") {
 			buffer.network.length = 0;
 			// 起点时间是 network 的附属数据：请求清掉了，它也不能留着占 storage.session。
 			buffer.starts.clear();
@@ -210,8 +249,9 @@ function pushRequest(
 	buffer,
 	{ requestId, request = {}, redirectResponse, timestamp },
 ) {
+	const previous =
+		redirectResponse === undefined ? undefined : requestOf(buffer, requestId);
 	if (redirectResponse !== undefined) {
-		const previous = requestOf(buffer, requestId);
 		if (previous !== undefined) {
 			previous.status = redirectResponse.status;
 			markDuration(buffer, { requestId, timestamp });
@@ -234,6 +274,11 @@ function pushRequest(
 		record.requestBody = clipBody(request.postData);
 		record.requestBodyTruncated = request.postData.length > BODY_LIMIT;
 	}
+	if (
+		redirectResponse === undefined ||
+		(previous && buffer.sinceAction?.has(previous))
+	)
+		buffer.sinceAction?.add(record);
 	buffer.starts.set(requestId, timestamp);
 	buffer.network.push(record);
 	// 淘汰按条数走，起点时间跟着同一条记录一起丢：只清 network 会让 starts 无限长。

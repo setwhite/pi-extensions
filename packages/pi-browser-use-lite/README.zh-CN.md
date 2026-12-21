@@ -59,7 +59,7 @@ User packages:
 Open the dashboard tab and read the three account balances.
 ```
 
-模型会用 `chrome_tab` 列出标签页，选中你点名的那一个，再用 `chrome_see` 读内容。每个会话开自己的浏览器窗口，工具不碰你自己的标签页。
+模型会用 `chrome_tab` 列出标签页，选中你点名的那一个，再用 `chrome_see` 读内容。每个会话开自己的浏览器窗口，除非你用 `/chrome attach` 明确接管，工具不碰你自己的标签页。
 
 不花任何代价的检查是 `/chrome status`：它逐行打印 `字段: 值`，出现 `connected: yes` 说明桥看到了扩展。`connected` 是 `no` 时，回复还会附上要加载的目录和那三步。
 
@@ -77,7 +77,7 @@ Open the dashboard tab and read the three account balances.
 flowchart TD
   A["/chrome authorize on<br/>或 policy.authorizeOnStart: true"] --> B["五个 chrome_* 工具<br/>进入模型的工具列表"]
   B --> C["工具调用：act / see / tab / vision / cdp"]
-  C --> D["本会话自己的窗口与 target<br/>（不碰你自己的标签页）"]
+  C --> D["本会话自己的窗口与 target<br/>（或你明确接管的标签页）"]
   D --> E["本地桥；Chrome 扩展轮询 /next<br/>取走命令"]
   E --> F["动作在页面里执行"]
   F --> G["结果，或带错误类与可选提示的失败"]
@@ -87,12 +87,12 @@ flowchart TD
 ```
 
 1. **先授权。** 五个工具默认不活动。`/chrome authorize on` 把它们放进模型的工具列表，`/chrome authorize off` 再移出。
-2. **每个会话开自己的窗口。** 会话有自己的浏览器窗口与 target，与你自己的标签页分开；工具从不碰你自己开的标签页。会话结束时，本会话开的标签页按 `policy.closeOwnTabsOnExit` 关闭，默认开。
+2. **每个会话开自己的窗口。** 会话有自己的浏览器窗口与 target，与你自己的标签页分开；除非你运行 `/chrome attach` 并确认一个标签页，工具从不碰你自己开的标签页。会话结束时，本会话开的标签页按 `policy.closeOwnTabsOnExit` 关闭，默认开。接管的标签页只释放、永不关闭；`/chrome detach` 可以提前释放。
 3. **调用经本地桥过去。** pi 扩展把命令交给本地桥，配套 Chrome 扩展轮询 `/next` 取走命令并分发到页面。排队最多 120 秒，取走时才开始计算执行超时。
-4. **五个工具各管一件事。** `chrome_act` 负责交互（navigate、click、type、fill、press、hover、drag、scroll、upload、eval、wait、batch），`chrome_see` 读取页面快照与控制台或网络日志，`chrome_tab` 列出、打开、切换与关闭标签页，`chrome_vision` 截图存到 `screenshot.dir` 并返回路径，`chrome_cdp` 发原始 CDP 调用。
-5. **输入走可信 CDP 事件，读取不做模拟。** 点击与按键走可信 CDP 事件，拒收合成事件的页面照样有反应。窗口不抢焦点；点击或按键落到隐藏页面时，扩展临时开启焦点模拟，让 Chrome 收下输入而不抬升窗口。读取路径不开。滚动回报实际位移。可见页滚轮移动不足时补齐，隐藏页直接滚动并核对位置，最多尝试 3 次。
+4. **五个工具各管一件事。** `chrome_act` 负责交互（navigate、click、type、fill、press、hover、drag、scroll、upload、eval、wait、batch），`chrome_see` 读取页面快照（支持正文搜索与分页）和控制台或网络日志（可只看上次动作之后的请求），`chrome_tab` 列出、打开、切换与关闭标签页，`chrome_vision` 截图存到 `screenshot.dir` 并返回路径，`chrome_cdp` 发原始 CDP 调用。
+5. **输入走可信 CDP 事件，读取不做模拟。** 点击与按键走可信 CDP 事件，拒收合成事件的页面照样有反应。窗口不抢焦点；点击或按键落到隐藏页面时，扩展临时开启焦点模拟，让 Chrome 收下输入而不抬升窗口。读取路径不开。滚动回报实际位移。可见页滚轮移动不足时补齐，隐藏页直接滚动并核对位置，最多尝试 3 次。动作前核对控件身份与草稿状态，行被复用或字段已被用户编辑时报错，不点错元素、不覆盖草稿。
 6. **抓包从导航开始。** 控制台与网络抓包在页面导航时开始，不是从第一次读取开始。
-7. **先看动作是否成功。** 附加快照失败不改变动作的成功结果。只有能指出具体下一步时，错误才附 `hint`。`/chrome status` 打印桥与会话状态，扩展在轮询时 `connected: yes`。
+7. **先看动作是否成功。** 附加快照失败不改变动作的成功结果。只有能指出具体下一步时，错误才附 `hint`；超时说明命令是否未执行或结果未知。`/chrome status` 打印桥与会话状态，扩展在轮询时 `connected: yes`。
 
 ## 使用
 
@@ -125,16 +125,18 @@ flowchart TD
 | `timeout_ms` | integer | 否 | `wait`、`eval` | 条件等待（默认 15000）或页面求值含 Promise（默认 30000）的期限，不是休眠时间。 |
 | `steps` | array | `batch` 必填 | `batch` | 1–50 个单动作对象，例如 `{ action: "click", ref: "e1" }`。省略 `tab` 时继承外层。不能嵌套 batch。某步失败即停，除非该步标了 `optional`。 |
 
-整批动作共用 30 秒。codemode 的 `timeout_ms` 默认不设，设置后单独限制整段脚本。超时不会撤销已发生的页面操作。需要观察动作结果时用 `see`，不用再调一次工具。
+整批动作共用 30 秒。codemode 的 `timeout_ms` 默认不设，设置后单独限制整段脚本。超时不会撤销已发生的页面操作，并标结果未知；`optional` 不跳过这类步骤，重试前先查页面状态。需要观察动作结果时用 `see`，不用再调一次工具。
 
 `chrome_see({ mode?, ... })`
 
-用 `refs` 找控件，`text` 读正文，`changes` 与上一次快照比较，`full` 看完整上下文。ref 覆盖开放的 shadow root 和最多三层同源 iframe。导航后重新获取 ref。表单只显示状态，不显示输入值；`type` 不回显输入。
+用 `refs` 找控件，`text` 读正文，`changes` 与上一次快照比较，`full` 看完整上下文。ref 覆盖开放的 shadow root 和最多三层同源 iframe。导航后重新获取 ref。表单只显示状态，不显示输入值；`type` 不回显输入。`text` 模式下 `query` 按行过滤，`offset`/`limit` 分页读长正文，截断时末尾给下一个偏移。网络日志的 `since: "action"` 只保留上次动作之后观察到的请求。
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `mode` | string | 否 | `refs`（默认）、`text`、`changes` 或 `full`。 |
-| `query` | string | 否 | 按标签、文本、标签名、角色或类型找控件。配合 `logs: "network"` 按 URL 子串过滤，不区分大小写。 |
+| `query` | string | 否 | 按标签、文本、标签名、角色或类型找控件。配合 `mode: "text"` 按行过滤正文；配合 `logs: "network"` 按 URL 子串过滤，不区分大小写。 |
+| `offset` `limit` | integer | 否 | 仅 `mode: "text"`：读一段正文。`limit` 默认等于 `output.textChars`。 |
+| `since` | string | 否 | 仅 `logs: "network"` 列表：`"action"` 只给上次动作之后观察到的请求。 |
 | `ref` | string | 否 | 深入查看某个 ref。 |
 | `selector` | string | 否 | 用 CSS 选择器代替 ref。 |
 | `logs` | string | 否 | `console` 或 `network`。只有网络列表可用 `query`，不能与其他快照字段同用。 |
@@ -178,6 +180,8 @@ CDP 结果原样返回，按 `output.evalChars` 截断。
 | `/chrome status` | 打印桥与会话状态。 |
 | `/chrome authorize on` | 把五个工具放进模型的工具列表。 |
 | `/chrome authorize off` | 再收回。 |
+| `/chrome attach` | 从其他窗口选择并确认一个 HTTP(S) 标签页作为本会话 target。永不关闭该标签。 |
+| `/chrome detach` | 释放接管的用户标签，不关闭它。 |
 
 `/chrome status` 打印这些字段：
 
@@ -231,7 +235,7 @@ CDP 结果原样返回，按 `output.evalChars` 截断。
   "output": {
     "maxElements": 80,          // snapshot element cap
     "refsChars": 8000,          // character budget for the element list in see mode=refs/full; the rest is dropped with a hint
-    "textChars": 18000,         // body text cap in see mode=text; the rest is dropped with a note
+    "textChars": 18000,         // body text cap in see mode=text; longer output is paged with nextOffset
     "evalChars": 4000           // cap for values chrome_act eval and chrome_cdp return; long JSON is pruned, not chopped
   },
 

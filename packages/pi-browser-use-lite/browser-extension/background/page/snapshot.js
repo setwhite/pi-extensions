@@ -40,6 +40,8 @@ export async function snapshotPage({
 	tabId,
 	mode = "refs",
 	query,
+	offset,
+	limit,
 	ref,
 	selector,
 	maxElements,
@@ -64,6 +66,8 @@ export async function snapshotPage({
 	return await snapshotFromPayload(tabId, payload, {
 		mode,
 		query,
+		offset,
+		limit,
 		maxElements,
 		textChars,
 	});
@@ -79,14 +83,22 @@ export async function snapshotPage({
 export async function snapshotFromPayload(
 	tabId,
 	payload,
-	{ mode = "refs", query, maxElements, textChars } = {},
+	{ mode = "refs", query, offset = 0, limit, maxElements, textChars } = {},
 ) {
 	if (!MODES.has(mode)) throw new Error(`bad_args: unknown mode: ${mode}`);
 	requirePositive(maxElements, "maxElements");
 	requirePositive(textChars, "textChars");
 	requireOptionalString(query, "query");
 	const changes = await takeChanges(tabId, payload);
-	return format(payload, { mode, query, maxElements, textChars, changes });
+	return format(payload, {
+		mode,
+		query,
+		offset,
+		limit,
+		maxElements,
+		textChars,
+		changes,
+	});
 }
 
 /**
@@ -96,7 +108,11 @@ export async function snapshotFromPayload(
  */
 export async function collectPage(tabId, { mode = "refs", query } = {}) {
 	const light = mode === "changes" || (mode === "refs" && !!query);
-	return await runPage(tabId, "collect", light ? { light } : {});
+	return await runPage(tabId, "collect", {
+		...(light && { light }),
+		...(light && mode === "refs" && { observe: true }),
+		...(mode === "text" && { observe: false, lines: !!query?.trim() }),
+	});
 }
 
 /**
@@ -108,10 +124,19 @@ export async function collectPage(tabId, { mode = "refs", query } = {}) {
  * @param {boolean} [target.scroll] 读 rect 前先把元素滚到视口中心，指针动作要它
  * @returns {Promise<{ url: string, title: string, element: object }>} 元素与其所在页面
  */
-export async function elementAt(tabId, { ref, selector, scroll } = {}) {
+export async function elementAt(
+	tabId,
+	{ ref, selector, scroll, point, replacing } = {},
+) {
 	requireOptionalString(ref, "ref");
 	requireOptionalString(selector, "selector");
-	return await runPage(tabId, "inspect", { ref, selector, scroll });
+	return await runPage(tabId, "inspect", {
+		ref,
+		selector,
+		scroll,
+		point,
+		replacing,
+	});
 }
 
 /**
@@ -141,18 +166,36 @@ export async function changesSince(tabId, baseline, payload) {
 }
 
 /** 按模式裁剪采集结果。空字段不出现，refs 不重复 fields/headings/changes。 */
-function format(payload, { mode, query, maxElements, textChars, changes }) {
+function format(
+	payload,
+	{ mode, query, offset, maxElements, textChars, limit = textChars, changes },
+) {
 	const head = { mode, url: payload.url, title: payload.title };
 	if (mode === "changes") return { ...head, changes: pruneChanges(changes) };
 	if (mode === "text") {
+		const needle = query?.trim().toLowerCase();
 		const body = String(payload.bodyText ?? "");
+		const filtered = needle
+			? body
+					.split("\n")
+					.filter((line) => line.toLowerCase().includes(needle))
+					.join("\n")
+			: body;
+		const end = offset + Math.min(limit, textChars, FULL_LIMIT);
+		const chunk = filtered.slice(offset, end);
 		const snapshot = {
 			...head,
-			text: withHeadings(payload, textChars),
-			truncated: body.length > textChars,
+			text:
+				!offset && !needle && limit === textChars
+					? withHeadings(payload, chunk)
+					: chunk,
+			truncated: filtered.length > end,
+			...(filtered.length > end ? { nextOffset: end } : {}),
 		};
+		if (needle && !filtered) snapshot.hints = ["no matching text"];
 		const blocked = blockedFrameHints(payload);
-		if (blocked.length > 0) snapshot.hints = blocked;
+		if (blocked.length > 0)
+			snapshot.hints = [...(snapshot.hints ?? []), ...blocked];
 		return snapshot;
 	}
 	const all = Array.isArray(payload.elements) ? payload.elements : [];
@@ -231,13 +274,13 @@ function blockedFrameHints(payload) {
 }
 
 /** 标题树在前，正文在后。正文截到 `textChars`。 */
-function withHeadings(payload, textChars) {
+function withHeadings(payload, body) {
 	const headings = Array.isArray(payload.headings) ? payload.headings : [];
 	const tree = headings.map(
 		(heading) => `${"#".repeat(heading.level)} ${heading.text}`,
 	);
-	const body = String(payload.bodyText ?? "").slice(0, textChars);
-	return [...tree, body].filter(Boolean).join("\n");
+	const text = [...tree, body].filter(Boolean).join("\n");
+	return text.length > FULL_LIMIT ? body : text;
 }
 
 /**

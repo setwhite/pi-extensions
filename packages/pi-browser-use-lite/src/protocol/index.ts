@@ -10,6 +10,9 @@ export const ACTION_NAMES = [
 	"tab.new",
 	"tab.activate",
 	"tab.close",
+	"tab.candidates",
+	"tab.attach",
+	"tab.detach",
 	"page.navigate",
 	"page.snapshot",
 	"page.inspect",
@@ -62,9 +65,13 @@ export interface ForwardRequest {
 }
 
 /** `POST /command` 的响应。失败带类别与消息，转发方据此还原 {@link BridgeError}。 */
+export type Execution = "not_executed" | "unknown";
 export type ForwardResponse =
 	| { ok: true; result: unknown }
-	| { ok: false; error: { class: ErrorClass; message: string } };
+	| {
+			ok: false;
+			error: { class: ErrorClass; message: string; execution?: Execution };
+	  };
 
 /** `GET /next` 的响应。一次只给一条命令，没有就给 `none`。 */
 export type NextResponse =
@@ -140,14 +147,27 @@ export function isErrorClass(value: unknown): value is ErrorClass {
 /** 一条命令的失败。`details.error` 与工具结果信封里的同名字段形状一致。 */
 export class BridgeError extends Error {
 	readonly details: {
-		error: { class: ErrorClass; message: string; hint: string };
+		error: {
+			class: ErrorClass;
+			message: string;
+			hint: string;
+			execution?: Execution;
+		};
 	};
 
-	constructor(errorClass: ErrorClass, message: string) {
+	constructor(errorClass: ErrorClass, message: string, execution?: Execution) {
 		super(message);
 		this.name = "BridgeError";
 		this.details = {
-			error: { class: errorClass, message, hint: ERROR_HINTS[errorClass] },
+			error: {
+				class: errorClass,
+				message,
+				hint:
+					execution === "unknown"
+						? "Outcome unknown. Check page state before retrying."
+						: ERROR_HINTS[errorClass],
+				...(execution && { execution }),
+			},
 		};
 	}
 }

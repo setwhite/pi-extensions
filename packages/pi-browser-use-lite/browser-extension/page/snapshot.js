@@ -311,20 +311,85 @@
 		}
 	}
 
-	function refFor(element, record) {
+	// 虚拟列表会复用整行。优先取行键或首列，不让同一行的倒计时等状态污染标识。
+	function rowKey(element) {
+		for (let row = element.parentElement; row; row = row.parentElement) {
+			if (!/^(TR|LI)$/i.test(row.tagName) && row.getAttribute("role") !== "row")
+				continue;
+			return (
+				row.getAttribute("data-id") ??
+				row.getAttribute("data-row-key") ??
+				(row.id || normalize(staticText(row.cells?.[0] ?? row)))
+			);
+		}
+	}
+
+	function identity(element) {
+		const text = staticText(element);
+		return JSON.stringify([
+			roleOf(element),
+			nameOf(element, text),
+			text,
+			rowKey(element),
+			...["id", "name", "type", "href", "formaction", "data-id"].map((key) =>
+				element.getAttribute(key),
+			),
+			element.form?.action,
+			element.options &&
+				Array.from(element.options, (o) => [o.label, o.value, o.disabled]),
+		]);
+	}
+
+	// 只在页面内比对，不把原值放入快照或日志。密码只比较有无内容。
+	function draftGuard(element) {
+		if (!isField(element)) return undefined;
+		const read = () => {
+			if (
+				isPassword(element) ||
+				/^(current|new)-password$/.test(element.autocomplete)
+			)
+				return !!element.value;
+			if (isEditable(element)) return element.innerHTML ?? element.textContent;
+			return element.value;
+		};
+		const initial = read();
+		return () => initial === read();
+	}
+
+	function sameTarget(entry) {
+		return (
+			entry.form === entry.element.form &&
+			entry.identity === identity(entry.element)
+		);
+	}
+
+	function refFor(element, record, observe) {
 		const current = state();
 		const known = current.refOf.get(element);
 		if (known) {
 			const entry = current.refs.get(known);
-			if (entry && entry.element === element && entry.record.doc === record.doc)
+			if (
+				entry &&
+				entry.element === element &&
+				entry.record.doc === record.doc &&
+				sameTarget(entry) &&
+				!(observe && entry.unchanged?.() === false)
+			)
 				return known;
+			current.refs.delete(known);
 			current.refOf.delete(element);
 			if (entry && entry.element === element) current.refs.delete(known);
 		}
 		record.next += 1;
 		const ref = `${record.prefix}e${record.next}`;
 		current.refOf.set(element, ref);
-		current.refs.set(ref, { element, record });
+		current.refs.set(ref, {
+			element,
+			record,
+			form: element.form,
+			identity: identity(element),
+			unchanged: draftGuard(element),
+		});
 		return ref;
 	}
 
@@ -381,11 +446,11 @@
 		return state;
 	}
 
-	function readElement(element, record, light) {
+	function readElement(element, record, light, observe) {
 		const tag = element.tagName.toLowerCase();
 		const text = compact(staticText(element), TEXT_LIMIT);
 		const out = {
-			ref: refFor(element, record),
+			ref: refFor(element, record, observe),
 			tag,
 			role: roleOf(element),
 			name: nameOf(element, text),
@@ -430,7 +495,7 @@
 					text: compact(staticText(child), TEXT_LIMIT),
 				});
 			if (isInteractive(child))
-				ctx.elements.push(readElement(child, record, ctx.light));
+				ctx.elements.push(readElement(child, record, ctx.light, ctx.observe));
 			if (isEditable(child)) continue;
 			if (child.shadowRoot)
 				walkChildren(child.shadowRoot, doc, depth, record, ctx, frames);
@@ -438,7 +503,7 @@
 		}
 	}
 
-	function readText(element, parts) {
+	function readText(element, parts, lines) {
 		// children 只有元素。文本节点只在 childNodes 里。
 		for (const child of element.childNodes ?? []) {
 			if (child.nodeType === 3) {
@@ -453,8 +518,13 @@
 			if (!isVisible(child)) continue;
 			// 表单控件与可编辑正文不把输入内容并进页面正文。
 			if (isField(child)) continue;
-			if (child.shadowRoot) readText(child.shadowRoot, parts);
-			readText(child, parts);
+			const block =
+				lines &&
+				/^(p|div|li|section|article|h[1-6]|tr|br|pre|blockquote)$/.test(tag);
+			if (block) parts.push("\n");
+			if (child.shadowRoot) readText(child.shadowRoot, parts, lines);
+			readText(child, parts, lines);
+			if (block) parts.push("\n");
 		}
 	}
 
@@ -462,7 +532,10 @@
 		const body = doc.body;
 		const frames = [];
 		if (body !== null && !isEditable(body)) {
-			if (parts) readText(body, parts);
+			if (parts) {
+				if (ctx.lines) parts.push("\n");
+				readText(body, parts, ctx.lines);
+			}
 			walkChildren(body, doc, depth, record, ctx, frames);
 		}
 		for (const frame of frames)
@@ -472,14 +545,27 @@
 	function collect(options = {}) {
 		const light = options?.light === true;
 		forgetDetached();
-		const headers = { headings: [], elements: [], blockedFrames: 0, light };
+		const headers = {
+			headings: [],
+			elements: [],
+			blockedFrames: 0,
+			light,
+			lines: options.lines,
+			observe: options.observe ?? !light,
+		};
 		const parts = light ? null : [];
 		const topRecord = docRecord(document);
 		processDocument(document, 0, topRecord, headers, parts);
 		const payload = { title: document.title, url: location.href };
 		if (!light) payload.headings = headers.headings;
 		payload.elements = headers.elements;
-		if (!light) payload.bodyText = parts.join(" ");
+		if (!light)
+			payload.bodyText = options.lines
+				? parts
+						.join(" ")
+						.replace(/ *\n[ \n]*/g, "\n")
+						.trim()
+				: parts.join(" ");
 		payload.blockedFrames = headers.blockedFrames;
 		return payload;
 	}
@@ -517,7 +603,11 @@
 		if (ref) {
 			const current = state();
 			const entry = current.refs.get(ref);
-			if (!entry || !elementIsLive(entry.element, entry.record)) {
+			if (
+				!entry ||
+				!elementIsLive(entry.element, entry.record) ||
+				!sameTarget(entry)
+			) {
 				// 元素已经被换掉：旧坐标落在别的元素上，静默点下去就是错的动作。
 				if (entry) {
 					current.refs.delete(ref);
@@ -526,7 +616,7 @@
 				}
 				throw new Error(`ref ${ref} is stale; take a new snapshot`);
 			}
-			return { element: entry.element, record: entry.record };
+			return entry;
 		}
 		const topRecord = docRecord(document);
 		const direct = document.querySelector(selector);
@@ -548,14 +638,42 @@
 		return locate(target).element;
 	}
 
+	// 鼠标移动本身可能弹出遮罩。按下前逐层核对实际命中，不能只检查矩形。
+	function checkHit(element, record, point) {
+		const offset = offsetOfRecord(record);
+		let expected = element;
+		while (expected) {
+			const root = expected.getRootNode?.() ?? record.doc;
+			const hit = root.elementFromPoint(point.x - offset.x, point.y - offset.y);
+			if (hit !== expected && !expected.contains?.(hit))
+				throw new Error("target moved or covered; take a new snapshot");
+			expected = root.host;
+		}
+		if (record.frameElement)
+			checkHit(record.frameElement, state().docs.get(record.parentDoc), point);
+	}
+
 	/** 深查一个元素。ref 优先于 selector；`scroll` 让指针动作先把元素带进视口。 */
-	function inspect({ ref, selector, scroll } = {}) {
-		const { element, record } = locate({ ref, selector });
+	function inspect({ ref, selector, scroll, point, replacing } = {}) {
+		const { element, record, unchanged } = locate({ ref, selector });
+		if (point) checkHit(element, record, point);
+		if (replacing) {
+			const root = element.getRootNode?.() ?? record.doc;
+			if (root.activeElement !== element || unchanged?.() === false)
+				throw new Error(
+					"field changed or lost focus; take a new snapshot before replacing",
+				);
+		}
 		if (scroll) bringIntoView(element, record);
 		return {
 			title: document.title,
 			url: location.href,
-			element: readElement(element, record, false),
+			element: readElement(
+				element,
+				record,
+				false,
+				!scroll && !point && !replacing,
+			),
 		};
 	}
 

@@ -1,7 +1,7 @@
 import { onCommitted } from "./capture.js";
 import { dispatch } from "./dispatch.js";
 import { forgetPrefixes } from "./ledger.js";
-import { WINDOW_KEY_PREFIX } from "./tabs.js";
+import { ATTACHED_KEY_PREFIX, WINDOW_KEY_PREFIX } from "./tabs.js";
 import { OWNED_KEY_PREFIX, TARGET_KEY_PREFIX } from "./target.js";
 import { ensurePortDefault, startTransport } from "./transport.js";
 
@@ -51,6 +51,7 @@ async function onBrowserStart() {
 		await forgetPrefixes([
 			TARGET_KEY_PREFIX,
 			OWNED_KEY_PREFIX,
+			ATTACHED_KEY_PREFIX,
 			WINDOW_KEY_PREFIX,
 		]);
 	} catch (error) {

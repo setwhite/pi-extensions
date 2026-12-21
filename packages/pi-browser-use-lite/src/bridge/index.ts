@@ -256,13 +256,23 @@ export class Bridge {
 			throw new BridgeError(
 				"bridge_unreachable",
 				`the bridge owner answered HTTP ${response.status} without an error body`,
+				"unknown",
 			);
 		} catch (error) {
 			if (error instanceof BridgeError) throw error;
-			if (signal?.aborted) throw new BridgeError("aborted", ABORTED);
+			if (signal?.aborted) throw new BridgeError("aborted", ABORTED, "unknown");
 			if (controller.signal.aborted)
-				throw new BridgeError("timeout", `no result within ${totalMs}ms`);
-			if (!isOwnerUnreachable(error)) throw error;
+				throw new BridgeError(
+					"timeout",
+					`no result within ${totalMs}ms`,
+					"unknown",
+				);
+			if (!connectionRefused(error))
+				throw new BridgeError(
+					"bridge_unreachable",
+					error instanceof Error ? error.message : String(error),
+					"unknown",
+				);
 			await this.owner.ensureServer();
 			const remaining = queueDeadline - Date.now();
 			if (remaining <= 0)
@@ -306,15 +316,13 @@ function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** fetch 打到已关的端口时的几种报法，命中就说明 owner 没了。 */
-function isOwnerUnreachable(error: unknown): boolean {
+// 只有连接被拒绝才能确定 owner 没收过命令。中途断线不能换桥重放。
+function connectionRefused(error: unknown): boolean {
 	const candidate = error as
 		| (NodeJS.ErrnoException & { cause?: NodeJS.ErrnoException })
 		| undefined;
-	const codes = [candidate?.code, candidate?.cause?.code];
-	if (codes.includes("ECONNREFUSED") || codes.includes("ECONNRESET"))
-		return true;
-	return /fetch failed|ECONNREFUSED|ECONNRESET|other side closed|socket hang up/i.test(
-		candidate?.message ?? "",
+	return (
+		candidate?.code === "ECONNREFUSED" ||
+		candidate?.cause?.code === "ECONNREFUSED"
 	);
 }

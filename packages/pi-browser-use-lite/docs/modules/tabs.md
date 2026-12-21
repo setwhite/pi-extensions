@@ -2,7 +2,7 @@
 
 - 配置值与 `sessionKey` 随命令传入，扩展侧不留副本；缺了就抛错。
 - 一个 `sessionKey` 一个窗口，窗口 id 记在台账里。窗口被用户关掉后，下一次 `tab.new` 重开并改记新窗口。
-- `tab.list` 只列本会话窗口里的标签。
+- `tab.list` 列本会话窗口里的标签，并把本会话接管的用户标签加进来（即使它在别的窗口）。
 - 参数用 camelCase；宿主执行器已把 SPEC-0001 的字段转好。
 - 窗口用 `focused: false` 建，不抢前台。新标签在自己的窗口里永远是活动标签，激活标签不改窗口焦点。
 - 窗口刚建时用它自带的标签，不再多建空标签。建窗口不带 url：Vivaldi 的 `chrome.windows.create({ url })` 可能不 resolve。窗口建成空页后再用 `chrome.tabs.update` 导航。

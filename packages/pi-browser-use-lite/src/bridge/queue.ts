@@ -3,7 +3,7 @@
  * 只管排队与摘取。超时的理由、取消、投递都在门面里，这里只按 {@link PendingEntry} 记账。
  */
 
-import type { BridgeCommand } from "../protocol/index.ts";
+import { type BridgeCommand, BridgeError } from "../protocol/index.ts";
 
 /** 排队中的命令。`remainingMs` 要到交给扩展的那一刻才成立，见 `/next`。 */
 export type QueuedCommand = Omit<BridgeCommand, "remainingMs">;
@@ -45,6 +45,10 @@ export class CommandQueue {
 		const waiter = this.waiters.shift();
 		if (waiter === undefined) this.queue.push(entry);
 		else waiter.resolve(entry);
+	}
+
+	isPending(entry: PendingEntry): boolean {
+		return this.pending.has(entry.command.id);
 	}
 
 	/** 取一条。队列空就挂起到 `holdMs`，或等到有人入队。 */
@@ -97,9 +101,15 @@ export class CommandQueue {
 	}
 
 	/** 立刻以失败结束一条命令。已经结束过的再调无效。 */
-	fail(entry: PendingEntry, error: Error): void {
+	fail(entry: PendingEntry, error: BridgeError): void {
 		if (!this.remove(entry)) return;
-		entry.reject(error);
+		entry.reject(
+			new BridgeError(
+				error.details.error.class,
+				error.message,
+				entry.deliveredAt === undefined ? "not_executed" : "unknown",
+			),
+		);
 	}
 
 	/** 在途命令的快照，停服时用。 */
