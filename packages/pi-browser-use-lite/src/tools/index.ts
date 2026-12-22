@@ -34,7 +34,8 @@ export const TOOL_SPECS = {
 		description: "Control the user's browser.",
 		parameters: ACT_PARAMETERS,
 		promptGuidelines: [
-			"Confirm destructive actions. Prefer fresh refs; set see for a snapshot after acting.",
+			"Confirm destructive actions.",
+			"Use batch for several steps. Set see=refs after navigate; action results already show their diff.",
 			"Use eval only if needed; filter its result.",
 		],
 	},
@@ -43,7 +44,7 @@ export const TOOL_SPECS = {
 		description: "Read a snapshot or logs.",
 		parameters: SEE_PARAMETERS,
 		promptGuidelines: [
-			"Use query to find controls, text to read, changes to compare snapshots.",
+			"Use query to find controls, text to read, changes to compare snapshots. Skip it when chrome_act's diff already showed the change.",
 		],
 	},
 	chrome_tab: {

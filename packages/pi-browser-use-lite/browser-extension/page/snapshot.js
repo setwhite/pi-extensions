@@ -57,7 +57,8 @@
 	/** 顶层文档导航后计数器重置，用独立前缀隔开新旧 ref。 */
 	function makeToken() {
 		const [id] = crypto.getRandomValues(new Uint32Array(1));
-		return id.toString(36).padStart(7, "0");
+		const value = id % 36 ** 4;
+		return value.toString(36).padStart(4, "0");
 	}
 
 	/** 页面脚本状态挂在 globalThis，重复注入沿用同一份映射。 */

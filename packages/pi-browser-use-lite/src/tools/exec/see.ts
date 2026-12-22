@@ -6,12 +6,17 @@
 
 import {
 	limitElements,
+	logsText,
 	type Snapshot,
-	shortUrl,
 	snapshotText,
 } from "../../format/index.ts";
 import { errorInfo } from "../errors.ts";
-import { jsonResult, okResult, type ToolResult } from "../result.ts";
+import {
+	CONTENT_LIMIT,
+	jsonResult,
+	okResult,
+	type ToolResult,
+} from "../result.ts";
 import { call, ExecError, type RunContext, tabParams } from "./common.ts";
 
 /** `chrome_see` 的参数。日志与快照共用。 */
@@ -166,21 +171,11 @@ async function runLogs(
 		},
 		timeoutMs,
 	)) as { records?: unknown[]; note?: string };
-	const records = (result.records ?? []).map((record) => {
-		if (
-			logs !== "network" ||
-			!record ||
-			typeof record !== "object" ||
-			!("url" in record) ||
-			typeof record.url !== "string"
-		)
-			return record;
-		return { ...record, url: shortUrl(record.url) };
+	const records = result.records ?? [];
+	return okResult(logsText(logs, records, result.note, CONTENT_LIMIT), {
+		logs,
+		count: records.length,
 	});
-	return jsonResult(
-		{ records, note: result.note },
-		{ logs, count: records.length },
-	);
 }
 
 /** details 只带该模式有意义的字段，形状按 SPEC-0001 的结果信封表。 */

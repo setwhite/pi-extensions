@@ -411,11 +411,15 @@ it("动作变更只比较动作前后，不消耗上一次快照以来的变化"
 
 	const beforeAction = await markBaseline(params.tabId);
 	append(body, el("button", {}, ["New"]));
-	expect(await changesSince(params.tabId, beforeAction)).toEqual({
-		added: 1,
-		removed: 0,
-		updated: 0,
-	});
+	const changes = (await changesSince(params.tabId, beforeAction)) as {
+		added: number;
+		removed: number;
+		updated: number;
+		lines?: string[];
+	};
+	expect(changes).toMatchObject({ added: 1, removed: 0, updated: 0 });
+	expect(changes.lines).toHaveLength(1);
+	expect(changes.lines?.[0]).toContain('button "New"');
 	const snapshot = await snapshotPage({ ...params, mode: "changes" });
 	expect(snapshot.changes).toMatchObject({ added: 2, removed: 0, updated: 0 });
 });

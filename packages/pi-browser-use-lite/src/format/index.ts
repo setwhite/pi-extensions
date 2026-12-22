@@ -75,14 +75,8 @@ interface JsonStringField {
 /** 预算只约束模型看到的 JSON，不改变 details 里的原值。 */
 export function fitJson(value: unknown, limit: number): Cut {
 	const target = value ?? null;
-	// 先序列化紧凑形式：超限时缩进版一定更长，不必为大结果再造一份缩进文本。
 	const compact = JSON.stringify(target) ?? "null";
-	if (compact.length <= limit) {
-		const pretty = JSON.stringify(target, null, 2) ?? "null";
-		return pretty.length <= limit
-			? { text: pretty, truncated: false }
-			: { text: compact, truncated: false };
-	}
+	if (compact.length <= limit) return { text: compact, truncated: false };
 
 	const root: Record<string, unknown> = { value: JSON.parse(compact) };
 	const strings: JsonStringField[] = [];
@@ -340,6 +334,70 @@ export function snapshotText(snapshot: Snapshot, queryOnly = false): string {
 /** 落盘的截图：每个文件一行。 */
 export function savedText(paths: readonly string[]): string {
 	return paths.map((path) => `Saved ${path}`).join("\n");
+}
+
+/** 日志清单压成行：控制台一条一行，网络每条一行摘要，整体按字符预算保留较新的记录。 */
+export function logsText(
+	logs: "console" | "network",
+	records: readonly unknown[],
+	note: string | undefined,
+	limit: number,
+): string {
+	const lines = records.map((record) =>
+		logs === "console" ? consoleLine(record) : networkLine(record),
+	);
+	if (lines.length === 0) lines.push("no records");
+	if (note !== undefined && note !== "") lines.push(`note: ${note}`);
+	return fitLines(lines, limit);
+}
+
+function consoleLine(record: unknown): string {
+	if (typeof record !== "object" || record === null) return valueText(record);
+	const { level, text } = record as { level?: unknown; text?: unknown };
+	if (typeof text !== "string") return valueText(record);
+	const label = typeof level === "string" && level !== "" ? level : "log";
+	return `${label} ${text.replace(/\r?\n/g, "\\n")}`;
+}
+
+function networkLine(record: unknown): string {
+	if (typeof record !== "object" || record === null) return valueText(record);
+	const entry = record as Record<string, unknown>;
+	if (typeof entry.id !== "string" || typeof entry.url !== "string")
+		return valueText(record);
+	const parts = [
+		entry.id,
+		typeof entry.status === "number" ? String(entry.status) : "-",
+		typeof entry.method === "string" ? entry.method : "?",
+		shortUrl(entry.url),
+	];
+	if (typeof entry.durationMs === "number") parts.push(`${entry.durationMs}ms`);
+	if (entry.redirected === true) parts.push("redirected");
+	return parts.join(" ");
+}
+
+function fitLines(lines: string[], limit: number): string {
+	const full = lines.join("\n");
+	if (full.length <= limit) return full;
+	const kept: string[] = [];
+	let used = 0;
+	for (let index = lines.length - 1; index >= 0; index--) {
+		const line = lines[index];
+		if (line === undefined) continue;
+		const cost = line.length + 1;
+		if (used + cost > limit - 64) break;
+		kept.unshift(line);
+		used += cost;
+	}
+	let dropped = lines.length - kept.length;
+	for (;;) {
+		const marker = `[truncated: ${dropped} earlier records omitted]`;
+		const text = kept.length === 0 ? marker : `${marker}\n${kept.join("\n")}`;
+		if (text.length <= limit) return text;
+		if (kept.length === 0) return marker.slice(0, limit);
+		const removed = kept.shift();
+		if (removed === undefined) return marker.slice(0, limit);
+		dropped += 1;
+	}
 }
 
 function pushBlock(

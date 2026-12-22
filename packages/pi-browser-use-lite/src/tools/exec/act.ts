@@ -83,7 +83,11 @@ export async function runAct(
 	return runOne(ctx, params);
 }
 
-async function runOne(ctx: RunContext, params: ActParams): Promise<ToolResult> {
+async function runOne(
+	ctx: RunContext,
+	params: ActParams,
+	showDiff = true,
+): Promise<ToolResult> {
 	const plan = await planOf(ctx, params);
 	if (params.see) plan.params.snapshot = snapshotOptions(ctx, params.see);
 	const result = await call(ctx, plan.command, plan.params, plan.timeoutMs);
@@ -100,8 +104,18 @@ async function runOne(ctx: RunContext, params: ActParams): Promise<ToolResult> {
 	)
 		lines[0] = `ok: scroll ${formatDelta(response.deltaX, response.deltaY)}`;
 	const changed = changedOf(result);
-	if (changed && (changed.added || changed.removed || changed.updated))
-		lines.push(changedLine(changed));
+	const snapshotChanges =
+		isRecord(response) &&
+		isRecord(response.snapshot) &&
+		response.snapshot.changes !== undefined;
+	if (changed && (changed.added || changed.removed || changed.updated)) {
+		if (!snapshotChanges && params.see !== "changes")
+			lines.push(changedLine(changed));
+		// 单步动作已经拿到变更行，直接给出新增元素的 ref，省掉一次 chrome_see。
+		if (showDiff && params.see === undefined) {
+			for (const line of changed.lines ?? []) lines.push(`  ${line}`);
+		}
+	}
 	const opened = openedOf(result);
 	if (opened.length > 0) lines.push(openedLine(opened));
 	const value = resultValue(result);
@@ -207,7 +221,7 @@ async function runSteps(
 				errorInfo("timeout", `batch ran out of its budget at ${where}`),
 			);
 		try {
-			const result = await runOne(batch, step.params);
+			const result = await runOne(batch, step.params, false);
 			done.push(textOf(result));
 			if (result.details?.truncated) truncated = true;
 		} catch (cause) {
@@ -360,11 +374,13 @@ function assertArgs(params: ActParams): void {
 			targetOf(params.to, "drag to");
 			return;
 		case "scroll":
+			rejectCoordinateTarget(params, "scroll");
 			optionalTargetOf(params, "scroll");
 			optionalNumber(params.dx, "scroll dx");
 			optionalNumber(params.dy, "scroll dy");
 			return;
 		case "upload": {
+			rejectCoordinateTarget(params, "upload");
 			optionalTargetOf(params, "upload");
 			const paths = params.paths;
 			if (!Array.isArray(paths) || paths.length === 0)
@@ -395,6 +411,12 @@ function assertArgs(params: ActParams): void {
 function assertTabParam(tab: unknown): void {
 	if (tab !== undefined && typeof tab !== "string")
 		throw badArgs("tab must be a string");
+}
+
+/** scroll/upload 只接受元素定位，坐标与 dx/dy 不是一回事。 */
+function rejectCoordinateTarget(input: ActParams, where: string): void {
+	if (input.x !== undefined || input.y !== undefined)
+		throw badArgs(`${where} takes ref or selector, not x/y`);
 }
 
 /** 必填的非空字符串。`url`、`js`、路径这类值只有空白等于没写。 */

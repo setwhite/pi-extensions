@@ -88,6 +88,71 @@ it("判定行与变更行", async () => {
 	});
 });
 
+it("单步动作直接带出变更行，batch 步骤不展开", async () => {
+	const { run } = harness({
+		reply: () => ({
+			changed: {
+				added: 1,
+				removed: 0,
+				updated: 0,
+				lines: ['+ a1 button "New"'],
+			},
+		}),
+	});
+
+	const single = await run("chrome_act", { action: "click", ref: "e1" });
+	expect(textOf(single).split("\n")).toStrictEqual([
+		"ok: click e1",
+		"changed: +1 -0 ~0",
+		'  + a1 button "New"',
+	]);
+	expect(single.details?.changed).toMatchObject({
+		lines: ['+ a1 button "New"'],
+	});
+
+	const batch = await run("chrome_act", {
+		action: "batch",
+		steps: [{ action: "click", ref: "e1" }],
+	});
+	expect(textOf(batch)).toContain("changed: +1 -0 ~0");
+	expect(textOf(batch).split("\n")).not.toContain('  + a1 button "New"');
+});
+
+it("see=changes 时快照自带变更块，不重复变更头", async () => {
+	const { run } = harness({
+		reply: (action) =>
+			action === "page.click"
+				? {
+						changed: {
+							added: 1,
+							removed: 0,
+							updated: 0,
+							lines: ['+ a1 button "New"'],
+						},
+					}
+				: {
+						mode: "changes",
+						url: "https://a",
+						title: "A",
+						changes: {
+							added: 1,
+							removed: 0,
+							updated: 0,
+							lines: ['+ a1 button "New"'],
+						},
+					},
+	});
+
+	const result = await run("chrome_act", {
+		action: "click",
+		ref: "e1",
+		see: "changes",
+	});
+	const text = textOf(result);
+	expect(text.match(/changed:/g)).toHaveLength(1);
+	expect(text).toContain('+ a1 button "New"');
+});
+
 it("AC9: 动作顺带开的新标签在变更行之后报出来", async () => {
 	const { run } = harness({
 		reply: () => ({
@@ -503,6 +568,38 @@ it.each([
 	expect(sent).toStrictEqual([]);
 });
 
+it.each([
+	{ action: "navigate" },
+	{ action: "click" },
+	{ action: "click", ref: "e1", selector: "#q" },
+	{ action: "hover", x: 0 },
+	{ action: "type", ref: "e9" },
+	{ action: "type", text: "xqc", press: "Enter" },
+	{ action: "type", text: "xqc", ref: "e1", x: 1 },
+	{ action: "press", key: "Enter", y: 1 },
+	{ action: "press", text: "Enter" },
+	{ action: "fill", value: "xqc" },
+	{ action: "fill", ref: "e1", fields: [{ ref: "e2", value: "x" }] },
+	{ action: "fill", fields: [{ ref: "e1", selector: "#q", value: "x" }] },
+	{ action: "drag", from: {}, to: { ref: "e1" } },
+	{ action: "wait", kind: "text" },
+	{ action: "scroll", ref: "e1", selector: "body" },
+	{ action: "upload", paths: ["/tmp/a"], selector: "#file", ref: "e1" },
+	{ action: "scroll", x: 2, y: 2 },
+	{ action: "drag", from: { ref: "e1", y: 1 }, to: { selector: "#q" } },
+])("单步与 batch 都拒绝动作参数混用或缺失 %j", async (step) => {
+	for (const params of [step, { action: "batch", steps: [step] }]) {
+		const label = JSON.stringify(params);
+		const { run, sent } = harness();
+
+		const result = await run("chrome_act", params);
+
+		expect(result.isError, label).toBe(true);
+		expect(result.details?.error, label).toMatchObject({ class: "bad_args" });
+		expect(sent, label).toStrictEqual([]);
+	}
+});
+
 it("搜索只发一次 page.type，定位和回车都交给同一条命令", async () => {
 	const { run, sent } = harness();
 	await run("chrome_act", {
@@ -642,6 +739,23 @@ it("省略 see 时不取快照", async () => {
 	await run("chrome_act", { action: "click", ref: "e1" });
 
 	expect(sent.map((item) => item.action)).toStrictEqual(["page.click"]);
+});
+
+it("optional 只属于步骤，batch 根对象不接受多余字段", async () => {
+	for (const params of [
+		{ action: "scroll", dy: 5, optional: true },
+		{ action: "batch" },
+		{ action: "batch", key: "Enter", steps: [{ action: "scroll", dy: 5 }] },
+	]) {
+		const label = JSON.stringify(params);
+		const { run, sent } = harness();
+
+		const result = await run("chrome_act", params);
+
+		expect(result.isError, label).toBe(true);
+		expect(result.details?.error, label).toMatchObject({ class: "bad_args" });
+		expect(sent, label).toStrictEqual([]);
+	}
 });
 
 it("AC4: batch 的步骤不能再是 batch", async () => {

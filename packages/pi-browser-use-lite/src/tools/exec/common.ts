@@ -204,19 +204,29 @@ export function openedOf(result: unknown): TabInfo[] {
 	);
 }
 
-/** 从命令应答里取变更量。扩展没给就不打变更行。 */
+/** 从命令应答里取变更量与变更行。扩展没给就不打变更行。 */
 export function changedOf(
 	result: unknown,
-): { added: number; removed: number; updated: number } | undefined {
+):
+	| { added: number; removed: number; updated: number; lines?: string[] }
+	| undefined {
 	if (typeof result !== "object" || result === null) return undefined;
 	const changed = (result as { changed?: unknown }).changed;
 	if (typeof changed !== "object" || changed === null) return undefined;
-	const { added, removed, updated } = changed as Record<string, unknown>;
+	const record = changed as Record<string, unknown>;
+	const { added, removed, updated } = record;
 	if (
 		typeof added !== "number" ||
 		typeof removed !== "number" ||
 		typeof updated !== "number"
 	)
 		return undefined;
-	return { added, removed, updated };
+	const lines = Array.isArray(record.lines)
+		? record.lines.filter(
+				(line): line is string => typeof line === "string" && line !== "",
+			)
+		: undefined;
+	return lines !== undefined && lines.length > 0
+		? { added, removed, updated, lines }
+		: { added, removed, updated };
 }

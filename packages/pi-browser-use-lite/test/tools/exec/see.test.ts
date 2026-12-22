@@ -147,7 +147,17 @@ it("changes 模式把变更量放进 details", async () => {
 
 it("logs 走网络或控制台清单，不读快照", async () => {
 	const { run, sent } = harness({
-		reply: () => ({ records: [{ status: 200, url: "https://a" }] }),
+		reply: () => ({
+			records: [
+				{
+					id: "r1",
+					method: "GET",
+					url: "https://a",
+					status: 200,
+					durationMs: 12,
+				},
+			],
+		}),
 	});
 
 	const result = await run("chrome_see", {
@@ -158,9 +168,22 @@ it("logs 走网络或控制台清单，不读快照", async () => {
 
 	expect(nth(sent, 0).action).toBe("page.network.list");
 	expect(nth(sent, 0).params).toMatchObject({ clear: true, query: "/api/" });
-	expect(JSON.parse(textOf(result))).toEqual({
-		records: [{ status: 200, url: "https://a" }],
+	expect(textOf(result)).toBe("r1 200 GET https://a 12ms");
+});
+
+it("控制台日志按行输出并保留 note", async () => {
+	const { run } = harness({
+		reply: () => ({
+			records: [{ level: "warn", text: "slow" }],
+			note: "capture is off for this tab: detached",
+		}),
 	});
+
+	const result = await run("chrome_see", { logs: "console" });
+
+	expect(textOf(result)).toBe(
+		"warn slow\nnote: capture is off for this tab: detached",
+	);
 });
 
 it("日志详情超出正文预算时仍为 JSON", async () => {
@@ -175,12 +198,12 @@ it("日志详情超出正文预算时仍为 JSON", async () => {
 	expect(result.details?.truncated).toBe(true);
 });
 
-it("logs 为空时回空记录数组", async () => {
+it("logs 为空时说明没有记录", async () => {
 	const { run } = harness({ reply: () => ({ records: [] }) });
 
 	const result = await run("chrome_see", { logs: "console" });
 
-	expect(JSON.parse(textOf(result))).toEqual({ records: [] });
+	expect(textOf(result)).toBe("no records");
 	expect(result.details).toMatchObject({ logs: "console", count: 0 });
 });
 
@@ -189,7 +212,13 @@ it.each([
 		{ query: "Settings", logs: "console" },
 		"choose a snapshot or logs, not both",
 	],
+	[{ mode: "text", request_id: "r1" }, "choose a snapshot or logs, not both"],
+	[
+		{ query: "api", logs: "network", request_id: "r1" },
+		"choose a snapshot or logs, not both",
+	],
 	[{ clear: true }, "clear needs a log list"],
+	[{ clear: false }, "clear needs a log list"],
 	[
 		{ logs: "network", request_id: "r1", clear: true },
 		"clear needs a log list",

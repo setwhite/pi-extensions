@@ -110,7 +110,7 @@ it("AC2: press 收到 Ctrl+A 先按 Control，再按 A，最后逆序松开", as
 		key: "Control",
 		code: "ControlLeft",
 		windowsVirtualKeyCode: 17,
-		modifiers: 2,
+		modifiers: 0,
 	});
 	expect(events[1]).toMatchObject({
 		type: "rawKeyDown",
@@ -133,10 +133,10 @@ it("多个修饰键按 Meta、Ctrl、Alt、Shift 顺序按下，松开时保留�
 
 	await press({ tabId: 113, key: "Ctrl+Shift+Tab" });
 
-	expect(keyDowns(stub).map((event) => event.key)).toEqual([
-		"Control",
-		"Shift",
-		"Tab",
+	expect(keyDowns(stub).map((event) => [event.key, event.modifiers])).toEqual([
+		["Control", 0],
+		["Shift", 2],
+		["Tab", 10],
 	]);
 	expect(keyUps(stub).map((event) => [event.key, event.modifiers])).toEqual([
 		["Tab", 10],
@@ -152,7 +152,7 @@ it("Shift+Tab 按下 Shift 本身，主键仍带 text", async () => {
 
 	const downs = keyDowns(stub);
 	expect(downs.map((event) => event.key)).toEqual(["Shift", "Tab"]);
-	expect(downs[0]).toMatchObject({ modifiers: 8 });
+	expect(downs[0]).toMatchObject({ modifiers: 0 });
 	expect(downs[1]).toMatchObject({ type: "keyDown", text: "\t", modifiers: 8 });
 	expect(keyUps(stub).map((event) => [event.key, event.modifiers])).toEqual([
 		["Tab", 8],
@@ -277,7 +277,7 @@ it("AC5: replace 先发全选与删除，然后才输入", async () => {
 	await type({ tabId: 104, text: "x", replace: true });
 
 	const downs = keyDowns(stub);
-	expect(downs[0]).toMatchObject({ key: "Control", modifiers: 2 });
+	expect(downs[0]).toMatchObject({ key: "Control", modifiers: 0 });
 	expect(downs[1]).toMatchObject({
 		key: "a",
 		code: "KeyA",

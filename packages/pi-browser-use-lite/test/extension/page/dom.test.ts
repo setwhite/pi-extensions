@@ -99,8 +99,8 @@ it("顶层优先遍历同源 iframe，ref 跨文档不撞号且带 frame", () =>
 	const top = byName(first.elements, "Top action");
 	const child = byName(first.elements, "Child action");
 
-	expect(top.ref).toMatch(/^[0-9a-z]{7}0e\d+$/);
-	expect(child.ref).toMatch(/^[0-9a-z]{7}1e\d+$/);
+	expect(top.ref).toMatch(/^[0-9a-z]{4}0e\d+$/);
+	expect(child.ref).toMatch(/^[0-9a-z]{4}1e\d+$/);
 	expect(top.ref).not.toBe(child.ref);
 	expect(top.frame).toBeUndefined();
 	expect(child.frame).toBe("f1");

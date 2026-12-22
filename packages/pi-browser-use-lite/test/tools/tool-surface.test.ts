@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { TOOL_IDS } from "../../src/config/index.ts";
 import { buildSurface, TOOL_SPECS } from "../../src/tools/index.ts";
 
-const SURFACE_BUDGET = 9_500;
+const SURFACE_BUDGET = 6_500;
 const RULES_BUDGET = 1_000;
 
 /** 默认配置下的工具开关：全开、名字等于原名。 */
@@ -134,27 +134,12 @@ it.each([
 });
 
 it.each([
-	{ action: "navigate" },
-	{ action: "click" },
-	{ action: "click", ref: "e1", selector: "#q" },
-	{ action: "hover", x: 0 },
-	{ action: "type", ref: "e9" },
-	{ action: "type", text: "xqc", press: "Enter" },
-	{ action: "type", text: "xqc", ref: "e1", x: 1 },
-	{ action: "press", key: "Enter", y: 1 },
-	{ action: "press", text: "Enter" },
-	{ action: "fill", value: "xqc" },
-	{ action: "fill", ref: "e1", fields: [{ ref: "e2", value: "x" }] },
-	{ action: "fill", fields: [{ ref: "e1", selector: "#q", value: "x" }] },
-	{ action: "drag", from: {}, to: { ref: "e1" } },
-	{ action: "wait", kind: "text" },
+	{ action: "wait", kind: "sleep", value: "x" },
+	{ action: "wait", timeout_ms: 0 },
 	{ action: "eval", js: "1", timeout_ms: 0 },
-	{ action: "scroll", ref: "e1", selector: "body" },
-	{ action: "upload", paths: ["/tmp/a"], selector: "#file", ref: "e1" },
-	{ action: "scroll", x: 2, y: 2 },
-	{ action: "drag", from: { ref: "e1", y: 1 }, to: { selector: "#q" } },
 	{ action: "upload", paths: [] },
-])("单步与 batch 都拒绝动作参数混用或缺失 %j", (step) => {
+	{ action: "click", ref: "e1", bogus: true },
+])("schema 仍拒绝无效枚举、越界值与未知字段 %j", (step) => {
 	const { parameters } = TOOL_SPECS.chrome_act;
 	expect(Value.Check(parameters, step)).toBe(false);
 	expect(Value.Check(parameters, { action: "batch", steps: [step] })).toBe(
@@ -168,9 +153,7 @@ it("batch 不能嵌套，optional 只属于步骤", () => {
 	const batch = { action: "batch", steps: [step] };
 	for (const invalid of [
 		{ ...step, optional: true },
-		{ ...batch, key: "Enter" },
 		{ ...batch, steps: [batch] },
-		{ action: "batch" },
 	])
 		expect(Value.Check(parameters, invalid)).toBe(false);
 });
@@ -248,18 +231,20 @@ it.each([
 	expect(Value.Check(TOOL_SPECS.chrome_see.parameters, params)).toBe(true);
 });
 
-it.each([
-	{ query: "Settings", logs: "console" },
-	{ logs: "console", since: "action" },
-	{ logs: "network", request_id: "r", since: "action" },
-	{ mode: "text", limit: 0 },
-	{ mode: "text", request_id: "r1" },
-	{ query: "api", logs: "network", request_id: "r1" },
-	{ clear: false },
-	{ logs: "network", request_id: "r1", clear: true },
-	{ logs: "console", request_id: "r1" },
-])("chrome_see 的 schema 拒绝混用字段 %j", (params) => {
-	expect(Value.Check(TOOL_SPECS.chrome_see.parameters, params)).toBe(false);
+it.each([{ mode: "text", limit: 0 }, { logs: "bad" }, { query: 1 }])(
+	"chrome_see 的 schema 拒绝类型或范围错误 %j",
+	(params) => {
+		expect(Value.Check(TOOL_SPECS.chrome_see.parameters, params)).toBe(false);
+	},
+);
+
+it("动作参数约束放在执行器，schema 不重复动作分支", () => {
+	expect(TOOL_SPECS.chrome_act.parameters).not.toHaveProperty(
+		"dependentSchemas",
+	);
+	expect(TOOL_SPECS.chrome_see.parameters).not.toHaveProperty(
+		"dependentSchemas",
+	);
 });
 
 it("默认工具面不带 promptSnippet，只有配置覆盖才写", () => {

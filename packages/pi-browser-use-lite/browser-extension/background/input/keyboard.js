@@ -257,18 +257,22 @@ async function dispatchChord(
 	const pressed = MODIFIER_KEYS.filter(
 		(modifier) => (modifiers & modifier.bit) !== 0,
 	);
+	// modifiers 表示事件前已按住的修饰键。Control 按下时若已带 Ctrl 位，
+	// Chrome 会吞掉这次 keydown，所以按顺序累积已按住的位。
+	let held = 0;
 	for (const modifier of pressed) {
 		await sendCommand(tabId, "Input.dispatchKeyEvent", {
 			type: "keyDown",
 			key: modifier.key,
 			code: modifier.code,
 			windowsVirtualKeyCode: modifier.vk,
-			modifiers,
+			modifiers: held,
 		});
+		held |= modifier.bit;
 	}
 	await dispatchKey(tabId, info, { type, modifiers, text, commands });
 	// 松开一个修饰键时，其余仍按住的位保留：页面读 keyup 的 ctrlKey 才准。
-	let held = modifiers;
+	held = modifiers;
 	for (const modifier of pressed.reverse()) {
 		held &= ~modifier.bit;
 		await sendCommand(tabId, "Input.dispatchKeyEvent", {

@@ -25,24 +25,10 @@ const locatorFields = optionalFields({
 	x: Type.Number(),
 	y: Type.Number(),
 });
-const required = (...fields: string[]) => ({ required: fields });
-const forbid = (...fields: string[]) => ({
-	propertyNames: { not: { enum: fields } },
-});
-const locator = { $ref: "#/$defs/locator" };
-const optionalLocator = { $ref: "#/$defs/optionalLocator" };
-const locatorSchema = {
-	oneOf: [required("ref"), required("selector"), required("x", "y")],
-	dependentRequired: { x: ["y"], y: ["x"] },
-};
-const optionalLocatorSchema = {
-	anyOf: [locator, forbid("ref", "selector", "x", "y")],
-};
-const targetOptions = { additionalProperties: false, allOf: [locator] };
-const target = Type.Object(locatorFields, targetOptions);
+const target = { $ref: "#/$defs/target" } as TSchema;
 const field = Type.Object(
 	{ ...locatorFields, value: Type.String() },
-	targetOptions,
+	{ additionalProperties: false },
 );
 const elementFields = {
 	ref: locatorFields.ref,
@@ -120,48 +106,15 @@ export const ACT_ACTIONS = [...ACT_STEP_ACTIONS, "batch"] as const;
 const actCommon = {
 	tab: tabParam(),
 	see: Type.Optional(
-		Type.Enum(SEE_MODES, { description: "Append a snapshot." }),
+		Type.Enum(SEE_MODES, {
+			description:
+				"Append a snapshot. Action results already include their diff.",
+		}),
 	),
 };
 
-const constraints: Record<StepAction, object> = {
-	navigate: required("url"),
-	click: { allOf: [locator] },
-	hover: { allOf: [locator] },
-	type: {
-		allOf: [optionalLocator],
-		anyOf: [required("text"), required("key")],
-	},
-	press: { allOf: [optionalLocator], ...required("key") },
-	fill: {
-		oneOf: [
-			{
-				...required("fields"),
-				...forbid("ref", "selector", "x", "y", "value"),
-			},
-			{ allOf: [locator], ...required("value"), not: required("fields") },
-		],
-	},
-	drag: required("from", "to"),
-	scroll: { not: required("ref", "selector") },
-	upload: { ...required("paths"), not: required("ref", "selector") },
-	eval: required("js"),
-	wait: required("kind", "value"),
-};
-
-function actionBranch(action: StepAction | "batch") {
-	const batch = action === "batch";
-	const fields = batch ? ["steps"] : Object.keys(ACTION_FIELDS[action]);
-	return {
-		properties: { action: { const: action } },
-		propertyNames: {
-			enum: ["action", "tab", "see", ...(batch ? [] : ["optional"]), ...fields],
-		},
-		...(batch ? required("steps") : constraints[action]),
-	};
-}
-
-// Keep the public root flat for providers; conditions reject mixed action fields.
+// Keep the public root flat for providers. Per-action checks live in the executor
+// before any browser I/O, so the serialized schema stays small.
 const optional = Type.Optional(Type.Boolean());
 const fieldNames = [
 	...new Set(
@@ -181,10 +134,7 @@ const validatedStep = Type.Object(
 		optional,
 		...rawActionFields,
 	},
-	{
-		additionalProperties: false,
-		dependentSchemas: { action: { $ref: "#/$defs/actionBranches" } },
-	},
+	{ additionalProperties: false },
 );
 const actionFields = optionalFields(
 	Object.fromEntries(Object.values(ACTION_FIELDS).flatMap(Object.entries)),
@@ -193,7 +143,7 @@ export const ACT_PARAMETERS = Type.Object(
 	{
 		action: Type.Enum(ACT_ACTIONS, {
 			description:
-				"click/hover/fill: ref, selector or x+y; type/press click first. scroll/upload: ref or selector optional. wait needs kind and value.",
+				"click/hover/fill: ref, selector or x+y; type/press click first. scroll/upload: ref or selector optional. wait needs kind and value. batch takes steps.",
 		}),
 		...actCommon,
 		...actionFields,
@@ -201,24 +151,16 @@ export const ACT_PARAMETERS = Type.Object(
 			Type.Array({ $ref: "#/$defs/validatedStep" } as TSchema, {
 				minItems: 1,
 				maxItems: MAX_BATCH_STEPS,
-				description: "Inherit tab; optional skips known failures.",
+				description:
+					"Several steps in one call; inherit tab; optional skips known failures.",
 			}),
 		),
 	},
 	{
 		additionalProperties: false,
 		$defs: {
-			locator: locatorSchema,
-			optionalLocator: optionalLocatorSchema,
+			target: Type.Object(locatorFields, { additionalProperties: false }),
 			validatedStep,
-			actionBranches: {
-				oneOf: ACT_STEP_ACTIONS.map(actionBranch),
-			},
-		},
-		dependentSchemas: {
-			action: {
-				oneOf: [actionBranch("batch"), { $ref: "#/$defs/actionBranches" }],
-			},
 		},
 	},
 );
@@ -289,24 +231,5 @@ export const SEE_PARAMETERS = Type.Object(
 		),
 		tab: tabParam(),
 	},
-	{
-		additionalProperties: false,
-		// A root oneOf hides the object fields in codemode's api().
-		dependentSchemas: {
-			logs: {
-				propertyNames: {
-					enum: ["logs", "clear", "request_id", "tab", "query", "since"],
-				},
-				dependentSchemas: {
-					query: { properties: { logs: { const: "network" } } },
-				},
-			},
-			request_id: {
-				propertyNames: { enum: ["request_id", "logs", "tab"] },
-				properties: { logs: { const: "network" } },
-			},
-			clear: { required: ["logs"] },
-			since: { required: ["logs"], properties: { logs: { const: "network" } } },
-		},
-	},
+	{ additionalProperties: false },
 );

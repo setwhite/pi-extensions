@@ -2,6 +2,14 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
 
+## 未发布
+
+- **BREAKING**：`chrome_see` 的日志列表改为纯文本行：控制台 `level text`，网络 `id status method shortUrl [耗时] [redirected]`；空列表输出 `no records`，说明另起 `note:` 行，超限保留较新记录并在首行标省略数。单条请求详情、`eval` 值和 `chrome_cdp` 结果改为紧凑 JSON；超限时先缩短长字符串，再丢弃数组旧项并标 `_truncated`。
+- **BREAKING**：快照 ref 前缀改为 4 位 base36 随机数，短文档的 ref 更短。
+- 压缩默认工具面：`chrome_act` 与 `chrome_see` 去掉 schema 里的动作分支约束，参数校验保留在执行器并仍于浏览器命令前拒绝非法字段；schema 只留扁平字段、类型、枚举和说明。
+- 单步动作结果直接附变更元素行和新 ref；batch 步骤只留变更计数。`chrome_act` 提示优先用 batch，`chrome_see` 提示动作 diff 已显示变化时可跳过快照。
+- 修：修饰键 keyDown 只带此前已按住的修饰位，修复 Control 等组合键缺少 keydown 的问题。
+
 ## 0.10.0 — 2026-12-21
 
 - **BREAKING**：`/chrome attach` 改为接管整个窗口，窗口里的 HTTP(S) 标签都能操作，之后新开的也算；再次执行切换到另一个窗口并释放旧窗口，移除 `/chrome detach`。接管窗口里的用户标签永不关闭。

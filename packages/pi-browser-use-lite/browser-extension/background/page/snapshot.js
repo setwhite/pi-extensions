@@ -154,15 +154,12 @@ export async function markBaseline(tabId) {
  * @param {number} tabId 标签 id
  * @param {ReturnType<typeof rowsOf>} baseline 动作前的元素
  * @param {object} [payload] 动作后已经采到的完整 payload
- * @returns {Promise<{ added: number, removed: number, updated: number }>} 变更量
+ * @returns {Promise<{ added: number, removed: number, updated: number, lines?: string[] }>} 变更量与变更行
  */
 export async function changesSince(tabId, baseline, payload) {
 	const current = payload ?? (await runPage(tabId, "collect", { light: true }));
-	const { added, removed, updated } = summarizeChanges(
-		baseline,
-		rowsOf(current),
-	);
-	return { added, removed, updated };
+	const { lines, ...counts } = summarizeChanges(baseline, rowsOf(current));
+	return lines.length > 0 ? { ...counts, lines } : counts;
 }
 
 /** 按模式裁剪采集结果。空字段不出现，refs 不重复 fields/headings/changes。 */

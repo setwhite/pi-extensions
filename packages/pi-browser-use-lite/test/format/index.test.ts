@@ -5,6 +5,7 @@ import {
 	errorText,
 	fitJson,
 	limitElements,
+	logsText,
 	openedLine,
 	savedText,
 	snapshotText,
@@ -43,10 +44,55 @@ it("AC9: 新开的标签单独一行，并给出下一轮的 tab id", () => {
 	).toBe("opened: +2 (next: tab=<id>)\n  8 A https://a\n  9 B https://b");
 });
 
-it("fitJson 先缩进再紧凑，不丢数据不标截断", () => {
+it("fitJson 直接输出紧凑 JSON，不丢数据不标截断", () => {
 	const value = { ok: 1 };
-	expect(fitJson(value, 100).text).toBe(JSON.stringify(value, null, 2));
+	expect(fitJson(value, 100).text).toBe('{"ok":1}');
 	expect(fitJson(value, 8)).toEqual({ text: '{"ok":1}', truncated: false });
+});
+
+it("logsText 把控制台与网络清单压成行并保留说明", () => {
+	expect(
+		logsText(
+			"console",
+			[
+				{ level: "error", text: "boom\nstack" },
+				{ level: "log", text: "ready" },
+			],
+			undefined,
+			200,
+		),
+	).toBe("error boom\\nstack\nlog ready");
+	expect(
+		logsText(
+			"network",
+			[
+				{
+					id: "r1",
+					method: "GET",
+					url: "https://a",
+					status: 200,
+					durationMs: 12,
+				},
+				{ id: "r2", method: "POST", url: "https://b", status: 500 },
+			],
+			"partial",
+			200,
+		),
+	).toBe("r1 200 GET https://a 12ms\nr2 500 POST https://b\nnote: partial");
+	expect(logsText("console", [], undefined, 200)).toBe("no records");
+});
+
+it("logsText 超限时保留较新的记录并注明丢弃数量", () => {
+	const records = Array.from({ length: 20 }, (_, index) => ({
+		id: `r${index}`,
+		method: "GET",
+		url: `https://example.org/${index}`,
+		status: 200,
+	}));
+	const text = logsText("network", records, undefined, 120);
+	expect(text.length).toBeLessThanOrEqual(120);
+	expect(text).toMatch(/^\[truncated: \d+ earlier records omitted\]\n/);
+	expect(text).toContain("r19 ");
 });
 
 it("fitJson 缩短最长字符串，只更新已有的截断标记，不改原值", () => {
