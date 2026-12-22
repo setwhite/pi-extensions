@@ -18,12 +18,12 @@
 | 模块 | 职责 |
 |---|---|
 | `src/index.ts` | 只默认导出 `piBrowserUseLite`，转调 `createExtension`。不读配置、不注册工具 |
-| [`extension`](modules/extension.md) | 入口装配：读配置，建 policy / bridge / target / executors，按 `tools.*` 注册工具（默认 5 个，未授权时注册为不活动），挂 `/chrome` 命令与参数补全，授权变化时同步活动工具集，管会话开始与结束 |
+| [`extension`](modules/extension.md) | 注册 `browser` 与 `/chrome`，管理授权、会话和桥。兼容入口单独加载 |
 | [`config`](modules/config.md) | 定位、加载、校验、clamp 配置文件。只依赖 `node:`，不碰网络与浏览器 |
 | [`protocol`](modules/protocol.md) | 桥的命令与结果信封类型、动作名表、错误类别与 hint、超时常量。动作名与错误 hint 的唯一来源，无依赖 |
 | [`bridge`](modules/bridge.md) | 本地 HTTP 桥：`/next` 长轮询、`/result`、`/command` 转发、`/status`、在途命令表、扩展版本闸。端口上先到者当 server，其余当 client 转发，owner 消失时抢端口升为 server。只依赖 `protocol/`，不认识工具语义 |
 | [`policy`](modules/policy.md) | 策略插点：授权。自动化 target 归属在扩展侧 `background/target.js`。依赖 `config/`，不做 IO |
-| [`tools`](modules/tools.md) | 5 个工具的定义与执行器、各自的默认 `promptGuidelines` 常量。`guidance.*` 在此覆盖文案与规则。组装模型可见文本的唯一处，错误文案取自 `protocol/` 的 hint |
+| [`tools`](modules/tools.md) / [exec](modules/exec.md) | 定义可见参数，预检整批步骤，执行并压缩返回内容 |
 | [`format`](modules/format.md) | 结构化结果转模型文本的纯函数，无依赖 |
 | [`fs`](modules/fs.md) | 截图落盘与按数量修剪，只依赖 `node:` |
 | [`commands`](modules/commands.md) | `/chrome` 子命令：`authorize`、`status`。依赖 `bridge/`、`policy/` |
@@ -39,7 +39,7 @@
 
 没有 `page/actions.js`：CDP 输入失败时不做 DOM 假事件回退（[DEC-0007](decisions/0007-drop-redundant-pieces.md)）。
 
-子模块页：[capture](modules/capture.md)、[debugger](modules/debugger.md)、[dispatch](modules/dispatch.md)、[evaluate](modules/evaluate.md)、[exec](modules/exec.md)、[keyboard](modules/keyboard.md)、[ledger](modules/ledger.md)、[pointer](modules/pointer.md)、[screenshot](modules/screenshot.md)、[snapshot](modules/snapshot.md)、[tabs](modules/tabs.md)、[target](modules/target.md)、[transport](modules/transport.md)、[upload](modules/upload.md)、[wait-for](modules/wait-for.md)。
+子模块页：[capture](modules/capture.md)、[debugger](modules/debugger.md)、[dispatch](modules/dispatch.md)、[evaluate](modules/evaluate.md)、[keyboard](modules/keyboard.md)、[ledger](modules/ledger.md)、[pointer](modules/pointer.md)、[screenshot](modules/screenshot.md)、[snapshot](modules/snapshot.md)、[tabs](modules/tabs.md)、[target](modules/target.md)、[transport](modules/transport.md)、[upload](modules/upload.md)、[wait-for](modules/wait-for.md)。
 
 ## 3. 依赖方向
 
@@ -68,8 +68,8 @@
 
 | seam | 位置 | 观察方式 |
 |---|---|---|
-| 工具定义 | `src/tools/index.ts` 导出的 5 个定义 | 序列化后量字符数、查 schema 字段 |
-| 工具执行 | `src/tools/` 的执行器，桥用桩 | 给参数与桩返回值，看 `content` 与 `details` |
+| 工具定义 | `src/tools/browser/steps.ts` | 用 `test/browser/registration.test.ts` 核对默认入口、授权和能力开关 |
+| 工具执行 | `src/tools/browser/run.ts` | 以桥桩验证进度和错误，用 `test/browser/edge.mjs` 比较两版在独立浏览器中的调用与结果 |
 | 配置解析 | `src/config/index.ts` 的 `loadConfig` | 给临时 agent 目录，看返回值或抛错 |
 | 桥端点 | `src/bridge/` 起的真 HTTP 服务 | 发真请求，看状态码与 JSON |
 | 桥 lifecycle | `src/bridge/` 的桥实例 | 停服后或 client 模式下看状态与发命令的结果 |

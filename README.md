@@ -75,7 +75,7 @@ A task table appears in the top-right corner, `alt+t` folds it to one line, and 
 | [pi-web-search-lite](packages/pi-web-search-lite/README.md) | `web_search` and `web_fetch`, with a configurable provider and fetch chain | One search provider key |
 | [pi-todo-lite](packages/pi-todo-lite/README.md) | One ordered task table in a corner overlay, outside the chat lines | None |
 | [pi-herdr-subagents-lite](packages/pi-herdr-subagents-lite/README.md) | pi subagents in herdr panes; results arrive later as messages | herdr, and a parent session inside a herdr pane |
-| [pi-browser-use-lite](packages/pi-browser-use-lite/README.md) | Five `chrome_*` tools that drive the browser you are already logged into, through a local bridge | A Chromium browser with the bundled extension loaded |
+| [pi-browser-use-lite](packages/pi-browser-use-lite/README.md) | One `browser` tool to open tabs, interact and read results in a single call | A Chromium browser with the bundled extension loaded |
 | [pi-ask-question-lite](packages/pi-ask-question-lite/README.md) | `ask` asks 1–4 questions at once: single choice, multi choice, inline notes. Esc aborts the turn | None |
 | [pi-demand-compact](packages/pi-demand-compact/README.md) | Pages oversized tool calls and cold session history to local files for on-demand reading, compacting at the watermark | None |
 | [agy2pi](packages/agy2pi/README.md) | A standalone CLI that hands Antigravity CLI tasks to pi subagents in herdr panes. Not a pi extension | herdr, plus `pi-herdr-subagents-lite` in the local pi |
@@ -83,7 +83,7 @@ A task table appears in the top-right corner, `alt+t` folds it to one line, and 
 Notes:
 
 - Never pass `-l` to `pi install` for `pi-herdr-subagents-lite`. `-l` writes project settings only, so a child started elsewhere never loads the package.
-- `pi-browser-use-lite` needs its Chrome extension loaded once: run `/chrome status`, load the printed directory in `chrome://extensions`, then run `/chrome authorize on` in every session that should use the tools.
+- `pi-browser-use-lite` needs its Chrome extension loaded once: run `/chrome status`, load the printed directory in `chrome://extensions`, then run `/chrome authorize on` in each session that needs browser access.
 - `agy2pi` installs globally and registers nothing in pi. Without `pi-herdr-subagents-lite` in the local pi, its children cannot write their settlements.
 - A git install only reads the repository root, so it cannot reach a package subdirectory. Published versions come from npm.
 

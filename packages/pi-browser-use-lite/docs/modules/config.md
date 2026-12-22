@@ -1,7 +1,7 @@
 # config
 
-- 配置在 Pi 解析后的 agent 目录下：`pi-browser-use-lite/config.json`。默认截图目录也在同一位置。
-- 工具名必须是 `[a-z][a-z0-9_]{0,31}`，不能撞宿主保留名。
-- 工具开关、截图格式与上限在这里校验并 clamp，下游直接用结果。
-- `guidance.*` 覆盖默认提示文案，加载时校验完。
-- 未知键直接报错；配置写错在启动时炸。
+[配置示例](../../README.zh-CN.md#配置) · [默认值与范围](../../src/config/schema.ts)
+
+- 未知键或错误类型在启动时报告。数值按字段范围限制。
+- 默认入口按 `tools.*.enabled` 开关能力：`chrome_tab` 管标签，`chrome_act` 管导航、输入、等待和求值，`chrome_see` 管读取和日志，`chrome_vision` 管截图，`chrome_cdp` 管原始命令。
+- 旧工具名与 `guidance` 仍会校验，但只有兼容入口使用。禁用某组步骤不等于浏览器沙箱，例如求值也可以读取页面。

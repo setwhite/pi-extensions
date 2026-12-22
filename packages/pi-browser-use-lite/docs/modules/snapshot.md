@@ -9,7 +9,7 @@
 - shadow root 里的元素只有 ref 一条路；selector 走顶层及同源 iframe 的 light tree。
 - 遍历没有节点数上限，`checkVisibility` 每个节点调一次，重页面耗时随节点数线性增长。
 - ref 只在页面存活期间有效。保存控件身份（角色、名称、文本、行键、表单、关键属性）；元素被换掉、虚拟行复用导致身份变化时报 stale。点击前核对命中元素，被遮挡或移动就报错；`type replace` 清空前核对焦点与字段内容未变。每次采集顺手清掉失效 ref；观察型采集发现字段草稿变化时换新 ref，不输出值。
-- 指针动作传 `scroll`，元素不在视口里时先滚到中心；`chrome_see` 不传，读页面不改滚动位置。
+- 指针动作传 `scroll`，元素不在视口里时先滚到中心；读取步骤不传，读页面不改滚动位置。
 - `document.body` 可能是 `null`，这时按空页面返回，不抛。
 - 标签关闭时删基线键。
 - 元素状态并入元素：`type` 与 checked/disabled/selected/expanded/filled 布尔；字段不回传 value，contenteditable 不回传正文，页面正文跳过表单控件与可编辑内容。password 的名称不取 placeholder、正文或输入值，字段名取显式 label、aria 或 placeholder。

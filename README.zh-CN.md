@@ -75,7 +75,7 @@ Record three tasks with todo: write the README, run the tests, tag the release.
 | [pi-web-search-lite](packages/pi-web-search-lite/README.zh-CN.md) | `web_search` 加 `web_fetch`，搜索源与抓取链可配 | 一个搜索源的 key |
 | [pi-todo-lite](packages/pi-todo-lite/README.zh-CN.md) | 角落浮窗里一张有序任务表，不占对话行数 | 无 |
 | [pi-herdr-subagents-lite](packages/pi-herdr-subagents-lite/README.zh-CN.md) | 在 herdr pane 里跑 pi 子代理，结果稍后作为消息回来 | herdr，父会话跑在 herdr pane 里 |
-| [pi-browser-use-lite](packages/pi-browser-use-lite/README.zh-CN.md) | 五个 `chrome_*` 工具，经本地桥驱动你已登录的真实浏览器 | Chromium 系浏览器，手动加载包内扩展 |
+| [pi-browser-use-lite](packages/pi-browser-use-lite/README.zh-CN.md) | 用 `browser` 一次完成开页、操作和读取结果 | Chromium 系浏览器，手动加载包内扩展 |
 | [pi-ask-question-lite](packages/pi-ask-question-lite/README.zh-CN.md) | `ask` 一次问 1–4 题：单选、多选、就地补充。Esc 中止本轮 | 无 |
 | [pi-demand-compact](packages/pi-demand-compact/README.zh-CN.md) | 大工具输入输出与冷会话历史落盘为本地按需文件，到水位线时压缩并生成回读目录 | 无 |
 | [agy2pi](packages/agy2pi/README.zh-CN.md) | 独立 CLI：把 Antigravity CLI 的任务派给跑在 herdr pane 里的 pi 子代理。不是 pi 扩展 | herdr，本机 pi 已安装 `pi-herdr-subagents-lite` |
