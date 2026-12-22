@@ -14,24 +14,26 @@ pi-chrome 有 23 个工具，公共参数在每个工具里重复声明。实现
 
 默认全开，名字不变。按配置注册：可逐个关闭，可改名，可整段替换文案。
 
-**`chrome_act`** — 交互分派器。`action` 必填。共享参数只有 `see`：值为 `chrome_see` 的 `mode`，动作完成后附一次快照；执行器把快照选项随动作一起发给扩展，复用同一次采集。动作已生效后快照失败不把动作判失败，正文写 `snapshot unavailable: <原因>`，`details.snapshotError` 记原因。`batch` 也在整批跑完后附一次。
+**`chrome_act`** — 交互分派器。`action` 必填。共享参数只有 `see`：值为 `chrome_see` 的 `mode` 字符串，或 `{ mode, query, selector, offset, limit }` 对象。动作完成后附一次快照；执行器把快照选项随动作一起发给扩展，复用同一次采集。带 `selector` 时动作后改走独立 `page.snapshot`。动作已生效后快照失败不把动作判失败，正文写 `snapshot unavailable: <原因>`，`details.snapshotError` 记原因。`batch` 也在整批跑完后附一次。
 
 | action | 关键参数 | 行为 |
 |---|---|---|
 | `navigate` | `url`、`init` | 导航并等加载 |
-| `click` | `ref` / `selector` / `x`+`y` | 真实鼠标点击 |
+| `click` | `ref` / `selector` / `label` / `x`+`y` | 真实鼠标点击 |
 | `type` | `text` 或 `key`，可带 `replace`、`per_char` 和可选定位 | 默认整段插入。带定位先点击目标；`key` 在输入后发送；`replace` 先清空，`per_char: true` 逐字符发键 |
 | `fill` | 单个定位 + `value` | 对该字段一次 `Input.insertText` 整体替换 |
 | `press` | `key`，可带可选定位 | 单键或组合键。组合键写成 `Ctrl+A`。带定位先点击目标 |
-| `hover` | `ref` / `selector` / 坐标 | 指针移动 |
-| `drag` | `from`、`to` | 指针拖拽。每端选 `{ ref }`、`{ selector }` 或 `{ x, y }` |
+| `hover` | `ref` / `selector` / `label` / 坐标 | 指针移动 |
+| `drag` | `from`、`to` | 指针拖拽。每端选 `{ ref }`、`{ selector }`、`{ label }` 或 `{ x, y }` |
 | `scroll` | `dy`、`dx`，可选 `ref` / `selector` | 滚动并返回实际位移；不接受 x/y 坐标 |
 | `upload` | `paths`，可选 `ref` / `selector` | 截获 file chooser；不接受 x/y 坐标；目标必须是 `input[type=file]` |
 | `eval` | `js`、`timeout` | 页面求值并等 Promise。默认 30 秒；`timeout` 覆盖求值期限，桥侧多留 2 秒 |
 | `wait` | `kind`、`value`、`timeout` | `kind` 取 `selector` / `expression` / `text` |
 | `batch` | `steps`、`see` | 顺序执行，最多 50 步。步骤与单步用同一组字段，不套 `args`。步骤可带 `optional`，不能再是 `batch`，未写 `tab` 时用顶层的 |
 
-单步动作结果在未传 `see` 时直接附带缩进的变更行（新增元素的 ref 就在行里），省掉一次补读快照；`batch` 的步骤只留判定行和变更计数，不展开每步变更行。`click`、`type`、`fill`、`press` 打开新标签时先等它加载，再把它更新为本会话 target。
+`type`、`fill`、`press` 的可选定位也接受 `label`；`scroll`、`upload` 只接受 `ref` / `selector`。`label` 先查快照，按可访问名称精确、可见文本精确、名称子串、文本子串的顺序找唯一命中；多候选返回候选与 ref，不执行动作；无命中时返回候选列表。
+
+单步动作结果在未传 `see` 时直接附带缩进的变更行（新增元素的 ref 就在行里），省掉一次补读快照；`batch` 的步骤只留判定行和变更计数，不展开每步变更行。`batch` 失败时正文保留已完成步骤结果、已完成数量与失败步骤位置；`optional` 只跳过结果已知的失败，`execution: unknown` 不跳过。`click`、`type`、`fill`、`press` 打开新标签时先等它加载，再把它更新为本会话 target。
 
 **`chrome_see`** — 选快照、日志列表或单条网络请求。快照不带 `logs`、`request` 或 `clear`。`mode` 取 `refs`（默认）、`text`、`changes`。
 
@@ -41,11 +43,11 @@ pi-chrome 有 23 个工具，公共参数在每个工具里重复声明。实现
 | `text` | 标题树在前，正文在后；跨域 iframe 计数写入 hints。带 `query` 按行过滤，带 `offset` / `limit` 分页，截断时末尾给 `[next offset=N]` | 4,000 字符 |
 | `changes` | 只给上次快照之后的差异，不重复页面身份 | 600 字符 |
 
-`changes` 按 ref 配对，比较角色或标签名、可见标签与布尔状态（checked、disabled、selected、expanded、filled）。只报增、删、改。不报位置移动与值变化。整块输出含表头与缩进不超过 600 字符、最多 20 条，超出时截断并在末行注明丢了几条。动作前后的临时基线不推进读取基线；变更计数与变更行共用同一份差异实现，扩展在应答里返回 `{ added, removed, updated, lines? }`。
+`refs` 带 `query` 时，命中的链接元素在元素预算内附 `href`，其他元素不附。每次快照首行给 `tab: <id>`。`changes` 按 ref 配对，比较角色或标签名、可见标签与布尔状态（checked、disabled、selected、expanded、filled）。只报增、删、改。不报位置移动与值变化。整块输出含表头与缩进不超过 600 字符、最多 20 条，超出时截断并在末行注明丢了几条。动作前后的临时基线不推进读取基线；变更计数与变更行共用同一份差异实现，扩展在应答里返回 `{ added, removed, updated, lines? }`。
 
 | 参数 | 作用 |
 |---|---|
-| `query` | 快照按自然语言查找并排序，返回 ref；`mode: text` 按行子串过滤；`logs: network` 时按 URL 子串过滤 |
+| `query` | 不分大小写子串；字符串或非空字符串数组，数组匹配任一关键词，不解析正则。快照查找并排序返回 ref；`mode: text` 按行过滤；`logs: network` 按 URL 过滤 |
 | `offset`、`limit` | 仅 `mode: text`：从正文偏移读一段，默认 `limit` 等于 `output.textChars` |
 | `since` | 仅 `logs: network` 列表：`action` 只给上次动作之后观察到的请求 |
 | `ref` | 深查单个元素 |
@@ -60,7 +62,7 @@ pi-chrome 有 23 个工具，公共参数在每个工具里重复声明。实现
 
 快照隐私：只输出元素类型与布尔状态，不回传输入值、可编辑正文或字段正文；password 的名称不取 placeholder、正文或输入值；页面正文跳过表单控件与可编辑内容；`changes` 不含值；network 摘要滤掉请求/响应体与头。快照保存控件身份，动作前重新核对，元素被替换或用户改动时拒绝执行旧 ref。
 
-**`chrome_tab`** — `action` 取 `list`、`new`、`switch`、`close`。`switch` / `close` 需要非空白 `tab`。`new` 可选 HTTP(S) `url`，等标签加载完成并返回加载后的 id、标题和 URL；`new` 与 `switch` 成功后更新本会话默认 target。`tab` 命中多个标签时报错，列最多 5 个候选。
+**`chrome_tab`** — `action` 取 `list`、`new`、`switch`、`close`。`switch` / `close` 需要非空白 `tab`。`new` 可选 HTTP(S) `url`，等标签加载完成并返回加载后的 id、标题和 URL；`new` 与 `switch` 成功后更新本会话默认 target，并接受共享的 `see`。`list` 首行给 `target: <id|none>`，每行标出 target 与 active；`list` / `close` 不接受 `see`。`tab` 命中多个标签时报错，列最多 5 个候选。
 
 **`chrome_vision`** — 截屏。参数 `full`，加公共的 `tab`。格式取 `screenshot.format`，路径自动生成在 `screenshot.dir` 下。结果只给文件路径，不回传 base64。整页高度超过 4 倍视口时改按屏截，文件名带序号。
 
@@ -73,12 +75,12 @@ pi-chrome 有 23 个工具，公共参数在每个工具里重复声明。实现
 | 工具 | `content` | `details` |
 |---|---|---|
 | `chrome_act` 的交互类 | 判定行（`ok: click e12`、`ok: scroll dy=34`；`type` 不回显输入文本）、非零变更行（`changed: +1 -0 ~2`）、单步未传 `see` 时缩进的变更行、新标签行、可选快照（失败时 `snapshot unavailable: <原因>`） | `{ ok, action, changed?, opened?, snapshot?, snapshotError?, ref? }` |
-| `chrome_act` 的 `batch` | `ok: batch N steps` 与各步结果（步骤不含变更明细行）；超过正文预算时只留完整步骤，随后注明省略步数 | `{ ok, action, steps, failed, truncated? }` |
+| `chrome_act` 的 `batch` | `ok: batch N steps` 与各步结果（步骤不含变更明细行）；有跳过步骤时加 `completed` / `skipped` 行；失败时保留已完成结果、已完成数量与失败位置；超过正文预算时只留完整步骤，随后注明省略步数 | `{ ok, action, steps, completed, skipped, truncated? }` |
 | `chrome_act` 的 `eval`、`wait` | 判定行，接返回值（`eval` 用紧凑 `fitJson` 收进 `output.evalChars`；`wait` 给耗时） | `{ ok, action, value?, truncated? }` |
-| `chrome_see` 快照 | 该 `mode` 的正文 | `{ mode, url, title, elements?, text?, changes?, nextOffset?, truncated? }` |
+| `chrome_see` 快照 | 该 `mode` 的正文，首行 `tab: <id>` | `{ tabId?, mode, url, title, elements?, text?, changes?, nextOffset?, truncated? }` |
 | `chrome_see` 日志列表 | 压行文本，空列表 `no records`，说明 `note: ...` | `{ logs, count }` |
 | `chrome_see` 请求详情 | 紧凑 JSON，按正文预算走 `fitJson` | `{ logs, truncated? }` |
-| `chrome_tab` | `list` 每行一个标签；其余一行结果 | `{ tabs }` 或 `{ result }` |
+| `chrome_tab` | `list` 首行标 target，之后每行一个标签并标出 target / active；其余一行结果 | `{ tabs, targetId? }` 或 `{ result }` |
 | `chrome_vision` | `Saved <path>`，分块时每个文件一行 | `{ path, tiles? }` |
 | `chrome_cdp` | 返回值的紧凑 JSON，超 `output.evalChars` 时与 `eval` 同一套剪法 | `{ result, truncated? }` |
 

@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { BridgeError } from "../../../src/protocol/index.ts";
 import { TOOL_SPECS } from "../../../src/tools/index.ts";
 import { nth } from "../../helpers/nth.ts";
 import { CONFIG, harness, textOf } from "./harness.ts";
@@ -183,7 +184,7 @@ it("AC9: 动作顺带开的新标签在变更行之后报出来", async () => {
 
 	expect(textOf(result).split("\n")).toStrictEqual([
 		"ok: click e9",
-		"opened: +1 8 * 黑猫道 https://s?q=x (next: tab=8)",
+		"opened: +1 8 active 黑猫道 https://s?q=x (next: tab=8)",
 	]);
 	expect(result.details?.opened).toStrictEqual([
 		{ id: 8, active: true, title: "黑猫道", url: "https://s?q=x" },
@@ -348,10 +349,180 @@ it("AC2: optional 的步骤失败不影响后续", async () => {
 
 	expect(result.isError).toBeUndefined();
 	expect(textOf(result)).toContain("step 1 of 2 skipped");
+	expect(textOf(result)).toContain("completed: 1/2; skipped: 1");
+	expect(result.details).toMatchObject({ completed: 1, skipped: 1 });
 	expect(sent.map((item) => item.action)).toStrictEqual([
 		"page.type",
 		"page.click",
 	]);
+});
+
+it("optional 不跳过结果未知的步骤", async () => {
+	const { run, sent } = harness({
+		reply: (action) => {
+			if (action === "page.type")
+				throw new BridgeError("timeout", "type timed out", "unknown");
+			return {};
+		},
+	});
+
+	const result = await run("chrome_act", {
+		action: "batch",
+		steps: [
+			{ action: "type", text: "x", optional: true },
+			{ action: "click", ref: "e3" },
+		],
+	});
+
+	expect(result.isError).toBe(true);
+	expect(result.details?.error).toMatchObject({
+		class: "timeout",
+		execution: "unknown",
+	});
+	expect(textOf(result)).toContain("step 1 of 2 failed");
+	expect(textOf(result)).toContain("completed: 0/2; failed: step 1");
+	expect(sent.map((item) => item.action)).toStrictEqual(["page.type"]);
+});
+
+it("batch 失败时保留已完成步骤和失败位置", async () => {
+	const { run, sent } = harness({
+		reply: (action, params) => {
+			if (action === "page.type" && params.text === "boom")
+				throw new Error("page_error: oops");
+			return {};
+		},
+	});
+
+	const result = await run("chrome_act", {
+		action: "batch",
+		steps: [
+			{ action: "click", ref: "e1" },
+			{ action: "type", text: "boom" },
+			{ action: "click", ref: "e3" },
+		],
+	});
+
+	const lines = textOf(result).split("\n");
+	expect(lines[0]).toBe("page_error: step 2 of 3 failed: oops");
+	expect(lines).toContain("completed: 1/3; failed: step 2");
+	expect(textOf(result)).toContain("ok: click e1");
+	expect(sent.map((item) => item.action)).toStrictEqual([
+		"page.click",
+		"page.type",
+	]);
+});
+
+it("label 唯一命中时先用快照换成 ref 再动作", async () => {
+	const { run, sent } = harness({
+		reply: (action) => {
+			if (action === "page.snapshot")
+				return {
+					mode: "refs",
+					elements: [
+						{ ref: "e5", tag: "button", name: "Save", text: "save" },
+						{ ref: "e6", tag: "button", name: "Cancel", text: "cancel" },
+					],
+				};
+			return {};
+		},
+	});
+
+	const result = await run("chrome_act", {
+		action: "click",
+		label: "SaVe",
+	});
+
+	expect(result.isError).toBeUndefined();
+	expect(nth(sent, 0).action).toBe("page.snapshot");
+	expect(nth(sent, 0).params.query).toBe("SaVe");
+	expect(nth(sent, 1).action).toBe("page.click");
+	expect(nth(sent, 1).params.ref).toBe("e5");
+});
+
+it("label 命中多个时返回候选与 ref，不点击", async () => {
+	const { run, sent } = harness({
+		reply: () => ({
+			mode: "refs",
+			elements: [
+				{ ref: "e1", tag: "button", name: "Save", text: "Save" },
+				{ ref: "e2", tag: "button", name: "Save", text: "Save draft" },
+			],
+		}),
+	});
+
+	const result = await run("chrome_act", {
+		action: "click",
+		label: "save",
+	});
+
+	expect(result.isError).toBe(true);
+	expect(result.details?.error).toMatchObject({ class: "bad_args" });
+	expect(textOf(result)).toContain("matches 2 elements");
+	expect(textOf(result)).toContain('e1 button "Save"');
+	expect(textOf(result)).toContain('e2 button "Save" "Save draft"');
+	expect(sent.map((item) => item.action)).toStrictEqual(["page.snapshot"]);
+});
+
+it("结构化 see 把查询参数交给动作内联快照", async () => {
+	const { run, sent } = harness({
+		reply: () => ({ snapshot: { mode: "refs", elements: [] } }),
+	});
+
+	const result = await run("chrome_act", {
+		action: "click",
+		ref: "e1",
+		see: { mode: "refs", query: ["save", "next"] },
+	});
+
+	expect(result.isError).toBeUndefined();
+	expect(sent).toHaveLength(1);
+	expect(sent[0]?.params.snapshot).toMatchObject({
+		mode: "refs",
+		query: ["save", "next"],
+	});
+});
+
+it("结构化 see 的 selector 改走外部快照", async () => {
+	const { run, sent } = harness({
+		reply: (action) =>
+			action === "page.snapshot"
+				? {
+						mode: "refs",
+						elements: [],
+						summary: "",
+					}
+				: { changed: { added: 0, removed: 0, updated: 0 } },
+	});
+
+	const result = await run("chrome_act", {
+		action: "click",
+		ref: "e1",
+		see: { mode: "text", query: ["a", "b"], selector: "#main" },
+	});
+
+	expect(result.isError).toBeUndefined();
+	expect(sent.map((item) => item.action)).toStrictEqual([
+		"page.click",
+		"page.snapshot",
+	]);
+	expect(nth(sent, 1).params).toMatchObject({
+		mode: "text",
+		query: ["a", "b"],
+		selector: "#main",
+	});
+});
+
+it.each([
+	{ mode: "bad" },
+	{ query: [] },
+	{ query: [1] },
+	{ selector: "  " },
+	{ mode: "refs", offset: 1 },
+])("拒绝非法 see %j，不发命令", async (see) => {
+	const { run, sent } = harness();
+	const result = await run("chrome_act", { action: "click", ref: "e1", see });
+	expect(result.details?.error).toMatchObject({ class: "bad_args" });
+	expect(sent).toStrictEqual([]);
 });
 
 it("AC4: batch 超过 50 步报 bad_args，且不发任何命令", async () => {
@@ -506,7 +677,7 @@ it("缺定位方式时报 bad_args", async () => {
 	const result = await run("chrome_act", { action: "click" });
 
 	expect(textOf(result).split("\n")[0]).toBe(
-		"bad_args: click needs ref, selector or x with y",
+		"bad_args: click needs ref, selector, label or x with y",
 	);
 	expect(sent).toStrictEqual([]);
 });
@@ -523,7 +694,10 @@ it("缺必填参数时在宿主侧报 bad_args，一条命令都不发", async (
 			{ action: "type", key: "" },
 			"bad_args: type key must be a non-empty string",
 		],
-		[{ action: "fill" }, "bad_args: fill needs ref, selector or x with y"],
+		[
+			{ action: "fill" },
+			"bad_args: fill needs ref, selector, label or x with y",
+		],
 		[{ action: "fill", ref: "e1" }, "bad_args: fill value must be a string"],
 		[{ action: "upload" }, "bad_args: upload needs a non-empty paths array"],
 		[
@@ -543,10 +717,13 @@ it("缺必填参数时在宿主侧报 bad_args，一条命令都不发", async (
 			{ action: "wait", kind: "selector", value: "#a", timeout: 0 },
 			"bad_args: wait timeout must be a positive integer, got 0",
 		],
-		[{ action: "click" }, "bad_args: click needs ref, selector or x with y"],
+		[
+			{ action: "click" },
+			"bad_args: click needs ref, selector, label or x with y",
+		],
 		[
 			{ action: "drag", from: { ref: "e1" } },
-			"bad_args: drag to needs ref, selector or x with y",
+			"bad_args: drag to needs ref, selector, label or x with y",
 		],
 	];
 

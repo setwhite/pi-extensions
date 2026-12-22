@@ -17,7 +17,11 @@ interface CaptureModule {
 	) => Promise<{ records: Record<string, unknown>[]; note?: string }>;
 	listNetwork: (
 		tabId: number,
-		options?: { clear?: boolean; query?: string; since?: "action" },
+		options?: {
+			clear?: boolean;
+			query?: string | string[];
+			since?: "action";
+		},
 	) => Promise<{ records: Record<string, unknown>[]; note?: string }>;
 	networkRequest: (
 		tabId: number,
@@ -280,6 +284,11 @@ it("网络列表按 URL 子串过滤，query 与 clear 同时只清命中项", a
 	expect(await capture.listNetwork(7, { query: "nope" })).toMatchObject({
 		records: [],
 	});
+	expect(
+		(await capture.listNetwork(7, { query: ["static", "STATUS"] })).records.map(
+			(record) => record.id,
+		),
+	).toEqual(["r2", "r3"]);
 	expect(
 		(await capture.listNetwork(7, { query: "api", clear: true })).records.map(
 			(record) => record.id,

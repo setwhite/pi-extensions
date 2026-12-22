@@ -50,6 +50,20 @@ export async function createTarget({ sessionKey, url, timeoutMs } = {}) {
 }
 
 /**
+ * 当前活着的会话 target，没有就返回 undefined，不创建标签。
+ * @param {object} params
+ * @param {string} params.sessionKey 会话标识
+ * @returns {Promise<number | undefined>} target 标签 id
+ */
+export async function currentTarget({ sessionKey } = {}) {
+	requireSessionKey(sessionKey);
+	const tabId = await readRecord(TARGET_KEY_PREFIX + sessionKey);
+	return Number.isInteger(tabId) && (await isTarget(sessionKey, tabId))
+		? tabId
+		: undefined;
+}
+
+/**
  * 取本会话的自动化 target。没有活着的 target 时只有 `page.navigate` 会建一个。
  * @param {object} params
  * @param {string} params.sessionKey 会话标识
@@ -61,8 +75,8 @@ export async function targetFor({ sessionKey, action } = {}) {
 	requireSessionKey(sessionKey);
 	if (!action) throw new Error("action is required");
 
-	const tabId = await readRecord(TARGET_KEY_PREFIX + sessionKey);
-	if (await isTarget(sessionKey, tabId)) return tabId;
+	const tabId = await currentTarget({ sessionKey });
+	if (tabId !== undefined) return tabId;
 	if (action !== "page.navigate")
 		throw new Error(
 			`no_target: no automation target for session ${sessionKey}`,

@@ -10,28 +10,117 @@ import {
 	type Snapshot,
 	snapshotText,
 } from "../../format/index.ts";
-import { errorInfo } from "../errors.ts";
+import { classify, errorInfo } from "../errors.ts";
 import {
 	CONTENT_LIMIT,
 	jsonResult,
 	okResult,
 	type ToolResult,
 } from "../result.ts";
+import { SEE_MODES } from "../schema.ts";
 import { call, ExecError, type RunContext, tabParams } from "./common.ts";
 
-/** `chrome_see` 的参数。日志与快照共用。 */
-export interface SeeParams {
-	mode?: "refs" | "text" | "changes";
-	query?: string;
+export type SeeMode = (typeof SEE_MODES)[number];
+export type Query = string | string[];
+
+/** 快照查找参数。字符串值表示只给 mode 的简写。 */
+export interface ObserveInput {
+	mode?: SeeMode;
+	query?: Query;
+	selector?: string;
 	offset?: number;
 	limit?: number;
+}
+
+export type Observe = SeeMode | ObserveInput;
+
+/** `chrome_see` 的参数。日志与快照共用。 */
+export interface SeeParams extends ObserveInput {
 	since?: "action";
 	ref?: string;
-	selector?: string;
 	logs?: "console" | "network";
 	request?: string;
 	clear?: boolean;
 	tab?: string;
+}
+
+/** 校验 `see` 并归一成快照字段；单动作与 batch 预检共用。 */
+export function parseObserve(value: unknown): ObserveInput | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value === "string") {
+		if (!SEE_MODES.some((mode) => mode === value))
+			throw new ExecError(
+				errorInfo("bad_args", `see must be one of ${SEE_MODES.join(", ")}`),
+			);
+		return { mode: value as SeeMode };
+	}
+	if (!isRecord(value))
+		throw new ExecError(
+			errorInfo("bad_args", "see must be a mode or an object"),
+		);
+	const unexpected = Object.keys(value).find(
+		(key) => !["mode", "query", "selector", "offset", "limit"].includes(key),
+	);
+	if (unexpected !== undefined)
+		throw new ExecError(
+			errorInfo("bad_args", `see does not take ${unexpected}`),
+		);
+	const mode = value.mode;
+	if (
+		mode !== undefined &&
+		(typeof mode !== "string" || !SEE_MODES.some((item) => item === mode))
+	)
+		throw new ExecError(
+			errorInfo("bad_args", `see mode must be one of ${SEE_MODES.join(", ")}`),
+		);
+	if (value.query !== undefined) assertQuery(value.query);
+	const selector = value.selector;
+	if (
+		selector !== undefined &&
+		(typeof selector !== "string" || selector.trim() === "")
+	)
+		throw new ExecError(
+			errorInfo("bad_args", "see selector must be a non-empty string"),
+		);
+	if (value.offset !== undefined || value.limit !== undefined) {
+		const offset = value.offset ?? 0;
+		const limit = value.limit ?? 1;
+		if (
+			mode !== "text" ||
+			selector !== undefined ||
+			!Number.isSafeInteger(offset) ||
+			(offset as number) < 0 ||
+			!Number.isSafeInteger(limit) ||
+			(limit as number) < 1
+		)
+			throw new ExecError(
+				errorInfo("bad_args", "use mode=text with offset >= 0 and limit >= 1"),
+			);
+	}
+	return {
+		...(mode === undefined ? {} : { mode: mode as SeeMode }),
+		...(value.query === undefined ? {} : { query: value.query as Query }),
+		...(selector === undefined ? {} : { selector }),
+		...(value.offset === undefined ? {} : { offset: value.offset as number }),
+		...(value.limit === undefined ? {} : { limit: value.limit as number }),
+	};
+}
+
+function assertQuery(query: unknown): asserts query is Query {
+	if (typeof query === "string") return;
+	if (
+		Array.isArray(query) &&
+		query.length > 0 &&
+		query.every((item) => typeof item === "string")
+	)
+		return;
+	throw new ExecError(
+		errorInfo("bad_args", "query must be a string or non-empty string array"),
+	);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** 日志条数不进 details：正文里已经数过。 */
@@ -64,6 +153,7 @@ export async function runSee(
 				errorInfo("bad_args", "use mode=text with offset >= 0 and limit >= 1"),
 			);
 	}
+	if (params.query !== undefined) assertQuery(params.query);
 	const hasSnapshot = [
 		params.mode,
 		params.logs === "network" && !hasRequest ? undefined : params.query,
@@ -84,7 +174,10 @@ export async function runSee(
 
 	const snapshot = await snapshotOf(ctx, params, timeoutMs);
 	const queryOnly =
-		snapshot.mode === "refs" && !!params.query && !snapshot.element;
+		snapshot.mode === "refs" &&
+		params.query !== undefined &&
+		params.query !== "" &&
+		!snapshot.element;
 	return okResult(snapshotText(snapshot, queryOnly), detailsOf(snapshot));
 }
 
@@ -114,12 +207,54 @@ export async function snapshotOf(
 	return withElementBudget(snapshot, ctx.deps.config.output.refsChars);
 }
 
-export function snapshotOptions(
-	ctx: RunContext,
-	mode: NonNullable<SeeParams["mode"]>,
-) {
+export function snapshotOptions(ctx: RunContext, mode: SeeMode) {
 	const { maxElements, textChars } = ctx.deps.config.output;
 	return { mode, maxElements, textChars };
+}
+
+/** 随动作发给扩展的快照参数。带 selector 时改走外部 page.snapshot。 */
+export function observeSnapshotRequest(ctx: RunContext, observe: ObserveInput) {
+	return {
+		...snapshotOptions(ctx, observe.mode ?? "refs"),
+		...(observe.query === undefined ? {} : { query: observe.query }),
+		...(observe.offset === undefined ? {} : { offset: observe.offset }),
+		...(observe.limit === undefined ? {} : { limit: observe.limit }),
+	};
+}
+
+/** 动作或标签切换后附一次快照。动作已成功时，快照失败不反过来判失败。 */
+export async function appendObserve(
+	ctx: RunContext,
+	lines: string[],
+	details: Record<string, unknown>,
+	options: {
+		observe: unknown;
+		tab?: string;
+		response?: Record<string, unknown>;
+	},
+): Promise<void> {
+	const observe = parseObserve(options.observe);
+	if (observe === undefined) return;
+	try {
+		const response = options.response ?? {};
+		if (typeof response.snapshotError === "string")
+			throw new Error(response.snapshotError);
+		const inline =
+			observe.selector === undefined && response.snapshot !== undefined
+				? withElementBudget(
+						response.snapshot as Snapshot,
+						ctx.deps.config.output.refsChars,
+					)
+				: undefined;
+		const snapshot =
+			inline ?? (await snapshotOf(ctx, { ...observe, tab: options.tab }));
+		lines.push("", snapshotText(snapshot));
+		details.snapshot = { mode: observe.mode ?? "refs" };
+	} catch (cause) {
+		const error = cause instanceof ExecError ? cause.info : classify(cause);
+		lines.push(`snapshot unavailable: ${error.message}`);
+		details.snapshotError = error.message;
+	}
 }
 
 /**
@@ -185,6 +320,7 @@ function detailsOf(snapshot: Snapshot): Record<string, unknown> {
 		url: snapshot.url,
 		title: snapshot.title,
 	};
+	if (snapshot.tabId !== undefined) details.tabId = snapshot.tabId;
 	if (snapshot.elements !== undefined) details.elements = snapshot.elements;
 	if (snapshot.text !== undefined) details.text = snapshot.text;
 	if (snapshot.mode === "changes") details.changes = snapshot.changes;

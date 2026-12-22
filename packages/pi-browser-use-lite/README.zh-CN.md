@@ -1,3 +1,9 @@
+> **0.13.0 破坏性变更**：默认入口只注册 `browser`。先更新并重载同版本的 Chrome 伴侣扩展，再执行 `/chrome authorize on`。用 `/chrome status` 检查连接。
+>
+> 一次最多顺序执行 50 步。例如 `browser({steps:[{open:"https://example.org"},{read:""}]})`。用 `{read:"价格"}` 查控件和匹配行，用 `{text:""}` 读正文。输入并提交可写成 `{type:"pi",at:"搜索",key:"Enter"}`。失败时先看已完成步数，避免重复操作。
+>
+> 下文的五个 `chrome_*` 工具、工具改名和 guidance 仅适用于兼容入口 `src/extension/legacy.ts`。需要时用它替代默认入口，不要同时加载。默认入口仍按 `tools.*.enabled` 开关各组能力。
+
 # pi-browser-use-lite
 
 五个 `chrome_*` 工具，通过本地桥驱动你已登录的浏览器。
@@ -56,26 +62,26 @@ pi install npm:pi-browser-use-lite
 | 动作 | 主要字段 | 行为 |
 |---|---|---|
 | `navigate` | `url`，可选 `init` | 导航并等待加载。 |
-| `click` | `ref` / `selector` / `x`+`y` | 受信任鼠标点击。 |
-| `hover` | `ref` / `selector` / `x`+`y` | 移动指针。 |
+| `click` | `ref` / `selector` / `label` / `x`+`y` | 受信任鼠标点击。 |
+| `hover` | `ref` / `selector` / `label` / `x`+`y` | 移动指针。 |
 | `type` | `text` 或 `key`，可选定位、`replace`、`per_char` | 插入文本或发键；给了定位先点击。 |
 | `fill` | 定位 + `value` | 对该字段一次 `Input.insertText` 整体替换。 |
 | `press` | `key`，可选定位 | 发单键或组合键，例如 `Ctrl+A`。 |
-| `drag` | `from`、`to` | 在两个 ref、selector 或坐标之间拖动。 |
+| `drag` | `from`、`to` | 在两个定位或坐标之间拖动。 |
 | `scroll` | `dx`、`dy`，可选 `ref` / `selector` | 滚动并报告实际位移，不接受坐标。 |
 | `upload` | `paths`，可选 `ref` / `selector` | 给 `input[type=file]` 设置文件，不接受坐标。 |
 | `eval` | `js`，可选 `timeout` | 页面求值并等 Promise，默认 30 秒。 |
 | `wait` | `kind`、`value`，可选 `timeout` | 等待 `selector`、`expression` 或 `text`，默认 15 秒。 |
 | `batch` | `steps` | 顺序执行 1–50 个单步；步骤继承 `tab`，可带 `optional`，不能嵌套 `batch`。 |
 
-共享参数 `see` 在动作后附一次快照：`refs`、`text` 或 `changes`。不传 `see` 时，单步动作会把变更行（含新 ref）直接附在结果后；batch 步骤只留变更计数行。整批共用 30 秒期限；可选的失败步骤会跳过，结果未知的步骤不会跳过。点击、输入、填充和按键打开的新标签会先等加载，再成为会话 target。
+定位支持 `ref`、`selector`、`label` 或 `x`+`y`（`scroll` 与 `upload` 不接受坐标）。`label` 按可访问名称或可见文本匹配，优先精确命中；多候选时返回候选与 ref，不执行动作。共享参数 `see` 在动作后附一次快照，接受模式字符串或 `{ mode, query, selector, offset, limit }`；带 `selector` 时动作后另取一次快照。不传 `see` 时，单步动作会把变更行（含新 ref）直接附在结果后；batch 步骤只留变更计数行。整批共用 30 秒期限；可选的失败步骤会跳过，结果未知的步骤不会跳过。batch 失败会报告已完成步骤与失败位置，并保留已完成结果。点击、输入、填充和按键打开的新标签会先等加载，再成为会话 target。
 
 ### chrome_see
 
 | 参数 | 说明 |
 |---|---|
 | `mode` | `refs`（默认）、`text` 或 `changes`。 |
-| `query` | 匹配控件并附正文摘录；`mode: text` 按行过滤正文；network 过滤 URL。 |
+| `query` | 不分大小写子串，数组匹配任一关键词。匹配控件并附正文摘录；`mode: text` 按行过滤正文；network 过滤 URL。 |
 | `offset`、`limit` | 在 `mode: text` 分页读正文；截断时末尾给下一个偏移。 |
 | `ref`、`selector` | 深查单个元素。 |
 | `logs` | `console` 或 `network`，不能和快照字段一起传。 |
@@ -85,13 +91,13 @@ pi install npm:pi-browser-use-lite
 
 日志列表是纯文本，一条记录一行：控制台为 `level text`，网络为 `id status method shortUrl [耗时] [redirected]`。空列表输出 `no records`；扩展说明另起 `note:` 行。超过正文预算时保留较新的记录，首行注明省略了多少条旧记录。
 
-`refs` 覆盖开放的 shadow root 和最多三层同源 iframe。导航后重新获取 ref。快照只显示状态，不回显输入值；`type` 不回显文本。
+`refs` 覆盖开放的 shadow root 和最多三层同源 iframe。导航后重新获取 ref。带 `query` 时命中的链接在现有元素预算内附 `href`，其他元素不附。快照只显示状态，不回显输入值；`type` 不回显文本。每次快照首行给出 `tab` id。
 
 请求详情、`eval` 返回值和 `chrome_cdp` 结果是紧凑 JSON。超预算时先缩短长字符串，再丢弃数组旧项并在根对象加 `_truncated`。
 
 ### chrome_tab
 
-`action` 取 `list`、`new`、`switch`、`close`。`switch` 和 `close` 需要非空白 `tab`；`new` 可选绝对 HTTP(S) `url`，等加载并返回加载后的标签。
+`action` 取 `list`、`new`、`switch`、`close`。`switch` 和 `close` 需要非空白 `tab`；`new` 可选绝对 HTTP(S) `url`，等加载并返回加载后的标签。`new` 和 `switch` 接受 `see`。`list` 首行给出会话 target，每行标出 target 与活动标签。
 
 ### chrome_vision
 

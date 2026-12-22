@@ -19,7 +19,8 @@ it("list 每行一个标签", async () => {
 	const result = await run("chrome_tab", { action: "list" });
 
 	expect(textOf(result).split("\n")).toStrictEqual([
-		"12 * Issues https://github.com/pi/issues",
+		"target: none",
+		"12 active Issues https://github.com/pi/issues",
 		"13 Issue 7 https://github.com/pi/issues/7",
 		"14 Docs https://pi.dev/docs",
 	]);
@@ -61,7 +62,7 @@ it("AC7: tab 命中两个时返回 tab_ambiguous 并列出两个候选", async (
 	const lines = textOf(result).split("\n");
 	expect(lines[0]).toBe('tab_ambiguous: tab "issues" matches 2 tabs');
 	expect(lines[1]).toMatch(/^hint: /);
-	expect(textOf(result)).toContain("12 * Issues");
+	expect(textOf(result)).toContain("12 active Issues");
 	expect(textOf(result)).toContain("13 Issue 7");
 	expect(textOf(result)).not.toContain("14 Docs");
 	expect(result.details?.error).toMatchObject({ class: "tab_ambiguous" });
@@ -119,6 +120,58 @@ it("switch 失败时不改默认 target", async () => {
 
 	expect(result.details?.error).toMatchObject({ class: "page_error" });
 	expect(target.get()).toBe(12);
+});
+
+it("new 和 switch 成功后附结构化 see，list 与 close 拒绝 see", async () => {
+	const { run, sent, target } = harness({
+		reply: (action) => {
+			if (action === "tab.list") return { tabs: TABS };
+			if (action === "tab.activate")
+				return { id: 14, title: "Docs", url: "https://pi.dev/docs" };
+			if (action === "tab.new")
+				return { id: 21, url: "https://new", title: "New" };
+			if (action === "page.snapshot")
+				return { mode: "refs", url: "https://new", elements: [] };
+			return {};
+		},
+	});
+
+	const opened = await run("chrome_tab", {
+		action: "new",
+		url: "https://new",
+		see: { mode: "refs", query: ["a", "b"] },
+	});
+	expect(opened.isError).toBeUndefined();
+	expect(target.get()).toBe(21);
+	expect(sent.map((item) => item.action)).toStrictEqual([
+		"tab.new",
+		"page.snapshot",
+	]);
+	expect(sent[1]?.params).toMatchObject({
+		mode: "refs",
+		query: ["a", "b"],
+	});
+	expect(opened.details?.snapshot).toStrictEqual({ mode: "refs" });
+
+	const switched = await run("chrome_tab", {
+		action: "switch",
+		tab: "14",
+		see: "text",
+	});
+	expect(switched.isError).toBeUndefined();
+	expect(sent.at(-1)?.action).toBe("page.snapshot");
+	expect(sent.at(-1)?.params).toMatchObject({ mode: "text" });
+
+	const before = sent.length;
+	for (const action of ["list", "close"] as const) {
+		const rejected = await run("chrome_tab", {
+			action,
+			...(action === "close" ? { tab: "14" } : {}),
+			see: "refs",
+		});
+		expect(rejected.details?.error).toMatchObject({ class: "bad_args" });
+	}
+	expect(sent).toHaveLength(before);
 });
 
 it("AC15: new 成功后记下 target", async () => {

@@ -447,16 +447,34 @@
 		return state;
 	}
 
-	function readElement(element, record, light, observe) {
+	function hrefOf(element, record) {
+		const raw = element.getAttribute?.("href");
+		if (!raw) return undefined;
+		try {
+			const base =
+				record.doc?.baseURI ??
+				(typeof location !== "undefined" ? location.href : "");
+			return compact(base ? new URL(raw, base).href : raw, 240);
+		} catch {
+			return compact(raw, 240);
+		}
+	}
+
+	function readElement(element, record, light, observe, hrefs) {
 		const tag = element.tagName.toLowerCase();
+		const role = roleOf(element);
 		const text = compact(staticText(element), TEXT_LIMIT);
 		const out = {
 			ref: refFor(element, record, observe),
 			tag,
-			role: roleOf(element),
+			role,
 			name: nameOf(element, text),
 			text,
 		};
+		if (hrefs && (role === "link" || tag === "a")) {
+			const href = hrefOf(element, record);
+			if (href) out.href = href;
+		}
 		if (record.frame) out.frame = record.frame;
 		if (!light) out.rect = rectInTop(element, record);
 		return Object.assign(out, fieldState(element));
@@ -496,7 +514,9 @@
 					text: compact(staticText(child), TEXT_LIMIT),
 				});
 			if (isInteractive(child))
-				ctx.elements.push(readElement(child, record, ctx.light, ctx.observe));
+				ctx.elements.push(
+					readElement(child, record, ctx.light, ctx.observe, ctx.hrefs),
+				);
 			if (isEditable(child)) continue;
 			if (child.shadowRoot)
 				walkChildren(child.shadowRoot, doc, depth, record, ctx, frames);
@@ -572,6 +592,7 @@
 			lines: options.lines,
 			main: options.main === true,
 			observe: options.observe ?? !light,
+			hrefs: options.hrefs === true,
 		};
 		const parts = wantsText ? [] : null;
 		const topRecord = docRecord(document);

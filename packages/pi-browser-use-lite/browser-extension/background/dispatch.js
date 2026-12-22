@@ -37,6 +37,7 @@ import {
 	cleanupAutomation,
 	closeSessionTab,
 	createTarget,
+	currentTarget,
 	switchTarget,
 	targetFor,
 } from "./target.js";
@@ -99,7 +100,10 @@ export const routes = new Map([
 	],
 	[
 		"tab.list",
-		async ({ sessionKey } = {}) => ({ tabs: await listTabs({ sessionKey }) }),
+		async ({ sessionKey } = {}) => ({
+			tabs: await listTabs({ sessionKey }),
+			targetId: (await currentTarget({ sessionKey })) ?? null,
+		}),
 	],
 	[
 		"tab.new",

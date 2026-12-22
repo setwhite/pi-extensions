@@ -13,4 +13,4 @@
 - 挂不上调试器不抛错，导航与动作照常，原因由 `logs` 的 `note` 带回。
 - 请求体在事件里截断，响应体只在单条详情时取。有文本体就写对应的 `requestBodyTruncated` 或 `responseBodyTruncated`：原文超过 200,000 字符为 true，否则为 false。没有文本体不写标记。CDP 在重定向各跳复用同一个 id，因此中间跳用独立的日志 id，原 id 留给最终响应。
 - 网络列表只回摘要字段 `id`、`method`、`url`、`status`、`durationMs`，`redirected` 仅在 true 时出现；滤掉 body、header 等字段，请求体、响应体与请求头只在单条详情里保留。
-- `query` 按 URL 子串不分大小写过滤。`clear` 无 `query` 清空全部并清起点表；带 `query` 只删命中项，未命中请求与起点保留。
+- `query` 按 URL 子串不分大小写过滤，字符串或非空字符串数组；数组命中任一关键词。`clear` 无 `query` 清空全部并清起点表；带 `query` 只删命中项，未命中请求与起点保留。

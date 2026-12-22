@@ -10,5 +10,6 @@
 - `forgetClosedWindow` 在用户关掉窗口后清掉对应接管记录；target 若已失效一并清掉，已切回本会话窗口的 target 保留。
 - `trackedTabIds()` 只包含所有会话的 target 标签；候选按“窗口含受控标签”排除，防止两个会话控制同一个窗口。
 - `isTabControlled` 判断标签是否仍受任何会话控制：是 target，或在任何会话的自动化窗口或接管窗口里。日志释放用它决定能不能摘调试器。
+- `currentTarget` 只读现有且仍有效的会话 target，不创建标签；`targetFor` 复用它。`tab.list` 通过 `currentTarget` 返回 `targetId`，宿主只在这一处决定 target 标记。
 - 台账只记本会话建的标签，清理不碰用户的标签；接管窗口单独存，清理时释放并报告 `releasedWindow` 供摘调试器与日志，但永远不关。`closeOwnTabs` 为 false 时只清台账。
 - 会话结束时由宿主发 `automation.cleanup`；只在本会话建过 target 或扩展连着时才发。`reload` 交还 target 时不清理标签。

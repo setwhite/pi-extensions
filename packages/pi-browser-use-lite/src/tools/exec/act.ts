@@ -5,12 +5,12 @@
 
 import {
 	changedLine,
+	elementCandidatesText,
 	errorText,
 	fitJson,
 	openedLine,
 	type Snapshot,
 	shortUrl,
-	snapshotText,
 	valueText,
 } from "../../format/index.ts";
 import {
@@ -42,13 +42,19 @@ import {
 	tabParams,
 	targetIdOf,
 } from "./common.ts";
-import { snapshotOf, snapshotOptions, withElementBudget } from "./see.ts";
+import {
+	appendObserve,
+	type Observe,
+	observeSnapshotRequest,
+	parseObserve,
+	snapshotOptions,
+} from "./see.ts";
 
 /** `chrome_act` 的参数。字段名按 SPEC-0001 的动作表。 */
 export interface ActParams {
 	action: string;
 	tab?: string;
-	see?: "refs" | "text" | "changes";
+	see?: Observe;
 	[key: string]: unknown;
 }
 
@@ -60,6 +66,7 @@ interface BatchStep {
 type Locator =
 	| { ref: string }
 	| { selector: string }
+	| { label: string }
 	| { x: number; y: number };
 
 /** 一步的动作计划：发哪条命令、带什么参数、判定行怎么写、超时多少。 */
@@ -88,8 +95,10 @@ async function runOne(
 	params: ActParams,
 	showDiff = true,
 ): Promise<ToolResult> {
+	const observe = parseObserve(params.see);
 	const plan = await planOf(ctx, params);
-	if (params.see) plan.params.snapshot = snapshotOptions(ctx, params.see);
+	if (observe !== undefined && observe.selector === undefined)
+		plan.params.snapshot = observeSnapshotRequest(ctx, observe);
 	const result = await call(ctx, plan.command, plan.params, plan.timeoutMs);
 	if (plan.recordsTarget) {
 		const id = targetIdOf(result);
@@ -111,7 +120,7 @@ async function runOne(
 		isRecord(response.snapshot) &&
 		response.snapshot.changes !== undefined;
 	if (changed && (changed.added || changed.removed || changed.updated)) {
-		if (!snapshotChanges && params.see !== "changes")
+		if (!snapshotChanges && observe?.mode !== "changes")
 			lines.push(changedLine(changed));
 		// 单步动作已经拿到变更行，直接给出新增元素的 ref，省掉一次 chrome_see。
 		if (showDiff && params.see === undefined) {
@@ -151,7 +160,11 @@ async function runOne(
 	if (value !== undefined) details.value = value;
 	if (evalTruncated) details.truncated = true;
 	if (plan.ref !== undefined) details.ref = plan.ref;
-	await appendSnapshot(ctx, lines, details, params, response);
+	await appendObserve(ctx, lines, details, {
+		observe: params.see,
+		tab: params.tab,
+		response,
+	});
 	return okResult(lines.join("\n"), details);
 }
 
@@ -196,7 +209,8 @@ async function runSteps(
 	const { deadline } = batch;
 	const done: string[] = [];
 	let truncated = false;
-	let failed = 0;
+	let completed = 0;
+	let skipped = 0;
 	function outputAfter(header: string) {
 		let remaining = CONTENT_LIMIT - header.length - CLIP_NOTE_RESERVE;
 		const lines: string[] = [];
@@ -212,44 +226,81 @@ async function runSteps(
 		}
 		return lines.join("\n");
 	}
-	function failure(info: ReturnType<typeof errorInfo>) {
-		return new ExecError(info, outputAfter(errorText(info)));
+	function failure(
+		info: ReturnType<typeof errorInfo>,
+		detail?: string,
+		progressLine?: string,
+	) {
+		const summary = [progressLine, detail].filter(
+			(part): part is string => part !== undefined && part !== "",
+		);
+		const header =
+			summary.length === 0
+				? errorText(info)
+				: `${errorText(info)}\n${summary.join("\n")}`;
+		const progress = outputAfter(header);
+		const extra = [progressLine, progress, detail]
+			.filter((part): part is string => part !== undefined && part !== "")
+			.join("\n");
+		return new ExecError(info, extra === "" ? undefined : extra);
 	}
 	for (const [index, step] of steps.entries()) {
 		const remaining = deadline - Date.now();
 		const where = `step ${index + 1} of ${steps.length}`;
+		const progressLine = `completed: ${completed}/${steps.length}; failed: step ${index + 1}`;
 		if (remaining <= 0)
 			throw failure(
 				errorInfo("timeout", `batch ran out of its budget at ${where}`),
+				undefined,
+				progressLine,
 			);
 		try {
 			const result = await runOne(batch, step.params, false);
 			done.push(textOf(result));
+			completed += 1;
 			if (result.details?.truncated) truncated = true;
 		} catch (cause) {
 			const info = cause instanceof ExecError ? cause.info : classify(cause);
+			const detail = cause instanceof ExecError ? cause.extra : undefined;
 			if (
 				step.optional === true &&
 				info.execution !== "unknown" &&
 				!batch.signal?.aborted
 			) {
-				failed += 1;
-				done.push(`${where} skipped: ${info.class}: ${info.message}`);
+				skipped += 1;
+				done.push(
+					[
+						`${where} skipped: ${info.class}: ${info.message}`,
+						...(info.hint === "" ? [] : [`  hint: ${info.hint}`]),
+						...(detail === undefined ? [] : [detail]),
+					].join("\n"),
+				);
 				continue;
 			}
-			throw failure({ ...info, message: `${where} failed: ${info.message}` });
+			throw failure(
+				{ ...info, message: `${where} failed: ${info.message}` },
+				detail,
+				progressLine,
+			);
 		}
 	}
-	const header = `ok: batch ${steps.length} steps`;
+	const header =
+		skipped === 0
+			? `ok: batch ${steps.length} steps`
+			: `ok: batch ${steps.length} steps\ncompleted: ${completed}/${steps.length}; skipped: ${skipped}`;
 	const lines = [header, outputAfter(header)];
 	const details: Record<string, unknown> = {
 		ok: true,
 		action: "batch",
 		steps: steps.length,
-		failed,
+		completed,
+		skipped,
 	};
 	if (truncated) details.truncated = true;
-	await appendSnapshot(batch, lines, details, params);
+	await appendObserve(batch, lines, details, {
+		observe: params.see,
+		tab: params.tab,
+	});
 	return okResult(lines.join("\n"), details);
 }
 
@@ -304,33 +355,6 @@ function assertFields(params: ActParams): void {
 	throw badArgs(`${action} does not take ${unexpected}`, hint);
 }
 
-/** 动作之后附一次快照。单动作与 `batch` 共用这一份：正文顺序与 details 形状都只有一处。 */
-async function appendSnapshot(
-	ctx: RunContext,
-	lines: string[],
-	details: Record<string, unknown>,
-	params: ActParams,
-	response: Record<string, unknown> = {},
-): Promise<void> {
-	try {
-		if (typeof response.snapshotError === "string")
-			throw new Error(response.snapshotError);
-		if (params.see === undefined) return;
-		const snapshot = response.snapshot
-			? withElementBudget(
-					response.snapshot as Snapshot,
-					ctx.deps.config.output.refsChars,
-				)
-			: await snapshotOf(ctx, { mode: params.see, tab: params.tab });
-		lines.push("", snapshotText(snapshot));
-		details.snapshot = { mode: params.see };
-	} catch (cause) {
-		const error = cause instanceof ExecError ? cause.info : classify(cause);
-		lines.push(`snapshot unavailable: ${error.message}`);
-		details.snapshotError = error.message;
-	}
-}
-
 /** 参数失败的构造点。类别与 hint 走同一条路，信封形状与其它失败一致。 */
 function badArgs(message: string, hint = ERROR_HINTS.bad_args): ExecError {
 	return new ExecError({ class: "bad_args", message, hint });
@@ -344,6 +368,7 @@ function badArgs(message: string, hint = ERROR_HINTS.bad_args): ExecError {
 function assertArgs(params: ActParams): void {
 	assertTabParam(params.tab);
 	assertFields(params);
+	parseObserve(params.see);
 	switch (params.action) {
 		case "navigate":
 			requiredText(params.url, "navigate url");
@@ -421,6 +446,8 @@ function assertTabParam(tab: unknown): void {
 function rejectCoordinateTarget(input: ActParams, where: string): void {
 	if (input.x !== undefined || input.y !== undefined)
 		throw badArgs(`${where} takes ref or selector, not x/y`);
+	if (input.label !== undefined)
+		throw badArgs(`${where} takes ref or selector, not label`);
 }
 
 /** 必填的非空字符串。`url`、`js`、路径这类值只有空白等于没写。 */
@@ -481,7 +508,12 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 		}
 		case "click":
 		case "hover": {
-			const target = targetOf(params, params.action);
+			const target = await resolveTarget(
+				ctx,
+				tab,
+				targetOf(params, params.action),
+				limit,
+			);
 			const clicking = params.action === "click";
 			const extra = clicking ? opened : {};
 			return {
@@ -493,7 +525,12 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 			};
 		}
 		case "type": {
-			const target = optionalTargetOf(params, "type");
+			const target = await resolveOptionalTarget(
+				ctx,
+				tab,
+				optionalTargetOf(params, "type"),
+				limit,
+			);
 			return {
 				command: "page.type",
 				params: {
@@ -510,7 +547,7 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 			};
 		}
 		case "fill": {
-			const field = fillFieldOf(params);
+			const field = await fillFieldOf(ctx, tab, params, limit);
 			return {
 				command: "page.fill",
 				params: { ...tab, fields: [field], ...opened },
@@ -519,7 +556,12 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 			};
 		}
 		case "press": {
-			const target = optionalTargetOf(params, "press");
+			const target = await resolveOptionalTarget(
+				ctx,
+				tab,
+				optionalTargetOf(params, "press"),
+				limit,
+			);
 			return {
 				command: "page.key",
 				params: { ...tab, ...target, key: params.key, ...opened },
@@ -528,8 +570,18 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 			};
 		}
 		case "drag": {
-			const from = targetOf(params.from, "drag from");
-			const to = targetOf(params.to, "drag to");
+			const from = await resolveTarget(
+				ctx,
+				tab,
+				targetOf(params.from, "drag from"),
+				limit,
+			);
+			const to = await resolveTarget(
+				ctx,
+				tab,
+				targetOf(params.to, "drag to"),
+				limit,
+			);
 			return {
 				command: "page.drag",
 				params: { ...tab, from, to, steps: config.input.dragSteps },
@@ -542,7 +594,12 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 				command: "page.scroll",
 				params: {
 					...tab,
-					...optionalTargetOf(params, "scroll"),
+					...(await resolveOptionalTarget(
+						ctx,
+						tab,
+						optionalTargetOf(params, "scroll"),
+						limit,
+					)),
 					dx: params.dx ?? 0,
 					dy: params.dy ?? 0,
 					steps: config.input.scrollSteps,
@@ -555,7 +612,12 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 				command: "page.upload",
 				params: {
 					...tab,
-					...optionalTargetOf(params, "upload"),
+					...(await resolveOptionalTarget(
+						ctx,
+						tab,
+						optionalTargetOf(params, "upload"),
+						limit,
+					)),
 					paths: params.paths,
 					timeoutMs: limit,
 				},
@@ -598,8 +660,18 @@ function unknownAction(action: string): ExecError {
 }
 
 /** 单字段填充：收成扩展的 fields 一项。 */
-function fillFieldOf(params: ActParams): Record<string, unknown> {
-	const target = targetOf(params, "fill");
+async function fillFieldOf(
+	ctx: RunContext,
+	tab: Record<string, unknown>,
+	params: ActParams,
+	timeoutMs: number,
+): Promise<Record<string, unknown>> {
+	const target = await resolveTarget(
+		ctx,
+		tab,
+		targetOf(params, "fill"),
+		timeoutMs,
+	);
 	if (typeof params.value !== "string")
 		throw badArgs("fill value must be a string", INPUT_HINTS.fill);
 	return { ...target, value: params.value };
@@ -608,7 +680,7 @@ function fillFieldOf(params: ActParams): Record<string, unknown> {
 /** 没写定位字段返回 undefined；写了就只接受一个完整定位。 */
 function optionalTargetOf(input: unknown, where: string): Locator | undefined {
 	if (!isRecord(input)) throw badArgs(`${where} needs an object`);
-	const keys = ["ref", "selector", "x", "y"];
+	const keys = ["ref", "selector", "label", "x", "y"];
 	return keys.some((key) => input[key] !== undefined)
 		? targetOf(input, where)
 		: undefined;
@@ -617,13 +689,18 @@ function optionalTargetOf(input: unknown, where: string): Locator | undefined {
 /** 一次只能用一个定位方式；坐标必须成对。 */
 function targetOf(input: unknown, where: string): Locator {
 	if (isRecord(input)) {
-		const { ref, selector, x, y } = input;
+		const { ref, selector, label, x, y } = input;
 		if (x === undefined && y === undefined) {
-			if (nonEmpty(ref) && selector === undefined) return { ref };
-			if (nonEmpty(selector) && ref === undefined) return { selector };
+			if (nonEmpty(ref) && selector === undefined && label === undefined)
+				return { ref };
+			if (nonEmpty(selector) && ref === undefined && label === undefined)
+				return { selector };
+			if (nonEmpty(label) && ref === undefined && selector === undefined)
+				return { label };
 		} else if (
 			ref === undefined &&
 			selector === undefined &&
+			label === undefined &&
 			typeof x === "number" &&
 			Number.isFinite(x) &&
 			typeof y === "number" &&
@@ -632,12 +709,89 @@ function targetOf(input: unknown, where: string): Locator {
 			return { x, y };
 		}
 	}
-	throw badArgs(`${where} needs ref, selector or x with y`);
+	throw badArgs(`${where} needs ref, selector, label or x with y`);
+}
+
+async function resolveOptionalTarget(
+	ctx: RunContext,
+	tab: Record<string, unknown>,
+	target: Locator | undefined,
+	timeoutMs: number,
+): Promise<Locator | undefined> {
+	return target === undefined
+		? undefined
+		: await resolveTarget(ctx, tab, target, timeoutMs);
+}
+
+/** label 先按可访问名称和可见文本找，唯一命中才换成 ref。 */
+async function resolveTarget(
+	ctx: RunContext,
+	tab: Record<string, unknown>,
+	target: Locator,
+	timeoutMs: number,
+): Promise<Locator> {
+	if (!("label" in target)) return target;
+	const snapshot = (await call(
+		ctx,
+		"page.snapshot",
+		{
+			...tab,
+			...snapshotOptions(ctx, "refs"),
+			query: target.label,
+		},
+		timeoutMs,
+	)) as Snapshot;
+	const elements = (snapshot.elements ?? []).filter(
+		(element) => typeof element.ref === "string" && element.ref !== "",
+	);
+	const needle = normalizeLabel(target.label);
+	const name = (element: (typeof elements)[number]) =>
+		normalizeLabel(element.name);
+	const text = (element: (typeof elements)[number]) =>
+		normalizeLabel(element.text);
+	const matches = [
+		elements.filter((element) => name(element) === needle),
+		elements.filter((element) => text(element) === needle),
+		elements.filter((element) => name(element).includes(needle)),
+		elements.filter((element) => text(element).includes(needle)),
+	].find((tier) => tier.length > 0);
+	const only = matches?.length === 1 ? matches[0] : undefined;
+	if (only !== undefined) return { ref: only.ref };
+	if (matches !== undefined)
+		throw new ExecError(
+			{
+				...errorInfo(
+					"bad_args",
+					`label "${target.label}" matches ${matches.length} elements; pass ref`,
+				),
+				hint: "pass the ref of the intended control",
+			},
+			elementCandidatesText(matches),
+		);
+	const fallback = (await call(
+		ctx,
+		"page.snapshot",
+		{ ...tab, ...snapshotOptions(ctx, "refs") },
+		timeoutMs,
+	)) as Snapshot;
+	const candidates = elementCandidatesText(fallback.elements ?? []);
+	throw new ExecError(
+		{
+			...errorInfo("bad_args", `label "${target.label}" matched no element`),
+			hint: "check the label or pass ref",
+		},
+		candidates === "" ? undefined : candidates,
+	);
+}
+
+function normalizeLabel(value: string | undefined): string {
+	return (value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
 function targetLabel(locator: Locator): string {
 	if ("ref" in locator) return locator.ref;
 	if ("selector" in locator) return `selector=${locator.selector}`;
+	if ("label" in locator) return `label=${locator.label}`;
 	return `x=${locator.x} y=${locator.y}`;
 }
 

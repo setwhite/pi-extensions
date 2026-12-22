@@ -226,16 +226,23 @@ export function valueText(value: unknown): string {
 	return JSON.stringify(value) ?? "null";
 }
 
-/** 标签页清单：每行 `<id> <*|> [组名] <标题> <url>`。 */
-export function tabsText(tabs: readonly TabInfo[]): string {
+/** 标签页清单：首行标 target，之后每行 `<id> [target] [active] <标题> <url>`。 */
+export function tabsText(tabs: readonly TabInfo[], targetId?: number): string {
+	const lines = [`target: ${targetId === undefined ? "none" : targetId}`];
 	// 空列表不能回空字符串：模型会把「没有标签」读成「工具没输出」。
-	if (tabs.length === 0) return "no tabs in this session yet";
-	return tabs.map(tabLine).join("\n");
+	if (tabs.length === 0) {
+		lines.push("no tabs in this session yet");
+		return lines.join("\n");
+	}
+	lines.push(
+		...tabs.map((tab) => tabLine(tab, { target: tab.id === targetId })),
+	);
+	return lines.join("\n");
 }
 
 /** 候选列表：最多 `limit` 行，被截断时首行注明总数。 */
 export function candidatesText(tabs: readonly TabInfo[], limit = 5): string {
-	const shown = tabs.slice(0, limit).map(tabLine);
+	const shown = tabs.slice(0, limit).map((tab) => tabLine(tab));
 	if (tabs.length <= limit) return shown.join("\n");
 	return [
 		`showing ${limit} of ${tabs.length} candidates:`,
@@ -245,6 +252,7 @@ export function candidatesText(tabs: readonly TabInfo[], limit = 5): string {
 
 /** 一条页面快照里执行器用到的字段。扩展侧的形状见 background/page/snapshot.js。 */
 export interface Snapshot {
+	tabId?: number;
 	mode: string;
 	url?: string;
 	title?: string;
@@ -266,6 +274,7 @@ export interface SnapshotElement {
 	role?: string;
 	name?: string;
 	text?: string;
+	href?: string;
 	type?: string;
 	frame?: string;
 	checked?: boolean;
@@ -274,6 +283,19 @@ export interface SnapshotElement {
 	expanded?: boolean;
 	filled?: boolean;
 	rect?: { x: number; y: number; width: number; height: number };
+}
+
+/** 候选元素列表：最多 `limit` 行，被截断时首行注明总数。 */
+export function elementCandidatesText(
+	elements: readonly SnapshotElement[],
+	limit = 5,
+): string {
+	const shown = elements.slice(0, limit).map(elementLine);
+	if (elements.length <= limit) return shown.join("\n");
+	return [
+		`showing ${limit} of ${elements.length} candidates:`,
+		...shown.map((line) => `  ${line}`),
+	].join("\n");
 }
 
 /** 元素块的表头。预算按渲染后的整块算，所以表头与换行也要计入。 */
@@ -301,6 +323,7 @@ export function limitElements(
 /** 快照的正文：页面身份、摘要、标题树、元素状态、hints、变更，最后是正文或深查结果。 */
 export function snapshotText(snapshot: Snapshot, queryOnly = false): string {
 	const lines: string[] = [];
+	if (snapshot.tabId !== undefined) lines.push(`tab: ${snapshot.tabId}`);
 	if (!queryOnly && snapshot.mode !== "changes") {
 		if (snapshot.url !== undefined && snapshot.url !== "")
 			lines.push(`url: ${shortUrl(snapshot.url)}`);
@@ -431,6 +454,8 @@ function elementLine(element: SnapshotElement): string {
 		parts.push(quote(element.text));
 	}
 	for (const state of elementStates(element)) parts.push(state);
+	if (element.href !== undefined && element.href !== "")
+		parts.push(`href=${quote(element.href)}`);
 	if (element.frame !== undefined && element.frame !== "")
 		parts.push(`frame=${quote(element.frame)}`);
 	return parts.filter((part) => part !== "").join(" ");
@@ -463,8 +488,13 @@ function shorten(value: string, limit: number): string {
 	return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
 }
 
-export function tabLine(tab: TabInfo): string {
-	const parts = [String(tab.id), tab.active ? "*" : ""];
+export function tabLine(
+	tab: TabInfo,
+	options: { target?: boolean } = {},
+): string {
+	const parts = [String(tab.id)];
+	if (options.target === true) parts.push("target");
+	if (tab.active === true) parts.push("active");
 	parts.push(shortTitle(tab.title ?? ""), shortUrl(tab.url ?? ""));
 	return parts.filter((part) => part !== "").join(" ");
 }

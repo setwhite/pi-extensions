@@ -257,6 +257,7 @@ export function loadSnapshotPage(options: {
 	});
 	const context: Record<string, unknown> = {
 		crypto: globalThis.crypto,
+		URL: globalThis.URL,
 		document,
 		location: { href: options.url ?? "https://example.test/" },
 		innerHeight: 800,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import piBrowserUseLite from "../../src/index.ts";
+import piBrowserUseLite from "../../src/extension/legacy.ts";
 import {
 	cleanupConfig,
 	fakeApi,

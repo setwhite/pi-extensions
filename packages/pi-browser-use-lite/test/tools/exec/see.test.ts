@@ -23,6 +23,25 @@ it("正文分页给出续读位置，网络起点透传，混用在过桥前拒�
 	expect(sent).toHaveLength(2);
 });
 
+it("query 数组透传给快照和网络列表，空数组拒绝", async () => {
+	const { run, sent } = harness({
+		reply: (action) =>
+			action === "page.snapshot"
+				? { mode: "refs", elements: [] }
+				: { records: [] },
+	});
+	const snapshot = await run("chrome_see", {
+		query: ["save", "next"],
+	});
+	expect(snapshot.isError).toBeUndefined();
+	expect(nth(sent, 0).params.query).toEqual(["save", "next"]);
+	await run("chrome_see", { logs: "network", query: ["api", "AUTH"] });
+	expect(nth(sent, 1).params.query).toEqual(["api", "AUTH"]);
+	const bad = await run("chrome_see", { query: [] });
+	expect(bad.details?.error).toMatchObject({ class: "bad_args" });
+	expect(sent).toHaveLength(2);
+});
+
 it("refs 是默认模式，上限取配置", async () => {
 	const { run, sent } = harness({
 		reply: () => ({

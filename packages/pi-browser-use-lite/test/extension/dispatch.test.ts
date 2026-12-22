@@ -69,6 +69,7 @@ vi.mock(extensionUrl("target.js"), () => ({
 	targetFor: vi.fn(async () => 7),
 	switchTarget: vi.fn(async () => ({ id: 9 })),
 	closeSessionTab: vi.fn(async () => ({ closed: 9 })),
+	currentTarget: vi.fn(async () => 7),
 	cleanupAutomation: vi.fn(async () => ({ closed: [7] })),
 	attachCandidates: vi.fn(async () => [
 		{ id: 5, title: "User", url: "https://user/", httpTabs: 2 },
@@ -284,6 +285,7 @@ it("tab.list 把 tabs 包进信封", async () => {
 
 	expect(await dispatch("tab.list", { sessionKey: "s1" })).toEqual({
 		tabs: [{ id: 7 }],
+		targetId: 7,
 	});
 	expect(tabs.listTabs).toHaveBeenCalledWith({ sessionKey: "s1" });
 });

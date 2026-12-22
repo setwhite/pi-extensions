@@ -5,7 +5,12 @@
  */
 
 import { type TSchema, Type } from "typebox";
-import { ACT_PARAMETERS, SEE_PARAMETERS, tabParam } from "./schema.ts";
+import {
+	ACT_PARAMETERS,
+	observeSchema,
+	SEE_PARAMETERS,
+	tabParam,
+} from "./schema.ts";
 
 export {
 	ACT_ACTIONS,
@@ -35,7 +40,8 @@ export const TOOL_SPECS = {
 		parameters: ACT_PARAMETERS,
 		promptGuidelines: [
 			"Prefer batch for multi-step work. Opening a new tab switches the target; omit tab to follow it.",
-			"Use see=refs after navigate or when the page changed; act results already show their diff.",
+			"Use see after navigate or when the page changed; act results already show their diff. optional steps skip known failures; check state before retrying.",
+			"Prefer ref. label matches an accessible name or visible text; ambiguous labels return candidates instead of clicking.",
 			"Use eval only when needed and return only the fields you need.",
 		],
 	},
@@ -44,30 +50,34 @@ export const TOOL_SPECS = {
 		description: "Read page refs, text, query matches or logs.",
 		parameters: SEE_PARAMETERS,
 		promptGuidelines: [
-			"Use query first to find controls and text in one call. Use text with offset/limit to page long content.",
+			"Use query first; it is case-insensitive substring, an array matches any keyword, and regex is not parsed. Use text with offset/limit to page long content.",
 			"Skip see when a tab result or action snapshot already showed the content.",
 		],
 	},
 	chrome_tab: {
 		label: "Chrome tab",
 		description: "Open, list, switch or close session tabs.",
-		parameters: Type.Object({
-			action: Type.Enum(TAB_ACTIONS, {
-				description: "new waits for load; switch sets target.",
-			}),
-			tab: Type.Optional(
-				Type.String({
-					description: "Switch/close: required ID or URL/title substring.",
+		parameters: Type.Object(
+			{
+				action: Type.Enum(TAB_ACTIONS, {
+					description: "new waits for load; switch sets target.",
 				}),
-			),
-			url: Type.Optional(
-				Type.String({
-					description: "HTTP(S). Omit for blank.",
-				}),
-			),
-		}),
+				tab: Type.Optional(
+					Type.String({
+						description: "Switch/close: required ID or URL/title substring.",
+					}),
+				),
+				url: Type.Optional(
+					Type.String({
+						description: "HTTP(S). Omit for blank.",
+					}),
+				),
+				see: Type.Optional({ $ref: "#/$defs/see" } as TSchema),
+			},
+			{ $defs: { see: observeSchema() } },
+		),
 		promptGuidelines: [
-			"new returns url and title; switch returns the loaded tab. Switch or close only tabs the user named.",
+			"list shows the session target. new/switch return the loaded tab and accept see. Switch or close only tabs the user named.",
 		],
 	},
 	chrome_vision: {

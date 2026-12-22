@@ -9,14 +9,20 @@ import {
 } from "../commands/index.ts";
 import { HOST_VERSION, loadConfig } from "../config/index.ts";
 import { createSessionPolicy } from "../policy/index.ts";
+import { runBrowser } from "../tools/browser/run.ts";
+import { browserTool } from "../tools/browser/steps.ts";
 import { createExecutors } from "../tools/exec/index.ts";
 import { buildSurface } from "../tools/index.ts";
+import { errorResult } from "../tools/result.ts";
 import { cleanupTabs } from "./cleanup.ts";
 import { registerable, syncToolVisibility } from "./register.ts";
 import { reloadState, sessionKeyOf } from "./session.ts";
 import { createTargetHolder } from "./target.ts";
 
-export function createExtension(pi: ExtensionAPI): void {
+export function createExtension(
+	pi: ExtensionAPI,
+	mode: "browser" | "legacy" = "browser",
+): void {
 	const config = loadConfig(getAgentDir());
 	const policy = createSessionPolicy(config.policy);
 	const bridge = new Bridge({
@@ -31,22 +37,62 @@ export function createExtension(pi: ExtensionAPI): void {
 		hostVersion: HOST_VERSION,
 		target,
 	});
-	const executors = createExecutors({ bridge, config, target });
-
-	const surface = buildSurface(config.tools, config.guidance);
-	const toolNames = surface.map((tool) => tool.name);
-	for (const tool of surface) {
-		// 未授权时不注册为活动工具：模型工具表与 codemode 的 ALL_TOOLS 里都不会出现。
+	let active: string | undefined;
+	let access = new AbortController();
+	const toolNames: string[] = [];
+	if (mode === "legacy") {
+		const executors = createExecutors({ bridge, config, target });
+		for (const tool of buildSurface(config.tools, config.guidance)) {
+			toolNames.push(tool.name);
+			pi.registerTool({
+				...registerable(tool, policy, executors),
+				defaultActive: config.policy.authorizeOnStart,
+			});
+		}
+	} else {
+		const tool = browserTool(config.tools);
+		toolNames.push(tool.name);
 		pi.registerTool({
-			...registerable(tool, policy, executors),
+			...tool,
 			defaultActive: config.policy.authorizeOnStart,
+			executionMode: "sequential",
+			async execute(_id, params, signal, _update, ctx) {
+				const denial = policy.check();
+				if (denial) return errorResult(denial);
+				const sessionKey = sessionKeyOf(ctx);
+				if (sessionKey !== active)
+					return errorResult({
+						class: "locked",
+						message: "inactive browser session",
+						hint: "",
+					});
+				return runBrowser(
+					{
+						bridge,
+						config,
+						target,
+						sessionKey,
+						signal: signal
+							? AbortSignal.any([signal, access.signal])
+							: access.signal,
+					},
+					params,
+				);
+			},
 		});
+	}
+	function sync() {
+		if (!policy.authorized) access.abort();
+		else if (access.signal.aborted) access = new AbortController();
+		syncToolVisibility(pi, policy, toolNames);
 	}
 
 	pi.registerCommand("chrome", {
 		description: "authorize the tools, or report the bridge state",
 		getArgumentCompletions: completeChromeArgument,
 		handler: async (args, ctx) => {
+			if (args.trim() && sessionKeyOf(ctx) !== active && mode === "browser")
+				throw new Error("inactive browser session");
 			const ui = {
 				hasUI: ctx.hasUI,
 				select: (title: string, options: string[]) =>
@@ -57,19 +103,20 @@ export function createExtension(pi: ExtensionAPI): void {
 			ctx.ui.notify(
 				await chrome.run(args, { ui, sessionKey: sessionKeyOf(ctx) }),
 			);
-			syncToolVisibility(pi, policy, toolNames);
+			sync();
 		},
 	});
 
 	pi.on("session_start", async (event, ctx) => {
 		const id = sessionKeyOf(ctx);
+		active = id;
 		const saved = reloadState.get(id);
 		reloadState.delete(id);
 		const restored = event.reason === "reload" ? saved : undefined;
 		policy.authorize(restored?.authorized ?? config.policy.authorizeOnStart);
 		if (restored?.targetId !== undefined) target.set(restored.targetId);
 		else target.clear();
-		syncToolVisibility(pi, policy, toolNames);
+		sync();
 		// 先起桥，给扩展留出第一次轮询的时间；授权与首个工具调用不再和它抢跑。
 		await bridge.start();
 	});
@@ -81,7 +128,9 @@ export function createExtension(pi: ExtensionAPI): void {
 				authorized: policy.authorized,
 				targetId: target.get(),
 			});
+		active = undefined;
 		policy.endSession();
+		access.abort();
 		try {
 			if (!reload) await cleanupTabs(bridge, config, target, ctx);
 		} finally {

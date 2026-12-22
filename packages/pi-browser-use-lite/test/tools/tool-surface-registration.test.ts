@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
-import piBrowserUseLite from "../../src/index.ts";
+import piBrowserUseLite from "../../src/extension/legacy.ts";
 import { cleanupConfig, fakeApi, useConfig } from "../helpers/extension-api.ts";
 
 function toolNames(registered: ToolDefinition[]): string[] {

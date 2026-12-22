@@ -44,15 +44,15 @@ it("reload 交接授权和 target，只有真正退出才清理", async () => {
 	piBrowserUseLite(first.api);
 	await first.startup();
 	await first.runCommand("chrome", "authorize on");
-	const act = first.registered.find((tool) => tool.name === "chrome_act");
-	if (!act) throw new Error("chrome_act missing");
-	await callTool(act, { action: "navigate", url: "https://a" });
+	const act = first.registered.find((tool) => tool.name === "browser");
+	if (!act) throw new Error("browser missing");
+	await callTool(act, { steps: [{ go: "https://a" }] });
 	await first.shutdown("reload");
 	expect(send).toHaveBeenCalledTimes(1);
 	const second = fakeApi();
 	piBrowserUseLite(second.api);
 	await second.startup("s1", "reload");
-	expect(second.activeTools).toHaveLength(5);
+	expect(second.activeTools).toEqual(["browser"]);
 	expect(await second.runCommand("chrome", "status")).toContain("target: 19");
 	await second.shutdown();
 	expect(send).toHaveBeenLastCalledWith(
@@ -112,18 +112,20 @@ it("AC14: 清理失败要对用户说出来，不吞", async () => {
 });
 
 it("AC14: 本会话建过 target 时，扩展没连着也发 cleanup", async () => {
+	vi.spyOn(Bridge.prototype, "start").mockResolvedValue(undefined);
 	const send = vi.spyOn(Bridge.prototype, "send").mockResolvedValue({ id: 9 });
 	// 第一次 describe 是 navigate 的首次轮询检查，之后是退出时的连接检查。
 	vi.spyOn(Bridge.prototype, "describe")
 		.mockResolvedValueOnce(status(true))
 		.mockResolvedValue(status(false));
 	useConfig({ policy: { authorizeOnStart: true } });
-	const { api, registered, shutdown } = fakeApi();
+	const { api, registered, startup, shutdown } = fakeApi();
 	piBrowserUseLite(api);
-	const navigate = registered.find((tool) => tool.name === "chrome_act");
-	if (navigate === undefined) throw new Error("chrome_act is not registered");
+	await startup();
+	const navigate = registered.find((tool) => tool.name === "browser");
+	if (navigate === undefined) throw new Error("browser is not registered");
 
-	await callTool(navigate, { action: "navigate", url: "https://a" });
+	await callTool(navigate, { steps: [{ go: "https://a" }] });
 	await shutdown();
 
 	expect(send).toHaveBeenLastCalledWith(

@@ -29,7 +29,7 @@ globalThis.chrome?.tabs?.onRemoved?.addListener((tabId) => {
  * @param {object} params
  * @param {number} params.tabId 标签 id
  * @param {"refs" | "text" | "changes"} [params.mode] 模式，默认 `refs`
- * @param {string} [params.query] 自然语言查找，命中越多的元素排越前
+ * @param {string | string[]} [params.query] 不分大小写子串查找，数组命中任一关键词
  * @param {string} [params.ref] 深查的元素 ref
  * @param {string} [params.selector] 深查的 CSS 选择器，同时给 ref 时以 ref 为准
  * @param {number} params.maxElements 元素上限
@@ -49,13 +49,14 @@ export async function snapshotPage({
 } = {}) {
 	requireOptionalString(ref, "ref");
 	requireOptionalString(selector, "selector");
+	requireOptionalQuery(query, "query");
 	if (ref || selector) {
 		if (!MODES.has(mode)) throw new Error(`bad_args: unknown mode: ${mode}`);
 		requirePositive(maxElements, "maxElements");
 		requirePositive(textChars, "textChars");
-		requireOptionalString(query, "query");
 		const target = await runPage(tabId, "inspect", { ref, selector });
 		return {
+			tabId,
 			mode,
 			url: target.url,
 			title: target.title,
@@ -77,7 +78,7 @@ export async function snapshotPage({
  * 用已经采到的 payload 生成快照并推进读取基线。动作后的快照复用它，少采一次。
  * @param {number} tabId 标签 id
  * @param {object} payload 页面采集结果
- * @param {{ mode?: string, query?: string, maxElements: number, textChars: number }} options 模式与上限
+ * @param {{ mode?: string, query?: string | string[], maxElements: number, textChars: number }} options 模式与上限
  * @returns {Promise<object>} 按模式裁剪过的快照
  */
 export async function snapshotFromPayload(
@@ -88,17 +89,20 @@ export async function snapshotFromPayload(
 	if (!MODES.has(mode)) throw new Error(`bad_args: unknown mode: ${mode}`);
 	requirePositive(maxElements, "maxElements");
 	requirePositive(textChars, "textChars");
-	requireOptionalString(query, "query");
+	requireOptionalQuery(query, "query");
 	const changes = await takeChanges(tabId, payload);
-	return format(payload, {
-		mode,
-		query,
-		offset,
-		limit,
-		maxElements,
-		textChars,
-		changes,
-	});
+	return {
+		tabId,
+		...format(payload, {
+			mode,
+			query,
+			offset,
+			limit,
+			maxElements,
+			textChars,
+			changes,
+		}),
+	};
 }
 
 /**
@@ -107,16 +111,19 @@ export async function snapshotFromPayload(
  * @returns {Promise<object>} 页面采集结果
  */
 export async function collectPage(tabId, { mode = "refs", query } = {}) {
-	const needle = query?.trim();
-	const light = mode === "changes" || (mode === "refs" && !!needle);
+	requireOptionalQuery(query, "query");
+	const needles = queryNeedles(query);
+	const hasQuery = needles.length > 0;
+	const light = mode === "changes" || (mode === "refs" && hasQuery);
 	return await runPage(tabId, "collect", {
 		...(light && { light }),
 		...(light && mode === "refs" && { observe: true }),
-		...(mode === "refs" && needle && { text: true, lines: true }),
+		...(mode === "refs" &&
+			hasQuery && { text: true, lines: true, hrefs: true }),
 		...(mode === "text" && {
 			observe: false,
-			lines: !!needle,
-			main: !needle,
+			lines: hasQuery,
+			main: !hasQuery,
 		}),
 	});
 }
@@ -174,28 +181,29 @@ function format(
 	{ mode, query, offset, maxElements, textChars, limit = textChars, changes },
 ) {
 	const head = { mode, url: payload.url, title: payload.title };
+	const needles = queryNeedles(query);
 	if (mode === "changes") return { ...head, changes: pruneChanges(changes) };
 	if (mode === "text") {
-		const needle = query?.trim().toLowerCase();
 		const body = String(payload.bodyText ?? "");
-		const filtered = needle
-			? body
-					.split("\n")
-					.filter((line) => line.toLowerCase().includes(needle))
-					.join("\n")
-			: body;
+		const filtered =
+			needles.length > 0
+				? body
+						.split("\n")
+						.filter((line) => matchNeedle(line, needles) !== undefined)
+						.join("\n")
+				: body;
 		const end = offset + Math.min(limit, textChars, FULL_LIMIT);
 		const chunk = filtered.slice(offset, end);
 		const snapshot = {
 			...head,
 			text:
-				!offset && !needle && limit === textChars
+				!offset && needles.length === 0 && limit === textChars
 					? withHeadings(payload, chunk)
 					: chunk,
 			truncated: filtered.length > end,
 			...(filtered.length > end ? { nextOffset: end } : {}),
 		};
-		if (needle && !filtered) snapshot.hints = ["no matching text"];
+		if (needles.length > 0 && !filtered) snapshot.hints = ["no matching text"];
 		const blocked = blockedFrameHints(payload);
 		if (blocked.length > 0)
 			snapshot.hints = [...(snapshot.hints ?? []), ...blocked];
@@ -204,17 +212,19 @@ function format(
 	const all = Array.isArray(payload.elements) ? payload.elements : [];
 	const ranked = rank(all, query);
 	const elements = ranked.slice(0, maxElements);
-	if (mode === "refs" && query?.trim()) {
-		const needle = query.trim().toLowerCase();
+	if (mode === "refs" && needles.length > 0) {
 		const matched = String(payload.bodyText ?? "")
 			.split("\n")
-			.filter((line) => line.toLowerCase().includes(needle))
-			.map((line) => excerptAround(line, needle));
+			.flatMap((line) => {
+				const needle = matchNeedle(line, needles);
+				return needle === undefined ? [] : [excerptAround(line, needle)];
+			});
 		const matchedText = matched.join("\n");
 		const cap = Math.min(limit, textChars, FULL_LIMIT);
 		const text = matchedText.slice(0, cap);
 		const hints = hintsFor(payload, ranked, elements, {
 			query,
+			needles,
 			maxElements,
 			hasText: text !== "",
 		});
@@ -229,7 +239,11 @@ function format(
 		} else withOptionalHints(snapshot, hints);
 		return snapshot;
 	}
-	const hints = hintsFor(payload, ranked, elements, { query, maxElements });
+	const hints = hintsFor(payload, ranked, elements, {
+		query,
+		needles,
+		maxElements,
+	});
 	if (elements.length > 0)
 		return withOptionalHints({ ...head, elements }, hints);
 	const summary = String(payload.bodyText ?? "").slice(0, SUMMARY_LIMIT);
@@ -271,11 +285,16 @@ function pruneChanges(changes) {
  * 下一步该做什么。只给能动手的提示，字段本身已经说明了页面内容。
  * @returns {string[]} 提示
  */
-function hintsFor(payload, ranked, elements, { query, maxElements, hasText }) {
+function hintsFor(
+	payload,
+	ranked,
+	elements,
+	{ query, needles = queryNeedles(query), maxElements, hasText },
+) {
 	const hints = [];
 	const total = Array.isArray(payload.elements) ? payload.elements.length : 0;
-	if (query && elements.length === 0 && !hasText)
-		hints.push(`no element matched query "${query.slice(0, 60)}"`);
+	if (needles.length > 0 && elements.length === 0 && !hasText)
+		hints.push(`no element matched query "${queryText(query).slice(0, 60)}"`);
 	else if (total === 0) hints.push("no interactive elements found");
 	else if (ranked.length > elements.length)
 		hints.push(
@@ -302,39 +321,61 @@ function withHeadings(payload, body) {
 }
 
 /**
- * 按 `query` 的 token 给元素打分。整串命中加分最多，整词命中次之。
+ * 按 `query` 的子串给元素打分。数组表示命中任一关键词；精确名称优先。
  * @returns {object[]} 排好序的元素
  */
 function rank(elements, query) {
-	if (!query) return elements;
-	const needle = query.toLowerCase();
-	const tokens = needle.split(/\s+/).filter(Boolean);
+	const needles = queryNeedles(query);
+	if (needles.length === 0) return elements;
 	return elements
 		.map((element, index) => ({
 			element,
 			index,
-			score: scoreOf(element, needle, tokens),
+			score: scoreOf(element, needles),
 		}))
 		.filter((entry) => entry.score > 0)
 		.sort((a, b) => b.score - a.score || a.index - b.index)
 		.map((entry) => entry.element);
 }
 
-function scoreOf(element, needle, tokens) {
+function scoreOf(element, needles) {
 	const name = String(element.name ?? "").toLowerCase();
+	const text = String(element.text ?? "").toLowerCase();
 	const haystack =
-		`${name} ${element.text ?? ""} ${element.tag} ${element.role ?? ""} ${element.type ?? ""}`.toLowerCase();
-	if (
-		!haystack.includes(needle) &&
-		!tokens.some((token) => haystack.includes(token))
-	)
-		return 0;
-	let score = name === needle ? 10 : 0;
-	if (haystack.includes(needle)) score += 2;
-	const words = new Set(haystack.split(/\s+/));
-	for (const token of tokens)
-		score += words.has(token) ? 3 : haystack.includes(token) ? 1 : 0;
+		`${name} ${text} ${element.tag} ${element.role ?? ""} ${element.type ?? ""}`.toLowerCase();
+	const hits = needles.filter((needle) => haystack.includes(needle));
+	if (hits.length === 0) return 0;
+	let score = 0;
+	for (const needle of hits) {
+		if (name === needle) score += 10;
+		else if (name.startsWith(needle)) score += 6;
+		else if (name.includes(needle)) score += 4;
+		else if (text.includes(needle)) score += 2;
+		else score += 1;
+	}
 	return score;
+}
+
+function queryNeedles(query) {
+	const values = Array.isArray(query)
+		? query
+		: query === undefined
+			? []
+			: [query];
+	return values
+		.filter((value) => typeof value === "string")
+		.map((value) => value.trim().toLowerCase())
+		.filter((value) => value !== "");
+}
+
+function queryText(query) {
+	if (Array.isArray(query)) return query.join(", ");
+	return typeof query === "string" ? query : "";
+}
+
+function matchNeedle(line, needles) {
+	const lower = line.toLowerCase();
+	return needles.find((needle) => lower.includes(needle));
 }
 
 /** 注入采集脚本，再在页面里跑它。 */
@@ -486,6 +527,19 @@ function requirePositive(value, name) {
 function requireOptionalString(value, name) {
 	if (value !== undefined && typeof value !== "string")
 		throw new Error(`bad_args: ${name} must be a string`);
+}
+
+function requireOptionalQuery(value, name) {
+	if (value === undefined) return;
+	if (typeof value === "string") return;
+	if (
+		!Array.isArray(value) ||
+		value.length === 0 ||
+		value.some((item) => typeof item !== "string")
+	)
+		throw new Error(
+			`bad_args: ${name} must be a string or non-empty string array`,
+		);
 }
 
 function messageOf(error) {

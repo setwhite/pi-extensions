@@ -8,7 +8,7 @@ export const DEFAULT_TEXT_CHARS = 4_000;
 
 export function tabParam() {
 	return Type.Optional(
-		Type.String({ description: "ID or URL/title; default target." }),
+		Type.String({ description: "ID/URL/title; default target." }),
 	);
 }
 
@@ -21,6 +21,7 @@ function optionalFields(fields: Record<string, TSchema>) {
 const locatorFields = optionalFields({
 	ref: Type.String({ minLength: 1 }),
 	selector: Type.String({ minLength: 1 }),
+	label: Type.String({ minLength: 1 }),
 	x: Type.Number(),
 	y: Type.Number(),
 });
@@ -37,24 +38,22 @@ const timeout = Type.Optional(
 );
 const key = Type.String({
 	minLength: 1,
-	description: "Key or chord; type sends after text.",
+	description: "Key/chord; type sends after text.",
 });
-const value = Type.String({ description: "Fill text or wait value." });
+const value = Type.String();
 
 const ACTION_FIELDS = {
 	navigate: {
-		url: Type.String({ description: "HTTP(S) URL." }),
-		init: Type.Optional(Type.String({ description: "JS before load." })),
+		url: Type.String(),
+		init: Type.Optional(Type.String()),
 	},
 	click: locatorFields,
 	type: {
 		...locatorFields,
 		text: Type.Optional(Type.String()),
 		key: Type.Optional(key),
-		per_char: Type.Optional(
-			Type.Boolean({ description: "Send individual keys." }),
-		),
-		replace: Type.Optional(Type.Boolean({ description: "Clear first." })),
+		per_char: Type.Optional(Type.Boolean()),
+		replace: Type.Optional(Type.Boolean()),
 	},
 	fill: {
 		...locatorFields,
@@ -65,22 +64,19 @@ const ACTION_FIELDS = {
 	drag: { from: target, to: target },
 	scroll: {
 		...elementFields,
-		dy: Type.Optional(Type.Number({ description: "CSS px down." })),
-		dx: Type.Optional(Type.Number({ description: "CSS px right." })),
+		dy: Type.Optional(Type.Number()),
+		dx: Type.Optional(Type.Number()),
 	},
 	upload: {
 		...elementFields,
-		paths: Type.Array(Type.String(), {
-			minItems: 1,
-			description: "Absolute file paths.",
-		}),
+		paths: Type.Array(Type.String(), { minItems: 1 }),
 	},
 	eval: {
-		js: Type.String({ description: "Awaited page JS." }),
+		js: Type.String(),
 		timeout,
 	},
 	wait: {
-		kind: Type.Enum(WAIT_KINDS, { description: "Wait condition." }),
+		kind: Type.Enum(WAIT_KINDS),
 		value,
 		timeout,
 	},
@@ -90,13 +86,34 @@ type StepAction = keyof typeof ACTION_FIELDS;
 export const ACT_STEP_ACTIONS = Object.keys(ACTION_FIELDS) as StepAction[];
 export const ACT_ACTIONS = [...ACT_STEP_ACTIONS, "batch"] as const;
 
+function querySchema() {
+	return Type.Union([
+		Type.String(),
+		Type.Array(Type.String(), { minItems: 1 }),
+	]);
+}
+
+const observeFields = {
+	mode: Type.Optional(Type.Enum(SEE_MODES)),
+	query: Type.Optional(querySchema()),
+	selector: Type.Optional(Type.String()),
+	offset: Type.Optional(Type.Integer({ minimum: 0 })),
+	limit: Type.Optional(Type.Integer({ minimum: 1 })),
+};
+
+export function observeSchema() {
+	return Type.Union(
+		[
+			Type.Enum(SEE_MODES),
+			Type.Object(observeFields, { additionalProperties: false }),
+		],
+		{ description: "Snapshot; mode or {mode, query, selector}." },
+	);
+}
+
 const actCommon = {
 	tab: tabParam(),
-	see: Type.Optional(
-		Type.Enum(SEE_MODES, {
-			description: "Append snapshot; diffs are already included.",
-		}),
-	),
+	see: Type.Optional(observeSchema()),
 };
 
 // Keep the public root flat for providers. Per-action checks live in the executor
@@ -130,7 +147,7 @@ export const ACT_PARAMETERS = Type.Object(
 	{
 		action: Type.Enum(ACT_ACTIONS, {
 			description:
-				"click/hover/fill: ref, selector or x+y; type/press may click first; wait: kind+value; batch: steps.",
+				"click/hover/fill: ref, selector, label or x+y; wait: kind+value; batch: steps.",
 		}),
 		...actCommon,
 		...actionFields,
@@ -139,7 +156,7 @@ export const ACT_PARAMETERS = Type.Object(
 				minItems: 1,
 				maxItems: MAX_BATCH_STEPS,
 				description:
-					"Several steps in one call; omitted tab follows target; optional skips known failures.",
+					"Omitted tab follows target; optional skips known failures.",
 			}),
 		),
 	},
@@ -173,49 +190,21 @@ export function extraActField(
 }
 
 const snapshotFields = {
-	mode: Type.Optional(
-		Type.Enum(SEE_MODES, {
-			description: "Default refs; query returns refs and text.",
-		}),
-	),
-	query: Type.Optional(
-		Type.String({
-			description: "Match controls/text or network URLs.",
-		}),
-	),
-	ref: Type.Optional(Type.String({ description: "Inspect element." })),
+	mode: Type.Optional(Type.Enum(SEE_MODES)),
+	query: Type.Optional(querySchema()),
+	ref: Type.Optional(Type.String()),
 	selector: Type.Optional(Type.String()),
 };
 
 export const SEE_PARAMETERS = Type.Object(
 	{
 		...snapshotFields,
-		offset: Type.Optional(
-			Type.Integer({ minimum: 0, description: "Text offset." }),
-		),
-		limit: Type.Optional(
-			Type.Integer({ minimum: 1, description: "Text chars; default 4000." }),
-		),
-		since: Type.Optional(
-			Type.Literal("action", {
-				description: "Network since last action.",
-			}),
-		),
-		logs: Type.Optional(
-			Type.Enum(["console", "network"] as const, {
-				description: "Logs instead of snapshot.",
-			}),
-		),
-		request: Type.Optional(
-			Type.String({
-				description: "Network body only.",
-			}),
-		),
-		clear: Type.Optional(
-			Type.Boolean({
-				description: "Clear logs.",
-			}),
-		),
+		offset: Type.Optional(Type.Integer({ minimum: 0 })),
+		limit: Type.Optional(Type.Integer({ minimum: 1 })),
+		since: Type.Optional(Type.Literal("action")),
+		logs: Type.Optional(Type.Enum(["console", "network"] as const)),
+		request: Type.Optional(Type.String()),
+		clear: Type.Optional(Type.Boolean()),
 		tab: tabParam(),
 	},
 	{ additionalProperties: false },

@@ -1,3 +1,9 @@
+> **0.13.0 — breaking change.** The default entry now registers one tool, `browser`. Update the unpacked Chrome companion to the same version, then run `/chrome authorize on`. Use `/chrome status` to check connectivity.
+>
+> Batch up to 50 ordered steps per call. Example: `browser({steps:[{open:"https://example.org"},{read:""}]})`. Append `{read:"Price"}` for matching controls and lines or `{text:""}` for body text. Example interaction: `{type:"pi",at:"Search",key:"Enter"}`. On error, check progress before retrying.
+>
+> The five `chrome_*` tools, custom tool names and guidance below apply to the optional `src/extension/legacy.ts` entry only. Load it **instead of** the default entry if needed. The default entry still honors `tools.*.enabled` by capability.
+
 # pi-browser-use-lite
 
 Five `chrome_*` tools that drive the browser you are already logged into, through a local bridge.
@@ -58,26 +64,26 @@ Argument validation lives in the executor, so invalid or mixed action fields fai
 | Action | Main fields | Behavior |
 |---|---|---|
 | `navigate` | `url`, optional `init` | Navigate and wait for load. |
-| `click` | `ref` / `selector` / `x`+`y` | Trusted mouse click. |
-| `hover` | `ref` / `selector` / `x`+`y` | Move the pointer. |
+| `click` | `ref` / `selector` / `label` / `x`+`y` | Trusted mouse click. |
+| `hover` | `ref` / `selector` / `label` / `x`+`y` | Move the pointer. |
 | `type` | `text` or `key`, optional locator, `replace`, `per_char` | Insert text or send keys; click a locator first if given. |
 | `fill` | locator + `value` | Replace the field with one `Input.insertText` call. |
 | `press` | `key`, optional locator | Send a key or chord such as `Ctrl+A`. |
-| `drag` | `from`, `to` | Drag between two refs, selectors or coordinates. |
+| `drag` | `from`, `to` | Drag between two locators or coordinates. |
 | `scroll` | `dx`, `dy`, optional `ref` / `selector` | Scroll and report actual movement. No coordinates. |
 | `upload` | `paths`, optional `ref` / `selector` | Set files on an `input[type=file]`. No coordinates. |
 | `eval` | `js`, optional `timeout` | Evaluate JavaScript and await promises. Default 30 seconds. |
 | `wait` | `kind`, `value`, optional `timeout` | Wait for `selector`, `expression` or `text`. Default 15 seconds. |
 | `batch` | `steps` | Run 1–50 single-action steps in order. Steps inherit `tab`, may be `optional`, cannot nest `batch`. |
 
-Shared `see` appends a snapshot after the action: `refs`, `text` or `changes`. Without `see`, a single action appends its changed element lines (with fresh refs) to the result. Batch steps keep only the change count line. A batch shares a 30-second deadline; a failed optional step is skipped, but an unknown outcome is not. Click, type, fill and press wait for a newly opened tab to load and make it the session target.
+Locators are `ref`, `selector`, `label` or `x`+`y` (coordinates are not allowed for `scroll` and `upload`). `label` matches an accessible name or visible text, preferring exact matches; an ambiguous label returns candidates and refs instead of acting. Shared `see` appends a snapshot after the action and accepts a mode string or `{ mode, query, selector, offset, limit }`; with `selector` it takes a separate snapshot after the action. Without `see`, a single action appends its changed element lines (with fresh refs) to the result. Batch steps keep only the change count line. A batch shares a 30-second deadline; a failed optional step is skipped, but an unknown outcome is not. A failed batch reports completed steps and the failed step, and keeps completed results. Click, type, fill and press wait for a newly opened tab to load and make it the session target.
 
 ### chrome_see
 
 | Parameter | Notes |
 |---|---|
 | `mode` | `refs` (default), `text` or `changes`. |
-| `query` | Match controls and return a body excerpt; in `mode: text` filter body lines; for network logs filter URLs. |
+| `query` | Case-insensitive substring; an array matches any keyword. Match controls and return a body excerpt; in `mode: text` filter body lines; for network logs filter URLs. |
 | `offset`, `limit` | Page body text in `mode: text`; truncated text ends with the next offset. |
 | `ref`, `selector` | Inspect one element in depth. |
 | `logs` | `console` or `network`. Do not combine with snapshot fields. |
@@ -87,13 +93,13 @@ Shared `see` appends a snapshot after the action: `refs`, `text` or `changes`. W
 
 Log lists are plain text, one line per record: console lines are `level text`, network lines are `id status method shortUrl [duration] [redirected]`. An empty list says `no records`; an optional note follows on a `note:` line. Over the body budget, newer records are kept and the first line reports how many earlier records were omitted.
 
-`refs` covers open shadow roots and same-origin frames up to three levels. Get new refs after navigation. Snapshot output shows state, not input values; `type` does not echo text.
+`refs` covers open shadow roots and same-origin frames up to three levels. Get new refs after navigation. With `query`, matched links include `href` inside the existing element budget; other elements do not. Snapshot output shows state, not input values; `type` does not echo text. Each snapshot starts with its `tab` id.
 
 Request details, `eval` values and `chrome_cdp` results are compact JSON. Over budget, long strings are shortened first, then old array entries are dropped and the root object gets `_truncated`.
 
 ### chrome_tab
 
-`action` is `list`, `new`, `switch` or `close`. `switch` and `close` need a nonblank `tab`; `new` takes an optional absolute HTTP(S) `url`, waits for load and returns the loaded tab.
+`action` is `list`, `new`, `switch` or `close`. `switch` and `close` need a nonblank `tab`; `new` takes an optional absolute HTTP(S) `url`, waits for load and returns the loaded tab. `new` and `switch` accept `see`. `list` starts with the session target and marks target and active tabs on each line.
 
 ### chrome_vision
 

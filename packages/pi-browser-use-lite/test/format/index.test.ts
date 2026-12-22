@@ -35,7 +35,7 @@ it("AC9: 新开的标签单独一行，并给出下一轮的 tab id", () => {
 	// 不带 id 时模型会为了拿 id 再调一次 chrome_tab list。
 	expect(
 		openedLine([{ id: 8, active: true, title: "黑猫道", url: "https://s" }]),
-	).toBe("opened: +1 8 * 黑猫道 https://s (next: tab=8)");
+	).toBe("opened: +1 8 active 黑猫道 https://s (next: tab=8)");
 	expect(
 		openedLine([
 			{ id: 8, title: "A", url: "https://a" },
@@ -222,7 +222,7 @@ it("limitElements 预算够时一条不少", () => {
 
 it("AC11: 空标签列表回一句明文，不回空字符串", () => {
 	// 空输出会被模型读成「工具没给结果」，接着猜「没有浏览器会话」。
-	expect(tabsText([])).toBe("no tabs in this session yet");
+	expect(tabsText([])).toBe("target: none\nno tabs in this session yet");
 });
 
 it("AC11: 同一份输入产出同一段文本", () => {
@@ -238,15 +238,19 @@ it("值转文本：字符串原样，其余 JSON", () => {
 	expect(valueText(42)).toBe("42");
 });
 
-it("标签页清单每行一个标签，活动页带星号", () => {
-	const text = tabsText([
-		{ id: 12, active: true, title: "Issues", url: "https://a" },
-		{ id: 7, title: "Docs", url: "https://b" },
-	]);
+it("标签页清单首行标 target，每行一个标签", () => {
+	const text = tabsText(
+		[
+			{ id: 12, active: true, title: "Issues", url: "https://a" },
+			{ id: 7, title: "Docs", url: "https://b" },
+		],
+		7,
+	);
 
 	expect(text.split("\n")).toStrictEqual([
-		"12 * Issues https://a",
-		"7 Docs https://b",
+		"target: 7",
+		"12 active Issues https://a",
+		"7 target Docs https://b",
 	]);
 });
 

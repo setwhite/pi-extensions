@@ -13,6 +13,6 @@
 - `document.body` 可能是 `null`，这时按空页面返回，不抛。
 - 标签关闭时删基线键。
 - 元素状态并入元素：`type` 与 checked/disabled/selected/expanded/filled 布尔；字段不回传 value，contenteditable 不回传正文，页面正文跳过表单控件与可编辑内容。password 的名称不取 placeholder、正文或输入值，字段名取显式 label、aria 或 placeholder。
-- 模式裁剪：`refs` 不带标题树、变化或正文；只有无 query 且没有元素时才给 500 字摘要，带 query 给命中元素、正文摘录与 hints，其余给元素与 hints；`text` 给标题树、正文与跨域 frame 提示，带 `query` 时按行过滤并可按 `offset`/`limit` 分页，截断补 `nextOffset`；`changes` 只给差异。空字段不输出。宿主渲染 `refs` 的 query 结果时隐藏 url/title。
+- 模式裁剪：`refs` 不带标题树、变化或正文；只有无 query 且没有元素时才给 500 字摘要，带 query 给命中元素、正文摘录与 hints，其余给元素与 hints；带 `query` 时只给链接元素附 `href`，解析为绝对地址并随元素预算裁剪；`query` 支持字符串或非空字符串数组，不分大小写子串匹配，数组命中任一关键词，不解析正则。`text` 给标题树、正文与跨域 frame 提示，带 `query` 时按行过滤并可按 `offset`/`limit` 分页，截断补 `nextOffset`；`changes` 只给差异。空字段不输出。宿主渲染 `refs` 的 query 结果时隐藏 url/title。所有快照返回 `tabId`，宿主在首行显示 `tab: <id>`。
 - `changes` 按 ref 配对，比较角色/标签、可见标签与 checked/disabled/selected/expanded/filled 状态，忽略位置与值；行格式如 `~ <ref> checkbox "Accept" checked`，两个控件互换标签或状态也能检出；整块输出含表头与缩进不超过 600 字符、20 条，末行注明丢弃数。`changesSince` 返回变更计数与有内容的 `lines`；动作附带的变更块共用同一份差异行。
 - 注入先用 `chrome.scripting`，被权限拒绝就由调试器通道送同一份源码。

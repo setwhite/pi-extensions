@@ -11,7 +11,7 @@ import { append, el, loadSnapshotPage, PAGE_SOURCE } from "./fake-page.ts";
 
 interface SnapshotOptions {
 	mode?: string;
-	query?: string;
+	query?: string | string[];
 	maxElements?: number;
 	textChars?: number;
 }
@@ -26,7 +26,7 @@ interface SnapshotModule {
 	snapshotPage: (params: {
 		tabId: number;
 		mode?: string;
-		query?: string;
+		query?: string | string[];
 		offset?: number;
 		limit?: number;
 		ref?: string;
@@ -351,6 +351,37 @@ it("AC5: query 整词命中的元素排第一并过滤掉不相关的", async ()
 
 	expect(names[0]).toBe("Save");
 	expect(names).not.toContain("Delete");
+});
+
+it("query 数组匹配任一关键词，refs 结果只给链接 href", async () => {
+	const body = el("body", {});
+	append(body, el("button", {}, ["Save settings"]));
+	append(body, el("button", {}, ["Delete"]));
+	append(body, el("a", { attrs: { href: "/next" } }, ["Next"]));
+	append(body, el("button", {}, ["Next page"]));
+	mountPage(body);
+	stubChrome({ executeScript: runInPage });
+
+	const result = await loadSnapshot().then((module) =>
+		module.snapshotPage({
+			tabId: 315,
+			maxElements: 80,
+			textChars: 18_000,
+			query: ["save", "NEXT"],
+		}),
+	);
+	const elements = result.elements as Array<{
+		tag: string;
+		name: string;
+		href?: string;
+	}>;
+	expect(elements.map((element) => element.name)).toContain("Save settings");
+	expect(elements.map((element) => element.name)).not.toContain("Delete");
+	const link = elements.find((element) => element.tag === "a");
+	expect(link).toMatchObject({ href: "https://example.test/next" });
+	expect(
+		elements.filter((element) => element.tag !== "a" && element.href),
+	).toHaveLength(0);
 });
 
 it("AC7: 位置移动不算变化", async () => {

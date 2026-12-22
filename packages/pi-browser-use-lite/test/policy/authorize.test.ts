@@ -26,13 +26,13 @@ const LOCKED: PolicyDenial = {
 	hint: "Run /chrome authorize on",
 };
 
-it("AC2: 未授权时 5 个工具逐个都返回 locked，执行器没跑", async () => {
+it("AC2: 未授权时 browser 返回 locked，执行器没跑", async () => {
 	useConfig();
 	const { api, registered } = fakeApi();
 	stubBridge();
 	piBrowserUseLite(api);
 
-	expect(registered).toHaveLength(5);
+	expect(registered.map((tool) => tool.name)).toEqual(["browser"]);
 	for (const tool of registered) {
 		const result = await callTool(tool);
 		// 执行器只要跑了就会是执行器的文案（桥没起报 extension_missing），这里必须是策略的。
@@ -49,12 +49,17 @@ it("AC2: 未授权时 5 个工具逐个都返回 locked，执行器没跑", asyn
 
 it("AC3: 授权打开后放行，关掉后同一调用立即被拒", async () => {
 	useConfig({ policy: { authorizeOnStart: true } });
-	const { api, registered } = fakeApi();
+	const { api, registered, startup } = fakeApi();
 	stubBridge();
 	piBrowserUseLite(api);
+	await startup();
 
-	// 放行后走到执行器：桥还没起，执行器报扩展没连上，说明策略没挡。
-	const allowed = await callTool(nth(registered, 0));
+	const allowed = await callTool(nth(registered, 0), {
+		steps: [{ tabs: true }],
+	});
+	expect(allowed.details).toMatchObject({
+		error: { class: "extension_missing" },
+	});
 	expect(JSON.stringify(allowed.content)).not.toContain("locked:");
 
 	const policy = createSessionPolicy(DEFAULTS.policy);
@@ -67,9 +72,10 @@ it("AC3: 授权打开后放行，关掉后同一调用立即被拒", async () =>
 
 it("AC5: 会话结束回调后授权回到未授权，源码里没有定时器", async () => {
 	useConfig({ policy: { authorizeOnStart: true } });
-	const { api, registered, shutdown } = fakeApi();
+	const { api, registered, shutdown, startup } = fakeApi();
 	stubBridge();
 	piBrowserUseLite(api);
+	await startup();
 
 	const before = await callTool(nth(registered, 0));
 	expect(JSON.stringify(before.content)).not.toContain("locked:");
@@ -106,7 +112,7 @@ it("reload 恢复同一会话的授权和工具，退出清除记录", async () 
 	await first.runCommand("chrome", "authorize on");
 	await first.shutdown("reload");
 	const restored = await start("reloaded", "reload");
-	expect(restored.activeTools).toHaveLength(5);
+	expect(restored.activeTools).toEqual(["browser"]);
 	await restored.shutdown();
 	const fresh = await start("reloaded");
 	expect(fresh.activeTools).toHaveLength(0);
@@ -131,16 +137,17 @@ it("独立会话不继承授权，显式关闭在 reload 后保留", async () =>
 	expect((await callTool(nth(restored.registered, 0))).details).toEqual({
 		error: LOCKED,
 	});
-	expect(parent.activeTools).toHaveLength(5);
+	expect(parent.activeTools).toEqual(["browser"]);
 	await restored.shutdown();
 	await parent.shutdown();
 });
 
 it("AC6: policy.authorizeOnStart 为真时加载后不经任何命令即可调用", async () => {
 	useConfig({ policy: { authorizeOnStart: true } });
-	const { api, registered } = fakeApi();
+	const { api, registered, startup } = fakeApi();
 	stubBridge();
 	piBrowserUseLite(api);
+	await startup();
 
 	for (const tool of registered) {
 		const result = await callTool(tool);

@@ -143,24 +143,24 @@ export function markAction(tabId) {
 /**
  * 读网络请求摘要，最早的在前。列表不带请求体、响应体与请求头，详情保留原记录。
  * @param {number} tabId 标签 id
- * @param {{ clear?: boolean, query?: string, since?: "action" }} [options] `clear` 清掉读到的记录，`query` 只按 URL 子串过滤
+ * @param {{ clear?: boolean, query?: string | string[], since?: "action" }} [options] `clear` 清掉读到的记录，`query` 只按 URL 子串过滤
  * @returns {Promise<{ records: object[], note?: string }>} 请求与说明
  */
 export async function listNetwork(tabId, { clear = false, query, since } = {}) {
 	const buffer = await bufferOf(tabId);
-	const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
+	const needles = queryNeedles(query);
 	if (since && !buffer.sinceAction)
 		return { records: [], note: "no action observed on this tab" };
-	const matches = (record) =>
-		(!since || buffer.sinceAction.has(record)) &&
-		(needle === "" ||
-			String(record.url ?? "")
-				.toLowerCase()
-				.includes(needle));
+	const matches = (record) => {
+		if (since && !buffer.sinceAction.has(record)) return false;
+		if (needles.length === 0) return true;
+		const url = String(record.url ?? "").toLowerCase();
+		return needles.some((needle) => url.includes(needle));
+	};
 	const matched = buffer.network.filter(matches);
 	const records = matched.map(networkSummary);
 	if (clear) {
-		if (!since && needle === "") {
+		if (!since && needles.length === 0) {
 			buffer.network.length = 0;
 			// 起点时间是 network 的附属数据：请求清掉了，它也不能留着占 storage.session。
 			buffer.starts.clear();
@@ -440,6 +440,18 @@ function clipBody(text) {
 
 function bodyNote(dropped) {
 	return `\n[truncated ${dropped} chars]`;
+}
+
+function queryNeedles(query) {
+	if (typeof query === "string") {
+		const value = query.trim().toLowerCase();
+		return value === "" ? [] : [value];
+	}
+	if (!Array.isArray(query)) return [];
+	return query
+		.filter((value) => typeof value === "string")
+		.map((value) => value.trim().toLowerCase())
+		.filter((value) => value !== "");
 }
 
 function messageOf(error) {
