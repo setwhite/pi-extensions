@@ -1,3 +1,9 @@
+## 0.13.0
+
+- **Breaking:** the default entry registers one `browser` tool instead of five `chrome_*` tools. Use `browser({steps:[{open:"https://example.org"},{read:""}]})`. For existing prompts, load `src/extension/legacy.ts` instead of the default entry.
+- Batch tab control, input, waiting, reading, logs and screenshots. Validate before acting, return compact results and stop pending work on authorization revocation.
+- Update and reload the unpacked Chrome companion to 0.13.0. Check the connection with `/chrome status`.
+
 # CHANGELOG
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
