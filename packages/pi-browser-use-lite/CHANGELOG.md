@@ -2,6 +2,14 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
 
+## 0.12.0 — 2026-12-22
+
+- **BREAKING**：重命名字段：`timeout_ms` → `timeout`，`init_script` → `init`，`perCharacter` → `per_char`，`request_id` → `request`，`full_page` → `full`；移除 `chrome_see` 的 `full` 模式与 `chrome_act fill` 的多字段 `fields` 写法，`fill` 只接受定位 + `value`。
+- **BREAKING**：`output.textChars` 默认从 18,000 降为 4,000；`chrome_see` 的 `query` 结果附正文摘录，`text` 优先使用 `main` 正文并保留标题树。
+- `chrome_tab new` 与点击、输入、填充、按键打开的新标签先等加载，再记为会话 target；`tab.new` 返回加载后的 id、标题和 URL。
+- 去掉扩展里旧字段名兼容别名。
+- 浏览器端版本同步到 0.12.0。升级后若提示版本不符，请重新加载解包扩展。
+
 ## 0.11.0 — 2026-12-22
 
 - **BREAKING**：`chrome_see` 的日志列表改为纯文本行：控制台 `level text`，网络 `id status method shortUrl [耗时] [redirected]`；空列表输出 `no records`，说明另起 `note:` 行，超限保留较新记录并在首行标省略数。单条请求详情、`eval` 值和 `chrome_cdp` 结果改为紧凑 JSON；超限时先缩短长字符串，再丢弃数组旧项并标 `_truncated`。
