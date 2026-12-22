@@ -1,5 +1,7 @@
 # 0011 工具面固定为 5 个
 
+> 已被 [DEC-0017](0017-merge-browser-tool.md) 取代：0.13 起默认入口只注册 `browser`，五个 `chrome_*` 工具保留在兼容入口。
+
 工具面固定为 5 个：`chrome_act`、`chrome_see`、`chrome_tab`、`chrome_vision`、`chrome_cdp`。新能力只能是这 5 个的参数或动作，不新增第 6 个工具。
 
 pi-chrome 的 23 个工具实测 19,151 字符（见 [RESEARCH-0001](../research/0001-tool-surface-cost.md)）。公共参数在每个工具里重复声明，模型难以选择。

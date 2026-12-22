@@ -4,6 +4,8 @@
 
 用一个 `browser` 工具驱动本机 Chromium 浏览器。打开页面、操作和读取结果可以一次完成。
 
+需要 Node `>= 22.19` 和 Chromium 浏览器。
+
 ## 安装与授权
 
 1. 运行 `pi install npm:pi-browser-use-lite`，重启 Pi。
@@ -28,7 +30,7 @@ browser({ steps: [
 
 ## 配置
 
-可选文件：`<agent-dir>/pi-browser-use-lite/config.json`。修改后执行 `/reload`。以下是默认值示例。把 `chrome_cdp.enabled` 设为 `false` 可禁用原始 CDP 调用。
+可选文件：`<agent-dir>/pi-browser-use-lite/config.json`。修改后执行 `/reload`。示例列出默认的授权与能力开关；把 `chrome_cdp.enabled` 设为 `false` 可禁用原始 CDP 调用。
 
 ```jsonc
 {
@@ -37,7 +39,7 @@ browser({ steps: [
 }
 ```
 
-从 0.13 起，`tools.*.enabled` 控制各组步骤。旧版 `chrome_*` 调用、工具改名和 `guidance` 仅在兼容入口 `src/extension/legacy.ts` 生效。需要时用它替代默认入口，不要同时加载。
+从 0.13 起，`tools.*.enabled` 控制各组步骤，对应关系见[配置模块](docs/modules/config.md)。旧版 `chrome_*` 调用、工具改名和 `guidance` 仅在兼容入口 `src/extension/legacy.ts` 生效。需要时用它替代默认入口，不要同时加载。
 
 [步骤速查](docs/specs/0001-tool-surface.md) · [架构](docs/ARCHITECTURE.md)
 

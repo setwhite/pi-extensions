@@ -4,6 +4,8 @@ English | [简体中文](README.zh-CN.md)
 
 Use one `browser` call to open a tab, interact and read the result in your Chromium browser.
 
+Requires Node `>= 22.19` and a Chromium browser.
+
 ## Setup
 
 1. Run `pi install npm:pi-browser-use-lite`, then restart Pi.
@@ -28,7 +30,7 @@ browser({ steps: [
 
 ## Configuration
 
-Optional: `<agent-dir>/pi-browser-use-lite/config.json`. Run `/reload` after changes. These are defaults; set `chrome_cdp.enabled` to `false` to remove raw CDP.
+Optional: `<agent-dir>/pi-browser-use-lite/config.json`. Run `/reload` after changes. The example shows the default policy and capability fields; set `chrome_cdp.enabled` to `false` to remove raw CDP.
 
 ```jsonc
 {
@@ -37,7 +39,7 @@ Optional: `<agent-dir>/pi-browser-use-lite/config.json`. Run `/reload` after cha
 }
 ```
 
-Since 0.13, `tools.*.enabled` controls groups of steps. Old `chrome_*` calls, tool renaming and `guidance` require loading `src/extension/legacy.ts` **instead of** the default entry.
+Since 0.13, `tools.*.enabled` controls capability groups, mapped to steps in [config](docs/modules/config.md). Old `chrome_*` calls, tool renaming and `guidance` require loading `src/extension/legacy.ts` **instead of** the default entry.
 
 [Step reference](docs/specs/0001-tool-surface.md) · [Architecture](docs/ARCHITECTURE.md)
 

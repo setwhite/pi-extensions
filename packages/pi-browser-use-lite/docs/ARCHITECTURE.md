@@ -26,7 +26,7 @@
 | [`tools`](modules/tools.md) / [exec](modules/exec.md) | 定义可见参数，预检整批步骤，执行并压缩返回内容 |
 | [`format`](modules/format.md) | 结构化结果转模型文本的纯函数，无依赖 |
 | [`fs`](modules/fs.md) | 截图落盘与按数量修剪，只依赖 `node:` |
-| [`commands`](modules/commands.md) | `/chrome` 子命令：`authorize`、`status`。依赖 `bridge/`、`policy/` |
+| [`commands`](modules/commands.md) | `/chrome` 子命令：`authorize`、`attach`、`status`。依赖 `bridge/`、`policy/` |
 
 ### 2.2 Chrome 扩展侧
 
