@@ -55,33 +55,33 @@ pi install npm:pi-browser-use-lite
 
 | 动作 | 主要字段 | 行为 |
 |---|---|---|
-| `navigate` | `url`，可选 `init_script` | 导航并等待加载。 |
+| `navigate` | `url`，可选 `init` | 导航并等待加载。 |
 | `click` | `ref` / `selector` / `x`+`y` | 受信任鼠标点击。 |
 | `hover` | `ref` / `selector` / `x`+`y` | 移动指针。 |
-| `type` | `text` 或 `key`，可选定位、`replace`、`perCharacter` | 插入文本或发键；给了定位先点击。 |
-| `fill` | `fields`，或定位 + `value` | 每个字段一次 `Input.insertText` 整体替换。 |
+| `type` | `text` 或 `key`，可选定位、`replace`、`per_char` | 插入文本或发键；给了定位先点击。 |
+| `fill` | 定位 + `value` | 对该字段一次 `Input.insertText` 整体替换。 |
 | `press` | `key`，可选定位 | 发单键或组合键，例如 `Ctrl+A`。 |
 | `drag` | `from`、`to` | 在两个 ref、selector 或坐标之间拖动。 |
 | `scroll` | `dx`、`dy`，可选 `ref` / `selector` | 滚动并报告实际位移，不接受坐标。 |
 | `upload` | `paths`，可选 `ref` / `selector` | 给 `input[type=file]` 设置文件，不接受坐标。 |
-| `eval` | `js`，可选 `timeout_ms` | 页面求值并等 Promise，默认 30 秒。 |
-| `wait` | `kind`、`value`，可选 `timeout_ms` | 等待 `selector`、`expression` 或 `text`，默认 15 秒。 |
+| `eval` | `js`，可选 `timeout` | 页面求值并等 Promise，默认 30 秒。 |
+| `wait` | `kind`、`value`，可选 `timeout` | 等待 `selector`、`expression` 或 `text`，默认 15 秒。 |
 | `batch` | `steps` | 顺序执行 1–50 个单步；步骤继承 `tab`，可带 `optional`，不能嵌套 `batch`。 |
 
-共享参数 `see` 在动作后附一次快照：`refs`、`text`、`changes` 或 `full`。不传 `see` 时，单步动作会把变更行（含新 ref）直接附在结果后；batch 步骤只留变更计数行。整批共用 30 秒期限；可选的失败步骤会跳过，结果未知的步骤不会跳过。
+共享参数 `see` 在动作后附一次快照：`refs`、`text` 或 `changes`。不传 `see` 时，单步动作会把变更行（含新 ref）直接附在结果后；batch 步骤只留变更计数行。整批共用 30 秒期限；可选的失败步骤会跳过，结果未知的步骤不会跳过。点击、输入、填充和按键打开的新标签会先等加载，再成为会话 target。
 
 ### chrome_see
 
 | 参数 | 说明 |
 |---|---|
-| `mode` | `refs`（默认）、`text`、`changes` 或 `full`。 |
-| `query` | 过滤控件；`mode: text` 按行过滤正文；network 过滤 URL。 |
+| `mode` | `refs`（默认）、`text` 或 `changes`。 |
+| `query` | 匹配控件并附正文摘录；`mode: text` 按行过滤正文；network 过滤 URL。 |
 | `offset`、`limit` | 在 `mode: text` 分页读正文；截断时末尾给下一个偏移。 |
 | `ref`、`selector` | 深查单个元素。 |
 | `logs` | `console` 或 `network`，不能和快照字段一起传。 |
 | `since` | 配合 `logs: network`，`action` 只保留上次动作之后的请求。 |
-| `request_id` | 读单条网络请求详情，含正文和截断标记。 |
-| `clear` | 读完后清除匹配日志，要求有 `logs` 且没有 `request_id`。 |
+| `request` | 读单条网络请求详情，含正文和截断标记。 |
+| `clear` | 读完后清除匹配日志，要求有 `logs` 且没有 `request`。 |
 
 日志列表是纯文本，一条记录一行：控制台为 `level text`，网络为 `id status method shortUrl [耗时] [redirected]`。空列表输出 `no records`；扩展说明另起 `note:` 行。超过正文预算时保留较新的记录，首行注明省略了多少条旧记录。
 
@@ -91,11 +91,11 @@ pi install npm:pi-browser-use-lite
 
 ### chrome_tab
 
-`action` 取 `list`、`new`、`switch`、`close`。`switch` 和 `close` 需要非空白 `tab`；`new` 可选绝对 HTTP(S) `url`。
+`action` 取 `list`、`new`、`switch`、`close`。`switch` 和 `close` 需要非空白 `tab`；`new` 可选绝对 HTTP(S) `url`，等加载并返回加载后的标签。
 
 ### chrome_vision
 
-`full_page` 截整页，否则截当前视口。文件保存到 `screenshot.dir`，结果只返回路径。
+`full` 截整页，否则截当前视口。文件保存到 `screenshot.dir`，结果只返回路径。
 
 ### chrome_cdp
 
@@ -126,7 +126,7 @@ pi install npm:pi-browser-use-lite
   "output": {
     "maxElements": 80,
     "refsChars": 8000,
-    "textChars": 18000,
+    "textChars": 4000,
     "evalChars": 4000
   },
   "screenshot": {

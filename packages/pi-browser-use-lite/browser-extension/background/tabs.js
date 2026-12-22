@@ -35,9 +35,10 @@ export async function listTabs({ sessionKey } = {}) {
  * @param {object} params
  * @param {string} params.sessionKey 会话标识
  * @param {string} [params.url] 要打开的地址，缺省 about:blank
+ * @param {number} [params.timeoutMs] 等加载完成的上限，缺省只取当前标签
  * @returns {Promise<{ id: number, active: boolean, title: string, url: string }>}
  */
-export async function newTab({ sessionKey, url } = {}) {
+export async function newTab({ sessionKey, url, timeoutMs } = {}) {
 	requireSessionKey(sessionKey);
 	const windowId = await liveWindowId(sessionKey);
 	if (windowId !== undefined) {
@@ -47,7 +48,7 @@ export async function newTab({ sessionKey, url } = {}) {
 			url: url ?? "about:blank",
 			active: true,
 		});
-		return formatTab(await chrome.tabs.get(tab.id));
+		return formatTab(await loadedTab(tab.id, timeoutMs));
 	}
 	// 建窗口不给 url：Vivaldi 的 chrome.windows.create({ url }) 承诺不 resolve，命令会挂到服务工作进程被回收。
 	const opened = await chrome.windows.create({ focused: false });
@@ -55,7 +56,7 @@ export async function newTab({ sessionKey, url } = {}) {
 	const tab =
 		firstTabOf(opened) ?? (await chrome.tabs.query({ windowId: opened.id }))[0];
 	if (url !== undefined) await chrome.tabs.update(tab.id, { url });
-	return formatTab(await chrome.tabs.get(tab.id));
+	return formatTab(await loadedTab(tab.id, timeoutMs));
 }
 
 /**
@@ -118,6 +119,38 @@ async function removeInitScript(tabId, identifier) {
 		});
 	} catch {
 		// 收尾失败不改变这次导航的结论：脚本跟着文档一起走，不会留在下一个页面上。
+	}
+}
+
+/** 不指定 timeoutMs 时只读当前标签；指定时等加载完成。 */
+async function loadedTab(tabId, timeoutMs) {
+	if (timeoutMs === undefined) return await chrome.tabs.get(tabId);
+	return await waitForTabLoad(tabId, timeoutMs);
+}
+
+/**
+ * 等标签加载完成。先挂监听再查状态，已经 complete 就直接返回。
+ * @param {number} tabId 标签 id
+ * @param {number} timeoutMs 等待上限
+ * @returns {Promise<{ id: number, active: boolean, title: string, url: string }>}
+ */
+export async function waitForTabLoad(tabId, timeoutMs) {
+	if (!Number.isInteger(tabId))
+		throw new Error("bad_args: tabId must be an integer");
+	if (!Number.isInteger(timeoutMs) || timeoutMs <= 0)
+		throw new Error("bad_args: timeoutMs must be a positive integer");
+	const load = waitForLoad(tabId, timeoutMs);
+	try {
+		const current = await chrome.tabs.get(tabId);
+		if (current.status === "complete") {
+			load.cancel();
+			return formatTab(current);
+		}
+		await load.promise;
+		return formatTab(await chrome.tabs.get(tabId));
+	} catch (error) {
+		load.cancel();
+		throw error;
 	}
 }
 

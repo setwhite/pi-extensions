@@ -24,9 +24,10 @@ it("整页截屏超时 120 秒，分块时每个文件一行", async () => {
 		reply: () => ({ format: "png", images: [{ data: "a" }, { data: "b" }] }),
 	});
 
-	const result = await run("chrome_vision", { full_page: true });
+	const result = await run("chrome_vision", { full: true });
 
 	expect(nth(sent, 0).timeoutMs).toBe(FULL_PAGE_TIMEOUT_MS);
+	expect(nth(sent, 0).params).toMatchObject({ fullPage: true });
 	expect(textOf(result).split("\n")).toStrictEqual([
 		"Saved /tmp/shot-1.png",
 		"Saved /tmp/shot-2.png",

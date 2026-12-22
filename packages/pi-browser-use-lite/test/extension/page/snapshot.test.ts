@@ -89,6 +89,7 @@ it("300 个控件和长标题下，query 单一命中不超过 300 字，无命�
 	const hit = textOf(await run("chrome_see", { query: "Checkout" }));
 	const miss = textOf(await run("chrome_see", { query: "Refund" }));
 	expect(hit).toMatch(/\w+e300 button "Checkout"/);
+	expect(hit).toContain("Checkout");
 	expect(hit.length).toBeLessThanOrEqual(300);
 	expect(miss).toContain('no element matched query "Refund"');
 	expect(miss.length).toBeLessThanOrEqual(150);
@@ -308,7 +309,7 @@ it("AC3: text 模式标题树在前，正文不超过 textChars", async () => {
 	expect(result.truncated).toBe(true);
 });
 
-it("AC3: full 模式正文不超过 30,000 字符", async () => {
+it("AC3: text 模式正文不超过上限", async () => {
 	const body = el("body", {});
 	append(body, el("p", {}, ["y".repeat(40_000)]));
 	mountPage(body);
@@ -317,15 +318,15 @@ it("AC3: full 模式正文不超过 30,000 字符", async () => {
 	const result = await loadSnapshot().then((module) =>
 		module.snapshotPage({
 			tabId: 304,
-			mode: "full",
+			mode: "text",
 			maxElements: 80,
-			textChars: 18_000,
+			textChars: 30_000,
 		}),
 	);
 
 	expect(String(result.text)).toHaveLength(30_000);
 	expect(result.truncated).toBe(true);
-	expect(result.elements).toEqual([]);
+	expect(result.elements).toBeUndefined();
 });
 
 it("AC5: query 整词命中的元素排第一并过滤掉不相关的", async () => {
@@ -513,7 +514,7 @@ it("AC11: 注入目录的脚本自包含", () => {
 	}
 });
 
-it("refs 与 full 带 hints，截断时说明还差多少", async () => {
+it("refs 带 hints，截断时说明还差多少", async () => {
 	const body = el("body");
 	mountPage(body);
 	for (let index = 0; index < 10; index += 1)
@@ -526,15 +527,8 @@ it("refs 与 full 带 hints，截断时说明还差多少", async () => {
 		maxElements: 4,
 		textChars: 18_000,
 	});
-	const full = await module.snapshotPage({
-		tabId: 311,
-		mode: "full",
-		maxElements: 4,
-		textChars: 18_000,
-	});
 
 	expect((refs.hints as string[])[0]).toContain("6 more elements omitted");
-	expect((full.hints as string[])[0]).toContain("6 more elements omitted");
 });
 
 it("摘要与正文不含脚本、样式与隐藏子树的文本", async () => {
@@ -776,42 +770,31 @@ it("query 只返回命中元素，无命中时给短提示", async () => {
 	expect(missed.hints).toEqual(['no element matched query "missing"']);
 });
 
-it("full 保留标题、正文与结构，并省略空字段", async () => {
+it("text 保留标题与正文，默认抽取 main", async () => {
 	stubChrome({ executeScript: runInPage });
 	mountPage(
 		el("body", {}, [
-			el("h1", {}, ["Title"]),
-			el("button", {}, ["Save"]),
-			el("p", {}, ["Body text"]),
+			el("nav", {}, ["Menu"]),
+			el("main", {}, [
+				el("h1", {}, ["Title"]),
+				el("button", {}, ["Save"]),
+				el("p", {}, ["Body text"]),
+			]),
 		]),
 	);
 	const result = await loadSnapshot().then((module) =>
 		module.snapshotPage({
 			tabId: 402,
-			mode: "full",
+			mode: "text",
 			maxElements: 80,
 			textChars: 18_000,
 		}),
 	);
 	expect(result).not.toHaveProperty("fields");
-	expect(result.headings).toEqual([{ level: 1, text: "Title" }]);
-	expect(result).not.toHaveProperty("summary");
+	expect(result.text).toContain("# Title");
 	expect(result.text).toContain("Body text");
-	expect(result.elements).toEqual(
-		expect.arrayContaining([expect.objectContaining({ name: "Save" })]),
-	);
-
-	stubChrome({ executeScript: runInPage });
-	mountPage(el("body", {}, [el("button", {}, ["Only"])]));
-	const noHeadings = await loadSnapshot().then((module) =>
-		module.snapshotPage({
-			tabId: 403,
-			mode: "full",
-			maxElements: 80,
-			textChars: 18_000,
-		}),
-	);
-	expect(noHeadings).not.toHaveProperty("headings");
+	expect(result.text).not.toContain("Menu");
+	expect(result).not.toHaveProperty("elements");
 });
 
 it("changes 只报状态变化，不输出字段值", async () => {

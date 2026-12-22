@@ -1,15 +1,14 @@
 import { type TSchema, Type } from "typebox";
 
-export const SEE_MODES = ["refs", "text", "changes", "full"] as const;
+export const SEE_MODES = ["refs", "text", "changes"] as const;
 export const WAIT_KINDS = ["selector", "expression", "text"] as const;
 export const MAX_BATCH_STEPS = 50;
 export const DEFAULT_WAIT_MS = 15_000;
+export const DEFAULT_TEXT_CHARS = 4_000;
 
 export function tabParam() {
 	return Type.Optional(
-		Type.String({
-			description: "ID or URL/title match. Default: target.",
-		}),
+		Type.String({ description: "ID or URL/title; default target." }),
 	);
 }
 
@@ -26,10 +25,6 @@ const locatorFields = optionalFields({
 	y: Type.Number(),
 });
 const target = { $ref: "#/$defs/target" } as TSchema;
-const field = Type.Object(
-	{ ...locatorFields, value: Type.String() },
-	{ additionalProperties: false },
-);
 const elementFields = {
 	ref: locatorFields.ref,
 	selector: locatorFields.selector,
@@ -37,65 +32,57 @@ const elementFields = {
 const timeout = Type.Optional(
 	Type.Integer({
 		minimum: 1,
-		description: `Eval or condition wait (default ${DEFAULT_WAIT_MS} for wait). Not a sleep.`,
+		description: "Ms; eval 30000, wait 15000.",
 	}),
 );
 const key = Type.String({
 	minLength: 1,
-	description: "Key or chord. Type: send after text.",
+	description: "Key or chord; type sends after text.",
 });
-const value = Type.String({ description: "Fill text, or wait value." });
+const value = Type.String({ description: "Fill text or wait value." });
 
 const ACTION_FIELDS = {
 	navigate: {
-		url: Type.String({ description: "Absolute HTTP(S) URL." }),
-		init_script: Type.Optional(Type.String()),
+		url: Type.String({ description: "HTTP(S) URL." }),
+		init: Type.Optional(Type.String({ description: "JS before load." })),
 	},
 	click: locatorFields,
 	type: {
 		...locatorFields,
 		text: Type.Optional(Type.String()),
 		key: Type.Optional(key),
-		perCharacter: Type.Optional(
+		per_char: Type.Optional(
 			Type.Boolean({ description: "Send individual keys." }),
 		),
-		replace: Type.Optional(
-			Type.Boolean({ description: "Clear before typing." }),
-		),
+		replace: Type.Optional(Type.Boolean({ description: "Clear first." })),
 	},
 	fill: {
 		...locatorFields,
 		value: Type.Optional(value),
-		fields: Type.Optional(
-			Type.Array(field, {
-				minItems: 1,
-				description: "Locator + value per field.",
-			}),
-		),
 	},
 	press: { ...locatorFields, key },
 	hover: locatorFields,
 	drag: { from: target, to: target },
 	scroll: {
 		...elementFields,
-		dy: Type.Optional(Type.Number({ description: "CSS pixels down." })),
-		dx: Type.Optional(Type.Number({ description: "CSS pixels right." })),
+		dy: Type.Optional(Type.Number({ description: "CSS px down." })),
+		dx: Type.Optional(Type.Number({ description: "CSS px right." })),
 	},
 	upload: {
 		...elementFields,
 		paths: Type.Array(Type.String(), {
 			minItems: 1,
-			description: "Absolute paths. Target one input.",
+			description: "Absolute file paths.",
 		}),
 	},
 	eval: {
-		js: Type.String({ description: "Await JS in the page." }),
-		timeout_ms: timeout,
+		js: Type.String({ description: "Awaited page JS." }),
+		timeout,
 	},
 	wait: {
-		kind: Type.Enum(WAIT_KINDS, { description: "Wait for value." }),
+		kind: Type.Enum(WAIT_KINDS, { description: "Wait condition." }),
 		value,
-		timeout_ms: timeout,
+		timeout,
 	},
 };
 
@@ -107,8 +94,7 @@ const actCommon = {
 	tab: tabParam(),
 	see: Type.Optional(
 		Type.Enum(SEE_MODES, {
-			description:
-				"Append a snapshot. Action results already include their diff.",
+			description: "Append snapshot; diffs are already included.",
 		}),
 	),
 };
@@ -130,7 +116,8 @@ const rawActionFields = Object.fromEntries(
 const validatedStep = Type.Object(
 	{
 		action: Type.Enum(ACT_STEP_ACTIONS),
-		...actCommon,
+		tab: Type.Optional({ $ref: "#/properties/tab" } as TSchema),
+		see: Type.Optional({ $ref: "#/properties/see" } as TSchema),
 		optional,
 		...rawActionFields,
 	},
@@ -143,7 +130,7 @@ export const ACT_PARAMETERS = Type.Object(
 	{
 		action: Type.Enum(ACT_ACTIONS, {
 			description:
-				"click/hover/fill: ref, selector or x+y; type/press click first. scroll/upload: ref or selector optional. wait needs kind and value. batch takes steps.",
+				"click/hover/fill: ref, selector or x+y; type/press may click first; wait: kind+value; batch: steps.",
 		}),
 		...actCommon,
 		...actionFields,
@@ -152,7 +139,7 @@ export const ACT_PARAMETERS = Type.Object(
 				minItems: 1,
 				maxItems: MAX_BATCH_STEPS,
 				description:
-					"Several steps in one call; inherit tab; optional skips known failures.",
+					"Several steps in one call; omitted tab follows target; optional skips known failures.",
 			}),
 		),
 	},
@@ -188,15 +175,15 @@ export function extraActField(
 const snapshotFields = {
 	mode: Type.Optional(
 		Type.Enum(SEE_MODES, {
-			description: "Default refs.",
+			description: "Default refs; query returns refs and text.",
 		}),
 	),
 	query: Type.Optional(
 		Type.String({
-			description: "Match controls, text lines or network URLs.",
+			description: "Match controls/text or network URLs.",
 		}),
 	),
-	ref: Type.Optional(Type.String({ description: "Inspect one element." })),
+	ref: Type.Optional(Type.String({ description: "Inspect element." })),
 	selector: Type.Optional(Type.String()),
 };
 
@@ -204,29 +191,29 @@ export const SEE_PARAMETERS = Type.Object(
 	{
 		...snapshotFields,
 		offset: Type.Optional(
-			Type.Integer({ minimum: 0, description: "Text offset after query." }),
+			Type.Integer({ minimum: 0, description: "Text offset." }),
 		),
 		limit: Type.Optional(
-			Type.Integer({ minimum: 1, description: "Text chars." }),
+			Type.Integer({ minimum: 1, description: "Text chars; default 4000." }),
 		),
 		since: Type.Optional(
 			Type.Literal("action", {
-				description: "Network starts since last action.",
+				description: "Network since last action.",
 			}),
 		),
 		logs: Type.Optional(
 			Type.Enum(["console", "network"] as const, {
-				description: "No snapshot except query.",
+				description: "Logs instead of snapshot.",
 			}),
 		),
-		request_id: Type.Optional(
+		request: Type.Optional(
 			Type.String({
-				description: "Network body; omit filters and clear.",
+				description: "Network body only.",
 			}),
 		),
 		clear: Type.Optional(
 			Type.Boolean({
-				description: "Clear listed logs.",
+				description: "Clear logs.",
 			}),
 		),
 		tab: tabParam(),

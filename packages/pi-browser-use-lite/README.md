@@ -57,33 +57,33 @@ Argument validation lives in the executor, so invalid or mixed action fields fai
 
 | Action | Main fields | Behavior |
 |---|---|---|
-| `navigate` | `url`, optional `init_script` | Navigate and wait for load. |
+| `navigate` | `url`, optional `init` | Navigate and wait for load. |
 | `click` | `ref` / `selector` / `x`+`y` | Trusted mouse click. |
 | `hover` | `ref` / `selector` / `x`+`y` | Move the pointer. |
-| `type` | `text` or `key`, optional locator, `replace`, `perCharacter` | Insert text or send keys; click a locator first if given. |
-| `fill` | `fields`, or locator + `value` | Replace each field with one `Input.insertText` call. |
+| `type` | `text` or `key`, optional locator, `replace`, `per_char` | Insert text or send keys; click a locator first if given. |
+| `fill` | locator + `value` | Replace the field with one `Input.insertText` call. |
 | `press` | `key`, optional locator | Send a key or chord such as `Ctrl+A`. |
 | `drag` | `from`, `to` | Drag between two refs, selectors or coordinates. |
 | `scroll` | `dx`, `dy`, optional `ref` / `selector` | Scroll and report actual movement. No coordinates. |
 | `upload` | `paths`, optional `ref` / `selector` | Set files on an `input[type=file]`. No coordinates. |
-| `eval` | `js`, optional `timeout_ms` | Evaluate JavaScript and await promises. Default 30 seconds. |
-| `wait` | `kind`, `value`, optional `timeout_ms` | Wait for `selector`, `expression` or `text`. Default 15 seconds. |
+| `eval` | `js`, optional `timeout` | Evaluate JavaScript and await promises. Default 30 seconds. |
+| `wait` | `kind`, `value`, optional `timeout` | Wait for `selector`, `expression` or `text`. Default 15 seconds. |
 | `batch` | `steps` | Run 1–50 single-action steps in order. Steps inherit `tab`, may be `optional`, cannot nest `batch`. |
 
-Shared `see` appends a snapshot after the action: `refs`, `text`, `changes` or `full`. Without `see`, a single action appends its changed element lines (with fresh refs) to the result. Batch steps keep only the change count line. A batch shares a 30-second deadline; a failed optional step is skipped, but an unknown outcome is not.
+Shared `see` appends a snapshot after the action: `refs`, `text` or `changes`. Without `see`, a single action appends its changed element lines (with fresh refs) to the result. Batch steps keep only the change count line. A batch shares a 30-second deadline; a failed optional step is skipped, but an unknown outcome is not. Click, type, fill and press wait for a newly opened tab to load and make it the session target.
 
 ### chrome_see
 
 | Parameter | Notes |
 |---|---|
-| `mode` | `refs` (default), `text`, `changes` or `full`. |
-| `query` | Filter controls, filter body lines in `mode: text`, or filter network URLs. |
+| `mode` | `refs` (default), `text` or `changes`. |
+| `query` | Match controls and return a body excerpt; in `mode: text` filter body lines; for network logs filter URLs. |
 | `offset`, `limit` | Page body text in `mode: text`; truncated text ends with the next offset. |
 | `ref`, `selector` | Inspect one element in depth. |
 | `logs` | `console` or `network`. Do not combine with snapshot fields. |
 | `since` | With `logs: network`: `action` keeps requests after the last action. |
-| `request_id` | Read one captured network request with bodies and truncation flags. |
-| `clear` | Clear matching log entries after reading; requires `logs` without `request_id`. |
+| `request` | Read one captured network request with bodies and truncation flags. |
+| `clear` | Clear matching log entries after reading; requires `logs` without `request`. |
 
 Log lists are plain text, one line per record: console lines are `level text`, network lines are `id status method shortUrl [duration] [redirected]`. An empty list says `no records`; an optional note follows on a `note:` line. Over the body budget, newer records are kept and the first line reports how many earlier records were omitted.
 
@@ -93,11 +93,11 @@ Request details, `eval` values and `chrome_cdp` results are compact JSON. Over b
 
 ### chrome_tab
 
-`action` is `list`, `new`, `switch` or `close`. `switch` and `close` need a nonblank `tab`; `new` takes an optional absolute HTTP(S) `url`.
+`action` is `list`, `new`, `switch` or `close`. `switch` and `close` need a nonblank `tab`; `new` takes an optional absolute HTTP(S) `url`, waits for load and returns the loaded tab.
 
 ### chrome_vision
 
-`full_page` captures the whole page; otherwise captures the viewport. The file is saved under `screenshot.dir` and only its path is returned.
+`full` captures the whole page; otherwise captures the viewport. The file is saved under `screenshot.dir` and only its path is returned.
 
 ### chrome_cdp
 
@@ -128,7 +128,7 @@ Config lives at `<agent-dir>/pi-browser-use-lite/config.json`; `PI_CODING_AGENT_
   "output": {
     "maxElements": 80,
     "refsChars": 8000,
-    "textChars": 18000,
+    "textChars": 4000,
     "evalChars": 4000
   },
   "screenshot": {

@@ -529,15 +529,32 @@
 		}
 	}
 
-	function processDocument(doc, depth, record, ctx, parts) {
+	function findMain(node) {
+		for (const child of node.children ?? []) {
+			if (child.nodeType !== 1) continue;
+			const tag = child.tagName.toLowerCase();
+			if (tag === "main" || child.getAttribute("role") === "main") return child;
+			const nested = findMain(child);
+			if (nested) return nested;
+		}
+		return null;
+	}
+
+	function contentRoot(doc, mainOnly) {
 		const body = doc.body;
+		if (body === null || !mainOnly) return body;
+		return findMain(body) ?? body;
+	}
+
+	function processDocument(doc, depth, record, ctx, parts) {
+		const root = contentRoot(doc, ctx.main);
 		const frames = [];
-		if (body !== null && !isEditable(body)) {
+		if (root !== null && !isEditable(root)) {
 			if (parts) {
 				if (ctx.lines) parts.push("\n");
-				readText(body, parts, ctx.lines);
+				readText(root, parts, ctx.lines);
 			}
-			walkChildren(body, doc, depth, record, ctx, frames);
+			walkChildren(root, doc, depth, record, ctx, frames);
 		}
 		for (const frame of frames)
 			processDocument(frame.doc, depth + 1, frame.record, ctx, parts);
@@ -545,6 +562,7 @@
 
 	function collect(options = {}) {
 		const light = options?.light === true;
+		const wantsText = !light || options.text === true;
 		forgetDetached();
 		const headers = {
 			headings: [],
@@ -552,15 +570,16 @@
 			blockedFrames: 0,
 			light,
 			lines: options.lines,
+			main: options.main === true,
 			observe: options.observe ?? !light,
 		};
-		const parts = light ? null : [];
+		const parts = wantsText ? [] : null;
 		const topRecord = docRecord(document);
 		processDocument(document, 0, topRecord, headers, parts);
 		const payload = { title: document.title, url: location.href };
 		if (!light) payload.headings = headers.headings;
 		payload.elements = headers.elements;
-		if (!light)
+		if (wantsText)
 			payload.bodyText = options.lines
 				? parts
 						.join(" ")

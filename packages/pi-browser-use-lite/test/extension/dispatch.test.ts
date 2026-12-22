@@ -39,6 +39,12 @@ vi.mock(extensionUrl("tabs.js"), () => ({
 	listTabs: vi.fn(async () => [{ id: 7 }]),
 	activateTab: vi.fn(async () => ({ id: 7 })),
 	navigateTab: vi.fn(async () => ({ id: 7, url: "https://a" })),
+	waitForTabLoad: vi.fn(async (tabId) => ({
+		id: tabId,
+		active: true,
+		title: "Loaded",
+		url: "https://loaded",
+	})),
 	closeTab: vi.fn(async () => ({ closed: 7 })),
 }));
 
@@ -53,7 +59,13 @@ vi.mock(extensionUrl("capture.js"), () => ({
 }));
 
 vi.mock(extensionUrl("target.js"), () => ({
-	createTarget: vi.fn(async () => 21),
+	createTarget: vi.fn(async () => ({
+		id: 21,
+		active: true,
+		title: "",
+		url: "https://a",
+	})),
+	adoptTarget: vi.fn(async () => {}),
 	targetFor: vi.fn(async () => 7),
 	switchTarget: vi.fn(async () => ({ id: 9 })),
 	closeSessionTab: vi.fn(async () => ({ closed: 9 })),
@@ -257,8 +269,14 @@ it("AC8: tab.new 走 createTarget，回标签 id", async () => {
 	expect(target.createTarget).toHaveBeenCalledWith({
 		sessionKey: "s1",
 		url: "https://a",
+		timeoutMs: undefined,
 	});
-	expect(result).toEqual({ id: 21 });
+	expect(result).toEqual({
+		id: 21,
+		active: true,
+		title: "",
+		url: "https://a",
+	});
 });
 
 it("tab.list 把 tabs 包进信封", async () => {
@@ -409,7 +427,7 @@ it("AC4: type 带 key 时补一次按键", async () => {
 		sessionKey: "s1",
 		text: "hello",
 		replace: true,
-		perCharacter: true,
+		per_char: true,
 		key: "Enter",
 	});
 
@@ -695,7 +713,9 @@ it("AC10: 三条日志动作各走 capture.js 的一个函数", async () => {
 	expect(capture.networkRequest).toHaveBeenCalledWith(7, "r1");
 });
 
-it("AC9: 动作之后多出标签就一起报回来，目标标签自己没变", async () => {
+it("AC9: 动作之后多出的标签会等加载、报回来并成为目标", async () => {
+	const target = await moduleOf("target.js");
+	const tabs = await moduleOf("tabs.js");
 	const stub = stubChrome();
 	stub.tabs.query
 		.mockResolvedValueOnce([{ id: 7, windowId: 1 }])
@@ -713,14 +733,22 @@ it("AC9: 动作之后多出标签就一起报回来，目标标签自己没变",
 	const result = (await dispatch("page.click", {
 		sessionKey: "s1",
 		ref: "e1",
-	})) as { opened?: unknown };
+		openedTimeoutMs: 15_000,
+	})) as { opened?: unknown; adopted?: unknown; changed?: unknown };
 
+	expect(tabs.waitForTabLoad).toHaveBeenCalledWith(8, 15_000);
+	expect(target.adoptTarget).toHaveBeenCalledWith({
+		sessionKey: "s1",
+		tabId: 8,
+	});
+	expect(result.adopted).toBe(8);
+	expect(result).not.toHaveProperty("changed");
 	expect(result.opened).toEqual([
 		{
 			id: 8,
 			active: true,
-			title: "黑猫道",
-			url: "https://search.bilibili.com/all?keyword=x",
+			title: "Loaded",
+			url: "https://loaded",
 		},
 	]);
 });

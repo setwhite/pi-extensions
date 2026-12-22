@@ -143,7 +143,7 @@ it("AC5: type 发出成对的 keydown/keyup，Ctrl+A 全选", async () => {
 		action: "type",
 		text: "ab",
 		replace: true,
-		perCharacter: true,
+		per_char: true,
 	});
 	expect(textOf(typed).split("\n")[0]).toBe("ok: type");
 	const afterType = await readKbd();
@@ -216,7 +216,7 @@ it("AC5: 截屏落盘且文件存在", async () => {
 	await openChallenge();
 	const result = await executors.execute(
 		"chrome_vision",
-		{ full_page: false },
+		{ full: false },
 		SESSION,
 	);
 	const saved = detailsOf(result).path;

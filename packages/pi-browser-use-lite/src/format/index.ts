@@ -463,7 +463,7 @@ function shorten(value: string, limit: number): string {
 	return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
 }
 
-function tabLine(tab: TabInfo): string {
+export function tabLine(tab: TabInfo): string {
 	const parts = [String(tab.id), tab.active ? "*" : ""];
 	parts.push(shortTitle(tab.title ?? ""), shortUrl(tab.url ?? ""));
 	return parts.filter((part) => part !== "").join(" ");

@@ -104,7 +104,7 @@ export const DEFAULTS: Omit<
 	output: {
 		maxElements: 80,
 		refsChars: 8_000,
-		textChars: 18_000,
+		textChars: 4_000,
 		evalChars: 4_000,
 	},
 	screenshot: { format: "png", keepNewest: 20 },

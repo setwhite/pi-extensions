@@ -18,29 +18,28 @@ pi-chrome 有 23 个工具，公共参数在每个工具里重复声明。实现
 
 | action | 关键参数 | 行为 |
 |---|---|---|
-| `navigate` | `url`、`init_script` | 导航并等加载 |
+| `navigate` | `url`、`init` | 导航并等加载 |
 | `click` | `ref` / `selector` / `x`+`y` | 真实鼠标点击 |
-| `type` | `text` 或 `key`，可带 `replace`、`perCharacter` 和可选定位 | 默认整段插入。带定位先点击目标；`key` 在输入后发送；`replace` 先清空，`perCharacter: true` 逐字符发键 |
-| `fill` | `fields`，或单个定位 + `value` | 逐字段整体替换，每个非空值一次 `Input.insertText` |
+| `type` | `text` 或 `key`，可带 `replace`、`per_char` 和可选定位 | 默认整段插入。带定位先点击目标；`key` 在输入后发送；`replace` 先清空，`per_char: true` 逐字符发键 |
+| `fill` | 单个定位 + `value` | 对该字段一次 `Input.insertText` 整体替换 |
 | `press` | `key`，可带可选定位 | 单键或组合键。组合键写成 `Ctrl+A`。带定位先点击目标 |
 | `hover` | `ref` / `selector` / 坐标 | 指针移动 |
 | `drag` | `from`、`to` | 指针拖拽。每端选 `{ ref }`、`{ selector }` 或 `{ x, y }` |
 | `scroll` | `dy`、`dx`，可选 `ref` / `selector` | 滚动并返回实际位移；不接受 x/y 坐标 |
 | `upload` | `paths`，可选 `ref` / `selector` | 截获 file chooser；不接受 x/y 坐标；目标必须是 `input[type=file]` |
-| `eval` | `js`、`timeout_ms` | 页面求值并等 Promise。默认 30 秒；`timeout_ms` 覆盖求值期限，桥侧多留 2 秒 |
-| `wait` | `kind`、`value`、`timeout_ms` | `kind` 取 `selector` / `expression` / `text` |
+| `eval` | `js`、`timeout` | 页面求值并等 Promise。默认 30 秒；`timeout` 覆盖求值期限，桥侧多留 2 秒 |
+| `wait` | `kind`、`value`、`timeout` | `kind` 取 `selector` / `expression` / `text` |
 | `batch` | `steps`、`see` | 顺序执行，最多 50 步。步骤与单步用同一组字段，不套 `args`。步骤可带 `optional`，不能再是 `batch`，未写 `tab` 时用顶层的 |
 
-单步动作结果在未传 `see` 时直接附带缩进的变更行（新增元素的 ref 就在行里），省掉一次补读快照；`batch` 的步骤只留判定行和变更计数，不展开每步变更行。
+单步动作结果在未传 `see` 时直接附带缩进的变更行（新增元素的 ref 就在行里），省掉一次补读快照；`batch` 的步骤只留判定行和变更计数，不展开每步变更行。`click`、`type`、`fill`、`press` 打开新标签时先等它加载，再把它更新为本会话 target。
 
-**`chrome_see`** — 选快照、日志列表或单条网络请求。快照不带 `logs`、`request_id` 或 `clear`。`mode` 取 `refs`（默认）、`text`、`changes`、`full`。
+**`chrome_see`** — 选快照、日志列表或单条网络请求。快照不带 `logs`、`request` 或 `clear`。`mode` 取 `refs`（默认）、`text`、`changes`。
 
 | mode | 给什么 | 默认上限 |
 |---|---|---|
-| `refs` | 页面身份、元素（含状态与 frame）、hints；无元素时附 500 字摘要。带 `query` 时只给命中元素和提示 | 元素 80 个。不给标题树、变化或正文 |
-| `text` | 标题树在前，正文在后；跨域 iframe 计数写入 hints。带 `query` 按行过滤，带 `offset` / `limit` 分页，截断时末尾给 `[next offset=N]` | 18,000 字符 |
+| `refs` | 页面身份、元素（含状态与 frame）、hints；无元素时附 500 字摘要。带 `query` 时给命中元素、正文摘录和提示 | 元素 80 个。不给标题树、变化或正文；带 `query` 时另给正文摘录 |
+| `text` | 标题树在前，正文在后；跨域 iframe 计数写入 hints。带 `query` 按行过滤，带 `offset` / `limit` 分页，截断时末尾给 `[next offset=N]` | 4,000 字符 |
 | `changes` | 只给上次快照之后的差异，不重复页面身份 | 600 字符 |
-| `full` | 页面身份、标题树、元素、非空变化与正文，不重复摘要 | 30,000 字符 |
 
 `changes` 按 ref 配对，比较角色或标签名、可见标签与布尔状态（checked、disabled、selected、expanded、filled）。只报增、删、改。不报位置移动与值变化。整块输出含表头与缩进不超过 600 字符、最多 20 条，超出时截断并在末行注明丢了几条。动作前后的临时基线不推进读取基线；变更计数与变更行共用同一份差异实现，扩展在应答里返回 `{ added, removed, updated, lines? }`。
 
@@ -52,18 +51,18 @@ pi-chrome 有 23 个工具，公共参数在每个工具里重复声明。实现
 | `ref` | 深查单个元素 |
 | `selector` | 按 CSS 选择器深查单个元素 |
 | `logs` | `console` 或 `network`；`query` 只允许与 `network` 一起传 |
-| `request_id` | 取单条请求详情 |
-| `clear` | 读完清空日志列表；带 `query` 的 network 只清命中请求；不能和 `request_id` 一起传 |
+| `request` | 取单条请求详情 |
+| `clear` | 读完清空日志列表；带 `query` 的 network 只清命中请求；不能和 `request` 一起传 |
 
 日志列表不返回 JSON 记录数组。宿主把记录压成行：控制台每条 `level text`（换行转义），网络每条 `id status method shortUrl [耗时] [redirected]`，URL 截到 180 字符；空列表输出 `no records`，扩展给的 `note` 另起一行。超过 32,000 字符时保留较新的记录，首行给 `[truncated: N earlier records omitted]`。单条网络请求详情仍是紧凑 JSON，由 `fitJson` 在正文预算内裁剪，发生截断时标 `details.truncated`。
 
-日志按标签页各存一份，从该标签页本次导航的 `webNavigation.onCommitted` 起抓，跨后续同标签页的导航保留，直到 `clear`。`console` 上限 500 条，`network` 上限 1,000 条，满了丢最旧的。`network` 列表只回 id、方法、URL、状态、耗时和为真时的 `redirected`；`request_id` 详情保留完整记录，请求体与响应体各截到 200,000 字符，文本体附 `requestBodyTruncated` 或 `responseBodyTruncated`。`query` 按 URL 子串不分大小写过滤；`clear` 无 `query` 时清空全部并清起点表，带 `query` 只删命中项；`since: action` 只标记上次动作开始的请求，重定向继承首跳归属；抓不到就在 `note` 里说明，不阻塞导航。
+日志按标签页各存一份，从该标签页本次导航的 `webNavigation.onCommitted` 起抓，跨后续同标签页的导航保留，直到 `clear`。`console` 上限 500 条，`network` 上限 1,000 条，满了丢最旧的。`network` 列表只回 id、方法、URL、状态、耗时和为真时的 `redirected`；`request` 详情保留完整记录，请求体与响应体各截到 200,000 字符，文本体附 `requestBodyTruncated` 或 `responseBodyTruncated`。`query` 按 URL 子串不分大小写过滤；`clear` 无 `query` 时清空全部并清起点表，带 `query` 只删命中项；`since: action` 只标记上次动作开始的请求，重定向继承首跳归属；抓不到就在 `note` 里说明，不阻塞导航。
 
 快照隐私：只输出元素类型与布尔状态，不回传输入值、可编辑正文或字段正文；password 的名称不取 placeholder、正文或输入值；页面正文跳过表单控件与可编辑内容；`changes` 不含值；network 摘要滤掉请求/响应体与头。快照保存控件身份，动作前重新核对，元素被替换或用户改动时拒绝执行旧 ref。
 
-**`chrome_tab`** — `action` 取 `list`、`new`、`switch`、`close`。`switch` / `close` 需要非空白 `tab`。`switch` 成功后更新本会话默认 target。`tab` 命中多个标签时报错，列最多 5 个候选。
+**`chrome_tab`** — `action` 取 `list`、`new`、`switch`、`close`。`switch` / `close` 需要非空白 `tab`。`new` 可选 HTTP(S) `url`，等标签加载完成并返回加载后的 id、标题和 URL；`new` 与 `switch` 成功后更新本会话默认 target。`tab` 命中多个标签时报错，列最多 5 个候选。
 
-**`chrome_vision`** — 截屏。参数 `full_page`，加公共的 `tab`。格式取 `screenshot.format`，路径自动生成在 `screenshot.dir` 下。结果只给文件路径，不回传 base64。整页高度超过 4 倍视口时改按屏截，文件名带序号。
+**`chrome_vision`** — 截屏。参数 `full`，加公共的 `tab`。格式取 `screenshot.format`，路径自动生成在 `screenshot.dir` 下。结果只给文件路径，不回传 base64。整页高度超过 4 倍视口时改按屏截，文件名带序号。
 
 **`chrome_cdp`** — 原始 CDP 逃生口。`method` 必填，`params` 可选，在目标标签页上调用。结果按 `output.evalChars` 裁剪。
 
@@ -131,7 +130,7 @@ pi-chrome 有 23 个工具，公共参数在每个工具里重复声明。实现
 | `timing.navigateTimeoutMs` | `15000` | 网站慢，导航老超时 |
 | `output.maxElements` | `80` | 元素太多，context 吃不消 |
 | `output.refsChars` | `8000` | 元素清单太长，一轮快照吃掉太多 context |
-| `output.textChars` | `18000` | 正文太长 |
+| `output.textChars` | `4000` | 正文太长 |
 | `output.evalChars` | `4000` | `eval` 或 `cdp` 返回整页 DOM、大数组 |
 | `screenshot.dir` | `<agent dir>/pi-browser-use-lite/screenshots` | 想换盘 |
 | `screenshot.format` | `"png"` | 想省磁盘，换 jpeg |
@@ -167,10 +166,10 @@ pi-chrome 有 23 个工具，公共参数在每个工具里重复声明。实现
 ## 非功能
 
 - 默认工具面序列化体积 ≤ 6,500 字符；工具描述与参数描述并入其中，配置覆盖文案不受限。
-- 单条命令默认执行超时 30 秒，排队另计；`navigate` 按 `timing.navigateTimeoutMs` 加 2 秒；`eval` 默认 30 秒并支持 `timeout_ms`，桥侧多留 2 秒；`batch` 整批共用 30 秒，步骤期限受剩余预算夹住；整页截图 120 秒。
-- 快照：`refs` 摘要 500 字符（仅无 `query` 且无元素时）、元素 80 个；`text` 18,000 字符、带 `nextOffset` 可分页；`full` 30,000 字符；元素清单 8,000 字符；`content` 截断线 32,000 字符；console 500 条；请求体与响应体各 200,000 字符。
+- 单条命令默认执行超时 30 秒，排队另计；`navigate` 按 `timing.navigateTimeoutMs` 加 2 秒；`eval` 默认 30 秒并支持 `timeout`，桥侧多留 2 秒；`batch` 整批共用 30 秒，步骤期限受剩余预算夹住；整页截图 120 秒。
+- 快照：`refs` 摘要 500 字符（仅无 `query` 且无元素时）、元素 80 个；`text` 4,000 字符、带 `nextOffset` 可分页；元素清单 8,000 字符；`content` 截断线 32,000 字符；console 500 条；请求体与响应体各 200,000 字符。
 - 采集范围是文档、open shadow root 与同源 iframe（最多 3 层）：closed root 与跨域 iframe 内容进不去，跨域 iframe 计数写进 hints。顶层优先，ref 前缀按标签页与文档隔离并带 `frame`；文档前缀是 4 位 base36 随机 token。shadow root 里的元素只认 ref；selector 走顶层及同源 iframe 的 light tree。
-- 写死但配置可覆盖：拖动 10 步、滚动 5 步、导航 15 秒、元素清单 8,000 字符、`eval` 与 `cdp` 返回值 4,000 字符。整页截图高度超过 4 倍视口时按屏分段。
+- 写死但配置可覆盖：拖动 10 步、滚动 5 步、导航 15 秒、正文与元素清单 4,000 / 8,000 字符、`eval` 与 `cdp` 返回值 4,000 字符。整页截图高度超过 4 倍视口时按屏分段。
 - 写死且不可配置：`wait` 轮询间隔 250 毫秒、`eval` 等 Promise、网络默认保留跨导航请求、`wait` 默认 15 秒、`batch` 最多 50 步。
 - `bridge.port` 被非本进程占用时启动抛错，错误类别 `bridge_unreachable`，不静默换端口。
 - Node ≥ 22.19.0，Chrome ≥ 91。扩展版本与宿主不一致时自动重载一次，仍不一致报 `extension_version`。

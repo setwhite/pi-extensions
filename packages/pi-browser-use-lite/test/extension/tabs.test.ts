@@ -10,7 +10,11 @@ const { releaseAll } = (await import(
 
 interface TabsModule {
 	listTabs: (params: { sessionKey: string }) => Promise<Tab[]>;
-	newTab: (params: { sessionKey: string; url?: string }) => Promise<Tab>;
+	newTab: (params: {
+		sessionKey: string;
+		url?: string;
+		timeoutMs?: number;
+	}) => Promise<Tab>;
 	activateTab: (params: { tabId: number }) => Promise<Tab>;
 	navigateTab: (params: {
 		tabId: number;
@@ -176,6 +180,44 @@ it("AC4: 激活标签，并把它的窗口带到前台", async () => {
 	expect(stub.tabs.update).toHaveBeenCalledWith(5, { active: true });
 	expect(stub.windows.update).toHaveBeenCalledWith(9, { focused: true });
 	expect(tab.id).toBe(5);
+});
+
+it("tab.new 指定 timeoutMs 时等加载并返回加载后的标签", async () => {
+	const stub = stubTabsChrome({ windowId: 9 });
+	stub.tabs.create.mockResolvedValueOnce({ id: 22, windowId: 9 } as Tab);
+	stub.tabs.get
+		.mockResolvedValueOnce({
+			id: 22,
+			active: true,
+			windowId: 9,
+			status: "loading",
+			title: "Loading",
+			url: "https://b/",
+		} as Tab)
+		.mockResolvedValueOnce({
+			id: 22,
+			active: true,
+			windowId: 9,
+			status: "complete",
+			title: "Loaded",
+			url: "https://b/",
+		} as Tab);
+
+	const opening = newTab({
+		sessionKey: "s1",
+		url: "https://b/",
+		timeoutMs: 1_000,
+	});
+	await vi.waitFor(() => expect(stub.tabs.get).toHaveBeenCalledTimes(1));
+	for (const listener of stub.listeners) listener(22, { status: "complete" });
+	const tab = await opening;
+
+	expect(tab).toStrictEqual({
+		id: 22,
+		active: true,
+		title: "Loaded",
+		url: "https://b/",
+	});
 });
 
 it("AC7: navigate 带 initScript 时在导航前注册、完成后移除", async () => {

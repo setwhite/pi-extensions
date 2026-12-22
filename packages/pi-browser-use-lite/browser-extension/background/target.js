@@ -18,6 +18,7 @@ import {
 	readAttachedWindow,
 	sessionWindowId,
 	WINDOW_KEY_PREFIX,
+	waitForTabLoad,
 } from "./tabs.js";
 
 export const TARGET_KEY_PREFIX = "target.tabId.";
@@ -28,9 +29,10 @@ export const OWNED_KEY_PREFIX = "target.owned.";
  * @param {object} params
  * @param {string} params.sessionKey 会话标识
  * @param {string} [params.url] 新标签的地址
- * @returns {Promise<number>} 新 target 的标签 id
+ * @param {number} [params.timeoutMs] 等加载完成的上限
+ * @returns {Promise<{ id: number, active: boolean, title: string, url: string }>} 加载后的新标签
  */
-export async function createTarget({ sessionKey, url } = {}) {
+export async function createTarget({ sessionKey, url, timeoutMs } = {}) {
 	requireSessionKey(sessionKey);
 
 	const attachedWindow = await readAttachedWindow(sessionKey);
@@ -39,11 +41,12 @@ export async function createTarget({ sessionKey, url } = {}) {
 		if (live === null)
 			await removeRecord(ATTACHED_WINDOW_KEY_PREFIX + sessionKey);
 	}
-	const tab = await newTab({ sessionKey, url });
-	await writeRecord(TARGET_KEY_PREFIX + sessionKey, tab.id);
+	const created = await newTab({ sessionKey, url });
+	await writeRecord(TARGET_KEY_PREFIX + sessionKey, created.id);
 	const owned = await readOwned(sessionKey);
-	await writeRecord(OWNED_KEY_PREFIX + sessionKey, [...owned, tab.id]);
-	return tab.id;
+	await writeRecord(OWNED_KEY_PREFIX + sessionKey, [...owned, created.id]);
+	if (timeoutMs === undefined) return created;
+	return await waitForTabLoad(created.id, timeoutMs);
 }
 
 /**
@@ -65,7 +68,25 @@ export async function targetFor({ sessionKey, action } = {}) {
 			`no_target: no automation target for session ${sessionKey}`,
 		);
 
-	return createTarget({ sessionKey });
+	const created = await createTarget({ sessionKey });
+	return created.id;
+}
+
+/**
+ * 把本会话窗口或接管窗口里的一个新标签记为默认 target，不激活窗口。
+ * 点击或按键顺带打开的新标签走这里。
+ * @param {object} params
+ * @param {string} params.sessionKey 会话标识
+ * @param {number} params.tabId 新标签 id
+ */
+export async function adoptTarget({ sessionKey, tabId } = {}) {
+	requireSessionKey(sessionKey);
+	requireTabId(tabId);
+	if (!(await isTarget(sessionKey, tabId)))
+		throw new Error(
+			`tab_not_found: tab ${tabId} is not in session ${sessionKey}'s window or attached window`,
+		);
+	await writeRecord(TARGET_KEY_PREFIX + sessionKey, tabId);
 }
 
 /**

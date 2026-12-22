@@ -131,7 +131,9 @@ it("AC15: new 成功后记下 target", async () => {
 	expect(nth(sent, 0).params).toStrictEqual({
 		sessionKey: "s1",
 		url: "https://new",
+		timeoutMs: 15_000,
 	});
+	expect(nth(sent, 0).timeoutMs).toBe(17_000);
 	expect(target.get()).toBe(21);
 	expect(textOf(result)).toBe("ok: new 21 https://new");
 });

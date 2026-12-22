@@ -29,8 +29,9 @@ import {
 	snapshotPage,
 } from "./page/snapshot.js";
 import { waitFor } from "./page/waitFor.js";
-import { listTabs, navigateTab } from "./tabs.js";
+import { listTabs, navigateTab, waitForTabLoad } from "./tabs.js";
 import {
+	adoptTarget,
 	attachCandidates,
 	attachUserWindow,
 	cleanupAutomation,
@@ -102,9 +103,8 @@ export const routes = new Map([
 	],
 	[
 		"tab.new",
-		async ({ sessionKey, url } = {}) => ({
-			id: await createTarget({ sessionKey, url }),
-		}),
+		({ sessionKey, url, timeoutMs } = {}) =>
+			createTarget({ sessionKey, url, timeoutMs }),
 	],
 	[
 		"tab.activate",
@@ -173,7 +173,7 @@ export const routes = new Map([
 			tabId,
 			text,
 			replace,
-			perCharacter,
+			per_char,
 			key,
 			press: legacyPress,
 			...target
@@ -191,7 +191,7 @@ export const routes = new Map([
 				tabId,
 				text,
 				replace,
-				perCharacter,
+				perCharacter: per_char,
 				...located,
 			});
 			if (key === undefined) return typed;
@@ -302,29 +302,68 @@ export async function dispatch(action, params = {}) {
 	const result = await route(withTab);
 	// 到这里动作已经生效。观察失败单独报告，不能让调用方重做一次点击。
 	const reply = { ...result };
+	let activeTabId = tabId;
+	let switched = false;
+	if (before) {
+		try {
+			const opened = await openedSince(tabId, before);
+			if (opened.length > 0) {
+				const next = opened.find((tab) => tab.active) ?? opened[0];
+				if (Number.isInteger(params.openedTimeoutMs)) {
+					try {
+						Object.assign(
+							next,
+							await waitForTabLoad(next.id, params.openedTimeoutMs),
+						);
+					} catch (error) {
+						reply.note = `opened tab still loading: ${messageOf(error)}`;
+					}
+				}
+				if (typeof params.sessionKey === "string") {
+					try {
+						await adoptTarget({
+							sessionKey: params.sessionKey,
+							tabId: next.id,
+						});
+						switched = true;
+						activeTabId = next.id;
+						reply.adopted = next.id;
+					} catch (error) {
+						reply.note = `target not switched: ${messageOf(error)}`;
+					}
+				}
+				reply.opened = opened;
+			}
+		} catch (error) {
+			reply.note = `opened tabs unavailable: ${messageOf(error)}`;
+		}
+	}
 	try {
-		const payload = params.snapshot
-			? await collectPage(tabId, params.snapshot)
-			: undefined;
-		reply.changed = await changesSince(tabId, baseline, payload);
-		if (payload)
-			reply.snapshot = await snapshotFromPayload(
-				tabId,
-				payload,
-				params.snapshot,
-			);
+		if (switched) {
+			if (params.snapshot) {
+				const payload = await collectPage(activeTabId, params.snapshot);
+				reply.snapshot = await snapshotFromPayload(
+					activeTabId,
+					payload,
+					params.snapshot,
+				);
+			}
+		} else {
+			const payload = params.snapshot
+				? await collectPage(tabId, params.snapshot)
+				: undefined;
+			reply.changed = await changesSince(tabId, baseline, payload);
+			if (payload)
+				reply.snapshot = await snapshotFromPayload(
+					tabId,
+					payload,
+					params.snapshot,
+				);
+		}
 	} catch (error) {
 		const message = messageOf(error);
 		if (params.snapshot || !PAGE_GONE.test(message))
 			reply.snapshotError = message;
-	}
-	if (before) {
-		try {
-			const opened = await openedSince(tabId, before);
-			if (opened.length > 0) reply.opened = opened;
-		} catch (error) {
-			reply.note = `opened tabs unavailable: ${messageOf(error)}`;
-		}
 	}
 	return reply;
 }

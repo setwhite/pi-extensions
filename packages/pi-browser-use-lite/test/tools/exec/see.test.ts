@@ -16,7 +16,7 @@ it("正文分页给出续读位置，网络起点透传，混用在过桥前拒�
 		{ ...page, limit: 0 },
 		{ ...page, ref: "e1" },
 		{ logs: "console", since: "action" },
-		{ logs: "network", request_id: "r1", since: "action" },
+		{ logs: "network", request: "r1", since: "action" },
 	]) {
 		expect((await run("chrome_see", bad)).isError).toBe(true);
 	}
@@ -193,7 +193,7 @@ it("日志详情超出正文预算时仍为 JSON", async () => {
 			responseBodyTruncated: false,
 		}),
 	});
-	const result = await run("chrome_see", { request_id: "r1" });
+	const result = await run("chrome_see", { request: "r1" });
 	expect(JSON.parse(textOf(result)).responseBodyTruncated).toBe(true);
 	expect(result.details?.truncated).toBe(true);
 });
@@ -212,21 +212,15 @@ it.each([
 		{ query: "Settings", logs: "console" },
 		"choose a snapshot or logs, not both",
 	],
-	[{ mode: "text", request_id: "r1" }, "choose a snapshot or logs, not both"],
+	[{ mode: "text", request: "r1" }, "choose a snapshot or logs, not both"],
 	[
-		{ query: "api", logs: "network", request_id: "r1" },
+		{ query: "api", logs: "network", request: "r1" },
 		"choose a snapshot or logs, not both",
 	],
 	[{ clear: true }, "clear needs a log list"],
 	[{ clear: false }, "clear needs a log list"],
-	[
-		{ logs: "network", request_id: "r1", clear: true },
-		"clear needs a log list",
-	],
-	[
-		{ logs: "console", request_id: "r1" },
-		"request_id is only for network logs",
-	],
+	[{ logs: "network", request: "r1", clear: true }, "clear needs a log list"],
+	[{ logs: "console", request: "r1" }, "request is only for network logs"],
 ])("拒绝混用字段 %j，且不发命令", async (params, message) => {
 	const { run, sent } = harness();
 
@@ -236,12 +230,12 @@ it.each([
 	expect(sent).toEqual([]);
 });
 
-it("request_id 取单条请求详情", async () => {
+it("request 取单条请求详情", async () => {
 	const { run, sent } = harness({
 		reply: () => ({ url: "https://a", body: "x" }),
 	});
 
-	await run("chrome_see", { logs: "network", request_id: "r1" });
+	await run("chrome_see", { logs: "network", request: "r1" });
 
 	expect(nth(sent, 0).action).toBe("page.network.get");
 	expect(nth(sent, 0).params).toMatchObject({ requestId: "r1" });

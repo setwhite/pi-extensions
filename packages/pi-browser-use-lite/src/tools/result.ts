@@ -7,7 +7,7 @@ import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { errorText, fitJson } from "../format/index.ts";
 import type { ErrorInfo } from "./errors.ts";
 
-/** content 的截断线。SPEC-0001 非功能：32,000 字符，比 `full` 的 30,000 留 2,000 余量。 */
+/** content 的截断线。SPEC-0001 非功能：32,000 字符，给长正文与截断说明留余量。 */
 export const CONTENT_LIMIT = 32_000;
 
 /** JSON 后面还有可能被裁掉的快照时，给截断说明留位置。 */

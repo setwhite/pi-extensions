@@ -3,13 +3,14 @@
  * `tab` 参数在这里解析成标签 id，命中 0 个或多个都在这里报错。
  */
 
-import { shortUrl, type TabInfo, tabsText } from "../../format/index.ts";
+import { type TabInfo, tabLine, tabsText } from "../../format/index.ts";
 import { errorInfo } from "../errors.ts";
 import { okResult, type ToolResult } from "../result.ts";
 import {
 	call,
 	ExecError,
 	listTabs,
+	navigateTimeoutMs,
 	type RunContext,
 	resolveTabId,
 	targetIdOf,
@@ -32,21 +33,26 @@ export async function runTab(
 			return okResult(tabsText(tabs), { tabs });
 		}
 		case "new": {
-			const result = (await call(ctx, "tab.new", {
-				url: params.url,
-			})) as TabInfo;
+			const { config } = ctx.deps;
+			const result = (await call(
+				ctx,
+				"tab.new",
+				{
+					url: params.url,
+					timeoutMs: config.timing.navigateTimeoutMs,
+				},
+				navigateTimeoutMs(config),
+			)) as TabInfo;
 			const id = targetIdOf(result);
 			if (id !== undefined) ctx.deps.target.set(id);
-			return okResult(
-				`ok: new ${[id, shortUrl(result?.url ?? "")].filter(Boolean).join(" ")}`.trim(),
-				{ result },
-			);
+			return okResult(`ok: new ${tabLine(result)}`, { result });
 		}
 		case "switch": {
 			const tabId = await requireTab(ctx, "switch", params.tab);
-			const result = await call(ctx, "tab.activate", { tabId });
+			const result = (await call(ctx, "tab.activate", { tabId })) as TabInfo;
 			ctx.deps.target.set(tabId);
-			return okResult(`ok: switch ${tabId}`, { result });
+			const tab = result?.id === undefined ? { id: tabId } : result;
+			return okResult(`ok: switch ${tabLine(tab)}`, { result });
 		}
 		case "close": {
 			const tabId = await requireTab(ctx, "close", params.tab);

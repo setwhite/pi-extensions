@@ -3,13 +3,13 @@ import {
 	injectScriptFile,
 } from "../input/debugger.js";
 
-/** 4 个模式。 */
-const MODES = new Set(["refs", "text", "changes", "full"]);
+/** 3 个模式。 */
+const MODES = new Set(["refs", "text", "changes"]);
 /** 注入目录里的采集脚本。 */
 const SNAPSHOT_FILE = "page/snapshot.js";
 /** `refs` 的摘要上限。 */
 const SUMMARY_LIMIT = 500;
-/** `full` 的正文上限。 */
+/** 正文硬上限，配置的 textChars 再大也不超过它。 */
 const FULL_LIMIT = 30_000;
 /** `changes` 的字符与条目上限。 */
 const CHANGES_CHARS = 600;
@@ -28,7 +28,7 @@ globalThis.chrome?.tabs?.onRemoved?.addListener((tabId) => {
  * 取一次页面快照。
  * @param {object} params
  * @param {number} params.tabId 标签 id
- * @param {"refs" | "text" | "changes" | "full"} [params.mode] 模式，默认 `refs`
+ * @param {"refs" | "text" | "changes"} [params.mode] 模式，默认 `refs`
  * @param {string} [params.query] 自然语言查找，命中越多的元素排越前
  * @param {string} [params.ref] 深查的元素 ref
  * @param {string} [params.selector] 深查的 CSS 选择器，同时给 ref 时以 ref 为准
@@ -107,11 +107,17 @@ export async function snapshotFromPayload(
  * @returns {Promise<object>} 页面采集结果
  */
 export async function collectPage(tabId, { mode = "refs", query } = {}) {
-	const light = mode === "changes" || (mode === "refs" && !!query);
+	const needle = query?.trim();
+	const light = mode === "changes" || (mode === "refs" && !!needle);
 	return await runPage(tabId, "collect", {
 		...(light && { light }),
 		...(light && mode === "refs" && { observe: true }),
-		...(mode === "text" && { observe: false, lines: !!query?.trim() }),
+		...(mode === "refs" && needle && { text: true, lines: true }),
+		...(mode === "text" && {
+			observe: false,
+			lines: !!needle,
+			main: !needle,
+		}),
 	});
 }
 
@@ -198,26 +204,49 @@ function format(
 	const all = Array.isArray(payload.elements) ? payload.elements : [];
 	const ranked = rank(all, query);
 	const elements = ranked.slice(0, maxElements);
-	const hints = hintsFor(payload, ranked, elements, { query, maxElements });
-	if (mode === "refs" && (query || elements.length > 0)) {
-		return withOptionalHints({ ...head, elements }, hints);
-	}
-	if (mode === "refs") {
-		const summary = String(payload.bodyText ?? "").slice(0, SUMMARY_LIMIT);
+	if (mode === "refs" && query?.trim()) {
+		const needle = query.trim().toLowerCase();
+		const matched = String(payload.bodyText ?? "")
+			.split("\n")
+			.filter((line) => line.toLowerCase().includes(needle))
+			.map((line) => excerptAround(line, needle));
+		const matchedText = matched.join("\n");
+		const cap = Math.min(limit, textChars, FULL_LIMIT);
+		const text = matchedText.slice(0, cap);
+		const hints = hintsFor(payload, ranked, elements, {
+			query,
+			maxElements,
+			hasText: text !== "",
+		});
 		const snapshot = { ...head, elements };
-		if (summary !== "") snapshot.summary = summary;
-		return withOptionalHints(snapshot, hints);
+		if (text !== "") snapshot.text = text;
+		if (matchedText.length > cap) {
+			snapshot.truncated = true;
+			snapshot.hints = [
+				...(hints ?? []),
+				`text matches truncated at ${cap} chars; narrow query`,
+			];
+		} else withOptionalHints(snapshot, hints);
+		return snapshot;
 	}
+	const hints = hintsFor(payload, ranked, elements, { query, maxElements });
+	if (elements.length > 0)
+		return withOptionalHints({ ...head, elements }, hints);
+	const summary = String(payload.bodyText ?? "").slice(0, SUMMARY_LIMIT);
 	const snapshot = { ...head, elements };
-	if (Array.isArray(payload.headings) && payload.headings.length > 0)
-		snapshot.headings = payload.headings;
-	withOptionalHints(snapshot, hints);
-	const pruned = pruneChanges(changes);
-	if (hasChangeMatter(pruned)) snapshot.changes = pruned;
-	const body = String(payload.bodyText ?? "");
-	snapshot.text = body.slice(0, FULL_LIMIT);
-	snapshot.truncated = body.length > FULL_LIMIT;
-	return snapshot;
+	if (summary !== "") snapshot.summary = summary;
+	return withOptionalHints(snapshot, hints);
+}
+
+/** query 命中行只留命中附近，避免一整段连写正文把结果撑大。 */
+function excerptAround(line, needle) {
+	const limit = 180;
+	if (line.length <= limit) return line;
+	const at = Math.max(0, line.toLowerCase().indexOf(needle));
+	const after = Math.max(0, limit - Math.min(at, 60) - needle.length);
+	const start = Math.max(0, at - 60);
+	const end = Math.min(line.length, at + needle.length + after);
+	return `${start > 0 ? "…" : ""}${line.slice(start, end)}${end < line.length ? "…" : ""}`;
 }
 
 function withOptionalHints(snapshot, hints) {
@@ -238,22 +267,14 @@ function pruneChanges(changes) {
 	return pruned;
 }
 
-function hasChangeMatter(changes) {
-	return (
-		changes.added + changes.removed + changes.updated > 0 ||
-		(changes.lines?.length ?? 0) > 0 ||
-		changes.note !== undefined
-	);
-}
-
 /**
  * 下一步该做什么。只给能动手的提示，字段本身已经说明了页面内容。
  * @returns {string[]} 提示
  */
-function hintsFor(payload, ranked, elements, { query, maxElements }) {
+function hintsFor(payload, ranked, elements, { query, maxElements, hasText }) {
 	const hints = [];
 	const total = Array.isArray(payload.elements) ? payload.elements.length : 0;
-	if (query && elements.length === 0)
+	if (query && elements.length === 0 && !hasText)
 		hints.push(`no element matched query "${query.slice(0, 60)}"`);
 	else if (total === 0) hints.push("no interactive elements found");
 	else if (ranked.length > elements.length)

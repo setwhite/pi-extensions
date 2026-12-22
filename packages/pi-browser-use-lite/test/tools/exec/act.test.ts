@@ -3,7 +3,7 @@ import { TOOL_SPECS } from "../../../src/tools/index.ts";
 import { nth } from "../../helpers/nth.ts";
 import { CONFIG, harness, textOf } from "./harness.ts";
 
-it("AC9: wait 不传 timeout_ms 时按 15 秒", async () => {
+it("AC9: wait 不传 timeout 时按 15 秒", async () => {
 	const { run, sent } = harness();
 
 	await run("chrome_act", {
@@ -19,14 +19,14 @@ it("AC9: wait 不传 timeout_ms 时按 15 秒", async () => {
 
 it("eval 的求值期限独立于桥和整批预算", async () => {
 	const { run, sent } = harness();
-	await run("chrome_act", { action: "eval", js: "1", timeout_ms: 45_000 });
+	await run("chrome_act", { action: "eval", js: "1", timeout: 45_000 });
 	expect(sent[0]).toMatchObject({
 		params: { timeoutMs: 45_000 },
 		timeoutMs: 47_000,
 	});
 	await run("chrome_act", {
 		action: "batch",
-		steps: [{ action: "eval", js: "1", timeout_ms: 45_000 }],
+		steps: [{ action: "eval", js: "1", timeout: 45_000 }],
 	});
 	expect(nth(sent, 1).params.timeoutMs).toBeLessThanOrEqual(30_000);
 });
@@ -34,7 +34,7 @@ it("eval 的求值期限独立于桥和整批预算", async () => {
 it.each([
 	{ action: "scroll", ref: "e1", selector: "#a" },
 	{ action: "upload", paths: ["/tmp/a"], ref: "e1", selector: "#a" },
-	{ action: "eval", js: "1", timeout_ms: 0 },
+	{ action: "eval", js: "1", timeout: 0 },
 ])("预检拒绝非法定位或期限 %j", async (params) => {
 	const { run, sent } = harness();
 	const result = await run("chrome_act", { ...params, tab: "7" });
@@ -53,6 +53,24 @@ it("AC13: 单次调用 30 秒，navigate 按配置加 2 秒", async () => {
 
 	expect(nth(sent, 0).timeoutMs).toBe(30_000);
 	expect(nth(sent, 1).timeoutMs).toBe(CONFIG.timing.navigateTimeoutMs + 2_000);
+});
+
+it("点击打开的新标签会同步宿主 target，并带上等加载的超时", async () => {
+	const { run, sent, target } = harness({
+		reply: () => ({
+			adopted: 22,
+			opened: [{ id: 22, active: true, title: "New", url: "https://new/" }],
+		}),
+	});
+	target.set(7);
+
+	const result = await run("chrome_act", { action: "click", ref: "e1" });
+
+	expect(nth(sent, 0).params).toMatchObject({
+		openedTimeoutMs: CONFIG.timing.navigateTimeoutMs,
+	});
+	expect(target.get()).toBe(22);
+	expect(textOf(result)).toContain("opened: +1");
 });
 
 it("AC15: navigate 成功后记下 target", async () => {
@@ -505,18 +523,8 @@ it("缺必填参数时在宿主侧报 bad_args，一条命令都不发", async (
 			{ action: "type", key: "" },
 			"bad_args: type key must be a non-empty string",
 		],
-		[
-			{ action: "fill" },
-			"bad_args: fill needs a locator and value or a non-empty fields array",
-		],
-		[
-			{ action: "fill", fields: [{ value: "x" }] },
-			"bad_args: fill field 1 needs ref, selector or x with y",
-		],
-		[
-			{ action: "fill", fields: [{ selector: "#a" }] },
-			"bad_args: fill field 1 needs a string value",
-		],
+		[{ action: "fill" }, "bad_args: fill needs ref, selector or x with y"],
+		[{ action: "fill", ref: "e1" }, "bad_args: fill value must be a string"],
 		[{ action: "upload" }, "bad_args: upload needs a non-empty paths array"],
 		[
 			{ action: "upload", paths: [""] },
@@ -532,8 +540,8 @@ it("缺必填参数时在宿主侧报 bad_args，一条命令都不发", async (
 			"bad_args: wait value must be a non-empty string",
 		],
 		[
-			{ action: "wait", kind: "selector", value: "#a", timeout_ms: 0 },
-			"bad_args: wait timeout_ms must be a positive integer, got 0",
+			{ action: "wait", kind: "selector", value: "#a", timeout: 0 },
+			"bad_args: wait timeout must be a positive integer, got 0",
 		],
 		[{ action: "click" }, "bad_args: click needs ref, selector or x with y"],
 		[
@@ -556,8 +564,8 @@ it.each([
 	[{ action: "click", ref: "e1", kind: "text" }, "click does not take kind"],
 	[{ action: "click", ref: "e1", text: "Save" }, "click does not take text"],
 	[
-		{ action: "scroll", dy: 3, timeout_ms: 20_000 },
-		"scroll does not take timeout_ms",
+		{ action: "scroll", dy: 3, timeout: 20_000 },
+		"scroll does not take timeout",
 	],
 ])("拒绝其他动作的参数 %j，且不发命令", async (params, message) => {
 	const { run, sent } = harness();
@@ -618,7 +626,7 @@ it("搜索只发一次 page.type，定位和回车都交给同一条命令", asy
 	expect(nth(sent, 0).params).not.toHaveProperty("press");
 });
 
-it("单字段填充走 fields，按键支持定位", async () => {
+it("单字段填充发一条 fields，按键支持定位", async () => {
 	const { run, sent } = harness();
 	await run("chrome_act", {
 		action: "batch",
@@ -939,7 +947,7 @@ it("AC9: batch 里 wait 的等待超时被剩余预算夹住，kind 与 value �
 				action: "wait",
 				kind: "selector",
 				value: "#done",
-				timeout_ms: 15_000,
+				timeout: 15_000,
 			},
 		],
 	});

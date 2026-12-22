@@ -2,7 +2,7 @@
 
 点击、按键、悬停、拖动和可见页滚动走 `chrome.debugger` 的 `Input.dispatchMouseEvent` / `dispatchKeyEvent`。CDP 失败直接报错，不回退到页面内合成事件（[DEC-0007](0007-drop-redundant-pieces.md)）。
 
-文本默认经 `Input.insertText` 整段插入，减少 CDP 往返。`fill` 每个字段先清空再插入。页面依赖每个字符的键盘事件时，用 `type` 的 `perCharacter: true`。
+文本默认经 `Input.insertText` 整段插入，减少 CDP 往返。`fill` 先清空字段再插入。页面依赖每个字符的键盘事件时，用 `type` 的 `per_char: true`。
 
 隐藏页会丢弃滚轮事件，动画帧也可能暂停。直接用 `window.scrollTo` 立即滚动文档，不派发合成事件。每轮读回坐标，最多 3 轮都使用同一终点，避免累加位移。
 

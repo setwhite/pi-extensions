@@ -131,7 +131,7 @@ export const ERROR_HINTS: Record<ErrorClass, string> = {
 };
 
 export const INPUT_HINTS = {
-	fill: "pass ref/selector/x+y with value, or fields: [{ref, value}]",
+	fill: "pass ref/selector/x+y with value",
 	type: "use text, key or both; optional ref/selector/x+y clicks first",
 	press: "pass key; optional ref/selector/x+y clicks first",
 };

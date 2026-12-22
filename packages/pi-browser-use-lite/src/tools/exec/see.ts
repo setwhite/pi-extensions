@@ -21,7 +21,7 @@ import { call, ExecError, type RunContext, tabParams } from "./common.ts";
 
 /** `chrome_see` 的参数。日志与快照共用。 */
 export interface SeeParams {
-	mode?: "refs" | "text" | "changes" | "full";
+	mode?: "refs" | "text" | "changes";
 	query?: string;
 	offset?: number;
 	limit?: number;
@@ -29,7 +29,7 @@ export interface SeeParams {
 	ref?: string;
 	selector?: string;
 	logs?: "console" | "network";
-	request_id?: string;
+	request?: string;
 	clear?: boolean;
 	tab?: string;
 }
@@ -41,7 +41,7 @@ export async function runSee(
 	timeoutMs?: number,
 ): Promise<ToolResult> {
 	const hasLogs = params.logs !== undefined;
-	const hasRequest = params.request_id !== undefined;
+	const hasRequest = params.request !== undefined;
 	if (
 		params.since !== undefined &&
 		(params.since !== "action" || params.logs !== "network" || hasRequest)
@@ -78,7 +78,7 @@ export async function runSee(
 		throw new ExecError(errorInfo("bad_args", "clear needs a log list"));
 	if (hasRequest && params.logs === "console")
 		throw new ExecError(
-			errorInfo("bad_args", "request_id is only for network logs"),
+			errorInfo("bad_args", "request is only for network logs"),
 		);
 	if (hasLogs || hasRequest) return runLogs(ctx, params, timeoutMs);
 
@@ -150,11 +150,11 @@ async function runLogs(
 	timeoutMs?: number,
 ): Promise<ToolResult> {
 	const tab = await tabParams(ctx, params.tab, timeoutMs);
-	if (params.request_id !== undefined) {
+	if (params.request !== undefined) {
 		const record = await call(
 			ctx,
 			"page.network.get",
-			{ ...tab, requestId: params.request_id },
+			{ ...tab, requestId: params.request },
 			timeoutMs,
 		);
 		return jsonResult(record, { logs: "network" });
@@ -185,10 +185,8 @@ function detailsOf(snapshot: Snapshot): Record<string, unknown> {
 		url: snapshot.url,
 		title: snapshot.title,
 	};
-	if (snapshot.mode === "refs" || snapshot.mode === "full")
-		details.elements = snapshot.elements;
-	if (snapshot.mode === "text" || snapshot.mode === "full")
-		details.text = snapshot.text;
+	if (snapshot.elements !== undefined) details.elements = snapshot.elements;
+	if (snapshot.text !== undefined) details.text = snapshot.text;
 	if (snapshot.mode === "changes") details.changes = snapshot.changes;
 	if (snapshot.nextOffset !== undefined)
 		details.nextOffset = snapshot.nextOffset;

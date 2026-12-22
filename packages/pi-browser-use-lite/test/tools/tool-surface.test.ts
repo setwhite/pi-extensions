@@ -81,13 +81,13 @@ it("AC4: 各工具的参数与枚举按 SPEC-0001 冻结", () => {
 	expect(act.see).toBeDefined();
 	const seeMode = propertiesOf("chrome_see").mode;
 	if (seeMode === undefined) throw new Error("chrome_see has no mode");
-	expect(seeMode.enum).toStrictEqual(["refs", "text", "changes", "full"]);
+	expect(seeMode.enum).toStrictEqual(["refs", "text", "changes"]);
 	expect(propertiesOf("chrome_see").selector).toBeDefined();
 	const tabAction = propertiesOf("chrome_tab").action;
 	if (tabAction === undefined) throw new Error("chrome_tab has no action");
 	expect(tabAction.enum).toStrictEqual(["list", "new", "switch", "close"]);
 	expect(Object.keys(propertiesOf("chrome_vision"))).toStrictEqual([
-		"full_page",
+		"full",
 		"tab",
 	]);
 	expect(Object.keys(propertiesOf("chrome_cdp"))).toStrictEqual([
@@ -100,7 +100,7 @@ it("AC4: 各工具的参数与枚举按 SPEC-0001 冻结", () => {
 it("chrome_act 向 codemode 展示定位、焦点与输入后按键的规则", () => {
 	const act = propertiesOf("chrome_act");
 	expect(act.action?.description).toContain("click");
-	expect(act.action?.description).toContain("wait needs kind and value");
+	expect(act.action?.description).toContain("wait: kind+value");
 	expect(act.key?.description).toContain("after");
 	expect(act.press).toBeUndefined();
 });
@@ -113,13 +113,13 @@ it.each([
 	{ action: "press", selector: "#q", key: "Enter" },
 	{ action: "press", key: " " },
 	{ action: "fill", ref: "e9", value: "" },
-	{ action: "fill", fields: [{ selector: "#q", value: "xqc" }] },
+	{ action: "fill", selector: "#q", value: "xqc" },
 	{ action: "drag", from: { ref: "e1" }, to: { x: 10, y: 20 } },
 	{ action: "wait", kind: "text", value: " " },
 	{ action: "navigate", url: "https://example.org" },
 	{ action: "scroll", dy: 120 },
 	{ action: "upload", paths: ["/tmp/a"] },
-	{ action: "eval", js: "1", timeout_ms: 50 },
+	{ action: "eval", js: "1", timeout: 50 },
 	{ action: "scroll", ref: "e1", dy: 300 },
 	{ action: "upload", paths: ["/tmp/a"], selector: "#file" },
 ])("单步与 batch 接受相同动作 %j", (step) => {
@@ -135,8 +135,8 @@ it.each([
 
 it.each([
 	{ action: "wait", kind: "sleep", value: "x" },
-	{ action: "wait", timeout_ms: 0 },
-	{ action: "eval", js: "1", timeout_ms: 0 },
+	{ action: "wait", timeout: 0 },
+	{ action: "eval", js: "1", timeout: 0 },
 	{ action: "upload", paths: [] },
 	{ action: "click", ref: "e1", bogus: true },
 ])("schema 仍拒绝无效枚举、越界值与未知字段 %j", (step) => {
@@ -158,11 +158,10 @@ it("batch 不能嵌套，optional 只属于步骤", () => {
 		expect(Value.Check(parameters, invalid)).toBe(false);
 });
 
-it("等待超时的声明写明条件等待和默认值", () => {
-	const { description = "" } = propertiesOf("chrome_act").timeout_ms ?? {};
-	expect(description).toContain("condition");
-	expect(description).toContain("15000");
-	expect(description).toContain("Not a sleep");
+it("超时的声明写明 eval 与 wait 的默认值", () => {
+	const { description = "" } = propertiesOf("chrome_act").timeout ?? {};
+	expect(description).toContain("eval 30000");
+	expect(description).toContain("wait 15000");
 });
 
 it("不需要快照时可以省略 see，不接受 none", () => {
@@ -196,9 +195,7 @@ it("batch 步骤声明与校验共用完整字段定义", () => {
 	});
 	expect(parameters.$defs.validatedStep.additionalProperties).toBe(false);
 	expect(parameters.$defs.validatedStep.properties).toHaveProperty("kind");
-	expect(parameters.$defs.validatedStep.properties).toHaveProperty(
-		"timeout_ms",
-	);
+	expect(parameters.$defs.validatedStep.properties).toHaveProperty("timeout");
 });
 
 it("批量步骤不接受旧 args 包装", () => {
@@ -215,7 +212,7 @@ it("chrome_see 把参数作为顶层对象字段交给 codemode", () => {
 	expect(parameters).not.toHaveProperty("oneOf");
 	expect(parameters).not.toHaveProperty("anyOf");
 	expect(Object.keys(propertiesOf("chrome_see"))).toEqual(
-		expect.arrayContaining(["query", "logs", "request_id"]),
+		expect.arrayContaining(["query", "logs", "request"]),
 	);
 });
 
@@ -225,8 +222,8 @@ it.each([
 	{ logs: "network", since: "action" },
 	{ logs: "network", query: "api", clear: true },
 	{ logs: "console", clear: true },
-	{ request_id: "r1" },
-	{ logs: "network", request_id: "r1" },
+	{ request: "r1" },
+	{ logs: "network", request: "r1" },
 ])("chrome_see 的 schema 接受 %j", (params) => {
 	expect(Value.Check(TOOL_SPECS.chrome_see.parameters, params)).toBe(true);
 });

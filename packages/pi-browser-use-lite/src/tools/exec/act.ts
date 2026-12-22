@@ -48,7 +48,7 @@ import { snapshotOf, snapshotOptions, withElementBudget } from "./see.ts";
 export interface ActParams {
 	action: string;
 	tab?: string;
-	see?: "refs" | "text" | "changes" | "full";
+	see?: "refs" | "text" | "changes";
 	[key: string]: unknown;
 }
 
@@ -96,6 +96,8 @@ async function runOne(
 		if (id !== undefined) ctx.deps.target.set(id);
 	}
 	const response = isRecord(result) ? result : {};
+	if (typeof response.adopted === "number")
+		ctx.deps.target.set(response.adopted);
 	const lines = [plan.line];
 	if (
 		params.action === "scroll" &&
@@ -361,7 +363,9 @@ function assertArgs(params: ActParams): void {
 			optionalTargetOf(params, "type");
 			return;
 		case "fill":
-			fillFieldsOf(params);
+			targetOf(params, "fill");
+			if (typeof params.value !== "string")
+				throw badArgs("fill value must be a string", INPUT_HINTS.fill);
 			return;
 		case "press":
 			// 单个空格就是空格键，不能按 trim 后的空串挡掉。
@@ -391,7 +395,7 @@ function assertArgs(params: ActParams): void {
 		}
 		case "eval":
 			requiredText(params.js, "eval js");
-			optionalInteger(params.timeout_ms, "eval timeout_ms");
+			optionalInteger(params.timeout, "eval timeout");
 			return;
 		case "wait":
 			if (!WAIT_KINDS.some((kind) => kind === params.kind))
@@ -401,7 +405,7 @@ function assertArgs(params: ActParams): void {
 			// 等待一段空白正文是合法的，所以不按 trim 判空。
 			if (!nonEmpty(params.value))
 				throw badArgs("wait value must be a non-empty string");
-			optionalInteger(params.timeout_ms, "wait timeout_ms");
+			optionalInteger(params.timeout, "wait timeout");
 			return;
 		default:
 			throw unknownAction(params.action);
@@ -426,7 +430,7 @@ function requiredText(value: unknown, name: string): string {
 	return value;
 }
 
-/** 给了就必须是正整数。扩展对 `timeout_ms` 的要求同此。 */
+/** 给了就必须是正整数。扩展对 `timeout` 的要求同此。 */
 function optionalInteger(value: unknown, name: string): void {
 	if (value === undefined) return;
 	if (typeof value !== "number" || !Number.isInteger(value) || value <= 0)
@@ -456,6 +460,8 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 	const limit = DEFAULT_TIMEOUT_MS;
 	const tab = await tabParams(ctx, params.tab, limit);
 	const config = ctx.deps.config;
+	const opened = { openedTimeoutMs: config.timing.navigateTimeoutMs };
+	const openTimeoutMs = Math.max(limit, navigateTimeoutMs(config));
 	switch (params.action) {
 		case "navigate": {
 			// 扩展等加载用配置的导航超时；宿主的 send 超时比它多 2 秒当保险。
@@ -465,7 +471,7 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 				params: {
 					...tab,
 					url: params.url,
-					initScript: params.init_script,
+					initScript: params.init,
 					timeoutMs: loadMs,
 				},
 				line: `ok: navigate ${shortUrl(String(params.url))}`,
@@ -476,11 +482,13 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 		case "click":
 		case "hover": {
 			const target = targetOf(params, params.action);
+			const clicking = params.action === "click";
+			const extra = clicking ? opened : {};
 			return {
-				command: params.action === "click" ? "page.click" : "page.hover",
-				params: { ...tab, ...target },
+				command: clicking ? "page.click" : "page.hover",
+				params: { ...tab, ...target, ...extra },
 				line: `ok: ${params.action} ${targetLabel(target)}`,
-				timeoutMs: limit,
+				timeoutMs: clicking ? openTimeoutMs : limit,
 				ref: "ref" in target ? target.ref : undefined,
 			};
 		}
@@ -493,29 +501,30 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 					...target,
 					text: params.text ?? "",
 					replace: params.replace === true,
-					perCharacter: params.perCharacter === true,
+					per_char: params.per_char === true,
 					key: params.key,
+					...opened,
 				},
 				line: "ok: type",
-				timeoutMs: limit,
+				timeoutMs: openTimeoutMs,
 			};
 		}
 		case "fill": {
-			const fields = fillFieldsOf(params);
+			const field = fillFieldOf(params);
 			return {
 				command: "page.fill",
-				params: { ...tab, fields },
-				line: `ok: fill ${fields.length} fields`,
-				timeoutMs: limit,
+				params: { ...tab, fields: [field], ...opened },
+				line: "ok: fill",
+				timeoutMs: openTimeoutMs,
 			};
 		}
 		case "press": {
 			const target = optionalTargetOf(params, "press");
 			return {
 				command: "page.key",
-				params: { ...tab, ...target, key: params.key },
+				params: { ...tab, ...target, key: params.key, ...opened },
 				line: `ok: press ${String(params.key)}`,
-				timeoutMs: limit,
+				timeoutMs: openTimeoutMs,
 			};
 		}
 		case "drag": {
@@ -555,7 +564,7 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 			};
 		case "eval": {
 			const timeoutMs =
-				typeof params.timeout_ms === "number" ? params.timeout_ms : limit;
+				typeof params.timeout === "number" ? params.timeout : limit;
 			return {
 				command: "page.evaluate",
 				params: { ...tab, js: params.js, timeoutMs },
@@ -565,9 +574,7 @@ async function planOf(ctx: RunContext, params: ActParams): Promise<ActPlan> {
 		}
 		case "wait": {
 			const waitMs =
-				typeof params.timeout_ms === "number"
-					? params.timeout_ms
-					: DEFAULT_WAIT_MS;
+				typeof params.timeout === "number" ? params.timeout : DEFAULT_WAIT_MS;
 			return {
 				command: "page.waitFor",
 				params: {
@@ -590,39 +597,12 @@ function unknownAction(action: string): ExecError {
 	return badArgs(`unknown action: ${action}`);
 }
 
-/** 单字段填充的简写收成 fields，多字段保持原样。 */
-function fillFieldsOf(params: ActParams): Record<string, unknown>[] {
-	const hasFields = params.fields !== undefined;
-	const shorthandKeys = ["ref", "selector", "x", "y", "value"];
-	const hasShorthand = shorthandKeys.some((key) => params[key] !== undefined);
-	if (hasFields && hasShorthand)
-		throw badArgs(
-			"fill needs fields or locator + value, not both",
-			INPUT_HINTS.fill,
-		);
-	if (!hasFields) {
-		if (!shorthandKeys.some((key) => params[key] !== undefined))
-			throw badArgs(
-				"fill needs a locator and value or a non-empty fields array",
-				INPUT_HINTS.fill,
-			);
-		const target = targetOf(params, "fill");
-		if (typeof params.value !== "string")
-			throw badArgs("fill value must be a string", INPUT_HINTS.fill);
-		return [{ ...target, value: params.value }];
-	}
-	const fields = params.fields;
-	if (!Array.isArray(fields) || fields.length === 0)
-		throw badArgs(
-			"fill needs a locator and value or a non-empty fields array",
-			INPUT_HINTS.fill,
-		);
-	return fields.map((field, index) => {
-		const where = `fill field ${index + 1}`;
-		if (!isRecord(field) || typeof field.value !== "string")
-			throw badArgs(`${where} needs a string value`);
-		return { ...targetOf(field, where), value: field.value };
-	});
+/** 单字段填充：收成扩展的 fields 一项。 */
+function fillFieldOf(params: ActParams): Record<string, unknown> {
+	const target = targetOf(params, "fill");
+	if (typeof params.value !== "string")
+		throw badArgs("fill value must be a string", INPUT_HINTS.fill);
+	return { ...target, value: params.value };
 }
 
 /** 没写定位字段返回 undefined；写了就只接受一个完整定位。 */

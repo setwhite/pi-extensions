@@ -17,7 +17,7 @@ import {
 
 /** `chrome_vision` 的参数。 */
 export interface VisionParams {
-	full_page?: boolean;
+	full?: boolean;
 	tab?: string;
 }
 
@@ -26,7 +26,7 @@ export async function runVision(
 	params: VisionParams,
 ): Promise<ToolResult> {
 	const { config } = ctx.deps;
-	const fullPage = params.full_page === true;
+	const fullPage = params.full === true;
 	const timeoutMs = fullPage ? FULL_PAGE_TIMEOUT_MS : undefined;
 	const result = (await call(
 		ctx,

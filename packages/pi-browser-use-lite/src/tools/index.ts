@@ -31,28 +31,29 @@ export interface ToolSpec {
 export const TOOL_SPECS = {
 	chrome_act: {
 		label: "Chrome act",
-		description: "Control the user's browser.",
+		description: "Act in the user's browser.",
 		parameters: ACT_PARAMETERS,
 		promptGuidelines: [
-			"Confirm destructive actions.",
-			"Use batch for several steps. Set see=refs after navigate; action results already show their diff.",
-			"Use eval only if needed; filter its result.",
+			"Prefer batch for multi-step work. Opening a new tab switches the target; omit tab to follow it.",
+			"Use see=refs after navigate or when the page changed; act results already show their diff.",
+			"Use eval only when needed and return only the fields you need.",
 		],
 	},
 	chrome_see: {
 		label: "Chrome see",
-		description: "Read a snapshot or logs.",
+		description: "Read page refs, text, query matches or logs.",
 		parameters: SEE_PARAMETERS,
 		promptGuidelines: [
-			"Use query to find controls, text to read, changes to compare snapshots. Skip it when chrome_act's diff already showed the change.",
+			"Use query first to find controls and text in one call. Use text with offset/limit to page long content.",
+			"Skip see when a tab result or action snapshot already showed the content.",
 		],
 	},
 	chrome_tab: {
 		label: "Chrome tab",
-		description: "Manage this session's tabs.",
+		description: "Open, list, switch or close session tabs.",
 		parameters: Type.Object({
 			action: Type.Enum(TAB_ACTIONS, {
-				description: "Switch activates tab and sets it as the default target.",
+				description: "new waits for load; switch sets target.",
 			}),
 			tab: Type.Optional(
 				Type.String({
@@ -61,26 +62,26 @@ export const TOOL_SPECS = {
 			),
 			url: Type.Optional(
 				Type.String({
-					description: "Absolute HTTP(S). Omit for blank.",
+					description: "HTTP(S). Omit for blank.",
 				}),
 			),
 		}),
 		promptGuidelines: [
-			"Switch or close only tabs the user named. Reuse IDs from list or opened.",
+			"new returns url and title; switch returns the loaded tab. Switch or close only tabs the user named.",
 		],
 	},
 	chrome_vision: {
 		label: "Chrome vision",
-		description: "Save a screenshot and return its path.",
+		description: "Save a screenshot; returns its path.",
 		parameters: Type.Object({
-			full_page: Type.Optional(
+			full: Type.Optional(
 				Type.Boolean({
-					description: "Default: viewport.",
+					description: "Full page; default viewport.",
 				}),
 			),
 			tab: tabParam(),
 		}),
-		promptGuidelines: ["Read the saved image."],
+		promptGuidelines: ["Read the saved image file."],
 	},
 	chrome_cdp: {
 		label: "Chrome CDP",
