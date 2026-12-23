@@ -16,7 +16,6 @@ import type {
 export type ModelRegistry = ExtensionContext["modelRegistry"];
 export type Stream = ModelRegistry["streamSimple"];
 export type StreamContext = Parameters<Stream>[1];
-export type StreamOptions = Parameters<Stream>[2];
 export type Message = StreamContext["messages"][number];
 export type AssistantMessage = Awaited<
 	ReturnType<ReturnType<Stream>["result"]>
@@ -76,8 +75,6 @@ export type PrewarmResult = Required<CompactionInput> & {
 export type PrewarmPage = {
 	readonly entry: PageListEntry & PageRef;
 	readonly page: PagePlan;
-	/** 只复用未改变的待写页的回读提示。 */
-	readonly hint?: string;
 } & (
 	| { readonly file: PreparedPageFile }
 	// 兼容 createWiring 注入尚未渲染的页计划。
@@ -92,15 +89,12 @@ export type PreviousDirectory = DirectorySnapshot & {
 };
 
 export type PrewarmJob = {
-	readonly priorUsage?: Usage;
-	/** 分支根条目 id；同一分支复用，换分支即作废。 */
+	/** 同一压缩周期内的投影版本；上下文编辑后不可复用。 */
 	readonly key: string;
 	readonly messages: readonly Message[];
 	readonly model: Parameters<Stream>[0];
 	readonly sessionId: string;
-	/** 只有新冷页需要更新交接。重建目录时，旧待写页只补一次漏写的提示。 */
 	readonly pages: readonly PrewarmPage[];
-	readonly retainedPages?: readonly PrewarmPage[];
 	readonly lastChange?: string;
 	/** 新增冷页中需要回读提示的大工具。 */
 	readonly tools?: readonly PrewarmToolItem[];
@@ -133,7 +127,6 @@ export type PrewarmStream = Stream;
 export type PrewarmOptions = {
 	readonly stream: PrewarmStream;
 	readonly now?: () => number;
-	readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 
 export type IndexFile = {

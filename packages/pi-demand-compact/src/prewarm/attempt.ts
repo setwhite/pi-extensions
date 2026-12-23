@@ -1,56 +1,23 @@
-import type {
-	AssistantMessage,
-	Message,
-	PrewarmJob,
-	Stream,
-	StreamOptions,
-} from "./types.ts";
+import type { AssistantMessage, Message, PrewarmJob, Stream } from "./types.ts";
 
 export async function streamDirectory(
 	stream: Stream,
 	job: PrewarmJob,
 	messages: Message[],
 	signal: AbortSignal,
-	sleep: (ms: number, signal: AbortSignal) => Promise<void>,
 ): Promise<AssistantMessage> {
-	const retries = job.config.prewarm.retries;
-	let attempt = 0;
-	for (;;) {
-		if (signal.aborted) throw abortError();
-		let assistant: AssistantMessage | undefined;
-		let failure = "";
-		try {
-			const streamed = stream(
-				job.model,
-				{ messages },
-				optionsOf(job.sessionId, signal),
-			);
-			assistant = await streamed.result();
-		} catch (error) {
-			if (signal.aborted || isAbort(error)) throw abortError();
-			failure = messageOf(error);
-		}
-		if (assistant !== undefined) {
-			if (assistant.stopReason === "aborted" || signal.aborted) {
-				throw abortError();
-			}
-			if (assistant.stopReason === "length") {
-				throw new Error("prewarm output was truncated");
-			}
-			if (assistant.stopReason !== "error") return assistant;
-			failure = assistant.errorMessage ?? "provider error";
-		}
-		if (!retryable(failure) || attempt >= retries) {
-			throw new Error(failure === "" ? "prewarm failed" : failure);
-		}
-		const delay = job.config.prewarm.backoffMs * 2 ** attempt;
-		attempt += 1;
-		await sleep(delay, signal);
-	}
-}
-
-function optionsOf(sessionId: string, signal: AbortSignal): StreamOptions {
-	return { sessionId, signal };
+	signal.throwIfAborted();
+	const assistant = await stream(
+		job.model,
+		{ messages },
+		{ sessionId: job.sessionId, signal, maxRetries: 0 },
+	).result();
+	if (assistant.stopReason === "aborted" || signal.aborted) throw abortError();
+	if (assistant.stopReason === "length")
+		throw new Error("prewarm output was truncated");
+	if (assistant.stopReason === "error")
+		throw new Error(assistant.errorMessage ?? "provider error");
+	return assistant;
 }
 
 export function textOf(assistant: AssistantMessage): string {
@@ -63,35 +30,7 @@ export function textOf(assistant: AssistantMessage): string {
 	return parts.join("\n");
 }
 
-function retryable(message: string): boolean {
-	if (/\b(429|5\d\d)\b/.test(message)) return true;
-	return /rate.?limit|overload|timeout|timed out|network|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket/i.test(
-		message,
-	);
-}
-
-export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
-	if (ms <= 0 || signal.aborted) {
-		return signal.aborted ? Promise.reject(abortError()) : Promise.resolve();
-	}
-	return new Promise((resolve, reject) => {
-		const cleanup = (): void => {
-			clearTimeout(timer);
-			signal.removeEventListener("abort", onAbort);
-		};
-		const onAbort = (): void => {
-			cleanup();
-			reject(abortError());
-		};
-		const timer = setTimeout(() => {
-			cleanup();
-			resolve();
-		}, ms);
-		signal.addEventListener("abort", onAbort, { once: true });
-	});
-}
-
-export function abortError(): Error {
+function abortError(): Error {
 	const error = new Error("prewarm aborted");
 	error.name = "AbortError";
 	return error;

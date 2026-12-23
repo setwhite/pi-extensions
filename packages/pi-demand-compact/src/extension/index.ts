@@ -9,7 +9,7 @@ import { reachedWatermark } from "../plan/index.ts";
 import { compact } from "./compact.ts";
 import { ownDetails } from "./details.ts";
 import { pagesDir } from "./paths.ts";
-import { discardPrewarm, reportPrewarm } from "./prewarm.ts";
+import { reportPrewarm, resetPrewarm } from "./prewarm.ts";
 import { contentText, snapshot } from "./project.ts";
 import { settle } from "./settle.ts";
 import { log, notifyProgress, pageCount } from "./status.ts";
@@ -47,7 +47,7 @@ export function createWiring(
 			state.turnLeaf = undefined;
 			state.projectionCache = undefined;
 			ensureConfig(state, options, ctx);
-			discardPrewarm(state);
+			resetPrewarm(state);
 		});
 
 		pi.on("turn_end", async (event, ctx) => {
@@ -161,7 +161,7 @@ export function createWiring(
 		pi.on("session_compact", (event, ctx) => {
 			state.projectionCache = undefined;
 			state.turnLeaf = undefined;
-			discardPrewarm(state);
+			resetPrewarm(state);
 			showArchive(ctx, event.compactionEntry, state.config);
 		});
 
@@ -170,7 +170,7 @@ export function createWiring(
 			state.turnLeaf = undefined;
 			state.projectionCache = undefined;
 			resetSettlement();
-			discardPrewarm(state);
+			resetPrewarm(state);
 		};
 		pi.on("session_before_switch", abort);
 		pi.on("session_before_fork", abort);

@@ -64,8 +64,6 @@ describe("loadConfig", () => {
 			},
 			prewarm: {
 				leadTokens: 32_768,
-				retries: 3,
-				backoffMs: 2_000,
 				waitMs: 30_000,
 			},
 			compaction: {
@@ -85,6 +83,13 @@ describe("loadConfig", () => {
 			ui: { notices: true },
 			log: { level: "warn" },
 		});
+	});
+
+	it("accepts legacy retry settings without enabling extra requests", () => {
+		const config = loadConfig({
+			configPath: configPath('{"prewarm":{"retries":3,"backoffMs":50}}'),
+		});
+		expect(config.prewarm).toEqual({ leadTokens: 32768, waitMs: 30000 });
 	});
 
 	it("keeps valid overrides and fills the missing fields", () => {

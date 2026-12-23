@@ -19,6 +19,7 @@ export function preflight(
 		usageTokens: history,
 		summaryTokens: estimateTokens(summary),
 		manual,
+		firstKeptEntryId: snapshot.frozen?.firstKeptEntryId,
 	});
 	if (result.kind === "below") return result;
 	if (result.kind === "skip") {

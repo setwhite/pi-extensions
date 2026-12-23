@@ -62,6 +62,9 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 
 	const prewarm = root.group("prewarm");
 	prewarm.unknown(["leadTokens", "retries", "backoffMs", "waitMs"]);
+	// Validate legacy keys, but never retry a prewarm.
+	prewarm.integer("retries", 0, 0);
+	prewarm.integer("backoffMs", 0, 0);
 
 	const compaction = root.group("compaction");
 	// Older configs may specify maxSkips. Never block native recovery.
@@ -171,8 +174,6 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 		},
 		prewarm: {
 			leadTokens: prewarm.integer("leadTokens", DEFAULTS.prewarm.leadTokens, 0),
-			retries: prewarm.integer("retries", DEFAULTS.prewarm.retries, 0),
-			backoffMs: prewarm.integer("backoffMs", DEFAULTS.prewarm.backoffMs, 0),
 			waitMs: prewarm.integer("waitMs", DEFAULTS.prewarm.waitMs, 0),
 		},
 		compaction: {

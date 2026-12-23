@@ -41,6 +41,8 @@ export type PlanInput = {
 	readonly summaryTokens: number;
 	/** 手动 /compact 不看水位线，其余判定相同。 */
 	readonly manual?: boolean;
+	/** 预热已固定的热区起点，之后追加的消息不参与本次归档。 */
+	readonly firstKeptEntryId?: string;
 };
 
 export function effectiveWatermark(
@@ -97,8 +99,13 @@ export function cutPoints(entries: readonly PlanEntry[]): number[] {
 export function coldCutIndex(
 	entries: readonly PlanEntry[],
 	hotZoneTokens: number,
+	firstKeptEntryId?: string,
 ): number | undefined {
 	const cuts = cutPoints(entries);
+	if (firstKeptEntryId !== undefined) {
+		const frozen = entries.findIndex((entry) => entry.id === firstKeptEntryId);
+		return cuts.includes(frozen) ? frozen : undefined;
+	}
 	const last = cuts.at(-1);
 	if (last === undefined) return undefined;
 
@@ -122,7 +129,11 @@ export function planCompaction(input: PlanInput): PlanResult {
 		return { kind: "below" };
 	}
 
-	const cutIndex = coldCutIndex(input.entries, input.config.hotZone.tokens);
+	const cutIndex = coldCutIndex(
+		input.entries,
+		input.config.hotZone.tokens,
+		input.firstKeptEntryId,
+	);
 	if (cutIndex === undefined) return { kind: "skip", reason: "no-cut" };
 	const first = input.entries[cutIndex];
 	if (first === undefined) return { kind: "skip", reason: "no-cut" };

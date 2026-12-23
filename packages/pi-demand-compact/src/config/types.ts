@@ -28,8 +28,6 @@ export type Config = {
 	};
 	prewarm: {
 		leadTokens: number;
-		retries: number;
-		backoffMs: number;
 		waitMs: number;
 	};
 	compaction: {

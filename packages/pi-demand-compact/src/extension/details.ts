@@ -10,7 +10,6 @@ import type {
 	CompactionInput,
 	DirectorySnapshot,
 	PreviousDirectory,
-	PrewarmResult,
 } from "../prewarm/index.ts";
 import { contentText, type Snapshot } from "./project.ts";
 import { isRecord } from "./text.ts";
@@ -98,18 +97,10 @@ function* directoryPaths(details: Record<string, unknown>): Iterable<string> {
 	}
 }
 
-/** 宿主只存已提交的目录；连续预热时，上一份待写产物比它更新。 */
 export function prewarmDirectory(
 	branch: readonly SessionEntry[],
-	base: PrewarmResult | undefined,
 ): PreviousDirectory {
-	const previous = base
-		? {
-				...base.directory,
-				ours: true,
-				pending: base.commit,
-			}
-		: previousDirectory(branch);
+	const previous = previousDirectory(branch);
 	return {
 		...previous,
 		foreignSummary: previous.ours

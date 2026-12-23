@@ -71,6 +71,12 @@ export type ProjectionCache = {
 export type State = {
 	/** undefined 尚未加载，null 表示本会话已报告配置错误。 */
 	config?: Config | null;
+	/** 同一压缩周期只允许一次预热。即使旧页因编辑、超时或写入失败失效，也保留切点。 */
+	attempt?: {
+		readonly cycle: string;
+		readonly firstKeptEntryId: string;
+		usage?: Usage;
+	};
 	controller?: PrewarmController;
 	prewarmReport?:
 		| Pick<PrewarmResult, "stats" | "usage">

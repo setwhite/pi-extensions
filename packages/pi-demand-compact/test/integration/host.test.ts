@@ -32,7 +32,7 @@ const HANDOFF = [
 	"next: Fix src/config.ts#parseDir and rerun the config test",
 ];
 
-function stubModelEndpoint(prewarmGate?: Promise<void>) {
+function stubModelEndpoint(prewarmGate?: Promise<void>, rateLimited = false) {
 	const fetchModel = vi.fn<typeof fetch>(async (input, init) => {
 		if (
 			String(input) !== `${BASE_URL}/chat/completions` ||
@@ -42,6 +42,12 @@ function stubModelEndpoint(prewarmGate?: Promise<void>) {
 		}
 		const prewarm = init.body.includes(PREWARM_PROMPT);
 		if (prewarm && prewarmGate !== undefined) await prewarmGate;
+		if (prewarm && rateLimited) {
+			return Response.json(
+				{ error: { message: "Rate limited" } },
+				{ status: 429, headers: { "retry-after-ms": "1" } },
+			);
+		}
 		const content = prewarm
 			? ["p001 History", ...HANDOFF].join("\n")
 			: "History".padEnd(400, "x");
@@ -109,6 +115,8 @@ async function startSession(
 		prewarmGate?: Promise<void>;
 		logLevel?: "debug";
 		hotZone?: number;
+		leadTokens?: number;
+		rateLimited?: boolean;
 		terminal?: ReturnType<typeof testTerminal>;
 		beforeRam?: ExtensionFactory;
 	} = {},
@@ -135,12 +143,15 @@ async function startSession(
 			watermark: { tokens: watermark, reserveTokens: 0 },
 			hotZone: { tokens: options.hotZone ?? 150 },
 			pages: { dir: pagesDir, retentionDays: 0 },
-			prewarm: { waitMs: 5_000, retries: 0 },
+			prewarm: { waitMs: 5_000, leadTokens: options.leadTokens },
 			prompt: { prewarm: PREWARM_PROMPT },
 			log: { level: options.logLevel },
 		}),
 	);
-	const fetchModel = stubModelEndpoint(options.prewarmGate);
+	const fetchModel = stubModelEndpoint(
+		options.prewarmGate,
+		options.rateLimited,
+	);
 	const start = vi.spyOn(PrewarmController.prototype, "start");
 	onTestFinished(() => start.mockRestore());
 	const notify = vi.fn<ExtensionUIContext["notify"]>();
@@ -297,47 +308,64 @@ it("does not notify a disposed SDK session when background prewarm finishes", as
 	expect(existsSync(pagesDir)).toBe(false);
 });
 
-it("commits before the next turn in the same run and keeps other drafts", async () => {
-	let turns = 0;
-	let ends = 0;
-	let compactedBeforeNextTurn = false;
-	const { session, manager } = await startSession(600, {
-		beforeRam: (pi) => {
-			pi.on("turn_end", () => {
-				if (++turns !== 3) return;
-				return {
-					entries: [
-						{
-							type: "custom_message" as const,
-							customType: "test-followup",
-							content: "Continue.",
-							display: false,
-						},
-					],
-					continue: true,
-				};
-			});
-			pi.on("turn_start", (_event, ctx) => {
-				if (turns === 3 && ends === 2)
-					compactedBeforeNextTurn =
-						ctx.sessionManager.getLeafEntry()?.type === "compaction";
-			});
-			pi.on("agent_end", () => {
-				ends += 1;
-			});
-		},
-	});
-	await fillHistory(session);
-	expect(compactedBeforeNextTurn).toBe(true);
-	expect(turns).toBe(4);
-	expect(ends).toBe(3);
-	expect(
-		manager.getEntries().filter((entry) => entry.type === "compaction"),
-	).toHaveLength(1);
-	expect(manager.getEntries()).toContainEqual(
-		expect.objectContaining({ customType: "test-followup" }),
-	);
-});
+// At this small watermark the extra turn crosses it again only when the early
+// prewarm retained two turns instead of one. Check both sides of that boundary.
+it.each([
+	{ leadTokens: 80, cycles: 1 },
+	{ leadTokens: undefined, cycles: 2 },
+])(
+	"commits before the next turn and keeps other drafts ($cycles watermark crossings)",
+	async ({ leadTokens, cycles }) => {
+		let turns = 0;
+		let ends = 0;
+		let compactedBeforeNextTurn = false;
+		const { session, manager, fetchModel } = await startSession(600, {
+			leadTokens,
+			beforeRam: (pi) => {
+				pi.on("turn_end", () => {
+					if (++turns !== 3) return;
+					return {
+						entries: [
+							{
+								type: "custom_message" as const,
+								customType: "test-followup",
+								content: "Continue.",
+								display: false,
+							},
+						],
+						continue: true,
+					};
+				});
+				pi.on("turn_start", (_event, ctx) => {
+					if (turns === 3 && ends === 2)
+						compactedBeforeNextTurn =
+							ctx.sessionManager.getLeafEntry()?.type === "compaction";
+				});
+				pi.on("agent_end", () => {
+					ends += 1;
+				});
+			},
+		});
+		await fillHistory(session);
+		expect(compactedBeforeNextTurn).toBe(true);
+		expect(turns).toBe(4);
+		expect(ends).toBe(3);
+		const compactions = manager
+			.getEntries()
+			.filter((entry) => entry.type === "compaction");
+		expect(compactions).toHaveLength(cycles);
+		for (const entry of compactions)
+			expect(entry.tokensBefore).toBeGreaterThanOrEqual(600);
+		expect(
+			fetchModel.mock.calls.filter(([, init]) =>
+				String(init?.body).includes(PREWARM_PROMPT),
+			),
+		).toHaveLength(cycles);
+		expect(manager.getEntries()).toContainEqual(
+			expect.objectContaining({ customType: "test-followup" }),
+		);
+	},
+);
 
 it("stops on Esc during turn_end and suggests /compact without writing", async () => {
 	let release = (): void => undefined;
@@ -397,6 +425,14 @@ it("stops on Esc during turn_end and suggests /compact without writing", async (
 			pagesPresent: false,
 			entries: [],
 			tokens: 0,
+		});
+
+		// The suggested /compact must not resubmit the cancelled prewarm.
+		await session.compact();
+		expect(fetchModel).toHaveBeenCalledTimes(4);
+		expect(fixture.manager.getLeafEntry()).toMatchObject({
+			type: "compaction",
+			details: { kind: KIND },
 		});
 	} finally {
 		release();
@@ -488,12 +524,9 @@ it.each([
 	},
 );
 
-it.each([
-	{ hotZone: 450, missing: 0, firstHot: "b" },
-	{ hotZone: 150, missing: 1, firstHot: "c" },
-])(
-	"manual compaction fills only missing pages with a $hotZone-token hot zone",
-	async ({ hotZone, missing, firstHot }) => {
+it.each([450, 150])(
+	"manual compaction keeps the in-flight cut with a %i-token hot zone",
+	async (hotZone) => {
 		let release = (): void => undefined;
 		const prewarmGate = new Promise<void>((resolve) => {
 			release = resolve;
@@ -520,19 +553,46 @@ it.each([
 			details: { kind: KIND },
 		});
 		expect(requests).toBe(4);
-		expect(fetchModel).toHaveBeenCalledTimes(requests + missing);
+		expect(fetchModel).toHaveBeenCalledTimes(requests);
 		const firstKept = manager
 			.getEntries()
 			.find(
 				(entry) =>
 					entry.type === "message" &&
 					entry.message.role === "user" &&
-					JSON.stringify(entry.message.content).includes(firstHot.repeat(400)),
+					JSON.stringify(entry.message.content).includes("b".repeat(400)),
 			);
 		expect(firstKept).toBeDefined();
 		expect(manager.getLeafEntry()).toMatchObject({
 			firstKeptEntryId: firstKept?.id,
 		});
+	},
+);
+
+it.each([false, true])(
+	"makes one prewarm HTTP request across five more turns (rate limited: %s)",
+	async (rateLimited) => {
+		const { session, manager, fetchModel } = await startSession(2_000, {
+			hotZone: 150,
+			rateLimited,
+		});
+		await fillHistory(session, "abcde");
+		const requests = () =>
+			fetchModel.mock.calls.filter(([, init]) =>
+				String(init?.body).includes(PREWARM_PROMPT),
+			);
+		expect(requests()).toHaveLength(1);
+		await fillHistory(session, "fghij");
+		expect(requests()).toHaveLength(1);
+		const compacted = manager
+			.getEntries()
+			.filter((entry) => entry.type === "compaction");
+		expect(compacted).toHaveLength(1);
+		expect(compacted[0]?.details).toMatchObject({ kind: KIND });
+		if (rateLimited) expect(compacted[0]?.usage).toBeUndefined();
+		const retained = JSON.stringify(session.messages);
+		expect(retained).not.toContain("d".repeat(400));
+		for (const turn of "efghij") expect(retained).toContain(turn.repeat(400));
 	},
 );
 
@@ -599,13 +659,13 @@ it("commits a ready manual compaction below the watermark without a model reques
 });
 
 it.each([
-	{ manual: false, hotZone: 450, calls: 1 },
-	{ manual: true, hotZone: 450, calls: 1 },
-	{ manual: false, hotZone: 150, calls: 2 },
-	{ manual: true, hotZone: 150, calls: 2 },
+	{ manual: false, hotZone: 450 },
+	{ manual: true, hotZone: 450 },
+	{ manual: false, hotZone: 150 },
+	{ manual: true, hotZone: 150 },
 ])(
-	"counts each of $calls prewarm requests exactly once (manual: $manual)",
-	async ({ manual, hotZone, calls }) => {
+	"freezes one prewarm and keeps all later messages (manual: $manual, hot zone: $hotZone)",
+	async ({ manual, hotZone }) => {
 		const { session, manager, waitForPrewarm, notify, status, fetchModel } =
 			await startSession(manual ? MANUAL_WATERMARK : 600, { hotZone });
 		await fillHistory(session);
@@ -620,11 +680,28 @@ it.each([
 			fetchModel.mock.calls.filter(([, init]) =>
 				String(init?.body).includes(PREWARM_PROMPT),
 			),
-		).toHaveLength(calls);
+		).toHaveLength(1);
+		const compacted = manager
+			.getEntries()
+			.filter((entry) => entry.type === "compaction");
+		expect(compacted).toHaveLength(1);
+		const first = manager
+			.getBranch()
+			.findIndex(
+				(entry) => entry.type === "message" && entry.message.role === "user",
+			);
+		expect(first).toBeGreaterThanOrEqual(0);
+		expect(compacted[0]?.details).toMatchObject({
+			kind: KIND,
+			pages: [{ from: first + 1, to: first + 2 }],
+		});
+		const retained = JSON.stringify(session.messages);
+		expect(retained).not.toContain("a".repeat(400));
+		for (const turn of ["b", "c"]) expect(retained).toContain(turn.repeat(400));
 		expect(session.getSessionStats().tokens).toMatchObject({
-			input: 10 * calls,
-			output: 5 * calls,
-			total: 15 * calls,
+			input: 10,
+			output: 5,
+			total: 15,
 		});
 		expect(
 			manager.getEntries().filter((entry) => entry.type === "usage"),

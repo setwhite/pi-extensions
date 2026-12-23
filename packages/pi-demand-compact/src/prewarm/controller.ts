@@ -4,14 +4,8 @@ import {
 	renderToolList,
 	withTailInstruction,
 } from "../directory/index.ts";
-import { buildArchive, combinedUsage } from "./archive.ts";
-import {
-	abortableSleep,
-	isAbort,
-	messageOf,
-	streamDirectory,
-	textOf,
-} from "./attempt.ts";
+import { buildArchive } from "./archive.ts";
+import { isAbort, messageOf, streamDirectory, textOf } from "./attempt.ts";
 import { pageBounds } from "./evidence.ts";
 import { constraintsOf } from "./memory.ts";
 import type {
@@ -27,12 +21,8 @@ type Pending = {
 	readonly promise: Promise<PrewarmOutcome>;
 };
 
-// 刷新时仅保留同一分支的可用产物。失败和取消不阻塞下次重试。
 type BranchState = { readonly key: string } & (
-	| {
-			readonly pending: Pending;
-			readonly result?: Extract<PrewarmOutcome, { kind: "ready" }>;
-	  }
+	| { readonly pending: Pending; readonly result?: never }
 	| { readonly pending?: never; readonly result: PrewarmOutcome }
 );
 
@@ -48,21 +38,18 @@ export class PrewarmController {
 		return this.current?.key === key ? this.current : undefined;
 	}
 
-	/**
-	 * 同一分支只在没有在途请求时启动；新任务成功前保留旧就绪产物。
-	 * 返回在途结果，调用方据此在成功或失败后收尾。
-	 */
+	/** 同一快照只发一次请求，成功和失败都是终态。 */
 	start(job: PrewarmJob): Promise<PrewarmOutcome> {
 		const { key } = job;
 		const previous = this.forKey(key);
 		if (previous?.pending) return previous.pending.promise;
+		if (previous) return Promise.resolve(previous.result);
 		this.abortAll();
 		const controller = new AbortController();
 		const promise = this.execute(job, controller.signal);
 		this.current = {
 			key,
 			pending: { controller, promise },
-			result: previous?.result.kind === "ready" ? previous.result : undefined,
 		};
 		return promise;
 	}
@@ -83,7 +70,6 @@ export class PrewarmController {
 		signal: AbortSignal | undefined,
 	): Promise<PrewarmWait> {
 		const current = this.forKey(key);
-		// 刷新期间保留的旧目录可能缺少刚移入冷区的原文，不能用它结束等待。
 		if (!current?.pending) return current?.result ?? { kind: "none" };
 		const { controller, promise } = current.pending;
 		const cancel = signal
@@ -130,11 +116,7 @@ export class PrewarmController {
 		}
 		// 已取消的任务可能比下一次预热更晚返回，不能清空新的在途状态。
 		if (signal.aborted) return { kind: "aborted" };
-		const previous = this.current?.result;
-		this.current = {
-			key: job.key,
-			result: result.kind === "ready" || !previous ? result : previous,
-		};
+		this.current = { key: job.key, result };
 		return result;
 	}
 
@@ -146,13 +128,10 @@ export class PrewarmController {
 		if (!job.pages.length) throw new Error("prewarm requires a new page");
 		const { maxAnchorChars, maxPointerChars, carryConstraints, memoryTokens } =
 			job.config.index;
-		const retained = job.retainedPages ?? [];
-		const requested = [...retained, ...job.pages]
-			.filter((page) => !page.hint)
-			.map(({ entry, page }) => ({
-				...entry,
-				bounds: pageBounds(page, maxAnchorChars),
-			}));
+		const requested = job.pages.map(({ entry, page }) => ({
+			...entry,
+			bounds: pageBounds(page, maxAnchorChars),
+		}));
 
 		const previousConstraints =
 			carryConstraints && memoryTokens
@@ -181,13 +160,12 @@ export class PrewarmController {
 			job,
 			messages,
 			signal,
-			this.options.sleep ?? abortableSleep,
 		);
 		const text = textOf(assistant);
 		const archive = await buildArchive(job, text);
 		return {
 			...archive,
-			usage: combinedUsage(job.priorUsage, assistant.usage),
+			usage: assistant.usage,
 			stats: {
 				...archive.stats,
 				stopReason: assistant.stopReason,

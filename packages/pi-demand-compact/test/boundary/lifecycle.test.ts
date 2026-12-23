@@ -9,10 +9,10 @@ import { append, prepared, setup } from "./host.ts";
 import {
 	answer,
 	endTurn,
+	finishPrewarm,
 	pendingAnswer,
 	prewarmEntries,
 	startPrewarm,
-	twoReadyPrewarms,
 } from "./prewarm.ts";
 
 describe("archive diagnostics", () => {
@@ -131,8 +131,9 @@ describe("prewarm wiring", () => {
 	it.each(["warn", "silent"] as const)(
 		"uses local pages on prewarm timeout and respects the %s log level",
 		async (logLevel) => {
+			const stream = vi.fn(pendingAnswer);
 			const { manager, host, configPath } = await setup({
-				stream: pendingAnswer,
+				stream,
 				prewarm: { waitMs: 10 },
 				logLevel,
 			});
@@ -156,6 +157,7 @@ describe("prewarm wiring", () => {
 					],
 				},
 			]);
+			expect(stream).toHaveBeenCalledTimes(1);
 			expect(manager.getBranch().map((entry) => entry.id)).toEqual(before);
 			expect(host.notifications).toEqual(
 				logLevel === "warn"
@@ -206,12 +208,19 @@ describe("prewarm wiring", () => {
 		await host.fire("session_shutdown", { reason: "quit" });
 	});
 
-	it("writes nothing when Esc aborts before committing the second ready prewarm", async () => {
+	it("writes nothing when Esc aborts before committing the ready prewarm", async () => {
 		const abort = new AbortController();
-		const { host, pagesDir } = await twoReadyPrewarms({
-			budgetTokens: 20,
+		const { manager, host, configPath, pagesDir } = await setup({
+			hotZone: 300,
+			index: { budgetTokens: 20 },
 			signal: abort.signal,
 		});
+		prewarmEntries(manager);
+		createWiring({
+			configPath,
+			prewarm: { stream: () => answer("p001 uuuu") },
+		})(host.api);
+		await finishPrewarm(host);
 
 		abort.abort();
 		const result = await host.fire("agent_before_settle", {
@@ -351,11 +360,15 @@ describe("prewarm wiring", () => {
 	});
 
 	it.each(["cancel", "switch"])(
-		"does not commit a manual directory after %s",
+		"does not commit a manual directory after %s and requests again next cycle",
 		async (action) => {
 			const abort = new AbortController();
+			const stream = vi
+				.fn<PrewarmStream>()
+				.mockReturnValueOnce(pendingAnswer())
+				.mockReturnValueOnce(answer("p001 NEW"));
 			const { manager, host, configPath, pagesDir } = await setup({
-				stream: pendingAnswer,
+				stream,
 			});
 			prewarmEntries(manager);
 			createWiring({ configPath })(host.api);
@@ -375,26 +388,58 @@ describe("prewarm wiring", () => {
 			expect(host.progress).toEqual(["Compact · Waiting for archive…"]);
 			expect(host.notifications).toEqual([]);
 			expect(existsSync(pagesDir)).toBe(false);
+
+			await host.fire("session_start");
+			await startPrewarm(host);
+			const [next] = (await host.fire("agent_before_settle", {
+				outcome: "completed",
+			})) as [{ entries?: { type: string; summary?: string }[] } | undefined];
+			expect(stream).toHaveBeenCalledTimes(2);
+			expect(next?.entries?.[0]).toMatchObject({
+				type: "compaction",
+				summary: expect.stringContaining("NEW"),
+			});
 		},
 	);
 
-	it("drops the in-flight prewarm on branch switch", async () => {
-		const { manager, host, configPath } = await setup({
-			stream: pendingAnswer,
+	it("drops the in-flight prewarm on branch switch and requests again next cycle", async () => {
+		let release = (): void => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
 		});
+		const stream = vi
+			.fn<PrewarmStream>()
+			.mockReturnValueOnce(answer("p001 OLD", gate))
+			.mockReturnValue(answer("p001 NEW"));
+		const { manager, host, configPath, pagesDir } = await setup({ stream });
 		prewarmEntries(manager);
 		createWiring({ configPath })(host.api);
 
 		await startPrewarm(host);
 		await host.fire("session_before_switch", { reason: "new" });
+		release();
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(existsSync(pagesDir)).toBe(false);
+
+		await host.fire("session_start");
+		await startPrewarm(host);
 		const result = await host.fire("agent_before_settle", {
 			outcome: "completed",
 		});
 
-		expect(result).toEqual([undefined]);
-		expect(host.progress).toEqual(["Compact · Preparing 1 page…"]);
-		expect(host.notifications[0]?.message).toContain("no prewarmed");
-		await host.fire("session_shutdown", { reason: "quit" });
+		expect(result).toMatchObject([
+			{
+				entries: [
+					{
+						type: "compaction",
+						summary: expect.stringContaining("NEW"),
+					},
+				],
+			},
+		]);
+		expect(JSON.stringify(result)).not.toContain("OLD");
+		expect(stream).toHaveBeenCalledTimes(2);
+		expect(host.notifications).toEqual([]);
 	});
 });
 

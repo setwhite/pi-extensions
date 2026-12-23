@@ -27,24 +27,13 @@ export async function planPrewarmPages(
 	target: PageWriteTarget,
 	config: Config,
 ) {
-	const pending = previous.pending?.pages ?? [];
-	const tail = pending.at(-1);
-	const reopen = tail && tail.page.tokens < config.pages.minTokens;
 	const toolFilesByKey = await prepareEntryToolFiles(cold, target, config);
 	const turns = pageTurns(cold, toolFilesByKey, config);
-	if (reopen) turns.unshift(...tail.page.turns);
-	const firstPage = reopen
-		? tail.page.number
-		: await nextPageNumber(
-				target,
-				previous.pages.map((page) => page.number),
-			);
-	const plans = planPages(
-		turns,
-		{ ...config.pages, firstPage },
-		config.prompt,
-		(reopen ? pending.at(-2) : tail)?.page.task,
+	const firstPage = await nextPageNumber(
+		target,
+		previous.pages.map((page) => page.number),
 	);
+	const plans = planPages(turns, { ...config.pages, firstPage }, config.prompt);
 	const pages: PrewarmPage[] = [];
 	const referencedToolKeys = new Set<string>();
 	for (const page of plans) {
@@ -52,7 +41,6 @@ export async function planPrewarmPages(
 		for (const key of toolRelPathsIn(file.content)) {
 			referencedToolKeys.add(key);
 		}
-		if (reopen && file.path === tail.entry.path) continue;
 		pages.push({
 			page,
 			file,
@@ -69,11 +57,8 @@ export async function planPrewarmPages(
 			},
 		});
 	}
-	// 一旦尾页指纹改变，旧索引也可能已包含该路径。用已提交目录和待写页重建，不能只改末行。
-	const replaced = reopen && pages[0]?.entry.number === tail.page.number;
 	return {
 		pages,
-		replaced,
 		coldToolFiles: [...toolFilesByKey.values()],
 		referencedToolKeys: [...referencedToolKeys],
 		applyToolHints: async (hints: Readonly<Record<string, string>>) => {

@@ -13,6 +13,7 @@ import {
 	discardPrewarm,
 	prewarmThreshold,
 	reportPrewarm,
+	resetPrewarm,
 	triggerPrewarm,
 	waitForCoverage,
 } from "./prewarm.ts";
@@ -70,7 +71,7 @@ export async function settle(
 	}
 	if (options.prepared) {
 		artifact = fromPrepared(current, options.prepared(ctx));
-	} else if (event.type === "turn_end" || state.controller) {
+	} else if (event.type === "turn_end" || state.controller || current.frozen) {
 		const result = await waitForCoverage(
 			state,
 			ctx,
@@ -100,7 +101,7 @@ export async function settle(
 		return undefined;
 	// 宿主保存边界草稿时不发 session_compact。
 	state.projectionCache = undefined;
-	discardPrewarm(state);
+	resetPrewarm(state);
 	return {
 		entries: [...event.entries, { type: "compaction", ...compaction }],
 	};

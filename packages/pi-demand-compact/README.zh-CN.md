@@ -29,13 +29,15 @@ Compact · 2 pages ready
 
 | 操作 | 行为 |
 | --- | --- |
-| 每轮结束 | 检查上下文用量。接近水位线时后台预热新冷页提示、大工具载荷指针与工作记忆；到达水位线时等待预热、补一次缺页，并在下一轮前提交冷页和目录。 |
-| `/compact` | 接管手动压缩，走同一分页路径，在共用截止时间内等待在途预热或补齐缺页。 |
+| 每轮结束 | 接近水位线时只发起一次后台预热。到线时直接用预热结果，不再请求模型。如果一轮跨过两条线，到线时才发起这一次请求。 |
+| `/compact` | 复用已有结果或等待在途请求。只有本周期尚未发过请求才启动一次。 |
 | 等待时按 `Esc` | 停止本轮或等待，不提交半成品归档。仍达到水位线时提示运行 `/compact`。 |
 
-热区消息按安全切点原样保留，不为压缩截断消息。压缩后仍会达到水位线、没有安全切点或冷消息覆盖不全时，扩展跳过并把恢复交给 Pi。溢出、自动重试和带自定义指令的压缩始终交给 Pi 原生压缩；扩展不再追加 `context_edit`。
+预热开始时固定归档切点。之后新增的消息全部保留原文，即使保留量超过 `hotZone.tokens`。例如模型窗口足够大时，默认在约 96K 开始预热，到 128K 压缩。原有约 16K 热区加上新增的 32K，压缩后会保留约 48K 原文，另加目录和工作记忆。
 
-等待超时或预热失败时，扩展用本地页和目录提交分页，不等待模型提示，避免上下文卡住。截止时间由 `prewarm.waitMs` 控制（默认 30 秒）。按 `Esc` 或切换会话/分支会取消且不写盘。
+压缩成功后开始新周期。压缩后仍会达到水位线、没有安全切点或冷消息覆盖不全时，扩展跳过并把恢复交给 Pi。溢出、自动重试和带自定义指令的压缩始终交给 Pi 原生压缩；扩展不再追加 `context_edit`。
+
+等待超时或预热失败时，扩展在本地生成目录，不重试。旧配置中的 `prewarm.retries` 和 `prewarm.backoffMs` 可删除，保留也不生效。截止时间由 `prewarm.waitMs` 控制（默认 30 秒）。按 `Esc` 或切换会话/分支会取消且不写盘。
 
 压缩后先看工作记忆和较新的消息。代码核对当前源码；只有缺少证据时才搜索相关页并只读命中片段。工作记忆默认限 1,024 token，不额外发起请求；模型漏写进度时回退到页内请求摘录或最近一次成功的 `edit`/`write` 路径。
 
@@ -58,7 +60,7 @@ Compact · 2 pages ready
   "tools": { "enabled": true, "maxOutputTokens": 4096, "maxInputTokens": 4096, "excludeTools": [] },
   "pages": { "minTokens": 4096, "maxTokens": 16384, "maxBytes": 49152, "maxLines": 1900, "splitByUserTurn": true, "stripThinking": true, "dir": "", "retentionDays": 0 },
   "index": { "memoryTokens": 1024, "carryConstraints": true, "budgetTokens": 8192, "maxAnchorChars": 40, "maxPointerChars": 60 },
-  "prewarm": { "leadTokens": 32768, "retries": 3, "backoffMs": 2000, "waitMs": 30000 },
+  "prewarm": { "leadTokens": 32768, "waitMs": 30000 },
   "compaction": { "takeoverAuto": true, "takeoverManual": true },
   "ui": { "notices": true },
   "log": { "level": "warn" }
@@ -94,7 +96,7 @@ Compact · 2 pages ready
 - **查看预热与归档回读**：设置 `"log": { "level": "debug" }`。调试输出报告提示命中、工作记忆字段、预热 token 与缓存用量、本地回退告警，以及每次运行的归档 `read` 次数、不同文件数和估算返回 token。不记录响应原文或路径。
 - **没有触发压缩**：生效水位线是 `min(watermark.tokens, contextWindow - reserveTokens)`。检查 `watermark.enabled`。压缩后仍达到水位线时，调低 `hotZone.tokens` 或调高 `watermark.tokens`。没有安全切点、冷消息覆盖不全或分支源缺失时会跳过归档。打开调试日志可排查分支源缺失。
 - **等待或超时**：进度提示显示 `Waiting for archive…` 与 `Esc` 提示。超时或失败时告警并回退到本地页目录。设置 `ui.notices: false` 隐藏进度提示；配置与写盘错误仍会显示。
-- **写盘失败**：错误提示指出失败的页。已写入的不可变文件保留，本次预热结果丢弃，后续回合用新页号重试。同一路径内容冲突会中止本次提交。
+- **写盘失败**：错误提示指出失败的页。已写入的不可变文件保留，本次预热结果丢弃，后续回合用新页号在本地重建。同一路径内容冲突会中止本次提交。
 
 ## 文档
 

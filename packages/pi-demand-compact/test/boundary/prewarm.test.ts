@@ -15,7 +15,6 @@ import {
 	settleCompaction,
 	startPrewarm,
 	twoDirectoryAnswers,
-	twoReadyPrewarms,
 } from "./prewarm.ts";
 
 describe("prewarm wiring", () => {
@@ -43,7 +42,7 @@ describe("prewarm wiring", () => {
 		const content = await readFile(pages[0]?.path ?? "", "utf8");
 		expect(content).toContain("Replacement");
 		expect(content).not.toContain("u".repeat(400));
-		expect(stream).toHaveBeenCalledTimes(2);
+		expect(stream).toHaveBeenCalledTimes(1);
 	});
 	it("does not request hints for hot tools or refresh when only the hot zone changes", async () => {
 		const { manager, host, pagesDir, configPath } = await setup({
@@ -83,9 +82,9 @@ describe("prewarm wiring", () => {
 		expect(toolFiles).toHaveLength(1);
 	});
 
-	it("rebuilds a pending index to fill a missing topic once and keeps the original tool files", async () => {
+	it("indexes every cold page and keeps tool files from a single prewarm", async () => {
 		const { manager, host, configPath, pagesDir } = await setup({
-			hotZone: 200,
+			hotZone: 120,
 			minPageTokens: 10,
 			tools: { maxOutputTokens: 100 },
 			index: { budgetTokens: 1 },
@@ -96,23 +95,24 @@ describe("prewarm wiring", () => {
 			{ kind: "tool", tokens: 130, toolCallId: "first" },
 			{ kind: "user", tokens: 60 },
 			{ kind: "assistant", tokens: 60 },
+			{ kind: "user", tokens: 60 },
+			{ kind: "assistant", tokens: 60 },
 		]);
-		const stream = vi.fn(
-			twoDirectoryAnswers("o1 命令输出", "p001 找出报错\np002 修复验证"),
+		const stream = vi.fn<PrewarmStream>(() =>
+			answer("o1 命令输出\np001 找出报错\np002 修复验证"),
 		);
 		createWiring({ configPath, prewarm: { stream } })(host.api);
 		await finishPrewarm(host);
-		await startPrewarm(host);
-		expect(stream).toHaveBeenCalledTimes(1);
+		const prompt = String(stream.mock.calls[0]?.[1].messages.at(-1)?.content);
+		expect(prompt).toContain("p001  t1-3");
+		expect(prompt).toContain("p002  t4-5");
+		expect(prompt).toContain("Tools:\no1 ");
 		append(manager, [
 			{ kind: "user", tokens: 60 },
 			{ kind: "assistant", tokens: 60 },
 		]);
-		await finishPrewarm(host);
-		const prompt = String(stream.mock.calls[1]?.[1].messages.at(-1)?.content);
-		expect(prompt).toContain("p001  t");
-		expect(prompt).toContain("p002  t");
-		expect(prompt).not.toContain("Tools:");
+		await startPrewarm(host);
+		expect(stream).toHaveBeenCalledTimes(1);
 		expect(existsSync(pagesDir)).toBe(false);
 		const { details } = await settleCompaction(host);
 		const { pages, indexRef, toolFiles } = details as {
@@ -332,42 +332,34 @@ describe("prewarm wiring", () => {
 		expect(getBranch).toHaveBeenCalledTimes(1);
 	});
 
-	it("waits for the refresh covering newly cold messages at settlement", async () => {
-		let release = (): void => undefined;
-		const gate = new Promise<void>((resolve) => {
-			release = resolve;
-		});
+	it("keeps the frozen cut and newly added messages when settlement needs no refresh", async () => {
 		const stream = vi
 			.fn<PrewarmStream>()
 			.mockReturnValueOnce(answer("p001 uuuu"))
-			.mockReturnValueOnce(answer("p001 xxxx", gate));
+			.mockReturnValue(answer("p001 xxxx"));
 		const { manager, host, configPath, pagesDir } = await setup({
 			hotZone: 300,
 			stream,
 		});
-		prewarmEntries(manager);
+		const ids = prewarmEntries(manager);
 		createWiring({ configPath })(host.api);
 		await finishPrewarm(host);
-		const [firstHot] = append(manager, [
+		append(manager, [
 			{ kind: "user", tokens: 100 },
 			{ kind: "assistant", tokens: 100 },
 		]);
 		await startPrewarm(host);
 		await host.fire("agent_end");
 
-		const pending = settleCompaction(host);
-		const waiting = host.progress.at(-1);
-		const wroteEarly = existsSync(pagesDir);
-		release();
-		const draft = await pending;
+		const draft = await settleCompaction(host);
 
-		expect(waiting).toBe("Compact · Waiting for archive… · Esc to skip");
-		expect(wroteEarly).toBe(false);
-		expect(draft.firstKeptEntryId).toBe(firstHot);
-		expect(draft.details).toMatchObject({ pages: [{ from: 1, to: 6 }] });
-		expect(draft.summary).toContain(".md` xxxx");
-		expect(draft.summary).not.toContain("t1-4-");
-		expect(stream).toHaveBeenCalledTimes(2);
+		expect(draft.firstKeptEntryId).toBe(ids[4]);
+		expect(draft.details).toMatchObject({ pages: [{ from: 1, to: 4 }] });
+		expect(draft.summary).toContain(".md` uuuu");
+		expect(draft.summary).not.toContain("xxxx");
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(host.progress.some((line) => line.includes("Waiting"))).toBe(false);
+		expect(existsSync(pagesDir)).toBe(true);
 	});
 
 	it.each([1, 8192])(
@@ -387,37 +379,41 @@ describe("prewarm wiring", () => {
 			append(manager, [{ kind: "assistant", tokens: 150 }]);
 			await finishPrewarm(host);
 			append(manager, [{ kind: "assistant", tokens: 150 }]);
-			await finishPrewarm(host);
+			await startPrewarm(host);
 
 			const compaction = await settleCompaction(host);
-			expect(stream).toHaveBeenCalledTimes(2);
+			expect(stream).toHaveBeenCalledTimes(1);
 			expect(compaction.summary).toContain(
 				"request excerpt: p001: 改用真实模型\n- request excerpt: p002: 另外检查提示",
 			);
 		},
 	);
 
-	it("commits the pages retained across two completed prewarms", async () => {
-		const { host, firstDir } = await twoReadyPrewarms();
-		expect(host.progress).toEqual([
-			"Compact · Preparing 1 page…",
-			"Compact · 1 page ready · Preparing 1 page…",
-		]);
-		await host.fire("agent_start");
-		await startPrewarm(host);
-		expect(host.progress.at(-1)).toBe("Compact · 2 pages ready");
+	it("commits all pages from a single prewarm request with one usage", async () => {
+		const stream = vi.fn(() => answer("p001 uuuu\np002 xxxx"));
+		const { manager, host, configPath } = await setup({
+			hotZone: 300,
+			minPageTokens: 100,
+			stream,
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await finishPrewarm(host);
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(host.progress).toContain("Compact · Preparing 2 pages…");
 
 		const compaction = await settleCompaction(host);
 		expect(compaction.usage).toMatchObject({
-			input: 2,
-			output: 2,
-			totalTokens: 4,
+			input: 1,
+			output: 1,
+			totalTokens: 2,
 		});
 
 		const { pages } = compaction.details as {
 			pages: { number: number; path: string }[];
 		};
 		expect(pages.map((page) => page.number)).toEqual([1, 2]);
+		const firstDir = dirname(pages[0]?.path ?? "");
 		expect(compaction.summary).toContain(
 			`Base: \`${firstDir.replaceAll("\\", "/")}/\``,
 		);
@@ -432,7 +428,7 @@ describe("prewarm wiring", () => {
 			pages.map(({ path }) => readFile(path, "utf8")),
 		);
 		expect(first).toContain(`## t1  user\n${"u".repeat(400)}`);
-		expect(second).toContain(`## t5  user\n${"u".repeat(400)}`);
+		expect(second).toContain(`## t3  user\n${"u".repeat(400)}`);
 	});
 
 	it("does not submit an already committed page again on the next prewarm", async () => {
@@ -489,7 +485,7 @@ describe("prewarm wiring", () => {
 		});
 	});
 
-	it("fills only missing pages when an in-flight prewarm falls behind manual compaction", async () => {
+	it("does not fill pages or refresh when manual compaction waits for an in-flight prewarm", async () => {
 		let release = (): void => undefined;
 		const gate = new Promise<void>((resolve) => {
 			release = resolve;
@@ -497,16 +493,16 @@ describe("prewarm wiring", () => {
 		const stream = vi
 			.fn<PrewarmStream>()
 			.mockReturnValueOnce(answer("p001 uuuu", gate))
-			.mockReturnValueOnce(answer("p002 xxxx"));
+			.mockReturnValue(answer("p002 xxxx"));
 		const { manager, host, configPath } = await setup({
 			hotZone: 300,
 			minPageTokens: 400,
 			stream,
 		});
-		prewarmEntries(manager);
+		const ids = prewarmEntries(manager);
 		createWiring({ configPath })(host.api);
 		await startPrewarm(host);
-		const [firstHot] = append(manager, [
+		append(manager, [
 			{ kind: "user", tokens: 100 },
 			{ kind: "assistant", tokens: 100 },
 		]);
@@ -517,33 +513,29 @@ describe("prewarm wiring", () => {
 		});
 		release();
 
-		expect(await pending).toMatchObject([
-			{
-				compaction: {
-					firstKeptEntryId: firstHot,
-					details: {
-						pages: [
-							{ from: 1, to: 4 },
-							{ from: 5, to: 6 },
-						],
-					},
-				},
-			},
-		]);
-		expect(stream).toHaveBeenCalledTimes(2);
-		const messages = stream.mock.calls[1]?.[1].messages;
-		expect(messages?.at(-1)).toMatchObject({
-			content: expect.stringContaining("\np002  t5-6  "),
+		const [result] = (await pending) as [
+			{ compaction?: { firstKeptEntryId: string; details: unknown } },
+		];
+		expect(result?.compaction).toMatchObject({
+			firstKeptEntryId: ids[4],
+			details: { pages: [{ from: 1, to: 4 }] },
 		});
-		expect(messages?.at(-1)).not.toMatchObject({
-			content: expect.stringContaining("\np001  "),
-		});
+		if (result?.compaction === undefined) throw new Error("missing compaction");
+		expect(
+			(result.compaction.details as { pages: unknown[] }).pages,
+		).toHaveLength(1);
+		expect(stream).toHaveBeenCalledTimes(1);
 	});
 
-	it("archives newly cold text before advancing the boundary", async () => {
-		const { manager, host, pagesDir } = await twoReadyPrewarms({
-			stream: () => answer("p001 First\np002 Latest"),
+	it("keeps newly added messages in context without advancing the frozen boundary", async () => {
+		const stream = vi.fn(() => answer("p001 uuuu"));
+		const { manager, host, configPath, pagesDir } = await setup({
+			hotZone: 300,
+			stream,
 		});
+		const ids = prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await finishPrewarm(host);
 		append(manager, [
 			{ kind: "user", tokens: 100 },
 			{ kind: "assistant", tokens: 100 },
@@ -558,17 +550,13 @@ describe("prewarm wiring", () => {
 				entries: [
 					{
 						type: "compaction",
-						firstKeptEntryId: manager.getBranch().at(-2)?.id,
-						details: {
-							pages: [
-								{ from: 1, to: 4 },
-								{ from: 5, to: 8 },
-							],
-						},
+						firstKeptEntryId: ids[4],
+						details: { pages: [{ from: 1, to: 4 }] },
 					},
 				],
 			},
 		]);
+		expect(stream).toHaveBeenCalledTimes(1);
 		expect(existsSync(pagesDir)).toBe(true);
 		expect(host.notifications).toEqual([]);
 	});
@@ -576,13 +564,13 @@ describe("prewarm wiring", () => {
 	it.each(["warn", "silent"] as const)(
 		"reports a failed background prewarm once and preserves cold text locally",
 		async (logLevel) => {
-			const stream = (() => {
-				throw new Error("model exploded");
-			}) as unknown as PrewarmStream;
+			const stream = vi.fn(() => {
+				throw new Error("429 rate limit");
+			});
 			const { manager, host, configPath, pagesDir } = await setup({
-				prewarm: { retries: 0 },
+				prewarm: { retries: 3, backoffMs: 0 },
 				logLevel,
-				stream,
+				stream: stream as unknown as PrewarmStream,
 			});
 			prewarmEntries(manager);
 			const before = manager.getBranch().map((entry) => entry.id);
@@ -594,7 +582,7 @@ describe("prewarm wiring", () => {
 					? [
 							{
 								type: "warning",
-								message: "pi-demand-compact: prewarm failed: model exploded",
+								message: "pi-demand-compact: prewarm failed: 429 rate limit",
 							},
 						]
 					: [];
@@ -616,6 +604,7 @@ describe("prewarm wiring", () => {
 					],
 				},
 			]);
+			expect(stream).toHaveBeenCalledTimes(1);
 			expect(host.notifications).toEqual(expected);
 			expect(manager.getBranch().map((entry) => entry.id)).toEqual(before);
 			expect(existsSync(pagesDir)).toBe(true);

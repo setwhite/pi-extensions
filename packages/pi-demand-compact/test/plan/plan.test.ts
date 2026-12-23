@@ -39,6 +39,7 @@ function planOf(input: {
 	summaryTokens: number;
 	usageTokens?: number | null;
 	manual?: boolean;
+	firstKeptEntryId?: string;
 }): ReturnType<typeof planCompaction> {
 	return planCompaction({
 		config: config({
@@ -51,6 +52,7 @@ function planOf(input: {
 		usageTokens: input.usageTokens ?? 1_000,
 		summaryTokens: input.summaryTokens,
 		manual: input.manual ?? false,
+		firstKeptEntryId: input.firstKeptEntryId,
 	});
 }
 
@@ -179,6 +181,52 @@ describe("planCompaction", () => {
 		expect(plan.firstKeptEntryId).toBe("e4");
 		expect(plan.hotZone.map((item) => item.id)).toEqual(["e4", "e5"]);
 	});
+
+	it("keeps the original 16K hot zone plus 32K of new messages at 128K", () => {
+		const k = 1024;
+		const entries = [
+			entry("u0", "user", 79 * k),
+			entry("a0", "assistant", k),
+			entry("u1", "user", 15 * k),
+			entry("a1", "assistant", k),
+			entry("u2", "user", 31 * k),
+			entry("a2", "assistant", k),
+		];
+		const cut = coldCutIndex(entries.slice(0, 4), 16 * k);
+		expect(cut).toBe(2);
+		const input = {
+			config: DEFAULTS,
+			entries,
+			contextWindow: 200 * k,
+			usageTokens: 128 * k,
+			summaryTokens: k,
+			firstKeptEntryId: entries[cut ?? 0]?.id,
+		};
+		expect(planned(planCompaction(input))).toMatchObject({
+			firstKeptEntryId: "u1",
+			hotZoneTokens: 48 * k,
+		});
+		expect(planCompaction({ ...input, summaryTokens: 80 * k })).toEqual({
+			kind: "skip",
+			reason: "over-watermark",
+		});
+	});
+
+	it.each(["gone", "result"])(
+		"does not slide an absent or unsafe frozen cut (%s)",
+		(firstKeptEntryId) => {
+			const entries = [
+				entry("user", "user", 300),
+				entry("call", "assistant", 30, { toolCallIds: ["a"] }),
+				entry("result", "toolResult", 30, { toolCallId: "a" }),
+				entry("last", "assistant", 100),
+			];
+			expect(planOf({ entries, summaryTokens: 10, firstKeptEntryId })).toEqual({
+				kind: "skip",
+				reason: "no-cut",
+			});
+		},
+	);
 
 	it("keeps the last turn even when it alone exceeds the target", () => {
 		const entries = [

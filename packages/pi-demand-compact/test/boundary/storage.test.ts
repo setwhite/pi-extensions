@@ -27,10 +27,10 @@ import {
 vi.mock(import("node:fs/promises"), { spy: true });
 
 describe("prewarm wiring", () => {
-	it("reports a failed page write and commits on the next prewarm", async () => {
+	it("reports a failed page write and commits local pages without another model request", async () => {
 		const { manager, host, configPath, pagesDir } = await setup();
 		prewarmEntries(manager);
-		const stream = twoDirectoryAnswers("p001 First topic", "p001 xxxx");
+		const stream = vi.fn(() => answer("p001 First topic"));
 		createWiring({ configPath, prewarm: { stream } })(host.api);
 		await finishPrewarm(host);
 
@@ -47,17 +47,19 @@ describe("prewarm wiring", () => {
 				message: expect.stringContaining("failed to write a page"),
 			},
 		]);
+		expect(stream).toHaveBeenCalledTimes(1);
 
 		await rm(pagesDir, { force: true });
-		await finishPrewarm(host);
 		const compaction = await settleCompaction(host);
+		expect(stream).toHaveBeenCalledTimes(1);
 		const { pages } = compaction.details as {
 			pages: { number: number; path: string }[];
 		};
+		expect(pages).toHaveLength(1);
 		expect(pages.map((page) => basename(page.path))).toEqual([
 			expect.stringMatching(/^p001-/),
 		]);
-		expect(compaction.summary).toContain(".md` xxxx");
+		expect(compaction.summary).toContain(basename(pages[0]?.path ?? ""));
 		expect(await readFile(pages[0]?.path ?? "", "utf8")).toContain(
 			"## t1  user",
 		);

@@ -29,13 +29,15 @@ Run `/compact` at any time to page cold history immediately.
 
 | Action | Behavior |
 | --- | --- |
-| End of each turn | Checks context usage. Near the watermark, prewarm prepares hints in the background for new cold pages, oversized tool payloads and working memory. At the watermark, waits for prewarm, fills missing cold pages once, then commits pages and a directory before the next turn. |
-| `/compact` | Takes over manual compaction and uses the same paging path, waiting for or filling missing cold pages within the shared deadline. |
+| End of each turn | Near the watermark, prewarm once in the background. At the watermark, use that result without another model request. If a turn crosses both thresholds, start the single request then. |
+| `/compact` | Use the same result or wait for it. Start a request only if none has been made in this cycle. |
 | `Esc` while waiting | Stops the turn or wait without committing a partial archive. If usage is still at or above the watermark, a notice suggests `/compact`. |
 
-Hot-zone messages stay unchanged at a safe cut point and are never truncated to fit. If the compacted history would still reach the watermark, or no safe cut point or full cold-message coverage exists, the extension skips and leaves recovery to Pi. Overflow, retry and custom-instruction compactions are always left to Pi native compaction; the extension never appends `context_edit` entries.
+Prewarm freezes the archive boundary. All newer messages remain verbatim, even if the retained history grows beyond `hotZone.tokens`. With the default 128K watermark and enough context, prewarm starts around 96K. A 16K hot zone plus 32K of new messages leaves about 48K of history, plus the directory and working memory.
 
-If the shared wait deadline expires or prewarm fails, the extension commits local pages and a directory without model-written hints instead of leaving the context stuck. The deadline is `prewarm.waitMs` (default 30 seconds). `Esc` or a session/branch switch cancels without writing.
+A successful compaction starts a new cycle. If the compacted history would still reach the watermark, or no safe cut point or full cold-message coverage exists, the extension skips and leaves recovery to Pi. Overflow, retry and custom-instruction compactions are always left to Pi native compaction; the extension never appends `context_edit` entries.
+
+If the wait expires or prewarm fails, the extension builds the index locally. It does not retry. Legacy `prewarm.retries` and `prewarm.backoffMs` are accepted but ignored. The deadline is `prewarm.waitMs` (default 30 seconds). `Esc` or a session/branch switch cancels without writing.
 
 After compaction, start from the working state and newer messages. Check current source for code; only when evidence is missing, search the relevant page and read matching lines. Working memory defaults to 1,024 tokens, takes no separate request, and falls back to page excerpts or the last successful `edit`/`write` path when the model omits progress.
 
@@ -58,7 +60,7 @@ One global file: `<agent-dir>/pi-demand-compact/config.json`. `<agent-dir>` defa
   "tools": { "enabled": true, "maxOutputTokens": 4096, "maxInputTokens": 4096, "excludeTools": [] },
   "pages": { "minTokens": 4096, "maxTokens": 16384, "maxBytes": 49152, "maxLines": 1900, "splitByUserTurn": true, "stripThinking": true, "dir": "", "retentionDays": 0 },
   "index": { "memoryTokens": 1024, "carryConstraints": true, "budgetTokens": 8192, "maxAnchorChars": 40, "maxPointerChars": 60 },
-  "prewarm": { "leadTokens": 32768, "retries": 3, "backoffMs": 2000, "waitMs": 30000 },
+  "prewarm": { "leadTokens": 32768, "waitMs": 30000 },
   "compaction": { "takeoverAuto": true, "takeoverManual": true },
   "ui": { "notices": true },
   "log": { "level": "warn" }
@@ -94,7 +96,7 @@ Validation is strict JSON: unknown keys, wrong types or out-of-range values fail
 - **Inspect prewarm and archive reads**: set `"log": { "level": "debug" }`. Debug output reports hint hits, memory fields, prewarm token and cache usage, fallback warnings, and per-run counts of archive `read` calls, distinct files and estimated returned tokens. It does not log response text or paths.
 - **Compaction does not happen**: the effective watermark is `min(watermark.tokens, contextWindow - reserveTokens)`. Check `watermark.enabled`. When the result would still reach the watermark, lower `hotZone.tokens` or raise `watermark.tokens`. Missing safe cut points, incomplete cold coverage or missing branch sources prevent archiving. Enable debug logging to check for missing sources.
 - **Waiting or timeout**: progress notices show `Waiting for archive…` with an `Esc` hint. On timeout or failure, a warning notes the local page index fallback. Set `ui.notices: false` to hide progress notices; config and write errors still show.
-- **Write failure**: an error notice reports the failed page. Already written immutable files remain, the prewarm result is discarded, and a later turn retries with a new page number. A path conflict on differing content aborts that commit.
+- **Write failure**: an error notice reports the failed page. Already written immutable files remain, the prewarm result is discarded, and a later turn rebuilds locally with a new page number. A path conflict on differing content aborts that commit.
 
 ## Docs
 

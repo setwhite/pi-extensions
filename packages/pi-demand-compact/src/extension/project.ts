@@ -25,9 +25,12 @@ export function snapshot(
 	const branch = ctx.sessionManager.getBranch();
 	const projection = ctx.sessionManager.buildSessionProjection();
 	const root = branch[0]?.id;
-	const revision = branch.findLast(
-		(entry) => entry.type === "context_edit" || entry.type === "compaction",
-	)?.id;
+	const compacted = branch.findLast((entry) => entry.type === "compaction")?.id;
+	const cycle =
+		root === undefined
+			? undefined
+			: `${ctx.sessionManager.getSessionId()}:${root}:${compacted ?? ""}`;
+	const edit = branch.findLast((entry) => entry.type === "context_edit")?.id;
 	const leaf = branch.at(-1)?.id;
 	const cached = state?.projectionCache;
 	const hit =
@@ -65,10 +68,9 @@ export function snapshot(
 		messages: projection.messages,
 		contextWindow,
 		history: historyTokens(entries, usage?.tokens ?? null),
-		key:
-			root === undefined
-				? undefined
-				: `${ctx.sessionManager.getSessionId()}:${root}:${revision ?? ""}`,
+		cycle,
+		frozen: state?.attempt?.cycle === cycle ? state?.attempt : undefined,
+		key: cycle === undefined ? undefined : `${cycle}:${edit ?? ""}`,
 	};
 }
 
