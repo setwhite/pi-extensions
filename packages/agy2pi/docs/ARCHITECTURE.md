@@ -1,6 +1,6 @@
 # 架构 · agy2pi
 
-本文件写模块边界、依赖方向、不变量与测试 seam。模块页只写代码读不出的内容，见 [modules/cli.md](modules/cli.md)，契约见 [Spec 0003](../../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md)。
+本文件写模块边界、依赖方向、不变量与测试 seam。模块页只写代码读不出的内容，见 [modules/cli.md](modules/cli.md)，命令行用法见 [README](../README.zh-CN.md#使用)。
 
 `agy2pi` 是无宿主 CLI：通过窄包出口复用 `pi-herdr-subagents-lite` 的 Core，把短命命令行当作 AGY 的异步派发通道。
 
@@ -10,7 +10,7 @@
 - 模块内一个文件一件事：命令按命令分文件，运行时、渲染、解析各自独立。
 - 单文件 150 行上限，含测试文件，由 `test/boundary.test.ts` 执行。
 - 模块文档放 `docs/modules/<module>.md`。
-- 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
+- 仓库级规则见 [仓库约定](../../../docs/ARCHITECTURE.md)。
 
 ## 2. 模块
 
@@ -64,7 +64,6 @@
 | `docs/ARCHITECTURE.md` | 模块、依赖方向、不变量、seam、本表 | 字段表、模块用法 |
 | `docs/modules/cli.md` | 代码读不出的原因、顺序、副作用、不变量与取舍 | 依赖方向、契约字段表 |
 | `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
-| `../../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md` | CLI 契约与验收 | 决策理由、内部签名 |
 
 ## 7. 约束
 

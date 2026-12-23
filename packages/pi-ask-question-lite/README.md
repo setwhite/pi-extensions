@@ -6,17 +6,6 @@ English | [简体中文](README.zh-CN.md)
 
 ![pi-ask-question-lite: one ask call asking question 1 of 2, three options plus Custom, a preview on the right and the key hints on the bottom row](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
 
-## Contents
-
-- [Install](#install)
-- [Quick start](#quick-start)
-- [Why](#why)
-- [Features](#features)
-- [Usage](#usage)
-- [Configuration](#configuration)
-- [Docs](#docs)
-- [License](#license)
-
 ## Install
 
 ```bash
@@ -25,17 +14,7 @@ pi install ./packages/pi-ask-question-lite             # local checkout
 pi -e ./packages/pi-ask-question-lite/src/index.ts     # this process only
 ```
 
-Requires Node `>= 22.19` and an interactive TUI. Outside the TUI, `ask` throws and tells the model not to retry.
-
-Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
-
-Check the install with `pi list`:
-
-```text
-User packages:
-  npm:pi-ask-question-lite
-    <agent-dir>/npm/node_modules/pi-ask-question-lite
-```
+Requires Node `>= 22.19` and an interactive TUI. Upgrade with `pi update --extensions`, remove with `pi remove <source>`, and check the install with `pi list`.
 
 ## Quick start
 
@@ -58,7 +37,7 @@ Which test runner should the new package use?
 ↑↓ move · Tab switch · Enter pick · e note · Ctrl+] fold · Esc abort
 ```
 
-Answer the first question with `Enter` or `1`, then the second. The chat gets one line per answer:
+Answer with `Enter` or `1`, then the second question. The chat gets one line per answer:
 
 ```text
 Ask Test runner · CI provider
@@ -68,41 +47,9 @@ Ask Test runner · CI provider
 
 Press `Esc` instead and the turn ends at once: the model gets no answers and no second reply.
 
-## Why
-
-- A question buried in prose gets answered by accident, and the answer is hard to parse back.
-- Free-form typing is slow when the model offers three options and one is clearly better.
-- A dialog that cannot be aborted leaves the model waiting on an answer you do not want to give.
-
-## Features
-
-One `ask` call runs in this order:
-
-```mermaid
-flowchart TD
-  A["ask(questions)"] --> B["validate 1 to limits.maxQuestions questions,<br/>1 to limits.maxOptions options each"]
-  B --> C["dialog takes the editor slot,<br/>height capped by ui.maxHeightRatio"]
-  C --> D["answer in place:<br/>1–9 pick or toggle, Enter advance,<br/>e note, + Custom… free text"]
-  D -->|Ctrl+]| E["fold to one line;<br/>keep focus, answers and drafts"]
-  E --> D
-  D --> F{"exit"}
-  F -->|Ctrl+Enter| G["submit answered questions,<br/>rest marked skipped"]
-  F -->|Esc| H["abort the turn:<br/>no answers, no second reply"]
-  G --> I["chat: one line per answer;<br/>Ctrl+O expands the full result"]
-```
-
-1. **The call opens one dialog.** The model sends up to `limits.maxQuestions` questions (default 4), each with 1 to `limits.maxOptions` options (default 6). The dialog takes the editor slot, never the chat lines, and its height is capped by `ui.maxHeightRatio`.
-2. **Answer in place.** Single select and multi select share the dialog. Digits `1`–`9` pick an option or toggle it in multi select, `Enter` picks and advances (or toggles; finish on Confirm), and `Tab` or arrows switch questions. Every question carries a `+ Custom…` row for free text, and `e` opens a note on the focused option.
-3. **Options can carry Markdown previews.** Wide terminals show the preview beside the options (cutoff `ui.preview.minSideBySideWidth`), narrow ones stack it below.
-4. **Folding keeps state.** `Ctrl+]` folds the panel to one line and keeps focus, answers and drafts; press again to expand. `Ctrl+Enter` submits the answered questions and marks the rest as skipped.
-5. **Two exits.** `Esc` aborts the turn: the model gets no answers and no second reply. Otherwise the chat gets one line per answer, the call itself stays one line, and `Ctrl+O` expands the full result.
-6. **Outside the TUI the tool refuses.** `ask` throws and tells the model not to retry.
-
 ## Usage
 
-The model calls the tool and you answer in the dialog.
-
-### Tools
+### Tool
 
 `ask`
 
@@ -113,13 +60,15 @@ The model calls the tool and you answer in the dialog.
 | `questions[].question` | string | yes | The question text. Non-empty after trimming. |
 | `questions[].multiSelect` | boolean | no | Default `false`. |
 | `questions[].options` | array | yes | 1 to `limits.maxOptions` options (default 6). |
-| `questions[].options[].label` | string | yes | Non-empty after trimming. |
+| `questions[].options[].label` | string | yes | Non-empty after trimming; unique within a question. |
 | `questions[].options[].reason` | string | no | Why pick this. Omit when the label says it. |
-| `questions[].options[].preview` | string | no | Markdown. |
+| `questions[].options[].preview` | string | no | Markdown shown beside or below the options. |
 
-A wrong type or an unknown key at any level rejects the whole call. Options past 9 still render, but only 1–9 get digit shortcuts.
+A wrong type, an unknown key, an empty label or duplicate labels after trimming rejects the whole call. Options past 9 still render, but only 1–9 get digit shortcuts.
 
-When the model supports strict tool schemas, the provider constrains arguments to this schema while generating, so a malformed call never arrives. Other models fall back to plain tool calls.
+The request asks the provider to constrain arguments with a strict JSON schema when supported; other models fall back to plain tool calls.
+
+Options with Markdown previews show beside the options on wide terminals (`ui.preview.minSideBySideWidth`) and stack below on narrow ones. `Ctrl+]` folds the panel to one line and keeps focus, answers and drafts. `Ctrl+Enter` submits answered questions and marks the rest as skipped.
 
 ### Shortcuts
 
@@ -136,9 +85,7 @@ When the model supports strict tool schemas, the provider constrains arguments t
 
 ## Configuration
 
-One global file: `<agent-dir>/pi-ask-question-lite/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. The extension only reads the file, never writes it. A missing file means all defaults.
-
-Run `/reload` or restart pi after editing the config.
+One global read-only file: `<agent-dir>/pi-ask-question-lite/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. A missing file means all defaults. Run `/reload` or restart pi after editing.
 
 ```jsonc
 {
@@ -171,30 +118,32 @@ Run `/reload` or restart pi after editing the config.
 }
 ```
 
-`tools.ask.name` must match `^[A-Za-z][A-Za-z0-9_]*$`. The limit keys take integers only. `ui.maxHeightRatio` clamps to 0.2–0.8 instead of failing.
+`tools.ask.name` must match `^[A-Za-z][A-Za-z0-9_]*$`. The limit keys take integers only. `ui.maxHeightRatio` clamps to 0.2–0.8 instead of failing. Empty `guidance.promptSnippet` registers no tool-list line; `tool-name` in `guidance.description` and each guideline is replaced with the tool name.
 
-`guidance.promptSnippet` empty registers no tool-list line. `tool-name` in `guidance.description` and in each guideline becomes the tool name.
+Only `keys.collapse` accepts `off`. A key is modifiers in `ctrl+shift+alt+super` order followed by one letter, digit, symbol or special key name. These keys are reserved: arrows, `Tab`, `Shift+Tab`, `Enter`, `Esc`, `Space`, `1`–`9`, and the legacy aliases `ctrl+m`, `ctrl+j`, `ctrl+i`, `ctrl+[` and `ctrl+h`. No two keys may repeat.
 
-Only `keys.collapse` accepts `off`. A key is a list of modifiers in `ctrl+shift+alt+super` order, then one letter, digit, symbol or special key name. These keys are reserved: arrows, `Tab`, `Shift+Tab`, `Enter`, `Esc`, `Space`, `1`–`9`, and the legacy aliases `ctrl+m`, `ctrl+j`, `ctrl+i`, `ctrl+[` and `ctrl+h`. No two keys may repeat.
+An error names the absolute path and one `path: reason` line per fault. These throw: invalid JSON, unknown keys, wrong types, an integer below its minimum, a tool name that fails the pattern, a malformed key, a key the dialog already uses, and a repeated key.
 
-An error names the absolute path and one `path: reason` line per fault. These cases throw: invalid JSON, an unknown key, a wrong type, an integer below its minimum, a tool name that fails the pattern, a malformed key, a key the dialog already uses, and a key that repeats another.
+## Safety and limits
 
-`keys.submitEarly` defaults to `ctrl+enter`, which only Kitty-protocol terminals report. Older terminals send a plain `\r`, so the key behaves like `Enter`. Change it when that matters.
+- The tool works only in the interactive TUI. Outside the TUI `ask` throws and tells the model not to retry; there is no RPC, file or other fallback channel.
+- `Esc` aborts the whole turn and discards partial answers. Only `Ctrl+Enter` and the multi-select `→ Confirm` row can submit a partial set.
+- The extension reads its config file and never writes it. It does not persist answers; answers are returned only in the tool result.
+
+## Troubleshooting
+
+- **A config error appears at startup:** fix the listed `path: reason` entries or delete the file to use defaults, then reload the session.
+- **The model reports it cannot ask outside the TUI:** switch to an interactive pi session; the tool refuses to retry in RPC or print modes.
+- **`Ctrl+Enter` acts like `Enter`:** your terminal does not report the Kitty key sequence. Change `keys.submitEarly` to a key the terminal supports.
+- **A custom key is rejected:** check modifier order, reserved keys and duplicates with the three configurable keys.
+- **The dialog shows no preview:** the focused option has no `preview`, or the terminal is too narrow, in which case the preview stacks below when present.
 
 ## Docs
 
-| Document | Content |
-| --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency rules, invariants and test points |
-| [GLOSSARY](docs/GLOSSARY.md) | What each term means |
-| [Modules](docs/modules/) | What code cannot tell |
-| [Decisions](docs/decisions/README.md) | One file per decision |
-| [Spec](docs/specs/0001-pi-ask-question-lite.md) | Contract, acceptance criteria, non-goals |
-| [Research](docs/research/) | Host measurements behind Esc abort and key detection |
-| [Audit](docs/audit/) | Acceptance runs, one file each |
-| [Todos](docs/todos/) | Implementation checklists |
-| [CHANGELOG.md](CHANGELOG.md) | Release notes |
+- [Architecture](docs/ARCHITECTURE.md): modules, invariants and maintenance constraints.
+- [CHANGELOG](CHANGELOG.md): release notes.
+- Development checks and test commands are maintained in the [repository README](../../README.md).
 
-## License
+## License and author
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Author: setwhite.

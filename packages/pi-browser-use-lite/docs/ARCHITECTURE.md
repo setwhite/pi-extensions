@@ -7,7 +7,7 @@
 - 模块名小写、职责名词；领域缩写可用（`fs`、`http`）。
 - 模块文档放 `docs/modules/<module>.md`，与模块同名；子模块页用 kebab-case（如 `wait-for.md`）。
 - 测试放 `test/<域>/`：Pi 扩展侧按 `src/` 模块，Chrome 扩展侧统一在 `test/extension/`。seam 表是准绳。
-- 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
+- 仓库级规则见 [仓库约定](../../../docs/ARCHITECTURE.md)。
 
 ## 2. 模块
 

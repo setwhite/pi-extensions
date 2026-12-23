@@ -8,17 +8,6 @@ English | [简体中文](README.zh-CN.md)
 
 ![pi-todo-lite: the Todo table in a corner overlay, next to a running tool call](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-todo-lite/assets/cover.png)
 
-## Contents
-
-- [Install](#install)
-- [Quick start](#quick-start)
-- [Why](#why)
-- [Features](#features)
-- [Usage](#usage)
-- [Configuration](#configuration)
-- [Docs](#docs)
-- [License](#license)
-
 ## Install
 
 ```bash
@@ -27,15 +16,7 @@ pi install ./packages/pi-todo-lite           # local checkout
 pi -e ./packages/pi-todo-lite/src/index.ts   # this process only
 ```
 
-Requires Node `>= 22.19`. The package has no runtime dependencies. Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
-
-Check the install with `pi list`:
-
-```text
-User packages:
-  npm:pi-todo-lite
-    <agent-dir>/npm/node_modules/pi-todo-lite
-```
+Requires Node `>= 22.19`. The package has no runtime dependencies. Upgrade with `pi update --extensions`, remove with `pi remove <source>`, and check the install with `pi list`.
 
 ## Quick start
 
@@ -56,39 +37,9 @@ Todo 0/3 · 1 doing
 
 Press `alt+t` to fold it to one line, `alt+t` again to expand. The table replays after compaction, a branch switch or `--continue`.
 
-## Why
-
-- A plan written into the chat scrolls away, so the model loses it after a few tool calls.
-- A plan kept in a file costs a write and a read per change.
-- The table has to survive compaction, a branch switch and `--continue` without the model re-sending it.
-
-## Features
-
-One `todo(tasks)` call runs this path:
-
-```mermaid
-flowchart TD
-  A["todo(tasks)"] --> B{"valid whole table?"}
-  B -->|no| B1["reject the whole call,<br/>keep the old table"]
-  B -->|yes| C["append snapshot, then replace the table"]
-  C --> D{"ui.mode"}
-  D -->|overlay (default)| E["corner overlay, never takes focus"]
-  D -->|status| F["one footer line"]
-  E --> G["alt+t folds to one line;<br/>narrow terminal leaves one footer line"]
-  F --> H["alt+t opens the full table"]
-  C --> I["lifecycle.onFinish;<br/>replay after compact, tree switch, --continue"]
-```
-
-1. **The model submits the whole table.** There is one tool, `todo(tasks)`. A bad type, an unknown key, a bad task or a limit overflow fails the whole call and leaves the old table untouched; `tasks: []` clears it.
-2. **A valid call replaces the table.** The snapshot is appended first; only then does the in-memory table change. On restore, the last valid snapshot wins.
-3. **The table renders by `ui.mode`.** `overlay` (the default) puts it in a corner overlay that never takes keyboard focus; `status` writes one footer line and shows the full table only on `alt+t`. Unfinished tasks claim the available lines first, completed ones fill what is left, and the display keeps table order; lines past `ui.widget.maxLines` collapse into `+N more`.
-4. **The overlay yields on narrow terminals.** Below `ui.overlay.minTerminalWidth` only one footer line remains. `alt+t` folds the overlay to one line (header plus the first in-progress task) and expands it again without touching the data.
-5. **A finished table follows `lifecycle.onFinish`.** `clear` (the default) clears it when you send the next message after every task is done; `model` leaves clearing to the model; `keep` keeps the table until a command or the next call. The table replays after compaction, a branch switch or `--continue`.
-6. **Four commands work on the same table.** `/todos` shows it, `/todos clear` empties it, `/todos export` writes a Markdown checklist without overwriting an existing file, and `/todos import <file>` replaces an empty table from a checklist.
-
 ## Usage
 
-### Tools
+### Tool
 
 `todo`
 
@@ -100,7 +51,7 @@ flowchart TD
 
 `content` rejects control characters, line separators and invisible (zero-width) characters, and may be at most `plan.maxSubjectChars` characters (default 120, counted as code points). `plan.requireSingleInProgress: true` allows only one `in_progress` task per call.
 
-A wrong type, an unknown key, a table over the limit, a bad task or an item that is not an object fails the whole call. The table stays as it was.
+The whole call fails and the old table stays untouched on a wrong type, unknown key, table over the limit, bad task, or non-object item. The same validation applies to `/todos import`. Resubmitting a non-empty identical table is a no-op.
 
 ### Commands
 
@@ -109,13 +60,13 @@ A wrong type, an unknown key, a table over the limit, a bad task or an item that
 | `/todos` | Show the table as a notification. |
 | `/todos clear` | Clear the table. |
 | `/todos export` | Write the table to `commands.export.dir` as a Markdown checklist. |
-| `/todos import <file>` | Replace the table with a Markdown checklist. Needs an empty table. |
+| `/todos import <file>` | Replace an empty table with a Markdown checklist. |
 
-`/todos export` names the file from `commands.export.fileNamePattern`; `{timestamp}` becomes `YYYYMMDD-HHmm`. If the name is taken, it retries `stem-2.md`, `stem-3.md`… up to 100 names, then reports an error. It never overwrites an existing file. A pattern that produces an empty name, `.`, `..` or a path separator fails the export.
+`/todos export` writes `- [ ]` for pending, `- [-]` for in progress and `- [x]` for completed. It names the file from `commands.export.fileNamePattern`; `{timestamp}` becomes `YYYYMMDD-HHmm`. If the name is taken, it retries `stem-2.md`, `stem-3.md`… up to 100 names, then reports an error. It never overwrites an existing file. A pattern that produces an empty name, `.`, `..` or a path separator fails the export.
 
-`/todos import <file>` reads `- [ ]` and `- [x]` lines: `x` becomes `completed`, any other mark becomes `pending`. Other lines are ignored. The table must be empty; run `/todos clear` first.
+`/todos import <file>` reads `- [ ]`, `- [-]` and `- [x]` lines: `x` / `X` becomes `completed`, `-` becomes `in_progress`, any other mark becomes `pending`. Other lines are ignored. The table must be empty; run `/todos clear` first. A file with no checklist items warns and leaves the table untouched.
 
-`/todos` completes its arguments. Start typing `clear`, `export` or `import` and the list pops up. Press Tab to take the entry. After `/todos import `, the list shows the files and directories in the session directory. A directory ends with `/`. A path with spaces gets quotes.
+`/todos` completes its arguments. Start typing `clear`, `export` or `import` and press Tab to take the entry. After `/todos import `, the list shows files and directories in the session directory; directories end with `/` and paths with spaces get quotes.
 
 Another extension may register `/todos` too, for example `@ssk_dev/rpiv-todo-lean`. Remove one of them. The tool name is configurable; the command name is not.
 
@@ -130,9 +81,7 @@ Another extension may register `/todos` too, for example `@ssk_dev/rpiv-todo-lea
 
 ## Configuration
 
-One global file: `<agent-dir>/pi-todo/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. The directory is `pi-todo`, not the package name. The extension only reads the file, never writes it. A missing file means all defaults.
-
-Run `/reload` or restart pi after editing the config.
+One global read-only file: `<agent-dir>/pi-todo/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. The directory is `pi-todo`, not the package name. A missing file means all defaults. Run `/reload` or restart pi after editing.
 
 ```jsonc
 {
@@ -184,27 +133,36 @@ Run `/reload` or restart pi after editing the config.
 `lifecycle.onFinish` decides what happens to a finished table:
 
 - `clear` (default): the table stays after the last task completes and clears when you send the next message.
-- `model`: nothing clears automatically. The default guidelines tell the model to send `tasks: []` when the plan is done, so it can clear the table itself.
+- `model`: nothing clears automatically. The default guidelines tell the model to send `tasks: []` when the plan is done.
 - `keep`: nothing clears automatically and the clear hint is removed. The table stays until `/todos clear` or the next call replaces it.
 
 `tools.todo.name` must match `^[A-Za-z][A-Za-z0-9_]*$`. The command name stays `/todos`.
 
 `plan.maxTasks`, `plan.maxSubjectChars` and `ui.widget.maxLines` clamp to their bounds. `ui.overlay.width` takes a positive integer or a percentage from `1%` to `100%`; a larger percentage throws. `ui.shortcut.toggle` takes a key name such as `alt+t`, or `off`.
 
-An error names the absolute path and one `path: reason` line per fault. These cases throw: invalid JSON, an unknown key, a wrong type, a wrong enum, a non-integer number, a non-positive `minTerminalWidth`, a negative margin, and an invalid width or shortcut. A removed key such as `ui.widget.placement` throws with the replacement name.
+An error names the absolute path and one `path: reason` line per fault. These throw: invalid JSON, unknown keys, wrong types, wrong enums, non-integer numbers, non-positive `minTerminalWidth`, negative margins, and invalid width or shortcut. A removed key such as `ui.widget.placement` throws with the replacement name.
+
+## State, context and safety
+
+- The table is stored as this extension's own session snapshot entries, written before memory changes and replayed from the last valid snapshot after compaction, tree switches and `--continue`. Clearing writes an empty snapshot; it never only hides the UI.
+- When the model's projected history lacks the current table, the extension inserts a hidden, data-only reminder with the current list before the last user message. It is not shown in the chat and does not repeat when the latest todo tool result already matches.
+- The extension reads its config file and never writes it. Apart from explicit `/todos import` and `/todos export` paths, it does not read or write project files. It has no network access.
+- The overlay mounts only while tasks exist, it is expanded, and a UI is available; narrow terminals fall back to one footer line. `status` mode keeps one footer line and opens the full table on `alt+t`. It never takes keyboard focus or replaces the host footer.
+
+## Troubleshooting
+
+- **Config error at startup:** fix the reported `path: reason` entries, or delete the file to use defaults. Removed keys such as `ui.widget.placement` name their replacement.
+- **`/todos` conflicts with another extension:** uninstall one of the extensions registering `/todos`; the command name cannot be configured.
+- **`/todos import` refuses the file:** clear the current table first, and ensure the file contains at least one checklist item. Invalid tasks fail the whole import.
+- **`/todos export` fails:** check that the directory is writable and the file name pattern produces a valid name; existing files are never overwritten and 100 name retries are attempted.
+- **Nothing appears in headless mode:** without a UI the table still updates and persists to the session, but only the TUI can render the overlay or footer line.
 
 ## Docs
 
-| Document | Content |
-| --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants and test points |
-| [GLOSSARY](docs/GLOSSARY.md) | Terms |
-| [Modules](docs/modules/) | What code cannot tell |
-| [Specs](docs/specs/) | Contract, acceptance criteria and the zero-height UI spec |
-| [Decisions](docs/decisions/) | One file per decision |
-| [Research](docs/research/) | Host overlay measurements |
-| [CHANGELOG.md](CHANGELOG.md) | Release notes |
+- [Architecture](docs/ARCHITECTURE.md): modules, invariants and maintenance constraints.
+- [CHANGELOG](CHANGELOG.md): release notes.
+- Development checks and test commands are maintained in the [repository README](../../README.md).
 
-## License
+## License and author
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Author: setwhite.

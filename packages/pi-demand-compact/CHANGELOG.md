@@ -2,6 +2,13 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
 
+## 0.3.0 — 2026-12-24
+
+- 到线等待超时或预热失败时改用本地页与目录提交分页，不再因超时跳过或卡住上下文；`prewarm.waitMs` 默认改为 30 秒。
+- 移除 `compaction.maxSkips` 连续跳过计数。溢出、自动重试和带自定义指令的压缩交给 Pi 原生流程；跳过时不再反复拦截原生压缩。旧配置中的正整数仍能通过校验，但不再生效。
+- 后台预热合并小幅冷区增量，减少模型请求；连续预热的用量合并计入同一次压缩记录。
+- 分支在压缩或 `context_edit` 后重新读取投影；分支源缺失时跳过本轮，不提交部分归档。
+
 ## 0.2.0 — 2026-12-20
 
 - **BREAKING**：移除一级工具卸载。升级前请删除 `hotZone.maxToolResultTokens` 以及 `tools` 下的 `hotZoneTokens`、`minSavingsTokens`、`targetTokens`、`minSavingsRatio`、`targetRatio`、`editInputs`。这些键会触发未知字段错误。

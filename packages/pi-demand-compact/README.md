@@ -4,18 +4,6 @@ Pi extension that pages oversized tool calls and cold session history to local f
 
 English | [简体中文](README.zh-CN.md)
 
-**Contents**
-
-- [Install](#install)
-- [Quick start](#quick-start)
-- [Why](#why)
-- [Features](#features)
-- [Usage](#usage)
-- [Configuration](#configuration)
-- [Docs](#docs)
-- [Development](#development)
-- [License](#license)
-
 ## Install
 
 ```bash
@@ -24,111 +12,60 @@ pi install ./packages/pi-demand-compact           # local checkout
 pi -e ./packages/pi-demand-compact/src/index.ts   # this process only
 ```
 
-Requires Node `>= 22.19` and pi. Upgrade with `pi update --extensions`, remove with `pi remove <source>`.
-
-Check the install with `pi list`:
-
-```text
-User packages:
-  npm:pi-demand-compact
-    <agent-dir>/npm/node_modules/pi-demand-compact
-```
+Requires Node `>= 22.19` and pi. Confirm with `pi list`; upgrade with `pi update --extensions`, remove with `pi remove <source>`.
 
 ## Quick start
 
-Start pi normally and keep working; the extension stays silent until context approaches the watermark (default `131072` tokens).
-
-Prewarm reports progress in chat. The extension checks the watermark at each `turn_end`, without waiting for the agent to stop:
+Start pi normally. The extension stays silent until context approaches the watermark (default `131072` tokens). Near the line, background prewarm reports progress in chat:
 
 ```text
 Compact · Preparing 2 pages, 3 tools…
 Compact · 2 pages ready
 ```
 
-Run `/compact` at any time to archive cold history into local pages immediately.
-
-## Why
-
-- Long coding sessions bloat quickly with large file reads, test logs, and big write payloads.
-- Lossy summaries discard exact commands, line numbers, and decisions that you need again later.
-- Re-sending a huge context window on every turn wastes prompt cache headroom and degrades focus.
-
-## Features
-
-Each `turn_end` runs one check; below the prewarm lead the extension adds no tools and does not change the system prompt or tool permissions.
-
-```mermaid
-flowchart TD
-  A["turn_end check"] --> B{"context usage"}
-  B -->|below prewarm lead| A
-  B -->|within leadTokens of watermark| P["background prewarm:<br/>new cold page pointers, working memory,<br/>cold tool hints"]
-  B -->|at watermark| E["wait for prewarm,<br/>fill missing cold pages once"]
-  E --> F["write clean cold pages and tool files;<br/>keep the hot zone at a safe cut point"]
-  F --> G["commit working memory + directory<br/>before the next turn"]
-  P -.-> E
-```
-
-1. **Below the watermark, stay quiet.** No custom tools, no system-prompt changes and no tool-permission changes; each `turn_end` only checks usage.
-2. **Prewarm in the background near the line.** Within `prewarm.leadTokens` of the watermark, the extension reuses the live message prefix cache to prepare hints for new cold pages and their large tool inputs and outputs, plus working memory. Nothing is written yet, and hot-zone messages stay untouched. The appended request asks only for a summary, not more work, and does not change tool permissions; reused system messages may carry tool definitions.
-3. **At the watermark, page only.** Wait for the in-flight prewarm and fill missing cold pages once, check the safe cut point and original coverage, then write clean cold pages: `thinking` stripped, big tool inputs and outputs extracted into their own files, pages split preferentially at user-turn boundaries, plus working memory and a directory summary.
-4. **Never shrink or rewrite the hot zone.** Keep the default 16K hot zone at the original safe cut point, including when the latest segment is larger than that; do not truncate messages. If the compacted history would still reach the watermark, skip without shrinking the hot zone or appending `context_edit`.
-5. **Store tool files by content.** `<session8>/<owner16>/tools/<toolName>/<hash8>.md` deduplicates identical payloads and survives `/tree` branch switches.
-6. **Keep live files protected.** With retention cleanup on, every page, directory index and tool file referenced across branches and `details.toolFiles` is kept. Historical `context_edit` entries remain protected as host data; new ones are not produced.
-
-`/compact` takes the same paging path on demand. `Esc` while waiting stops the turn without committing a partial artifact.
+Run `/compact` at any time to page cold history immediately.
 
 ## Usage
 
-The extension registers no custom tools and changes no system prompt or tool permissions.
-
 | Action | Behavior |
 | --- | --- |
-| End of each turn | At the watermark, wait for prewarm, fill any missing cold pages, keep the hot zone and page cold history before the next turn. Skip when the result would still reach the watermark. |
-| `/compact` | Takes over manual compaction, waits for or fills missing cold pages, and writes the working-memory summary plus directory using the same paging path. |
-| `Esc` while running or waiting for prewarm | Stop the agent without committing a pending compaction. If usage is still at or above the watermark, the extension suggests `/compact`. |
+| End of each turn | Checks context usage. Near the watermark, prewarm prepares hints in the background for new cold pages, oversized tool payloads and working memory. At the watermark, waits for prewarm, fills missing cold pages once, then commits pages and a directory before the next turn. |
+| `/compact` | Takes over manual compaction and uses the same paging path, waiting for or filling missing cold pages within the shared deadline. |
+| `Esc` while waiting | Stops the turn or wait without committing a partial archive. If usage is still at or above the watermark, a notice suggests `/compact`. |
 
-### Resuming after compaction
+Hot-zone messages stay unchanged at a safe cut point and are never truncated to fit. If the compacted history would still reach the watermark, or no safe cut point or full cold-message coverage exists, the extension skips and leaves recovery to Pi. Overflow, retry and custom-instruction compactions are always left to Pi native compaction; the extension never appends `context_edit` entries.
 
-Start with the working state and newer messages. During prewarm, the extension asks the model to record why an approach was chosen, which files changed, what was verified, and where to resume. For example: “Added a failing empty-path test in config.test.ts. Next, fix parseDir in src/config.ts and rerun the config test.”
+If the shared wait deadline expires or prewarm fails, the extension commits local pages and a directory without model-written hints instead of leaving the context stuck. The deadline is `prewarm.waitMs` (default 30 seconds). `Esc` or a session/branch switch cancels without writing.
 
-Look up only missing evidence. Check current code in the source; for history, search the relevant page and read the matching lines. Working memory defaults to 1,024 tokens and takes no separate model request.
-
-If progress is missing, the extension can include the path of the last successful `edit` or `write` in the newly archived messages. Refreshing hints without new pages leaves working memory unchanged.
-
-To investigate repeated reads, set `"log": { "level": "debug" }`. Successful prewarms report input, output and cache usage. Runs with archive reads end with a line such as `archive reads: 4, distinct files: 2, returned ~8600 tokens`. This counts successful `read` calls, including nested calls, not shell commands. Returned text size is an estimate, not billed usage.
+After compaction, start from the working state and newer messages. Check current source for code; only when evidence is missing, search the relevant page and read matching lines. Working memory defaults to 1,024 tokens, takes no separate request, and falls back to page excerpts or the last successful `edit`/`write` path when the model omits progress.
 
 ### Local files
 
-Files are stored under `<agent-dir>/pi-demand-compact/` (or `pages.dir` when configured):
+Files live under `<agent-dir>/pi-demand-compact/` (or `pages.dir` when set):
 
-- `<session8>/<leaf8>/p001-t1-12-<hash8>.md` — immutable cold dialogue pages, one page number sequence per session.
-- `<session8>/<leaf8>/index-001.md` — overflow directory segments when the in-context directory exceeds `index.budgetTokens`.
-- `<session8>/<owner16>/tools/<toolName>/<hash8>.md` — content-addressed original inputs and outputs of oversized tool calls.
+- `<session8>/<leaf8>/p001-t1-12-<hash8>.md` — immutable cold dialogue pages.
+- `<session8>/<leaf8>/index-001.md` — overflow directory segments.
+- `<session8>/<owner16>/tools/<toolName>/<hash8>.md` — content-addressed oversized tool inputs and outputs.
 
 ## Configuration
 
-One global file: `<agent-dir>/pi-demand-compact/config.json` (`<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`). Reloaded on every `session_start`; if absent, reads the old `pi-download-more-ram/config.json` before falling back to defaults.
+One global file: `<agent-dir>/pi-demand-compact/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. The file is reloaded on every `session_start`. If absent, the old `pi-download-more-ram/config.json` is read as a fallback.
 
 ```json
 {
-  "watermark": { "tokens": 131072, "reserveTokens": 16384 },
+  "watermark": { "tokens": 131072, "reserveTokens": 16384, "enabled": true },
   "hotZone": { "tokens": 16384 },
-  "tools": {
-    "enabled": true,
-    "maxOutputTokens": 4096,
-    "maxInputTokens": 4096,
-    "excludeTools": []
-  },
-  "pages": { "minTokens": 4096, "maxTokens": 16384, "retentionDays": 0 },
-  "ui": { "notices": true }
+  "tools": { "enabled": true, "maxOutputTokens": 4096, "maxInputTokens": 4096, "excludeTools": [] },
+  "pages": { "minTokens": 4096, "maxTokens": 16384, "maxBytes": 49152, "maxLines": 1900, "splitByUserTurn": true, "stripThinking": true, "dir": "", "retentionDays": 0 },
+  "index": { "memoryTokens": 1024, "carryConstraints": true, "budgetTokens": 8192, "maxAnchorChars": 40, "maxPointerChars": 60 },
+  "prewarm": { "leadTokens": 32768, "retries": 3, "backoffMs": 2000, "waitMs": 30000 },
+  "compaction": { "takeoverAuto": true, "takeoverManual": true },
+  "ui": { "notices": true },
+  "log": { "level": "warn" }
 }
 ```
 
-`hotZone.tokens` keeps the default 16384-token hot zone; `tools.enabled`, `maxInputTokens`, `maxOutputTokens` and `excludeTools` control extraction of oversized tool inputs and outputs from cold pages into standalone files.
-
-Strict JSON: unknown keys, wrong types, or out-of-range values fail fast at load with every error listed. See [defaults.ts](src/config/defaults.ts) for every default value and [docs/modules/config.md](docs/modules/config.md) for validation rules.
-
-Override the guidance for page and tool hints or for working memory in the same config file:
+Values shown are the defaults. The guidance for page/tool hints and working memory can be overridden in the same file:
 
 ```json
 {
@@ -139,25 +76,33 @@ Override the guidance for page and tool hints or for working memory in the same 
 }
 ```
 
-Both fields take plain text, not templates. The extension adds the lists, output format and length limits. Set `index.memoryTokens` to `0` to disable working memory.
+Both fields are plain text, not templates; the extension adds lists, output format and length limits. See [src/config/defaults.ts](src/config/defaults.ts) for every default and all prompt templates.
+
+Validation is strict JSON: unknown keys, wrong types or out-of-range values fail at load with every bad field listed. `pages.dir` empty means the agent directory; `~` expands home, relative paths resolve against the process cwd, and `~user` is rejected. `pages.retentionDays: 0` keeps files forever; positive values clean expired unreferenced files. `index.memoryTokens: 0` disables working memory. Remove `compaction.maxSkips` from old configs. Positive integers are still accepted but ignored.
+
+## Safety and privacy
+
+- Archives are plain text with no encryption or redaction. Pages contain conversation text and may contain API keys, private paths or tool output; tool files keep the full oversized payload. Protect the archive directory and do not commit or sync it.
+- `pages.stripThinking: true` removes thinking blocks from pages only. Disable it to keep them. Content and tool payloads remain.
+- Retention cleanup only removes expired files with no reference from current-session branches, pending drafts, `details.toolFiles` or historical host `context_edit` entries. Referenced files can stay forever.
+- The extension registers no tools and changes no system prompt or tool permissions. Prewarm reuses the current conversation prefix and sends it to the configured model provider; reused system messages may contain existing tool definitions. The trailing request only asks for a summary and no tool permissions are added.
+- Generated paths sanitize session, branch, owner and tool-name segments before use.
+
+## Troubleshooting
+
+- **Config fails at session start**: the error lists every invalid field path. Fix the file; the next `session_start` reloads it.
+- **Inspect prewarm and archive reads**: set `"log": { "level": "debug" }`. Debug output reports hint hits, memory fields, prewarm token and cache usage, fallback warnings, and per-run counts of archive `read` calls, distinct files and estimated returned tokens. It does not log response text or paths.
+- **Compaction does not happen**: the effective watermark is `min(watermark.tokens, contextWindow - reserveTokens)`. Check `watermark.enabled`. When the result would still reach the watermark, lower `hotZone.tokens` or raise `watermark.tokens`. Missing safe cut points, incomplete cold coverage or missing branch sources prevent archiving. Enable debug logging to check for missing sources.
+- **Waiting or timeout**: progress notices show `Waiting for archive…` with an `Esc` hint. On timeout or failure, a warning notes the local page index fallback. Set `ui.notices: false` to hide progress notices; config and write errors still show.
+- **Write failure**: an error notice reports the failed page. Already written immutable files remain, the prewarm result is discarded, and a later turn retries with a new page number. A path conflict on differing content aborts that commit.
 
 ## Docs
 
-| Document | Content |
-| --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | Module boundaries, dependency direction, and invariants |
-| [GLOSSARY](docs/GLOSSARY.md) | Canonical domain terms |
-| [Modules](docs/modules/) | Module notes that code alone cannot tell |
-| [Decisions](docs/decisions/) | Architecture decision records |
-| [Spec 0001](docs/specs/0001-demand-paging-compaction.md) | Initial demand-paging compaction contract |
-| [Research](docs/research/) | Runtime measurements and prior art |
+Maintainer design notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Development
 
-```bash
-pnpm --filter pi-demand-compact check     # lint + import graph + tsc + unit tests
-pnpm --filter pi-demand-compact test:e2e  # real-host e2e tests
-```
+Test commands and prerequisites are maintained in the [repository root README](../../README.md#development).
 
 ## License
 

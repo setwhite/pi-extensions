@@ -6,37 +6,17 @@
 
 ![一次 pi 会话：web_search 经 exa 返回 5 条结果，随后 web_fetch 提取第一条页面](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-web-search-lite/assets/cover.png)
 
-## 目录
-
-- [安装](#安装)
-- [快速开始](#快速开始)
-- [为什么](#为什么)
-- [功能](#功能)
-- [使用](#使用)
-- [配置](#配置)
-- [文档](#文档)
-- [致谢](#致谢)
-- [许可证](#许可证)
-
 ## 安装
 
 ```bash
 pi install npm:pi-web-search-lite
 ```
 
-需要 Node `>= 22.19`，外加一个搜索源的 key，写在配置文件或对应的环境变量里。没有 key 时 `web_search` 失败，`web_fetch` 照常可用。
+需要 Node `>= 22.19`，以及一个搜索源的 key，写在配置文件或对应的环境变量里。没有 key 时 `web_search` 失败，`web_fetch` 照常可用。
 
 `gh` 可选：装上 GitHub CLI 再跑 `gh auth login`。`gh` 不可用时 GitHub 页面退回提取器链。
 
-升级用 `pi update --extensions`，卸载用 `pi remove <source>`。
-
-用 `pi list` 确认装上：
-
-```text
-User packages:
-  npm:pi-web-search-lite
-    <agent-dir>/npm/node_modules/pi-web-search-lite
-```
+升级用 `pi update --extensions`，卸载用 `pi remove <source>`，用 `pi list` 确认安装结果。
 
 ## 快速开始
 
@@ -55,7 +35,7 @@ User packages:
 Search for "earendil works pi" with max_results 2.
 ```
 
-每条命中一个块，表头写明搜索源：
+`web_search` 每条命中返回一个块，表头写明配置后的工具名与搜索源：
 
 ```text
 web_search: 2 results (provider: exa, max_results: 2)
@@ -69,7 +49,7 @@ web_search: 2 results (provider: exa, max_results: 2)
    A minimal agent harness.
 ```
 
-再让它读其中一条，正文上面是两行表头，写明谁抓的：
+再让它读其中一条，正文上方表头写明来源与提取器：
 
 ```text
 # Example Domain
@@ -79,40 +59,15 @@ Extracted by: extractor firecrawl
 
 出网请求跟随 pi 的代理设置（`httpProxy` 或 `HTTP(S)_PROXY`）。
 
-## 为什么
+## 行为与安全边界
 
-- 没有联网的模型只能凭记忆答版本号、价格和变更日志。
-- 把某一家搜索厂商写死在工具层，key、配额和故障就绑死了整个会话。
-- 原始 HTML 白占上下文；超长页面还需要一条回去读全文的路径，而不是一句「已截断」。
-
-## 功能
-
-`web_search` 只用配置好的搜索源；`web_fetch` 按固定链路执行：
-
-```mermaid
-flowchart TD
-  S["web_search(query, max_results)"] --> SP["只用配置的搜索源，<br/>不自动换源"]
-  SP --> SR["每条结果一块：<br/>序号、标题、URL、摘要"]
-  F["web_fetch(url, raw?)"] --> SS["拒绝私有与回环地址；<br/>每次重定向重新检查"]
-  SS --> R{"raw: true 且<br/>fetch.allowRaw: true?"}
-  R -->|是| RF["返回原始响应体；<br/>跳过 handler 与提取器链"]
-  R -->|否| H{"命中专用页面 handler?"}
-  H -->|GitHub 页面| GH["gh 可用且已登录时走 gh；<br/>跳过则顺延"]
-  H -->|Reddit| RD["主机名换成 redlib 实例，<br/>正文仍走提取器链"]
-  H -->|都不命中| EX["按 fetch.extractors 顺序逐个试<br/>（默认 html 后 jina）"]
-  GH --> EX
-  RD --> EX
-  EX -->|缺 key、报错或正文短于 minChars| EX
-  EX --> T["按 context 上限截断；<br/>spillToFile 写全文并返回路径"]
-  RF --> T
-```
-
-1. **`web_search` 只用选定的搜索源。** 八个选一：tavily、brave、exa、firecrawl、perplexity、parallel、keenable、deepseek。不自动换源：缺 key 或搜索源报错就直接失败。每条命中一个块，带序号、标题、URL 与摘要。
-2. **`web_fetch` 先检查 URL。** 私有地址与回环地址一律拒绝，每次重定向都重新检查。检查只看 URL 字面，不做 DNS 解析。
-3. **raw 模式跳过后续链路。** 开着 `fetch.allowRaw: true` 时，`raw: true` 直接返回原始响应体，跳过 handler 与提取器链，只受 `context.*` 上限约束。
-4. **专用页面先交给 handler。** GitHub 的仓库、文件、目录、issue、pull、release、commit、compare 与 Actions run 页面在 `gh` 可用且已登录时走 `gh`，其他 GitHub 页面走提取器链。Reddit 只把主机名换成 redlib 实例，正文仍交给提取器链。handler 跳过时打出原因并顺延。
-5. **提取器链按顺序逐个试。** 默认链是 `html` 后 `jina`，两档都不需要 key。缺 key、报错或正文短于 `minChars` 就落到下一档；第一个可用的正文获胜，全部失败时汇总每一档的原因。
-6. **结果收尾后交给模型。** 超过 `context.*` 上限的内容截断；开着 `context.spillToFile` 时全文落到 `<agent-dir>/pi-web-search-lite/spill/<session id>/`，并把路径交回给 `read`；启动时清理 7 天未动过的 spill 目录。
+- **搜索源显式选择。** `web_search` 只用选定的搜索源：tavily、brave、exa、firecrawl、perplexity、parallel、keenable、deepseek 八选一。不自动换源；缺 key 或搜索源报错即失败。query 先裁剪，空 query 直接拒绝。返回的引用与 `web_fetch` 用同一套公开 URL 规则过滤，按去掉 fragment 的 URL 去重，最后才受 `max_results` 限制。标题与摘要折叠空白并去掉控制字符。
+- **抓取前逐次检查 URL。** 只允许 http(s)。拒绝 URL 内嵌凭据、`localhost` / `.localhost` / `.local`，以及私有、回环、link-local、CGNAT、组播或保留地址的字面量 IP（含 IPv4-mapped、IPv4-translated 与 NAT64 形式）。这是静态字面量检查，不做 DNS 解析；解析到私网的公网域名不在本边界内。每次重定向都重新校验。
+- **重定向保持保守。** 跨 origin 重定向摘掉认证头族（`authorization`、`cookie`、`proxy-authorization`，以及以 `token`、`api-key`、`api_key`、`apikey` 结尾的头名）；301/302/303 改成 GET 时同时删除 `content-*` 请求头。跨 origin 仍要转发请求体时直接失败。成功响应体上限 10 MiB；4xx/5xx 返回状态码并最多附带 64 KiB 诊断正文。
+- **raw 模式跳过后续处理。** 开着 `fetch.allowRaw: true` 时，`raw: true` 直接返回原始响应体，跳过 handler 与提取器链，只受 `context.*` 上限约束。
+- **专用页面先交给 handler。** GitHub 的仓库、文件、目录、issue、pull、release、commit、compare 与 Actions run 页面在 `gh` 可用且已登录时走 `gh`；其他 GitHub 页面走提取器链。Reddit 只把主机名换成 redlib 实例，正文仍交给提取器链；不想把 URL 交给该第三方时关掉。handler 跳过时打出原因并顺延。
+- **提取器链按顺序逐个试。** 默认链是 `html` 后 `jina`，两档都不需要 key。`html` 对纯文本、Markdown、CSV、JSON 原样返回，不做 HTML 解析；其余页面转成文本并去掉样板噪声。缺 key、报错或正文短于 `minChars` 就落到下一档；第一个可用的正文获胜，全部失败时逐条列出原因。调用方取消立即中止整条链。`jina` 会把目标 URL 发给 `r.jina.ai`；不接受就把它移出 `fetch.extractors`。
+- **结果收尾后交给模型。** 超过 `context.*` 上限的内容截断，且不拆开 UTF-16 代理对。开着 `context.spillToFile` 时全文落到 `<agent-dir>/pi-web-search-lite/spill/<session id>/`，并把路径交回给 `read`；启动时清理 7 天未动过的 spill 目录。写盘失败时正文照常返回并附一行说明。
 
 ## 使用
 
@@ -124,21 +79,21 @@ flowchart TD
 
 | 参数          | 类型    | 必填 | 说明                                                                                     |
 | ------------- | ------- | ---- | ---------------------------------------------------------------------------------------- |
-| `query`       | string  | 是   | 搜索词。                                                                                 |
+| `query`       | string  | 是   | 搜索词；先裁剪，不能为空。                                                               |
 | `max_results` | integer | 否   | 结果条数，夹在 `1..search.maxResultsLimit` 之间。默认 `search.defaultMaxResults`，即 5。 |
 
 `web_fetch({ url, raw? })`
 
-| 参数  | 类型    | 必填 | 说明                                                                                                                   |
-| ----- | ------- | ---- | ---------------------------------------------------------------------------------------------------------------------- |
-| `url` | string  | 是   | http(s) 地址。私有地址与回环地址被拒。                                                                                 |
-| `raw` | boolean | 否   | 仅在 `fetch.allowRaw: true` 时出现。`true` 直接返回响应原文，跳过 GitHub 处理器与提取器链，只过 `context.*` 两道上限。 |
+| 参数  | 类型    | 必填 | 说明                                                                                                            |
+| ----- | ------- | ---- | --------------------------------------------------------------------------------------------------------------- |
+| `url` | string  | 是   | http(s) 地址，不能内嵌凭据；私有地址与回环地址被拒。                                                            |
+| `raw` | boolean | 否   | 仅在 `fetch.allowRaw: true` 时出现。`true` 返回原始响应体，跳过 handler 与提取器链，只受 `context.*` 上限约束。 |
 
-`web_search` 每条命中一个块：序号、标题、URL 与摘要。没有命中时打印 `No results returned.`。
+`web_search` 每条命中一个块，带序号、标题、URL 与可选摘要。没有可用命中时打印 `No results returned.`
 
-`web_fetch` 依次给出标题、`Source:`、`Extracted by:`（写明胜出的处理器或提取器）、跳过说明，然后是正文。截断会标明；开着 `spillToFile` 时附上全文路径。
+`web_fetch` 依次给出标题、`Source:`、可选的 `Rewritten from:`、`Extracted by:`（写明胜出的 handler 或提取器）、跳过说明，然后是正文。截断会标明；开着 `spillToFile` 时附上全文路径。
 
-失败即抛错，消息里带字段名、HTTP 状态或超时来源。
+失败即抛错。消息里带字段名、HTTP 状态、超时来源或底层网络原因。
 
 ## 配置
 
@@ -239,15 +194,23 @@ key 也可以走环境变量（`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY
 
 每个键都可选。取值范围与字段语义在 `src/config/schema.ts` 与 `src/config/validate.ts`。
 
+## 排错
+
+- **搜索报缺 key：** 设置对应环境变量或 `apiKeys.<provider>`。环境变量优先于文件，不会自动换到别的搜索源。
+- **抓取走回落或出现跳过说明：** 说明里写明 handler 或提取器原因。GitHub 检查 `gh --version` 与 `gh auth login`，否则交给提取器链。Reddit 页面走配置的 redlib 实例，挑战页可能以 HTTP 200 返回。
+- **代理或网络错误：** 出网请求跟随 pi 的代理设置。删掉本扩展配置里残留的 `proxy` 键。代理故障会直接带出网络原因。
+- **配置加载失败：** 消息列出每个非法字段；修正类型、名称或删除未知键。数值越界只会夹到范围，不会报错。
+- **输出被截断：** 开着 `spillToFile` 时直接读返回的 `.../spill/<session>/<file>.md` 路径。写盘失败时正文仍会返回，并附一行说明。
+- **空搜索或没有结果：** 空 query 会抛错；搜索源没有可用或公开 URL 时打印 `No results returned.`
+
+开发与测试命令、前置条件以及手动真链路测试见[仓库根 README](../../README.zh-CN.md#开发)。
+
 ## 文档
 
-| 文档                                 | 内容                           |
-| ------------------------------------ | ------------------------------ |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖方向、不变量与测试点 |
-| [GLOSSARY](docs/GLOSSARY.md)         | 一个概念一个名字               |
-| [Modules](docs/modules/)             | 代码读不出的内容               |
-| [Decisions](docs/decisions/)         | 取值理由与不做的事             |
-| [CHANGELOG.md](CHANGELOG.md)         | 发布记录                       |
+| 文档                                 | 内容                                   |
+| ------------------------------------ | -------------------------------------- |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块边界、依赖方向、安全限制与测试边界 |
+| [CHANGELOG.md](CHANGELOG.md)         | 发布记录                               |
 
 ## 致谢
 

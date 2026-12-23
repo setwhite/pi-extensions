@@ -8,17 +8,6 @@
 
 ![pi-todo-lite：角落浮窗里的任务表，旁边是一次正在跑的工具调用](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-todo-lite/assets/cover.png)
 
-## 目录
-
-- [安装](#安装)
-- [快速开始](#快速开始)
-- [为什么](#为什么)
-- [功能](#功能)
-- [使用](#使用)
-- [配置](#配置)
-- [文档](#文档)
-- [许可证](#许可证)
-
 ## 安装
 
 ```bash
@@ -27,15 +16,7 @@ pi install ./packages/pi-todo-lite           # 从工作区安装
 pi -e ./packages/pi-todo-lite/src/index.ts   # 只在本进程加载
 ```
 
-需要 Node `>= 22.19`。本包没有运行时依赖。升级用 `pi update --extensions`，卸载用 `pi remove <source>`。
-
-用 `pi list` 确认装上：
-
-```text
-User packages:
-  npm:pi-todo-lite
-    <agent-dir>/npm/node_modules/pi-todo-lite
-```
+需要 Node `>= 22.19`。本包没有运行时依赖。升级用 `pi update --extensions`，卸载用 `pi remove <source>`，用 `pi list` 确认安装。
 
 ## 快速开始
 
@@ -56,36 +37,6 @@ Todo 0/3 · 1 doing
 
 按 `alt+t` 折成一行，再按一次展开。压缩、切分支或 `--continue` 之后表格照旧回来。
 
-## 为什么
-
-- 写进对话的计划会被后续消息顶走，几次工具调用后模型就找不到了。
-- 写进文件计划要改一次读一次，还占两份上下文。
-- 表格要能扛过压缩、切分支和 `--continue`，不能每次让模型重发。
-
-## 功能
-
-一次 `todo(tasks)` 调用按这个顺序走：
-
-```mermaid
-flowchart TD
-  A["todo(tasks)"] --> B{"整表有效?"}
-  B -->|否| B1["整次调用报错，旧表不动"]
-  B -->|是| C["先落快照，再替换旧表"]
-  C --> D{"ui.mode"}
-  D -->|overlay（默认）| E["角落浮窗，永不抢焦点"]
-  D -->|status| F["底栏一行"]
-  E --> G["alt+t 折成一行；<br/>窄终端只留一行底栏"]
-  F --> H["alt+t 展开全表"]
-  C --> I["lifecycle.onFinish；<br/>压缩、切分支、--continue 后回放"]
-```
-
-1. **模型每次提交整张表。** 只有一个工具 `todo(tasks)`。类型错、未知键、坏任务或超限都会让整次调用失败，旧表保持原样；`tasks: []` 清空。
-2. **有效调用替换旧表。** 先落快照，成功后才改内存里的表；恢复时最后一条有效快照获胜。
-3. **按 `ui.mode` 渲染。** `overlay`（默认）把表放角落浮窗，永不抢键盘焦点；`status` 只往底栏写一行，按 `alt+t` 才展开全表。未完成任务先占可用行，其余空位按表序补给已完成项；超过 `ui.widget.maxLines` 的部分折成 `+N more`。
-4. **浮窗在窄终端让位。** 终端窄于 `ui.overlay.minTerminalWidth` 时只留一行底栏。`alt+t` 把浮窗折成一行（表头加第一条进行中的任务），再按恢复，数据不动。
-5. **完成后按 `lifecycle.onFinish` 处理。** `clear`（默认）等全部完成后的下一条消息清空；`model` 交给模型自己清；`keep` 留到命令或下一次调用。压缩、切分支与 `--continue` 后表自动回放。
-6. **四个命令操作同一张表。** `/todos` 显示，`/todos clear` 清空，`/todos export` 导出 Markdown 清单且不覆盖已有文件，`/todos import <file>` 从清单替换空表。
-
 ## 使用
 
 ### 工具
@@ -98,9 +49,9 @@ flowchart TD
 | `tasks[].content` | string | 是 | 任务文本，一行，去空白后非空。 |
 | `tasks[].status` | string | 是 | `pending`、`in_progress` 或 `completed`。 |
 
-`content` 拒收控制字符、行分隔符与不可见（零宽）字符，最多 `plan.maxSubjectChars` 个字符（默认 120，按 code point 计）。`plan.requireSingleInProgress: true` 时每次调用只许一条 `in_progress`。
+`content` 拒收控制字符、行分隔符与不可见（零宽）字符，最多 `plan.maxSubjectChars` 个字符（默认 120，按码点计）。`plan.requireSingleInProgress: true` 时每次调用只许一条 `in_progress`。
 
-类型不符、未知键、超出条数、坏任务或不是对象的项，整次调用失败，表保持原样。
+类型不符、未知键、超出条数、坏任务或不是对象的项都会让整次调用失败，表保持原样。`/todos import` 适用同一套校验。重复提交非空且完全相同的表不产生变化。
 
 ### 命令
 
@@ -109,13 +60,13 @@ flowchart TD
 | `/todos` | 以通知形式显示整张表。 |
 | `/todos clear` | 清空表。 |
 | `/todos export` | 把表按 Markdown 清单写进 `commands.export.dir`。 |
-| `/todos import <file>` | 用 Markdown 清单替换整张表。要求表是空的。 |
+| `/todos import <file>` | 用 Markdown 清单替换空表。 |
 
-`/todos export` 按 `commands.export.fileNamePattern` 命名，`{timestamp}` 展开为 `YYYYMMDD-HHmm`。重名时依次试 `stem-2.md`、`stem-3.md`…最多 100 个，再不行就报错。它从不覆盖已有文件。模式算出来的名字为空、为 `.`、`..` 或含路径分隔符时，导出失败。
+`/todos export` 对进行中写 `- [-]`，待办写 `- [ ]`，完成写 `- [x]`。它按 `commands.export.fileNamePattern` 命名，`{timestamp}` 展开为 `YYYYMMDD-HHmm`。重名时依次试 `stem-2.md`、`stem-3.md`…最多 100 个，再不行就报错。它从不覆盖已有文件。模式算出的名字为空、为 `.`、`..` 或含路径分隔符时，导出失败。
 
-`/todos import <file>` 只读 `- [ ]` 与 `- [x]` 行：`x` 记为 `completed`，其他标记记为 `pending`。其他行忽略。表必须为空，先跑 `/todos clear`。
+`/todos import <file>` 读取 `- [ ]`、`- [-]` 与 `- [x]` 行：`x` / `X` 记为 `completed`，`-` 记为 `in_progress`，其他标记记为 `pending`。其他行忽略。表必须为空，先跑 `/todos clear`。文件里没有任何清单项时给出警告，表保持原样。
 
-`/todos` 会补全参数。开始敲 `clear`、`export` 或 `import` 时列表弹出，按 Tab 选中。`/todos import ` 之后列出会话目录下的文件与目录，目录以 `/` 结尾，带空格的路径自动加引号。
+`/todos` 会补全参数。开始敲 `clear`、`export` 或 `import` 按 Tab 选中。`/todos import ` 之后列出会话目录下的文件与目录，目录以 `/` 结尾，带空格的路径自动加引号。
 
 别的扩展也可能注册 `/todos`，例如 `@ssk_dev/rpiv-todo-lean`，两者只能留一个。工具名可配，命令名不可配。
 
@@ -130,9 +81,7 @@ flowchart TD
 
 ## 配置
 
-一个全局文件：`<agent-dir>/pi-todo/config.json`。`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。目录名是 `pi-todo`，不是包名。扩展只读不写。文件不存在时全部用默认值。
-
-改完跑 `/reload` 或重启 pi。
+一个全局只读文件：`<agent-dir>/pi-todo/config.json`。`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。目录名是 `pi-todo`，不是包名。文件不存在时全部用默认值。改完跑 `/reload` 或重启 pi。
 
 ```jsonc
 {
@@ -184,7 +133,7 @@ flowchart TD
 `lifecycle.onFinish` 决定最后一条任务完成后怎么办：
 
 - `clear`（默认）：表留着，等你发下一条消息时清空。
-- `model`：什么都不自动清。默认指引让模型在计划做完时提交 `tasks: []`，自己清。
+- `model`：什么都不自动清。默认指引让模型在计划做完时提交 `tasks: []`。
 - `keep`：什么都不自动清，也去掉清空提示。表一直留到 `/todos clear` 或下一次调用替换它。
 
 `tools.todo.name` 必须匹配 `^[A-Za-z][A-Za-z0-9_]*$`。命令名固定是 `/todos`。
@@ -193,18 +142,27 @@ flowchart TD
 
 报错带绝对路径，每个毛病一行 `path: reason`。这些情况会抛：JSON 非法、未知键、类型不符、枚举值不对、数字不是整数、`minTerminalWidth` 非正、边距为负、宽度或快捷键非法。被删掉的键（例如 `ui.widget.placement`）抛错时会给出替代键名。
 
+## 状态、上下文与安全边界
+
+- 任务表只写本扩展自己的会话快照条目：先落快照再改内存，压缩、切分支与 `--continue` 后从最后一条有效快照回放。清空会写空表快照，不只是隐藏界面。
+- 模型可见历史缺少当前表时，扩展在最后一条用户消息前插入一条隐藏的纯数据提示，带上当前清单。它不出现在对话里，最新待办工具结果已一致时也不重复注入。
+- 扩展只读配置文件，不写回。除显式 `/todos import` 与 `/todos export` 的路径外，不读写项目文件，也没有网络访问。
+- 浮窗只在有任务、未折叠且有 UI 时挂载；窄终端降级为底栏一行。`status` 模式常驻底栏一行，按 `alt+t` 打开完整表。浮窗不抢键盘焦点，也不替换宿主 footer。
+
+## 排错
+
+- **启动时报配置错误：** 按 `path: reason` 修改，或删掉文件使用默认值。被删掉的键（如 `ui.widget.placement`）会提示替代键。
+- **`/todos` 与别的扩展冲突：** 卸载其中一个注册 `/todos` 的扩展；命令名不可配。
+- **`/todos import` 拒绝文件：** 先清空当前表，并确认文件里至少有一个清单项。坏任务会让整次导入失败。
+- **`/todos export` 失败：** 检查目录可写以及文件名模式能生成合法名字；已有文件不会被覆盖，重名最多重试 100 个。
+- **无界面环境里什么都看不到：** 没有 UI 时表仍更新并写入会话，但只有 TUI 能画浮窗与底栏行。
+
 ## 文档
 
-| 文档 | 内容 |
-| --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、依赖方向、不变量与测试点 |
-| [GLOSSARY](docs/GLOSSARY.md) | 术语 |
-| [Modules](docs/modules/) | 代码读不出的内容 |
-| [Specs](docs/specs/) | 契约、验收标准与零高度 UI 规格 |
-| [Decisions](docs/decisions/) | 一条决策一份文件 |
-| [Research](docs/research/) | 宿主浮窗实测 |
-| [CHANGELOG.md](CHANGELOG.md) | 发布记录 |
+- [架构](docs/ARCHITECTURE.md)：模块、不变量与维护约束。
+- [CHANGELOG](CHANGELOG.md)：发布记录。
+- 开发检查与测试命令统一见[仓库根 README](../../README.md)。
 
-## 许可证
+## 许可证与署名
 
-MIT，见 [LICENSE](LICENSE)。
+MIT，见 [LICENSE](LICENSE)。作者：setwhite。

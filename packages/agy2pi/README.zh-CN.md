@@ -239,11 +239,10 @@ stderr 一行，`<code>: <message>`，退出码 1。
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 模块、依赖方向、不变量与模块出口 |
 | [GLOSSARY.md](docs/GLOSSARY.md) | 一个概念一个名字 |
 | [modules/cli.md](docs/modules/cli.md) | 代码读不出的内容 |
-| [Spec 0003](../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md) | CLI 契约 |
 | [规则](plugins/agy2pi-subagents/rules/AGENTS.md) | 告诉 AGY 怎么派发 |
 | [技能](plugins/agy2pi-subagents/skills/agy2pi/SKILL.md) | AGY 读的命令参考 |
 
-herdr 核心不在这里写，见 [pi-herdr-subagents-lite](../pi-herdr-subagents-lite/README.zh-CN.md)：架构、术语、模块、决策、规格与研究。
+共享运行逻辑见 [herdr 架构](../pi-herdr-subagents-lite/docs/ARCHITECTURE.md)。
 
 ## 开发
 

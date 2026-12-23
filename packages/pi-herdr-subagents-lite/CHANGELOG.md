@@ -2,6 +2,15 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 0.16.3 — 2026-12-24
+
+- 修：子代理默认工作目录取所属 pi 会话目录，不再取进程 cwd；相对 cwd 也按会话目录解析。
+- 修：会话结束或 run 取消后，`spawn` / `steer` 直接以 `cancelled` 拒绝。关闭全部子 pane 先取消所有 run，再并行关闭；单个关闭失败不阻塞其余，并保留句柄供下次 `stop` 重试。
+- 修：`result.json` 损坏或格式非法时立即结算 `failed` 并释放并发槽，不再留下没有 watcher 的运行记录；`questions.json` 的坏格式或读取错误不再被静默吞掉。
+- 修：打断超时后旧 pane 关不掉时直接 `failed`，不把转向送进旧 pane；查不到 agent 状态时只报问题，不盲发 `esc`。
+- 修：spawn 投递阶段被会话收尾取消时只关 pane，不自动删除可能已有改动的 worktree；显式 `removeWorktree: true` 仍先删 worktree 再关 pane。
+- 改：真机 e2e 缺前置条件直接报错，不再整组跳过；子进程默认目录和模型选择按 Pi 设置与会话 cwd 对齐。
+
 ## 0.16.2 — 2026-12-13
 
 - 修：正常完成时先保存结果再关闭 pane。保存失败时报告错误并保留 pane。续跑会等上一轮清理结束。
@@ -30,8 +39,8 @@
 
 ## 0.15.0 — 2026-12-10
 
-- 新增配置 `guidance`：按固定工具 id 分组覆盖模型面提示词（[DEC-0085](docs/decisions/0085-guidance-config.md)）。`subagent` 支持 `description`、`promptSnippet`、`promptGuidelines`、`spawnNote`，`request_input` 支持前三项。逐字段回退内置文案，`""` 清空文本，`[]` 清空规则，未知键加载报错，默认规则里的 `tool-name` 换成实际工具名。
-- 提示词改写（[spec 0004](docs/specs/0004-model-facing-prompts.md)）：description 写明「子代理跑在 herdr pane，结果稍后以消息送达」；规则改为「spawn 立刻返回，不要 wait、sleep 或轮询」「长活、噪音大的活、可并行的活才拆分」「needs_input 用 steer 答，拿不准先问用户」；spawn 结果尾行改为 `Do not duplicate; do other work or end the turn.`
+- 新增配置 `guidance`：按固定工具 id 分组覆盖模型面提示词（DEC-0085）。`subagent` 支持 `description`、`promptSnippet`、`promptGuidelines`、`spawnNote`，`request_input` 支持前三项。逐字段回退内置文案，`""` 清空文本，`[]` 清空规则，未知键加载报错，默认规则里的 `tool-name` 换成实际工具名。
+- 提示词改写（spec 0004）：description 写明「子代理跑在 herdr pane，结果稍后以消息送达」；规则改为「spawn 立刻返回，不要 wait、sleep 或轮询」「长活、噪音大的活、可并行的活才拆分」「needs_input 用 steer 答，拿不准先问用户」；spawn 结果尾行改为 `Do not duplicate; do other work or end the turn.`
 - `spawn` 的 `model` 与 `thinking` 补说明：用户没点名就不传，子代理用 pi 设置的默认档，不继承父代理当前档位。`stop` 的 `removeWorktree` 补说明：默认 `false`，传 `true` 才在关 pane 后删 worktree。
 - 子侧 `request_input` 描述改为「问发起你的代理，答案会以消息到达」；`questions[].options` 补「recommended first」；成功结果行改为 `recorded (seq <n>). End the turn.`
 - 父侧把 `guidance.request_input` 序列化进 `PI_SUBAGENT_GUIDANCE`，子代理不读配置文件，运行期边界不变；只新增 `child` 对 `config` 的类型依赖。
@@ -67,7 +76,7 @@
 
 ## 0.13.3 — 2026-11-30
 
-- 修：子代理 tab 现在总是开在调用方所在的 herdr workspace。此前 `tab create` 不带 `workspace_id`，herdr 会把 tab 放进它当前聚焦的 workspace，于是从 A 项目发出的子代理会出现在 B 项目的 tab 栏里（[DEC-0022](docs/decisions/0022-tab-placement.md)）。
+- 修：子代理 tab 现在总是开在调用方所在的 herdr workspace。此前 `tab create` 不带 `workspace_id`，herdr 会把 tab 放进它当前聚焦的 workspace，于是从 A 项目发出的子代理会出现在 B 项目的 tab 栏里（DEC-0022）。
 
 ## 0.13.2 — 2026-11-29
 
@@ -95,7 +104,7 @@
 
 ## 0.12.0 — 2026-11-28
 
-按 [v2 契约](docs/specs/0002_v2_architecture_spec.md) 重写，模块只剩 `config` / `herdr` / `run` / `tool` / `extension`。
+按 v2 契约重写，模块只剩 `config` / `herdr` / `run` / `tool` / `extension`。
 
 - **BREAKING**：工具动作改为 `spawn` / `steer` / `inspect` / `stop`，参数是 `id` 而非 `name` / `profile`。老写法 `run` / `send` 不再存在。
 - **BREAKING**：删掉 profile 模块。不再有 `profiles/*.md`、全局与项目两层查找、`auto-exit`、`system-prompt`、示例落盘。子代理的身份改由 `spawn` 参数与 `PI_SUBAGENT_*` 决定。

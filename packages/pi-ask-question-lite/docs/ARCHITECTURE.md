@@ -1,60 +1,59 @@
 # 架构 · pi-ask-question-lite
 
-## 1. 命名与拆分规则
-
-- 模块名小写、职责名词：`config`、`schema`、`state`、`view`、`preview`、`component`、`extension`。
-- 测试在 `test/<模块>/` 镜像；入口与组合模块由 `test/index.test.ts` 覆盖。
-- 仓库级规则见 [DEC-0002](../../../docs/decisions/0002-package-conventions.md)。
-
-## 2. 模块
+## 模块
 
 | 模块 | 职责 |
 |---|---|
-| `src/index.ts` | 入口。只默认导出 `piAsk`，转调 `createExtension`，并再导出 `MARKDOWN_CACHE_LIMIT` 供测试 |
-| [`config`](modules/config.md) | 读 `pi-ask-question-lite/config.json`、默认值、校验（含按键格式、保留键与两两冲突）、`maxHeightRatio` 夹取 |
-| [`schema`](modules/schema.md) | 把工具入参解析成 `Question[]`，硬错误带字段路径 |
-| [`state`](modules/state.md) | 问答状态机：焦点、勾选、`note` / `custom` 草稿、折叠标志、推进、三个出口 |
-| [`view`](modules/view.md) | 行渲染与文本：面板、选项、编辑区、preview、键提示、宽度截断、聊天记录与模型摘要 |
-| [`preview`](modules/preview.md) | 工具调用与结果文本、Markdown 缓存、`Text` 组件复用 |
-| [`component`](modules/component.md) | 交互组件：渲染、按键分发、note 输入与 custom 编辑器 |
-| [`extension`](modules/extension.md) | 工具注册、参数 schema、`renderCall` / `renderResult`、`execute` 与 `herdr:blocked` 配对 |
+| `src/index.ts` | 入口：默认导出扩展，转调 `createExtension`，并导出 `MARKDOWN_CACHE_LIMIT` 供测试 |
+| `src/config/` | 读 `<agent-dir>/pi-ask-question-lite/config.json`；默认值、严格校验、按键格式与冲突检查、`maxHeightRatio` 夹取 |
+| `src/schema/` | 唯一入参解析入口：生成 `Question[]`，拒绝未知键、空文案、越界与重复选项名，错误带字段路径 |
+| `src/state/` | 问答状态机：单选/多选、焦点、备注与自定义草稿、折叠、推进与提交、中止 |
+| `src/view/` | 纯渲染与文本：面板行、预览两栏布局、键提示、聊天记录摘要与展开结果 |
+| `src/preview/` | 工具调用/结果文本与 `Text` 组件复用、预览 Markdown 缓存 |
+| `src/component/` | 交互组件：挂载、按键分发、备注输入与自定义编辑器，确保出口只调用一次 |
+| `src/extension/` | 工具注册、参数 schema、`renderCall` / `renderResult`、`execute`、宿主中止与 `herdr:blocked` 配对 |
 
-## 3. 依赖方向
+## 依赖与边界
 
-本地边与 `import type` 要求由本包 `scripts/import-graph.mjs` 执行（`pnpm check:imports`），本节不复述。非推断项：宿主包取值只在 `preview/` 与 `extension/`；`typebox` 只在 `extension/`；`node:` 只在 `config/`。
+- 依赖图由 `scripts/import-graph.mjs` 检查（`pnpm check:imports`）。宿主包只在组件、预览、扩展与入口出现；`typebox` 只在 `src/extension/`；`node:` 只在 `src/config/`。
+- 渲染层只读状态并接收传入的宽度、高度，不读 `process.stdout`，也不直接触碰宿主。`view/` 不反向调用 `state/` 的实现。
+- 只支持交互式 TUI。`ctx.mode !== "tui"` 或没有 `ctx.ui.custom` 时直接报错，不挂组件、不发事件，也不提供 RPC/文件/网络答题通道。
+- 问答组件占用编辑器槽位而非 overlay：保留上方对话可读与翻页行为，同时必须按 `ui.maxHeightRatio` 自行裁剪高度。
 
-## 4. 不变量
+## 不变量与理由
 
-- 工具入参只在 `schema/` 解析一次。`Question[]` 之后的层不再校验，坏数据到不了界面。
-- 问答工具声明 `constrainedSampling: { type: "json_schema", strict: "prefer" }`：支持严格采样的模型按 schema 生成参数，形状错误长不出来。别再往这份 schema 里加 `Type.Union`（`anyOf` 带对象或数组变体）或 `maxItems`：前者被严格子集直接拒绝，后者 Anthropic 的严格模式不收；`minItems` 只在 0 或 1 时放行。两者都会让整条工具静默退回非严格。
-- `Answer` 只由 `state/` 的出口函数造。`view/` 只读，不拼字段。
-- 宽度与高度一律当参数传进 `view/`。它不读 `process.stdout`，也不 import 宿主。
-- 组件只有一个出口：`done(outcome)` 只调一次。Esc 与宿主 `signal` 都走这个出口（`cancel()` 幂等），进 `done` 之后的输入全部忽略。
-- 回放的旧记录可能没有 `questions`：`renderResult` 只信 `details`，参数缺失时退化成最小渲染，不抛。
-- `herdr:blocked` 的 `true` 与 `false` 只在 `extension/index.ts` 的一次 `try/finally` 里成对出现。
-- 预览的 Markdown 渲染结果按 `(text, width)` 缓存在组件里，上限 `MARKDOWN_CACHE_LIMIT`（见 [DEC-0013](decisions/0013-preview-render-cache.md)）。键必须同时带文本与列宽：只按文本缓存会让旧列宽的行画进新列，破坏 [DEC-0004](decisions/0004-side-by-side-trim.md) 与 [DEC-0007](decisions/0007-preview-column-top-aligned.md) 的两栏约束。
-- 可打印判定按整段文本走：输入法一次提交的多字符整段放行，出现任何 C0 / DEL / C1 控制字符就整段拒绝。规则与 pi-tui 的 `Input` 一致。
+### 入参与工具声明
 
-## 5. 测试 seam
+- 入参只在 `schema/` 解析一次；下游只接收 `Question[]`，不再校验。题数、选项数受配置上限约束；标签去空白后不得为空或与同题其他选项重复。
+- 工具声明 `constrainedSampling: { type: "json_schema", strict: "prefer" }`：支持严格采样的模型在生成阶段就按 schema 产出参数。不要加入严格子集不接受的 `anyOf` 或 `maxItems`；`minItems` 只能为 0 或 1。上限数值写进字段描述，不写进 schema 约束，否则整条工具会静默退回非严格。
+- 工具声明 `executionMode: "sequential"`，避免同一轮并发调用把两个对话框叠在一起。
 
-测试只经每个模块的公开边界；seam 见 `test/<module>/` 的文件与测试名。入口测试用 fake api + fake ctx，不启真终端；不 mock 模块内部。
+### 状态与出口
 
-## 6. 文档职责
+- `Answer` 只由 `state/` 的出口构造；`view/` 只读，不拼字段。
+- 单选只有一个真值来源：切换到另一个选项或自定义答案时清掉旧选项的勾选、备注与预览；改回选项不携带自定义文本。多选每个选项各自保留备注，取消勾选连同草稿一起删除。
+- 编辑态按 Esc 只退回列表并保留草稿；提交备注使用已确认版本，重开编辑才带出草稿。列表态 Esc 中止整轮；部分提交只走提前提交键与多选确认行。
+- `done(outcome)` 只调用一次；组件在结束后忽略后续输入。Esc、宿主 `signal` 与提交都走同一出口。
+- Esc 中止同时返回 `terminate: true` 且 `answers` 为空，不把半成品当答案；宿主已经中止时不再重复调用 `ctx.abort()`。会话里会留下这条工具结果，文案需提醒模型不要原样重问。
+- 宿主 `signal` 中止时关闭组件；挂载前已中止也要补发关闭。`herdr:blocked` 的 `active: true/false` 只在同一个 `try/finally` 里成对发出。
 
-| 文件 | 只写 | 不写 |
-|---|---|---|
-| `README.md` / `README.zh-CN.md` | 是什么、安装、配置、用法、限制 | 模块签名、决策理由 |
-| `docs/specs/` | 契约、格式、验收表、不做的 | 字段默认值细节 |
-| `docs/ARCHITECTURE.md` | 模块、依赖方向、不变量、seam、本表 | 字段表、决策理由、模块用法 |
-| `docs/modules/<module>.md` | 代码读不出的原因、顺序、副作用、不变量与取舍 | 依赖方向、字段表 |
-| `docs/decisions/` | 背景、决定了什么、为什么、代价 | 字段表、契约细节 |
-| `docs/GLOSSARY.md` | 术语的唯一命名来源 | 实现细节 |
-| `docs/audit/` | 独立验收结论与质量建议 | 契约细节 |
-| `docs/todos/` | 任务拆解与进度 | 契约细节 |
+### 渲染与输入
 
-## 7. 约束
+- 面板宽度与高度一律由调用方传入；组件高度受 `ui.maxHeightRatio` 限制（夹到 0.2–0.8）。
+- 并排布局按当前题全部左侧内容与 preview 源码行宽分栏，两栏各不少于 12 列，装不下就堆叠；同一题内左栏宽度固定，滚动或换高亮不改竖线位置。冲突空间时 preview 最多占一半，余列归左栏或右栏。
+- 两种布局各自独立裁剪：堆叠先丢 preview、再丢 reason/备注、最后滚动选项窗口；并排左栏先丢 reason/备注再收选项窗口，右栏独立裁 preview，预算只按面板扣一次，互不补偿。右栏与题干顶对齐且不画标头。
+- 预览 Markdown 按 `(原文, 列宽)` 缓存在组件实例中，上限 `MARKDOWN_CACHE_LIMIT`，命中移到队尾、超限淘汰队首，`invalidate()` 时重建。键必须同时含文本与列宽，避免旧列宽或旧内容复用到新布局。
+- 可打印文本按整段判定：输入法一次提交的多字符、非 BMP 与组合 emoji 整段放行，出现任一 C0/DEL/C1 控制字符则整段拒绝。
+- 响铃只在 `ui.bell` 为真且 `process.stdout` 可写时写一次；提交、中止与退出不再响。
+- 回放缺少 `questions` 的旧记录时，`renderResult` 只信 `details`，退化成最小渲染而不抛错。
 
-- 只做 TUI 问答，不做网页或纯文本降级（[DEC-0003](decisions/0003-tui-only.md)）。
-- Esc 中止整轮工具调用并让模型知道，不静默返回空答案（[DEC-0001](decisions/0001-esc-aborts-turn.md)）。
-- 宿主包、`typebox`、`node:` 的出现位置由 `scripts/import-graph.mjs` 的 `singleImport` 钉住。
-- 交付前跑 `pnpm --filter pi-ask-question-lite check`。
+## 配置与排错约束
+
+- 配置只读，加载时一次报全部错误：绝对路径加逐条 `path: reason`。未知键、类型错误、越界整数、非法或冲突的快捷键都抛错；`maxHeightRatio` 是唯一夹取项。只有 `keys.collapse` 接受 `off`。
+- 修改配置后需重新加载或重启会话。`keys.submitEarly` 默认 `ctrl+enter`，非 Kitty 协议终端无法区分，会退化成 `Enter`。
+
+## 测试与文档
+
+- 测试在 `test/` 下按模块镜像，入口用 fake api 与 fake ctx；渲染用例把宽高当参数，配置用例注入路径与环境变量，不碰真实 home。
+- 测试命令与前置条件统一见仓库根 README。真实 E2E 需要模型与环境，不在常规检查内。
+- 文档只维护本架构页与 README/CHANGELOG；历史决策、审计、研究与旧规格由 Git 保留，不再随代码回填。

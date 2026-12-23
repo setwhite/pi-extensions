@@ -1,6 +1,6 @@
 /**
- * 文档闸：链接、模块页索引、跨文档复述。只查「写给智能体看的」文档；
- * audit / research / todos / decisions 是历史记录，不随代码演进回填。
+ * README 和变更日志检查相对链接。架构、模块等维护文档还检查路径和重复段落。
+ * audit / research / todos / decisions 只记录历史。
  *
  * 规则改了先改本文件，再改文档；CI 与 pre-commit 跑同一支。
  */
@@ -10,6 +10,7 @@ import { dirname, join, relative, resolve } from "node:path";
 const ROOT = process.cwd();
 const SKIP = new Set(["node_modules", "_repos", ".git", ".tmp", "dist"]);
 const HISTORICAL = /[\\/]docs[\\/](audit|research|todos|decisions)[\\/]/;
+const PUBLIC = /(^|\/)(README(?:\.zh-CN)?|CHANGELOG)\.md$/;
 const NORMATIVE =
 	/(ARCHITECTURE|GLOSSARY)\.md$|[\\/]docs[\\/]modules[\\/]|[\\/]docs[\\/]specs[\\/]|[\\/]rules[\\/]AGENTS\.md$|[\\/]skills[\\/].*[\\/]SKILL\.md$/;
 /** 只有当前架构文档承诺的路径必须存在；spec 记录的是当时契约。 */
@@ -42,16 +43,20 @@ function packageRoot(file) {
 
 for (const file of files) {
 	const name = rel(file);
-	if (!NORMATIVE.test(name) || HISTORICAL.test(name)) continue;
+	const normative = NORMATIVE.test(name);
+	if (HISTORICAL.test(name) || !(normative || PUBLIC.test(name))) continue;
 	const text = readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 
-	for (const match of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+	// README 的配置示例可能包含字面量 [Title](URL)，不是文档链接。
+	const prose = normative ? text : text.replace(/^```[^\n]*\n[\s\S]*?^```[ \t]*$/gm, "");
+	for (const match of prose.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
 		const target = (match[1] ?? "").trim().replace(/^<|>$/g, "").split("#")[0];
 		if (target === "" || /^(https?:|mailto:|#)/.test(target)) continue;
 		const path = resolve(dirname(file), decodeURIComponent(target));
 		if (!existsSync(path)) failures.push(`${name}: broken link -> ${target}`);
 	}
 
+	if (!normative) continue;
 	if (PATH_CHECKED.test(name)) for (const match of text.matchAll(/`([^`\n]+)`/g)) {
 		for (const raw of (match[1] ?? "").split(/[ ,，、]+/)) {
 			const token = raw.replace(/[()（）:：]$/g, "");

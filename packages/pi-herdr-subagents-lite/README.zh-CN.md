@@ -10,9 +10,9 @@
 
 - [安装](#安装)
 - [快速开始](#快速开始)
-- [为什么](#为什么)
-- [功能](#功能)
 - [使用](#使用)
+- [文件与边界](#文件与边界)
+- [恢复与排错](#恢复与排错)
 - [配置](#配置)
 - [文档](#文档)
 - [开发](#开发)
@@ -49,7 +49,7 @@ User packages:
 {"action":"spawn","id":"alpha","objective":"Read README.md and answer with its first heading."}
 ```
 
-子进程就绪、任务发出后，调用返回：
+`spawn` 校验 id 与 `maxConcurrent`，新建 herdr 标签页（`worktree: true` 时建独立检出），起子 pi 进程，等它到可交互，提交任务后返回：
 
 ```json
 {"id":"alpha","status":"running"}
@@ -57,48 +57,9 @@ User packages:
 
 新的 herdr 标签页打开，子进程开始干活。别在同一轮里等它：稍后会回来一条 `[subagent alpha] done` 消息，带摘要和完整回答的绝对路径。
 
-## 为什么
-
-- 同进程里跑的子代理会堵住对话，还共用主会话的上下文。
-- 没有 pane 的后台进程，人既看不到，也无法中途接手或转向。
-- 稍后才到的结果必须扛得住重启，否则父会话在等待中就把它弄丢了。
-
-## 功能
-
-一次 `spawn` 从主会话走到结果回来：
-
-```mermaid
-sequenceDiagram
-  participant M as 主会话
-  participant T as subagent 工具
-  participant C as herdr 标签里的子 pi
-  participant O as 产物与发件箱
-  M->>T: spawn(id, objective)
-  T->>T: 校验 id 与 maxConcurrent
-  T->>C: 建标签、起 pi、等就绪、发任务
-  T-->>M: 返回 id 与 status running
-  C->>O: 每个非空回合写 output-seq.md 与 result.json
-  C->>O: done 时先写发件箱，再关 pane
-  O->>O: 落在 aggregateWindowMs 内的结算合并
-  O-->>M: 忙时下个 turn_end 注入，闲时 sendMessage
-```
-
-1. **`spawn` 起一个独立 pi 进程。** 校验 id 与 `maxConcurrent`，新建 herdr 标签（`worktree: true` 时给子代理一份独立检出），起子 pi 进程，等它到可交互，提交任务，任务被接收后返回 `{ id, status: "running" }`。它等启动与投递，不等任务完成。
-2. **子代理在盘上汇报。** 每轮非空回答写一个 `output-<seq>.md`，一轮一个文件；`result.json` 带结算。子代理只注册 `request_input`，深度只有一层，不能再派子代理。任何时候人都能接管 pane。
-3. **沉默不等于卡死。** `stallWarnMs` 是 `agent.wait` 长请求的原生超时：到点给一条 `stalled` 提醒，带当前状态与沉默时长。每个沉默窗口只提醒一次，`steer` 重置计时。
-4. **失败带类型结算。** 撞上 HTTP 429、限流或配额，或自己中止回合的子代理，以 `failed` 结算并带 `errorKind`（`rate_limited`、`aborted` 或 `error`）。pane 留着等人接管，不会自动重试；正常完成的 pane 先把结果写进发件箱再关。
-5. **结算合并后只投一次。** 落在 `aggregateWindowMs` 内的多条结算合并成一条。窗口关闭后，主会话忙时由下一次 `turn_end` 注入，闲时直接交给 pi。每条结算带输出文件路径，外加按 `summaryMaxChars` 截断的内联摘要。
-6. **`steer`、`inspect`、`stop` 管运行中的子代理。** `steer` 先用 `esc` 打断当前回合，等空闲后再发消息；`inspect` 列出本会话的运行，不往上下文注入内容；`stop` 幂等并关闭 pane，`removeWorktree: true` 在关 pane 后删除检出。`done`、`failed` 和普通 `stop` 默认都不删检出。
+子进程只注册 `request_input`，不能再派子代理。子代理提问时以 `needs_input` 回来，可用 `steer` 回答。
 
 ## 使用
-
-在 herdr pane 里启动 `pi`，再让模型调用工具：
-
-```json
-{"action":"spawn","id":"alpha","objective":"Read README.md and answer with its first heading."}
-```
-
-任务发出后返回 `{"id":"alpha","status":"running"}`。稍后到一条 `[subagent alpha] done` 消息，别在同一轮里等它。
 
 ```json
 {"action":"steer","id":"alpha","message":"Also check the Windows branch."}
@@ -106,11 +67,11 @@ sequenceDiagram
 {"action":"stop","id":"alpha"}
 ```
 
-- `steer` 对运行中的子代理先发 `esc` 打断当前回合，等它空闲再送消息。
+- `steer` 对运行中的子代理先发 `esc` 打断当前回合，等它空闲再送消息。超过 `interruptGraceMs` 还没空闲，就关掉 pane 并按原会话重开。查不到 agent 状态或旧 pane 关不掉时，不向去向不明的 pane 盲发输入。
 - `inspect` 不带 `id` 时列出本会话所有 run，带 `id` 时只回那一个。它是唯一的进度查询，问之前不往上下文里塞任何东西。
-- `stop` 幂等，关掉 pane。`{"action":"stop","id":"alpha","removeWorktree":true}` 在 pane 关掉后连 worktree 一起删，并把 `worktreeCleanup` 报成 `removed`、`kept`、`failed` 或 `not_applicable`。默认是 `false`：`done`、`failed` 与普通 `stop` 都不删 worktree，没合并的活不会丢。
+- `stop` 幂等并关闭 pane；关闭失败会保留句柄，下次 `stop` 重试。`{"action":"stop","id":"alpha","removeWorktree":true}` 先删除 worktree 再关 pane，并把 `worktreeCleanup` 报成 `removed`、`kept`、`failed` 或 `not_applicable`。默认是 `false`：`done`、`failed` 与普通 `stop` 都不删 worktree，没合并的活不会丢。
 
-`agy2pi` CLI 从 Antigravity CLI 驱动同类子代理，复用本包的核心，见 [agy2pi](../agy2pi/README.zh-CN.md)。两边状态各自独立，只管理自己派出的子代理。
+`agy2pi` CLI 从 Antigravity CLI 驱动同类子代理，复用本包核心，见 [agy2pi](../agy2pi/README.zh-CN.md)。两边状态各自独立，只管理自己派出的子代理。
 
 ### 工具
 
@@ -119,35 +80,46 @@ sequenceDiagram
 | 字段 | 类型 | 适用动作 | 必填 | 含义 |
 |---|---|---|---|---|
 | `action` | string | 全部 | 是 | `spawn`、`steer`、`inspect` 或 `stop`。 |
-| `id` | string | 全部 | spawn、steer、stop | `^[a-z][a-z0-9_-]{0,31}$`，在父会话内唯一。它同时是 herdr 代理名与 run 目录名。`inspect` 想列全部就省掉它。 |
+| `id` | string | 全部 | spawn、steer、stop | `^[a-z][a-z0-9_-]{0,31}$`，在父会话内唯一。它同时是 herdr 代理名；`inspect` 想列全部就省掉它。 |
 | `objective` | string | spawn | 是 | 任务文本。 |
 | `context` | string | spawn | 否 | 可选背景，作为 `# Context` 段附在后面。 |
-| `cwd` | string | spawn | 否 | 可选工作目录，`~` 会展开。 |
+| `cwd` | string | spawn | 否 | 可选工作目录，默认取父 pi 会话目录。`~` 会展开。 |
 | `worktree` | boolean | spawn | 否 | `true` 建 worktree 并在其中运行。默认 `false`。 |
 | `tools` | string[] | spawn | 否 | 替换子进程默认工具集；任务要用 `codemode` 就留着。 |
 | `skills` | string[] | spawn | 否 | 追加 skill 路径。 |
 | `model` | string | spawn | 否 | 原样传给子进程的 `pi` argv。 |
 | `thinking` | string | spawn | 否 | 原样传给子进程的 `pi` argv。 |
 | `message` | string | steer | 是 | 打断当前回合后送出的文本。 |
-| `removeWorktree` | boolean | stop | 否 | `true` 在 pane 关掉后删 worktree。默认 `false`。 |
+| `removeWorktree` | boolean | stop | 否 | `true` 先删除 worktree 再关 pane。默认 `false`。 |
 
 错误码：`invalid_id`、`duplicate_id`、`unknown_id`、`max_concurrent`、`not_ready`、`cancelled`、`spawn_failed`、`steer_failed`、`not_in_herdr`。
 
-它走 herdr 的本地 socket，不起 CLI 子进程。启动时检查就绪状态：每 100ms 一次 `agent.get`，直到 `interactive_ready`，最多 30s。零 UI 渲染、零逐轮上下文注入，主会话的前缀缓存不受打扰。
+它走 herdr 的本地 socket，不起 CLI 子进程。启动就绪每 100ms 查一次 `agent.get`，直到 `interactive_ready`，最多 30s。零 UI 渲染，也没有逐轮上下文快照；只有结算会注入，主会话的前缀缓存不受打扰。
 
-### 恢复
+## 文件与边界
 
-重载或恢复父会话时，只补投该会话待送达的通知，不接管旧任务。标有 `historical` 的消息只供参考。旧的 `needs_input` 不需要回复。不要用原 ID 调用 `steer` 或 `stop`，它可能已经指向另一个任务。
-
-用 `inspect` 查看当前任务。要继续未完成的工作，先检查留存的 pane、输出和 worktree，再决定是否新建任务。尚未写入发件箱的结果不会自动补投。
-
-### 文件位置
-
-- `<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` 下是 `result.json`、`questions.json`，以及每轮非空回答一个 `output-<seq>.md`。`seq` 就是该轮在 `result.json` 里的序号，后到的 `steer` 不会覆盖上一轮的答案。空回合不写文件。
+- `<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` 下有 `result.json`、`questions.json`，以及每轮非空回答一个 `output-<seq>.md`。`seq` 就是该轮在 `result.json` 里的序号，后到的 `steer` 不会覆盖上一轮的答案。空回合不写输出文件。
 - 尚未投递的结算放在 `<agent-dir>/pi-herdr-subagents-lite/outbox.json.d/`。旧的 `outbox.json` 仍可读。
 - 子会话在 `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，与 run 文件分开。交给父代理的路径永远指不到转写记录。
 - `runKey` 每次 spawn 现生成（`<毫秒时间戳>-<8 位 base36>-<id>`）。同名 id 在别的父会话或并行 spawn 里各有目录，旧的 `result.json` 不会串到新 run。
 - herdr 里的第一次子代理调用会按 `runRetentionMs` 清理两棵树里的过期目录。
+
+安全边界：
+
+- 模型面只给 `id`、状态、`cwd`、worktree 路径、摘要或问题，以及全文输出路径。`sessionFile`、`runDir`、`paneId` 与 `workspaceId` 留在内部；错误文本把本机路径替换成 `<path>`、pane id 替换成 `<pane>`。这不是沙箱：父代理仍能直接读盘或调 herdr。
+- 子代理深度上限为 1，只暴露 `request_input`，不能再派生。默认 `excludeTools` 剔除 `ask`。任何时候人都能接管 pane。
+- 完整回答留在 `output-<seq>.md`；消息里的摘要按 `summaryMaxChars` 截断。worktree 只有显式要求才删除，所以 `done`、`failed` 与普通 `stop` 都不会丢掉未合并改动。
+
+## 恢复与排错
+
+- 重载或恢复父会话时只补投待送达的通知，不接管旧任务。标有 `historical` 的消息只供参考，旧的 `needs_input` 不是活问题。不要用原 ID 调 `steer` 或 `stop`，它可能已经指向另一个任务。用 `inspect` 看当前 run；要继续未完成的工作，先检查留存的 pane、输出和 worktree，再决定是否新建任务。尚未写入发件箱的结果不会自动补投。
+- 子 pane 或 agent 运行中途消失时，run 以 `failed` 结算并带 herdr 错误码，例如 `agent_not_found` 或 `agent_not_running`。worktree 保留。准备好后新建 run。
+- `stalled` 提醒不是失败：它报告当前状态与静默时长，不改状态，每个窗口只提醒一次。按需用 `inspect`、`steer` 或 `stop`。
+- HTTP 429、限流、配额错误或回合被中止时，run 以 `failed` 结算并带 `errorKind`（`rate_limited`、`aborted` 或 `error`）。不会自动重试或切模型，pane 留着等人接管。
+- herdr 报 `blocked`（子 pane 停在审批或对话框）时，run 变成 `needs_input`，提示你去 pane 里回答，再 `steer`。不会盲发按键。
+- `not_in_herdr` 表示父 pi 没跑在 herdr pane 里。请在 herdr 里启动；没有降级路径。
+- 配置非法会阻止扩展加载，一条消息列出所有问题字段；改完文件后跑 `/reload` 或重启 pi。
+- `result.json` 损坏或格式非法时，run 立即以 `failed` 结算并释放并发槽。
 
 ## 配置
 
@@ -199,9 +171,7 @@ sequenceDiagram
 }
 ```
 
-严格 JSON，加载时读一次。未知键、类型不符或数字越界会在加载时停下扩展，一条消息列出所有问题。
-
-改完跑 `/reload` 或重启 pi。
+严格 JSON，加载时读一次。未知键、类型不符或数字越界会在加载时停下扩展，一条消息列出所有问题。改完跑 `/reload` 或重启 pi。
 
 `guidance` 可覆盖工具说明、摘要、指引和 `subagent.spawnNote`，不能改写参数描述或结果回投消息。省略的字段保留默认值。`""` 清空文本，`[]` 清空规则，默认指引里的 `tool-name` 会替换成配置里的工具名。键是固定 id `subagent` 与 `request_input`，改工具名不会改这两个键。
 
@@ -211,25 +181,12 @@ sequenceDiagram
 
 | 文档 | 内容 |
 |---|---|
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块边界、依赖方向、不变量与测试点 |
-| [GLOSSARY](docs/GLOSSARY.md) | 术语的唯一命名来源 |
-| [Modules](docs/modules/) | 代码读不出的内容 |
-| [Decisions](docs/decisions/) | 一条决策一份文件 |
-| [Spec 0001](docs/specs/0001-v1-contract.md) | v1 契约，留档，已废弃 |
-| [Spec 0002](docs/specs/0002_v2_architecture_spec.md) | 当前 v2 契约 |
-| [Spec 0003](docs/specs/0003-agy2pi-cli.md) | agy2pi CLI 与 AGY skill 契约 |
-| [Spec 0004](docs/specs/0004-model-facing-prompts.md) | 两侧给模型看的提示词文本 |
-| [Research](docs/research/) | herdr 与 pi 的实测 |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块边界、数据流、不变量与安全约束 |
 | [CHANGELOG.md](CHANGELOG.md) | 发布记录 |
 
 ## 开发
 
-```bash
-pnpm check     # lint + 依赖图 + tsc + 单测
-pnpm test:e2e  # 真实机器：隔离 herdr session + 临时 agent 目录；需要 herdr、pi 与 auth.json
-```
-
-`test:e2e` 不在 `pnpm check` 里。缺 `herdr`、`pi` 或 `~/.pi/agent/auth.json` 时整组跳过；`PI_E2E_KEEP=1` 保留临时目录，`PI_E2E_MODEL` 换子进程模型。
+测试命令、前置条件与仓库检查统一见根 [README.zh-CN](../../README.zh-CN.md)（英文：[README](../../README.md)）。
 
 ## 致谢
 

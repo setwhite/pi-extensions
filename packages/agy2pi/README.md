@@ -239,11 +239,10 @@ Every invocation reads the file once at startup, so no reload is involved: the n
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants and module exports |
 | [GLOSSARY.md](docs/GLOSSARY.md) | One name per concept |
 | [modules/cli.md](docs/modules/cli.md) | What code cannot tell |
-| [Spec 0003](../pi-herdr-subagents-lite/docs/specs/0003-agy2pi-cli.md) | The CLI contract |
 | [Rule](plugins/agy2pi-subagents/rules/AGENTS.md) | What AGY is told about dispatching |
 | [Skill](plugins/agy2pi-subagents/skills/agy2pi/SKILL.md) | The command reference AGY reads |
 
-The herdr core is not documented here. It lives in [pi-herdr-subagents-lite](../pi-herdr-subagents-lite/README.md): architecture, glossary, modules, decisions, specs and research.
+See [herdr architecture](../pi-herdr-subagents-lite/docs/ARCHITECTURE.md) for the shared runtime.
 
 ## Development
 

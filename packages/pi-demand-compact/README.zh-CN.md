@@ -1,20 +1,8 @@
 # pi-demand-compact
 
-Pi 扩展：把大工具输入输出与冷会话历史落盘为本地按需文件，让长会话保持轻量且随时可回读。
+Pi 扩展：把大工具输入输出与冷会话历史落盘为本地按需文件，让长会话保持轻量且可回读。
 
 [English](README.md) | 简体中文
-
-**目录**
-
-- [安装](#安装)
-- [快速开始](#快速开始)
-- [为什么](#为什么)
-- [功能](#功能)
-- [使用](#使用)
-- [配置](#配置)
-- [文档](#文档)
-- [开发](#开发)
-- [许可证](#许可证)
 
 ## 安装
 
@@ -24,111 +12,60 @@ pi install ./packages/pi-demand-compact           # 从工作区安装
 pi -e ./packages/pi-demand-compact/src/index.ts   # 只在本进程加载
 ```
 
-需要 Node `>= 22.19` 与 pi。升级用 `pi update --extensions`，卸载用 `pi remove <source>`。
-
-用 `pi list` 确认已安装：
-
-```text
-User packages:
-  npm:pi-demand-compact
-    <agent-dir>/npm/node_modules/pi-demand-compact
-```
+需要 Node `>= 22.19` 与 pi。用 `pi list` 确认安装；升级用 `pi update --extensions`，卸载用 `pi remove <source>`。
 
 ## 快速开始
 
-像平时一样启动 pi 对话；上下文未接近水位线（默认 `131072` token）前，扩展零干预。
-
-接近水位线时，后台预热会在对话通知区报告进度，每个 `turn_end` 都检查水位，无需等待 Agent 停止：
+像平时一样启动 pi。上下文未接近水位线（默认 `131072` token）前，扩展保持静默。接近水位线时，后台预热在对话区报告进度：
 
 ```text
 Compact · Preparing 2 pages, 3 tools…
 Compact · 2 pages ready
 ```
 
-随时运行 `/compact` 可立即把冷历史归档为本地页并生成目录。
-
-## 为什么
-
-- 长开发会话很快会被大文件读取、测试日志和大段写入撑满上下文。
-- 有损摘要会丢掉命令、行号和关键决策，后面需要核对时无从查起。
-- 每轮重复携带庞大历史会挤压前缀缓存空间，也会稀释模型注意力。
-
-## 功能
-
-每次 `turn_end` 只做一次检查；低于预热起点时不注册自定义工具，也不改系统提示词或工具权限。
-
-```mermaid
-flowchart TD
-  A["turn_end 检查"] --> B{"上下文用量"}
-  B -->|低于预热起点| A
-  B -->|距水位线 leadTokens 内| P["后台预热：新增冷页提示、<br/>工作记忆、冷页大工具提示"]
-  B -->|到达水位线| E["等在途预热，<br/>按需补一次冷页缺页"]
-  E --> F["写干净冷页与大工具文件<br/>按安全切点保留热区"]
-  F --> G["提交工作记忆与目录<br/>赶在下一轮之前"]
-  P -.-> E
-```
-
-1. **水位线之下不打扰。** 不注册自定义工具、不改系统提示词、不改工具权限，每次 `turn_end` 只检查用量。
-2. **临近水位线后台预热。** 用量进入 `prewarm.leadTokens` 范围后，复用当前会话的消息前缀缓存，为新增冷页及其大工具输入输出准备提示与工作记忆；此时不写盘，也不改热区消息。末尾指令只要求摘要、不继续干活，不改工具权限，原样复用的系统消息可能携带工具定义。
-3. **到线只分页。** 先等在途预热，再按同一份快照补一次冷页缺页；切点与原文覆盖检查通过后写干净冷页：剔除 `thinking`，大工具输入输出抽成独立文件，优先在用户轮边界封页，并写下工作记忆与目录。
-4. **不缩小也不改写热区。** 按原有安全切点保留默认 16K 热区，最新一段本身过大也不截断消息。压缩后仍达到水位线就跳过，不缩小热区，也不追加 `context_edit`。
-5. **工具文件按内容哈希落盘。** 存于 `<session8>/<owner16>/tools/<toolName>/<hash8>.md`，同内容自动去重，`/tree` 切分支后仍可用。
-6. **存活文件受保护。** 开启过期清理时，跨分支与 `details.toolFiles` 引用到的冷页、目录索引和工具文件都不会被删。历史 `context_edit` 引用仍作为宿主数据保护，不再生产新条目。
-
-手动 `/compact` 按需走同一条分页路径；等待时按 `Esc` 会中止本轮，不提交半成品。
+随时运行 `/compact` 可立即分页归档冷历史。
 
 ## 使用
 
-本扩展不注册自定义工具，不改系统提示词或工具权限。
-
 | 操作 | 行为 |
 | --- | --- |
-| 每轮结束 | 达到水位线时，等待预热并补齐缺失冷页，保留热区并在下一轮前分页压缩冷历史；压缩后仍达到水位线则跳过。 |
-| `/compact` | 接管手动压缩，等待在途预热或补齐缺页，走同一条分页路径写入工作记忆与冷页目录。 |
-| 运行或等待预热时按 `Esc` | 停止运行，不提交等待中的压缩。停下后若仍达到水位线，提示使用 `/compact`。 |
+| 每轮结束 | 检查上下文用量。接近水位线时后台预热新冷页提示、大工具载荷指针与工作记忆；到达水位线时等待预热、补一次缺页，并在下一轮前提交冷页和目录。 |
+| `/compact` | 接管手动压缩，走同一分页路径，在共用截止时间内等待在途预热或补齐缺页。 |
+| 等待时按 `Esc` | 停止本轮或等待，不提交半成品归档。仍达到水位线时提示运行 `/compact`。 |
 
-### 压缩后如何续做
+热区消息按安全切点原样保留，不为压缩截断消息。压缩后仍会达到水位线、没有安全切点或冷消息覆盖不全时，扩展跳过并把恢复交给 Pi。溢出、自动重试和带自定义指令的压缩始终交给 Pi 原生压缩；扩展不再追加 `context_edit`。
 
-默认先看工作记忆和较新的消息。预热时，扩展会请模型记下方案理由、改过的文件、验证结果，以及下一步要动的具体位置。比如：“已在 config.test.ts 补空路径用例，仍失败。下一步修改 src/config.ts 的 parseDir，再跑配置测试。”
+等待超时或预热失败时，扩展用本地页和目录提交分页，不等待模型提示，避免上下文卡住。截止时间由 `prewarm.waitMs` 控制（默认 30 秒）。按 `Esc` 或切换会话/分支会取消且不写盘。
 
-只有缺少证据时才需要回读。核对当前实现看源码；追溯历史先搜索相关页，再读命中片段。工作记忆默认限 1,024 tokens，不额外发起总结请求。
-
-模型漏写进度时，扩展会尝试补上新冷页中最近一次成功的 `edit` 或 `write` 路径。没有新冷页时，补写旧页提示不会改动工作记忆。
-
-想排查反复回读，在配置中设置 `"log": { "level": "debug" }`。预热成功后会显示输入、输出与缓存用量。一次运行中有归档回读时，结束后会显示类似 `archive reads: 4, distinct files: 2, returned ~8600 tokens` 的统计。它只统计成功的 `read`（含嵌套调用），不统计 shell 读取。返回文本量是估算值，不是实际计费量。
+压缩后先看工作记忆和较新的消息。代码核对当前源码；只有缺少证据时才搜索相关页并只读命中片段。工作记忆默认限 1,024 token，不额外发起请求；模型漏写进度时回退到页内请求摘录或最近一次成功的 `edit`/`write` 路径。
 
 ### 本地文件
 
 文件默认存于 `<agent-dir>/pi-demand-compact/`（配置 `pages.dir` 时写到指定目录）：
 
-- `<session8>/<leaf8>/p001-t1-12-<hash8>.md` — 不可变冷对话页，页号在会话内单调递增。
-- `<session8>/<leaf8>/index-001.md` — 目录超 `index.budgetTokens` 预算时搬出的索引分段。
+- `<session8>/<leaf8>/p001-t1-12-<hash8>.md` — 不可变冷对话页。
+- `<session8>/<leaf8>/index-001.md` — 目录超预算时的搬运分段。
 - `<session8>/<owner16>/tools/<toolName>/<hash8>.md` — 按内容哈希存放的大工具原始输入与输出。
 
 ## 配置
 
-唯一全局文件：`<agent-dir>/pi-demand-compact/config.json`（`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`）。每次 `session_start` 重新加载；缺失时先读旧版 `pi-download-more-ram/config.json`，两者都没有时使用默认值。
+唯一全局文件：`<agent-dir>/pi-demand-compact/config.json`。`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。每次 `session_start` 重新加载；文件缺失时回退读取旧版 `pi-download-more-ram/config.json`。
 
 ```json
 {
-  "watermark": { "tokens": 131072, "reserveTokens": 16384 },
+  "watermark": { "tokens": 131072, "reserveTokens": 16384, "enabled": true },
   "hotZone": { "tokens": 16384 },
-  "tools": {
-    "enabled": true,
-    "maxOutputTokens": 4096,
-    "maxInputTokens": 4096,
-    "excludeTools": []
-  },
-  "pages": { "minTokens": 4096, "maxTokens": 16384, "retentionDays": 0 },
-  "ui": { "notices": true }
+  "tools": { "enabled": true, "maxOutputTokens": 4096, "maxInputTokens": 4096, "excludeTools": [] },
+  "pages": { "minTokens": 4096, "maxTokens": 16384, "maxBytes": 49152, "maxLines": 1900, "splitByUserTurn": true, "stripThinking": true, "dir": "", "retentionDays": 0 },
+  "index": { "memoryTokens": 1024, "carryConstraints": true, "budgetTokens": 8192, "maxAnchorChars": 40, "maxPointerChars": 60 },
+  "prewarm": { "leadTokens": 32768, "retries": 3, "backoffMs": 2000, "waitMs": 30000 },
+  "compaction": { "takeoverAuto": true, "takeoverManual": true },
+  "ui": { "notices": true },
+  "log": { "level": "warn" }
 }
 ```
 
-`hotZone.tokens` 控制保留热区大小（默认 16384）；`tools.enabled`、`maxInputTokens`、`maxOutputTokens` 与 `excludeTools` 控制冷页大工具输入输出抽成独立文件。
-
-严格 JSON：未知键、类型错或越界会在加载时一次性报错。完整默认值见 [defaults.ts](src/config/defaults.ts)，校验规则见 [docs/modules/config.md](docs/modules/config.md)。
-
-可在同一配置文件中单独替换预热时的回读提示要求（页面和工具共用）和工作记忆要求：
+上面是默认值。可在同一文件覆盖提示要求：
 
 ```json
 {
@@ -139,25 +76,33 @@ flowchart TD
 }
 ```
 
-两项都是普通字符串，无需写占位符。扩展自动添加清单、输出格式和长度限制。将 `index.memoryTokens` 设为 `0` 可关闭工作记忆。
+两项都是普通文本，不是模板；扩展自动添加清单、输出格式和长度限制。全部默认值与所有提示模板见 [src/config/defaults.ts](src/config/defaults.ts)。
+
+校验采用严格 JSON：未知键、类型错误或越界值会在加载时一次报出全部字段。`pages.dir` 为空表示使用 agent 目录；`~` 展开家目录，相对路径按进程 cwd 解析，拒绝 `~user`。`pages.retentionDays: 0` 永久保留；正数清理过期且无引用的文件。`index.memoryTokens: 0` 关闭工作记忆。旧配置中的 `compaction.maxSkips` 可以删除。正整数仍能通过校验，但不再生效。
+
+## 安全与隐私
+
+- 归档是明文，不加密也不脱敏。页含对话原文，可能包含 API key、私有路径或工具输出；工具文件保留完整大载荷。请保护归档目录，不要提交或同步它。
+- `pages.stripThinking: true` 只从页中移除 thinking 块；设为 false 可保留。正文与工具载荷仍会落盘。
+- 过期清理只删除已过期且未被当前会话各分支、待提交草稿、`details.toolFiles` 或历史宿主 `context_edit` 引用的文件。仍被引用的文件会长期保留。
+- 扩展不注册工具，不改系统提示词或工具权限。预热复用当前会话前缀并发给已配置的模型提供方；原样复用的系统消息可能包含既有工具定义。末尾请求只要求摘要，不增加工具权限。
+- 生成的路径会先清洗会话、分支、owner 与工具名片段。
+
+## 排错
+
+- **配置在会话开始时失败**：错误列出所有非法字段路径。修正文件后，下次 `session_start` 重新加载。
+- **查看预热与归档回读**：设置 `"log": { "level": "debug" }`。调试输出报告提示命中、工作记忆字段、预热 token 与缓存用量、本地回退告警，以及每次运行的归档 `read` 次数、不同文件数和估算返回 token。不记录响应原文或路径。
+- **没有触发压缩**：生效水位线是 `min(watermark.tokens, contextWindow - reserveTokens)`。检查 `watermark.enabled`。压缩后仍达到水位线时，调低 `hotZone.tokens` 或调高 `watermark.tokens`。没有安全切点、冷消息覆盖不全或分支源缺失时会跳过归档。打开调试日志可排查分支源缺失。
+- **等待或超时**：进度提示显示 `Waiting for archive…` 与 `Esc` 提示。超时或失败时告警并回退到本地页目录。设置 `ui.notices: false` 隐藏进度提示；配置与写盘错误仍会显示。
+- **写盘失败**：错误提示指出失败的页。已写入的不可变文件保留，本次预热结果丢弃，后续回合用新页号重试。同一路径内容冲突会中止本次提交。
 
 ## 文档
 
-| 文档 | 内容 |
-| --- | --- |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块边界、依赖方向与不变量 |
-| [GLOSSARY](docs/GLOSSARY.md) | 领域术语唯一命名来源 |
-| [Modules](docs/modules/) | 代码读不出的模块说明 |
-| [Decisions](docs/decisions/) | 架构决策记录 |
-| [Spec 0001](docs/specs/0001-demand-paging-compaction.md) | 初版按需分页压缩契约 |
-| [Research](docs/research/) | 运行时实测与调研结论 |
+维护者设计说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 开发
 
-```bash
-pnpm --filter pi-demand-compact check     # lint + 依赖图 + tsc + 单元测试
-pnpm --filter pi-demand-compact test:e2e  # 真机端到端测试
-```
+测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
 
 ## 许可证
 
