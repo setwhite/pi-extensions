@@ -27,16 +27,16 @@ export async function compact(
 		: config.compaction.takeoverAuto;
 	if (!takeover) return undefined;
 
-	const skip = (reason?: string) => {
-		if (state.skips >= config.compaction.maxSkips) return undefined;
-		state.skips += 1;
-		if (reason) log(ctx, config, "warn", `${reason}; skipped compaction`);
-		return { cancel: true };
-	};
-
-	const current = snapshot(ctx, config, state);
-	if (!current) return undefined;
+	// Pi must be able to recover immediately, and only Pi handles custom instructions.
+	if (
+		event.reason === "overflow" ||
+		event.willRetry ||
+		event.customInstructions?.trim()
+	)
+		return;
 	if (event.signal.aborted) return { cancel: true };
+	const current = snapshot(ctx, config, state);
+	if (!current) return;
 	let artifact: CompactionInput | undefined;
 	if (options.prepared) {
 		artifact = fromPrepared(current, options.prepared(ctx));
@@ -50,19 +50,18 @@ export async function compact(
 		);
 		if (event.signal.aborted || result.kind === "aborted")
 			return { cancel: true };
-		if (result.kind === "timeout") return skip("prewarm timed out");
-		if (result.kind === "none") return skip("no messages to archive");
 		if (result.kind === "ready") artifact = result.artifact;
 	} else if (current.key) {
 		artifact = state.controller?.readyFor(current.key);
 	}
-	if (!artifact) return skip();
+	if (!artifact) return;
 	const checked = preflight(current, artifact, manual);
-	if (checked.kind === "skip") return skip(checked.message);
-	if (checked.kind === "below" || event.signal.aborted) return { cancel: true };
-
+	if (checked.kind === "skip")
+		log(ctx, config, "warn", `${checked.message}; using native compaction`);
+	if (checked.kind !== "ready") return;
 	const result = await commitArtifact(state, ctx, checked);
-	if (!result) return { cancel: true };
+	if (event.signal.aborted) return { cancel: true };
+	if (!result) return;
 	return {
 		compaction: {
 			...result,

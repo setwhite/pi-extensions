@@ -88,6 +88,7 @@ export function registerMain(
 			deps,
 			notifications.handler(delivery, report),
 			report,
+			ctx.cwd,
 		);
 		pi.registerTool(
 			createSubagentTool({ config, service: runs.get, inHerdr: deps.inHerdr }),

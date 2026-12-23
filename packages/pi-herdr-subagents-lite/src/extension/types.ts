@@ -2,6 +2,7 @@ import type { SubagentTool } from "../tool/index.ts";
 
 /** 只声明用到的扩展面：事件参数保持结构化最小集，便于 pi 的事件类型赋值进来。 */
 export interface SessionContext {
+	cwd?: string;
 	ui: { notify(message: string, type?: "info" | "warning" | "error"): void };
 	/** 宿主会话身份：outbox 条目按它分账，别的会话的结算不会投进本会话。 */
 	sessionManager: { getSessionId(): string };

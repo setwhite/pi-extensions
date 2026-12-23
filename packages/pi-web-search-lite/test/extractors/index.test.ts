@@ -226,6 +226,29 @@ describe("extractWithChain", () => {
 		expect(page.content).toContain("[... truncated:");
 	});
 
+	it("never contacts another provider when the signal was already aborted", async () => {
+		const next = fake("html", { content: "ignored" });
+		await expect(
+			extractWithChain(
+				"https://example.org",
+				["html"],
+				baseContext({ signal: AbortSignal.abort() }),
+				table(next),
+			),
+		).rejects.toMatchObject({ name: "AbortError" });
+		expect(next.calls()).toBe(0);
+	});
+	it("does not cut a surrogate pair in half", async () => {
+		const html = fake("html", { content: "ab😀d" });
+		const result = await extractWithChain(
+			"https://example.org",
+			["html"],
+			baseContext({ minChars: 1, maxCharsPerPage: 3 }),
+			table(html),
+		);
+		expect(result.content).toMatch(/^ab\n/);
+		expect(result.fullContent).toBe("ab😀d");
+	});
 	it("调用方中断时立刻上抛 abort，不继续尝试后续提取器", async () => {
 		const controller = new AbortController();
 		const first: Extractor = {

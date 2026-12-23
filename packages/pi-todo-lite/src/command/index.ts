@@ -5,7 +5,7 @@ import type {
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import { type Task, validateTasks } from "../plan/index.ts";
+import type { Task } from "../plan/index.ts";
 import {
 	parseChecklist,
 	renderList,
@@ -36,17 +36,15 @@ type Notify = (
 
 type CommandDeps = {
 	config: Config;
-	toolName: string;
 	widgetConfig: WidgetConfig;
 	getTasks: () => Task[];
-	commit: (next: Task[], ctx?: ExtensionContext) => void;
+	commit: (input: unknown, ctx: ExtensionContext) => Task[];
 	cwd: () => string;
 	notify: Notify;
 };
 
 export function registerTodoCommand(pi: ExtensionAPI, deps: CommandDeps): void {
-	const { config, toolName, widgetConfig, getTasks, commit, cwd, notify } =
-		deps;
+	const { config, widgetConfig, getTasks, commit, cwd, notify } = deps;
 	const subcommands = SUBCOMMANDS.filter(
 		(sub) =>
 			(sub.name !== "export" || config.commands.export.enabled) &&
@@ -75,7 +73,7 @@ export function registerTodoCommand(pi: ExtensionAPI, deps: CommandDeps): void {
 					notify(ctx, USAGE, "warning");
 					return;
 				}
-				commit([], ctx);
+				commit({ tasks: [] }, ctx);
 				notify(ctx, "Cleared", "info");
 				return;
 			}
@@ -142,15 +140,12 @@ export function registerTodoCommand(pi: ExtensionAPI, deps: CommandDeps): void {
 					return;
 				}
 				try {
-					const next = validateTasks(
-						{ tasks: parseChecklist(text) },
-						{
-							toolName,
-							maxTasks: config.plan.maxTasks,
-							maxContentChars: config.plan.maxSubjectChars,
-						},
-					);
-					commit(next, ctx);
+					const tasks = parseChecklist(text);
+					if (!tasks.length) {
+						notify(ctx, "No checklist items found.", "warning");
+						return;
+					}
+					const next = commit({ tasks }, ctx);
 					notify(
 						ctx,
 						`Imported ${next.length} ${next.length === 1 ? "task" : "tasks"} from ${path}`,

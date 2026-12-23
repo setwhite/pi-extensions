@@ -111,7 +111,7 @@ export async function promptWhenReady(
 export async function closePaneOf(
 	state: RunState,
 	record: RunRecord,
-): Promise<void> {
+): Promise<string | undefined> {
 	const paneId = record.paneId;
 	if (paneId === undefined) {
 		return;
@@ -127,6 +127,8 @@ export async function closePaneOf(
 			(record.generation === generation || record.status === "cancelled")
 		)
 			record.paneId = paneId;
-		state.onProblem(`${record.id}: pane close failed: ${errorText(error)}`);
+		const reason = errorText(error);
+		state.onProblem(`${record.id}: pane close failed: ${reason}`);
+		return reason;
 	}
 }

@@ -598,12 +598,16 @@ it("commits a ready manual compaction below the watermark without a model reques
 	expect(status).not.toHaveBeenCalled();
 });
 
-it.each(["turn_end", "manual"])(
-	"counts prewarm usage once after %s compaction",
-	async (mode) => {
-		const manual = mode === "manual";
-		const { session, manager, waitForPrewarm, notify, status } =
-			await startSession(manual ? MANUAL_WATERMARK : 600);
+it.each([
+	{ manual: false, hotZone: 450, calls: 1 },
+	{ manual: true, hotZone: 450, calls: 1 },
+	{ manual: false, hotZone: 150, calls: 2 },
+	{ manual: true, hotZone: 150, calls: 2 },
+])(
+	"counts each of $calls prewarm requests exactly once (manual: $manual)",
+	async ({ manual, hotZone, calls }) => {
+		const { session, manager, waitForPrewarm, notify, status, fetchModel } =
+			await startSession(manual ? MANUAL_WATERMARK : 600, { hotZone });
 		await fillHistory(session);
 		if (manual) {
 			await waitForPrewarm();
@@ -612,10 +616,15 @@ it.each(["turn_end", "manual"])(
 
 		expect(notify).not.toHaveBeenCalled();
 		expect(status).not.toHaveBeenCalled();
+		expect(
+			fetchModel.mock.calls.filter(([, init]) =>
+				String(init?.body).includes(PREWARM_PROMPT),
+			),
+		).toHaveLength(calls);
 		expect(session.getSessionStats().tokens).toMatchObject({
-			input: 10,
-			output: 5,
-			total: 15,
+			input: 10 * calls,
+			output: 5 * calls,
+			total: 15 * calls,
 		});
 		expect(
 			manager.getEntries().filter((entry) => entry.type === "usage"),

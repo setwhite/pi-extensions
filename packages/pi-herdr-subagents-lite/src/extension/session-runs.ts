@@ -6,6 +6,7 @@ export function createSessionRuns(
 	deps: MainDeps,
 	stageSettlement: (envelope: Envelope) => Promise<void>,
 	onProblem: (message: string) => void,
+	cwd?: string,
 ) {
 	let active = true;
 	let opening: Promise<RunService> | undefined;
@@ -33,6 +34,7 @@ export function createSessionRuns(
 
 		const service = createRunService({
 			client,
+			cwd,
 			child: deps.child,
 			runsDir,
 			sessionsDir,

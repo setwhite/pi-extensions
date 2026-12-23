@@ -10,7 +10,7 @@ export interface StartSeam {
 const BUSY_BACKOFF_MS = 100;
 const BUSY_BUDGET_MS = 5_000;
 
-/** Windows 上新开的 shell 还没回到 prompt 时，agent.start 回 agent_pane_busy（实测见 research/0010）。 */
+/** Windows 上新开的 shell 还没回到 prompt 时，agent.start 回 agent_pane_busy。 */
 function isPaneBusy(error: unknown): boolean {
 	return error instanceof HerdrError && error.code === "agent_pane_busy";
 }

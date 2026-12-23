@@ -82,6 +82,7 @@ export function createExtension(pi: ExtensionAPI): void {
 		// 支持的模型在采样阶段就按 schema 生成，形状错误长不出来；不支持时回落到普通工具。
 		constrainedSampling: { type: "json_schema", strict: "prefer" },
 		exposure: "model-only",
+		executionMode: "sequential",
 		renderCall(args, theme, context) {
 			const labels = Array.isArray(args.questions)
 				? callLabels(args.questions)
@@ -142,9 +143,15 @@ export function createExtension(pi: ExtensionAPI): void {
 						if (signal?.aborted) component.abort();
 						return component;
 					},
+					{
+						blocked: {
+							kind: "question",
+							message: questions[0]?.question ?? toolName,
+						},
+					},
 				);
 				if (outcome.kind === "abort") {
-					ctx.abort();
+					if (!signal?.aborted) ctx.abort();
 					return {
 						content: [
 							{ type: "text" as const, text: summarize(outcome, questions) },

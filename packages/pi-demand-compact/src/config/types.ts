@@ -35,7 +35,6 @@ export type Config = {
 	compaction: {
 		takeoverAuto: boolean;
 		takeoverManual: boolean;
-		maxSkips: number;
 	};
 	prompt: {
 		prewarm: string;

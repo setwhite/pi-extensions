@@ -1,5 +1,5 @@
 /**
- * 可选的真链路冒烟：只在发版前手跑 `pnpm test:e2e`，不进 CI（`vitest.config.ts` 已把它排除在 `pnpm test` 之外）。
+ * 可选的真链路冒烟：只在发版前手跑 `pnpm test:integration`，不进 CI（`vitest.config.ts` 已把它排除在 `pnpm test` 之外）。
  * 夹具测不到的漂移在这里暴露：上游字段改名、鉴权头变化、响应形状变化。
  * 有 key 的 provider 逐家跑（env `<X>_API_KEY` 或 config `apiKeys.<id>`），缺 key 报 skip 而不是失败。
  */

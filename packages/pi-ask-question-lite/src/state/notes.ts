@@ -1,4 +1,4 @@
-import { slot } from "./session.ts";
+import { chooseOne, slot } from "./session.ts";
 import { advance } from "./submit.ts";
 import type { OptionNotes, Session } from "./types.ts";
 
@@ -10,7 +10,7 @@ export function annotate(session: Session): Session {
 	const draft = slot(session.noteDrafts, session.active)[key] ?? "";
 	return {
 		...session,
-		phase: { kind: "note", option, initial: settled || draft },
+		phase: { kind: "note", option, initial: draft || settled },
 	};
 }
 
@@ -23,23 +23,18 @@ export function commitNote(session: Session, text: string): Session {
 	const question = slot(session.questions, session.active);
 	const option = session.phase.option;
 	const note = text.trim();
-	const selected = session.selected.map((entry) => [...entry]);
-	selected[session.active] = question.multiSelect
-		? [...new Set([...slot(selected, session.active), option])].sort(
-				(a, b) => a - b,
-			)
-		: [option];
-	const optionNotes = copyNotes(session.optionNotes);
-	const noteDrafts = copyNotes(session.noteDrafts);
-	// 单选只可能有选中项那一条，其他选项的旧 note 顺带清掉。
-	if (!question.multiSelect) optionNotes[session.active] = {};
-	setNote(slot(optionNotes, session.active), String(option), note);
-	setNote(slot(noteDrafts, session.active), String(option), note);
+	const base = question.multiSelect ? session : chooseOne(session, option);
+	const selected = slot(base.selected, session.active);
 	const next: Session = {
-		...session,
-		selected,
-		optionNotes,
-		noteDrafts,
+		...base,
+		selected: selected.includes(option)
+			? base.selected
+			: base.selected.with(
+					session.active,
+					[...selected, option].sort((a, b) => a - b),
+				),
+		optionNotes: updateNote(base.optionNotes, session.active, option, note),
+		noteDrafts: updateNote(base.noteDrafts, session.active, option, note),
 		focus: { kind: "option", index: option },
 		phase: { kind: "list" },
 	};
@@ -48,24 +43,29 @@ export function commitNote(session: Session, text: string): Session {
 
 export function cancelNote(session: Session, text: string): Session {
 	if (session.phase.kind !== "note") return session;
-	const noteDrafts = copyNotes(session.noteDrafts);
-	setNote(slot(noteDrafts, session.active), String(session.phase.option), text);
 	return {
 		...session,
-		noteDrafts,
+		noteDrafts: updateNote(
+			session.noteDrafts,
+			session.active,
+			session.phase.option,
+			text,
+		),
 		focus: { kind: "option", index: session.phase.option },
 		phase: { kind: "list" },
 	};
 }
 
-export function copyNotes(notes: OptionNotes[]): OptionNotes[] {
-	return notes.map((entry) => ({ ...entry }));
-}
-
-/** 空白就是清掉这条，别留空串让界面渲染出一个空的补充行。 */
-function setNote(entry: OptionNotes, key: string, text: string): void {
-	if (text.trim() === "") delete entry[key];
-	else entry[key] = text.trim();
+function updateNote(
+	notes: OptionNotes[],
+	active: number,
+	option: number,
+	text: string,
+): OptionNotes[] {
+	const current = { ...slot(notes, active) };
+	if (text.trim()) current[option] = text.trim();
+	else delete current[option];
+	return notes.with(active, current);
 }
 
 export function commitCustom(session: Session, text: string): Session {
@@ -76,7 +76,9 @@ export function commitCustom(session: Session, text: string): Session {
 	const customDrafts = [...session.customDrafts];
 	customDrafts[session.active] = custom;
 	const next: Session = {
-		...session,
+		...(custom && !slot(session.questions, session.active).multiSelect
+			? chooseOne(session, undefined)
+			: session),
 		customs,
 		customDrafts,
 		focus: { kind: "custom" },

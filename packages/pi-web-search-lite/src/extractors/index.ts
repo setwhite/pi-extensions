@@ -42,6 +42,7 @@ export async function extractWithChain(
 ): Promise<ExtractedPage> {
 	const attempts: ExtractAttempt[] = [];
 	for (const id of order) {
+		ctx.signal?.throwIfAborted();
 		const extractor = extractors[id];
 		try {
 			// unavailableReason 也纳入 try：自定义提取器在这里抛错同样记因顺延，不绕过汇总
@@ -55,6 +56,7 @@ export async function extractWithChain(
 				continue;
 			}
 			const result = await extractor.extract(url, ctx);
+			ctx.signal?.throwIfAborted();
 			const content = result.content.trim();
 			if (content.length < ctx.minChars) {
 				attempts.push({
@@ -65,12 +67,17 @@ export async function extractWithChain(
 				continue;
 			}
 			const truncated = content.length > ctx.maxCharsPerPage;
+			const end =
+				truncated &&
+				/[\uD800-\uDBFF]/.test(content.charAt(ctx.maxCharsPerPage - 1))
+					? ctx.maxCharsPerPage - 1
+					: ctx.maxCharsPerPage;
 			return {
 				extractor: id,
 				url: result.url,
 				title: result.title?.trim() || result.url,
 				content: truncated
-					? `${content.slice(0, ctx.maxCharsPerPage)}\n\n[... truncated: original ${content.length} chars, kept first ${ctx.maxCharsPerPage} chars ...]`
+					? `${content.slice(0, end)}\n\n[... truncated: original ${content.length} chars, kept first ${end} chars ...]`
 					: content,
 				truncated,
 				...(truncated ? { fullContent: content } : {}),

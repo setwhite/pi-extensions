@@ -38,6 +38,7 @@ export async function spawn(
 	state: RunState,
 	input: SpawnInput,
 ): Promise<Spawned> {
+	if (state.stopped) throw new ToolError("cancelled", "session has ended");
 	const verdict = checkStart({
 		id: input.id,
 		existingIds: [...state.runs.keys()],
@@ -50,13 +51,14 @@ export async function spawn(
 
 	const record = buildRecord(state, {
 		id: input.id,
-		cwd: resolveCwd(input.cwd),
+		cwd: resolveCwd(input.cwd, state.cwd),
 		tools: input.tools,
 		skills: input.skills,
 		model: input.model,
 		thinking: input.thinking,
 	});
 	state.runs.set(record.id, record);
+	let prompted = false;
 	// 每个 await 之后都复查：stop / closeChildren 可能正好落在建 pane、起 agent、投递这三步中间。
 	const stopped = (): boolean => record.status === "cancelled" || state.stopped;
 
@@ -97,13 +99,13 @@ export async function spawn(
 			promptText(input.objective, input.context),
 			stopped,
 		);
-		if (stopped()) {
-			throw new SpawnStopped();
-		}
+		prompted = true;
+		if (stopped()) throw new SpawnStopped();
 		transition(record, "running");
 		// 盘上先有 running，别的进程才可能接手；watch 之前必须写完。
-		await persist(state, record);
-		watch(state, record);
+		const owned = await persist(state, record);
+		if (stopped()) throw new SpawnStopped();
+		if (owned) watch(state, record);
 		const spawned: Spawned = {
 			id: record.id,
 			runKey: record.runKey,
@@ -117,7 +119,7 @@ export async function spawn(
 		}
 		return spawned;
 	} catch (error) {
-		await rollback(state, record);
+		await rollback(state, record, prompted);
 		if (error instanceof SpawnStopped) {
 			throw new ToolError(
 				"cancelled",

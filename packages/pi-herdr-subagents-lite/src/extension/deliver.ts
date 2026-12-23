@@ -34,7 +34,7 @@ export interface Delivery {
 
 /**
  * 结算只有一个去处：空闲时整批交给宿主，忙时留在 outbox。
- * 忙时的消费口是 turn_end 的 drain；它和 flush 共用同一条串行链，同一批只会被取走一次（DEC-0077 / DEC-0084）。
+ * 忙时的消费口是 turn_end 的 drain；它和 flush 共用同一条串行链，同一批只会被取走一次。
  */
 export function createDelivery(deps: DeliveryDeps): Delivery {
 	const delivered = new Set<string>();

@@ -119,9 +119,14 @@ function parseOptions(
 		);
 	}
 	// 数字热键只有 1-9；再多的选项只能靠方向键，允许但界面不承诺热键。
-	return input.map((item, index) =>
-		parseOption(item, `${path}[${index}]`, errors),
-	);
+	const labels = new Set<string>();
+	return input.map((item, index) => {
+		const option = parseOption(item, `${path}[${index}]`, errors);
+		if (option.label && labels.has(option.label))
+			errors.push(`${path}[${index}].label: duplicate option label`);
+		labels.add(option.label);
+		return option;
+	});
 }
 
 function parseOption(input: unknown, path: string, errors: Errors): Option {

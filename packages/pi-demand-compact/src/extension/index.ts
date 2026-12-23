@@ -22,7 +22,7 @@ export function createWiring(
 	options: WiringOptions = {},
 ): (pi: ExtensionAPI) => void {
 	return (pi) => {
-		const state: State = { skips: 0 };
+		const state: State = {};
 		let reads:
 			| { files: Set<string>; count: number; tokens: number }
 			| undefined;
@@ -48,7 +48,6 @@ export function createWiring(
 			state.projectionCache = undefined;
 			ensureConfig(state, options, ctx);
 			discardPrewarm(state);
-			state.skips = 0;
 		});
 
 		pi.on("turn_end", async (event, ctx) => {
@@ -163,7 +162,6 @@ export function createWiring(
 			state.projectionCache = undefined;
 			state.turnLeaf = undefined;
 			discardPrewarm(state);
-			state.skips = 0;
 			showArchive(ctx, event.compactionEntry, state.config);
 		});
 

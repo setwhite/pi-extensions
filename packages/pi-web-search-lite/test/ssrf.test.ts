@@ -47,6 +47,11 @@ describe("assertPublicUrl：放行", () => {
 });
 
 describe("assertPublicUrl：拒绝", () => {
+	it("never forwards URL credentials to extractors or error messages", () => {
+		const run = () => assertPublicUrl("https://user:secret@example.org/");
+		expect(run).toThrow(SsrfError);
+		expect(run).not.toThrow(/secret/);
+	});
 	it.each([
 		"file:///etc/passwd",
 		"ftp://example.com/x",
@@ -69,6 +74,7 @@ describe("assertPublicUrl：拒绝", () => {
 		"http://foo.local/",
 		"http://foo.local./",
 		"http://localhost./",
+		"http://localhost../",
 	])("拒绝本机 / .local 主机名：%s", (input) => {
 		expectBlocked(input, "blocked_host");
 	});
@@ -92,6 +98,8 @@ describe("assertPublicUrl：拒绝", () => {
 
 	it.each([
 		"http://[::1]/",
+		"https://[64:ff9b::127.0.0.1]/",
+		"http://[::10.0.0.1]/",
 		"http://[fe80::1]/",
 		"http://[fd00::1]/",
 		"http://[fc00::1]/",

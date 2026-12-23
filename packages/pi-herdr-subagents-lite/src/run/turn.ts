@@ -92,7 +92,11 @@ export async function step(
 	}
 	const result = await readChildResult(record.runDir);
 	// 读盘是异步的：先确认这一轮没被 steer / stop / 重开抢走，再决定结算还是投递。
-	if (record.generation !== generation || !isActive(record.status)) {
+	if (
+		state.stopped ||
+		record.generation !== generation ||
+		!isActive(record.status)
+	) {
 		return { emptySince: progress.emptySince };
 	}
 	if (interrupted(record) || record.pendingSteer !== undefined) {

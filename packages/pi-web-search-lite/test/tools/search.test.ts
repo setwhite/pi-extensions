@@ -35,6 +35,32 @@ afterEach(() => {
 });
 
 describe("executeSearch", () => {
+	it("filters unusable and duplicate sources before enforcing the result limit", async () => {
+		const first = {
+			title: "first",
+			url: "https://docs.example.org/a",
+			snippet: "",
+		};
+		const { provider, seen } = fakeProvider("tavily", [
+			{ ...first, url: "http://localhost/" },
+			first,
+			{ ...first, url: `${first.url}#other` },
+			...RESULTS,
+		]);
+		const result = await executeSearch(
+			config,
+			{ query: "  docs ", max_results: 2 },
+			undefined,
+			{ provider },
+		);
+		expect(seen[0]?.query).toBe("docs");
+		expect(result.details.results).toEqual([first, RESULTS[0]]);
+		expect(firstText(result)).not.toContain("localhost");
+		await expect(
+			executeSearch(config, { query: "  " }, undefined, { provider }),
+		).rejects.toThrow(/empty/);
+		expect(seen).toHaveLength(1);
+	});
 	it("max_results 超上限时 clamp 到 maxResultsLimit，未传时用 defaultMaxResults", async () => {
 		const capped = fakeProvider("tavily");
 		await executeSearch(config, { query: "q", max_results: 999 }, undefined, {

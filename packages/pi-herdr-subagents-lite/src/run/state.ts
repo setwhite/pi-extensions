@@ -47,6 +47,8 @@ export interface RunRecord {
 export type EnvelopeHandler = (envelopes: Envelope[]) => void;
 
 export interface RunDeps {
+	/** Base directory of the owning Pi session, not necessarily process.cwd(). */
+	cwd?: string;
 	client: HerdrClient;
 	/** 子进程命令由主壳注入：Core 不拼 pi 的 argv / env / kind。 */
 	child: ChildLaunch;

@@ -45,7 +45,7 @@ export class AskComponent implements Component {
 	private readonly done: (result: Outcome) => void;
 
 	/** 预览渲染结果按 (text, width) 缓存：重绘时同一段 preview 不再构造 Markdown。 */
-	private readonly markdown = createMarkdownCache();
+	private markdown = createMarkdownCache();
 
 	constructor(
 		questions: Question[],
@@ -65,14 +65,11 @@ export class AskComponent implements Component {
 	/** 挂载时提醒一次；提交、中止与退出都不再响。 */
 	private ring(): void {
 		if (!this.config.ui.bell) return;
-		try {
-			process.stdout.write("\x07");
-		} catch {
-			// 响铃失败不影响结果
-		}
+		if (process.stdout.writable) process.stdout.write("\x07");
 	}
 
 	invalidate(): void {
+		this.markdown = createMarkdownCache();
 		this.input?.invalidate();
 		this.editor?.invalidate();
 	}
@@ -118,6 +115,7 @@ export class AskComponent implements Component {
 	}
 
 	handleInput(data: string): void {
+		if (this.finished) return;
 		if (this.input !== undefined) {
 			if (matches(data, "escape")) {
 				this.dispatch({ kind: "cancelNote", text: this.input.getValue() });

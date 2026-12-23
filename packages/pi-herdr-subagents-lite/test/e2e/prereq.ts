@@ -1,4 +1,4 @@
-// 真机 e2e 的前置条件：缺 herdr、pi 或模型 auth 时整组跳过。
+// 真机 e2e 的前置条件：缺 herdr、pi 或模型 auth 时立即失败。
 import { existsSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

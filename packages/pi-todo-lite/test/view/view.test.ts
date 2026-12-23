@@ -456,14 +456,14 @@ describe("renderList", () => {
 });
 
 describe("toMarkdown", () => {
-	it("只有 - [ ] 与 - [x] 两种行，in_progress 归到未勾选", () => {
+	it("进行中单独标记为 [-]，导出不丢状态", () => {
 		const tasks: Task[] = [
 			{ content: "a", status: "pending" },
 			{ content: "b", status: "in_progress" },
 			{ content: "c", status: "completed" },
 		];
 
-		expect(toMarkdown(tasks)).toBe("- [ ] a\n- [ ] b\n- [x] c");
+		expect(toMarkdown(tasks)).toBe("- [ ] a\n- [-] b\n- [x] c");
 	});
 
 	it("空表给空串，没有头尾多余字符", () => {
@@ -501,7 +501,7 @@ describe("exportFileName", () => {
 });
 
 describe("parseChecklist", () => {
-	it("读回 toMarkdown 的产物：条数与状态一致（in_progress 只能退成 pending）", () => {
+	it("读回 toMarkdown 的产物：条数与状态一致", () => {
 		const tasks: Task[] = [
 			{ content: "a", status: "pending" },
 			{ content: "b", status: "completed" },
@@ -510,13 +510,13 @@ describe("parseChecklist", () => {
 		expect(parseChecklist(toMarkdown(tasks))).toEqual(tasks);
 		expect(
 			parseChecklist(toMarkdown([{ content: "wip", status: "in_progress" }])),
-		).toEqual([{ content: "wip", status: "pending" }]);
+		).toEqual([{ content: "wip", status: "in_progress" }]);
 	});
 
-	it("[X] 也算完成，其余勾选态算未完成", () => {
+	it("[X] 也算完成，[-] 是进行中，未知标记仍未完成", () => {
 		expect(parseChecklist("- [X] a\n- [-] b\n- [.] c")).toEqual([
 			{ content: "a", status: "completed" },
-			{ content: "b", status: "pending" },
+			{ content: "b", status: "in_progress" },
 			{ content: "c", status: "pending" },
 		]);
 	});

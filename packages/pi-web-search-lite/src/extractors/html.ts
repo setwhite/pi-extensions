@@ -22,6 +22,13 @@ export const htmlExtractor: Extractor = {
 		if (BINARY_CONTENT_TYPES.some((pattern) => pattern.test(contentType))) {
 			throw new Error(`unsupported content type: ${contentType || "unknown"}`);
 		}
+		// Plain text, Markdown and JSON often contain literal tags and indentation.
+		if (
+			/^(?:text\/(?:plain|markdown|csv)|application\/(?:[\w.-]+\+)?json)\b/.test(
+				contentType,
+			)
+		)
+			return { url: response.url, content: response.text };
 		return {
 			url: response.url,
 			title: extractTitle(response.text),
@@ -80,9 +87,10 @@ function decodeEntities(text: string): string {
 		.replace(/&#(\d+);/g, (_match, dec: string) =>
 			codePoint(Number.parseInt(dec, 10)),
 		)
-		.replace(
-			/&([a-z]+);/gi,
-			(match, name: string) => NAMED_ENTITIES[name.toLowerCase()] ?? match,
+		.replace(/&([a-z]+);/gi, (match, name: string) =>
+			Object.hasOwn(NAMED_ENTITIES, name.toLowerCase())
+				? (NAMED_ENTITIES[name.toLowerCase()] ?? match)
+				: match,
 		);
 }
 
@@ -90,11 +98,7 @@ function decodeEntities(text: string): string {
 function codePoint(value: number): string {
 	if (value <= 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
 		return "";
-	try {
-		return String.fromCodePoint(value);
-	} catch {
-		return "";
-	}
+	return String.fromCodePoint(value);
 }
 
 function collapse(text: string): string {

@@ -27,7 +27,11 @@ export async function armInterrupt(
 		return;
 	}
 	// 查状态期间 watch 可能已经把消息投递掉了、或 stop / 重开抢先：别再补一刀 esc 打断新回合。
-	if (record.generation !== generation || record.status !== "interrupting") {
+	if (
+		state.stopped ||
+		record.generation !== generation ||
+		record.status !== "interrupting"
+	) {
 		return;
 	}
 	try {
@@ -46,8 +50,11 @@ async function agentBusy(state: RunState, record: RunRecord): Promise<boolean> {
 	try {
 		const agent = await state.client.getAgent(target);
 		return agent.status !== "idle" && agent.status !== "done";
-	} catch {
-		return true; // 查不到状态就按忙碌处理：宁可按一次 esc，也不要让转向卡死。
+	} catch (error) {
+		state.onProblem(
+			`${record.id}: agent status unavailable: ${errorText(error)}`,
+		);
+		return false; // Never send blind keystrokes to a pane whose owner is unknown.
 	}
 }
 

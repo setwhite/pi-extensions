@@ -36,16 +36,24 @@ export async function reopenAndSubmit(
 		record.generation !== generation ||
 		record.status === "cancelled" ||
 		state.stopped;
-	await closePaneOf(state, record);
+	const closeError = await closePaneOf(state, record);
 	if (stale()) return;
+	if (closeError !== undefined) {
+		await failRun(
+			state,
+			record,
+			`cannot safely reopen the pane: ${closeError}`,
+		);
+		return;
+	}
 	try {
 		await ensurePane(state, record, stale);
-		if (record.generation !== generation) {
+		if (stale()) {
 			// stop / closeChildren 在重开期间抢先：新 pane 不能留在侧边栏。
 			await closePaneOf(state, record);
 			return;
 		}
-		if (await superseded(state, record)) {
+		if ((await superseded(state, record)) || stale()) {
 			// 接管进程会自己重开：别把刚开的新 pane 留给它，也别替它发 prompt。
 			await closePaneOf(state, record);
 			return;
@@ -65,6 +73,7 @@ export async function reopenAndSubmit(
 			return;
 		}
 	} catch (error) {
-		await failRun(state, record, `${reason}: ${errorText(error)}`);
+		if (!stale())
+			await failRun(state, record, `${reason}: ${errorText(error)}`);
 	}
 }

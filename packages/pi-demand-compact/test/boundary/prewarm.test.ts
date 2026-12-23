@@ -9,6 +9,7 @@ import { append, setup, USAGE } from "./host.ts";
 import {
 	answer,
 	appendSettledCompaction,
+	endTurn,
 	finishPrewarm,
 	prewarmEntries,
 	settleCompaction,
@@ -18,6 +19,32 @@ import {
 } from "./prewarm.ts";
 
 describe("prewarm wiring", () => {
+	it("does not project the entire session before the prewarm window", async () => {
+		const { manager, host, configPath } = await setup({ tokens: 100 });
+		const project = vi.spyOn(manager, "buildSessionProjection");
+		createWiring({ configPath })(host.api);
+		await endTurn(host);
+		await host.fire("agent_before_settle", { outcome: "completed" });
+		expect(project).not.toHaveBeenCalled();
+		project.mockRestore();
+	});
+
+	it("invalidates prepared pages when Pi replaces a cold message", async () => {
+		const stream = vi.fn(() => answer("p001 Edited"));
+		const { manager, host, configPath } = await setup({ stream });
+		const ids = prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await finishPrewarm(host);
+		manager.appendContextEdit(ids[0] ?? "", {
+			content: [{ type: "text", text: "Replacement" }],
+		});
+		const result = await settleCompaction(host);
+		const { pages } = result.details as { pages: { path: string }[] };
+		const content = await readFile(pages[0]?.path ?? "", "utf8");
+		expect(content).toContain("Replacement");
+		expect(content).not.toContain("u".repeat(400));
+		expect(stream).toHaveBeenCalledTimes(2);
+	});
 	it("does not request hints for hot tools or refresh when only the hot zone changes", async () => {
 		const { manager, host, pagesDir, configPath } = await setup({
 			hotZone: 300,
@@ -381,6 +408,11 @@ describe("prewarm wiring", () => {
 		expect(host.progress.at(-1)).toBe("Compact · 2 pages ready");
 
 		const compaction = await settleCompaction(host);
+		expect(compaction.usage).toMatchObject({
+			input: 2,
+			output: 2,
+			totalTokens: 4,
+		});
 
 		const { pages } = compaction.details as {
 			pages: { number: number; path: string }[];
@@ -508,8 +540,10 @@ describe("prewarm wiring", () => {
 		});
 	});
 
-	it("does not compact past a ready prewarm when new text moves into the cold zone", async () => {
-		const { manager, host, pagesDir } = await twoReadyPrewarms();
+	it("archives newly cold text before advancing the boundary", async () => {
+		const { manager, host, pagesDir } = await twoReadyPrewarms({
+			stream: () => answer("p001 First\np002 Latest"),
+		});
 		append(manager, [
 			{ kind: "user", tokens: 100 },
 			{ kind: "assistant", tokens: 100 },
@@ -519,19 +553,28 @@ describe("prewarm wiring", () => {
 			outcome: "completed",
 		});
 
-		expect(result).toEqual([undefined]);
-		expect(existsSync(pagesDir)).toBe(false);
-		expect(host.notifications).toEqual([
+		expect(result).toMatchObject([
 			{
-				type: "warning",
-				message:
-					"pi-demand-compact: archive does not cover all cold messages; skipped compaction",
+				entries: [
+					{
+						type: "compaction",
+						firstKeptEntryId: manager.getBranch().at(-2)?.id,
+						details: {
+							pages: [
+								{ from: 1, to: 4 },
+								{ from: 5, to: 8 },
+							],
+						},
+					},
+				],
 			},
 		]);
+		expect(existsSync(pagesDir)).toBe(true);
+		expect(host.notifications).toEqual([]);
 	});
 
 	it.each(["warn", "silent"] as const)(
-		"reports a failed background prewarm once and writes nothing",
+		"reports a failed background prewarm once and preserves cold text locally",
 		async (logLevel) => {
 			const stream = (() => {
 				throw new Error("model exploded");
@@ -562,10 +605,20 @@ describe("prewarm wiring", () => {
 				outcome: "completed",
 			});
 
-			expect(result).toEqual([undefined]);
+			expect(result).toMatchObject([
+				{
+					entries: [
+						{
+							type: "compaction",
+							usage: undefined,
+							details: { pages: [{ from: 1, to: 2 }] },
+						},
+					],
+				},
+			]);
 			expect(host.notifications).toEqual(expected);
 			expect(manager.getBranch().map((entry) => entry.id)).toEqual(before);
-			expect(existsSync(pagesDir)).toBe(false);
+			expect(existsSync(pagesDir)).toBe(true);
 		},
 	);
 

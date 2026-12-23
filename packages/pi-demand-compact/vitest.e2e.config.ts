@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-	// fetch 契约和宿主回归逐文件串行，避免争抢资源。
+	// Only paid, live-model scenarios belong here.
 	test: {
 		include: ["test/e2e/**/*.test.ts"],
 		fileParallelism: false,

@@ -1,3 +1,4 @@
+export { buildArchive } from "./archive.ts";
 export { commitPrewarm } from "./commit.ts";
 export { PrewarmController } from "./controller.ts";
 export { evidenceLine, textBounds } from "./evidence.ts";

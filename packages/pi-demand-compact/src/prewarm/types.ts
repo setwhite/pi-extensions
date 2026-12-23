@@ -92,6 +92,7 @@ export type PreviousDirectory = DirectorySnapshot & {
 };
 
 export type PrewarmJob = {
+	readonly priorUsage?: Usage;
 	/** 分支根条目 id；同一分支复用，换分支即作废。 */
 	readonly key: string;
 	readonly messages: readonly Message[];

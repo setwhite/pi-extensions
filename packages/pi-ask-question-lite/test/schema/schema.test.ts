@@ -64,6 +64,19 @@ describe("parseAskInput", () => {
 		});
 	});
 
+	it("拒绝去掉空白后无法区分的选项", () => {
+		expect(() =>
+			parseAskInput(
+				{
+					questions: [
+						{ question: "Q", options: [{ label: "A" }, { label: " A " }] },
+					],
+				},
+				limits,
+			),
+		).toThrow("questions[0].options[1].label: duplicate");
+	});
+
 	it("允许 Other 与 Next 当 label", () => {
 		const parsed = parseAskInput(
 			{

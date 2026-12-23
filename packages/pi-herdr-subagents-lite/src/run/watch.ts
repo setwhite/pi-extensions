@@ -1,6 +1,7 @@
 import { type AgentStatus, HerdrError } from "../herdr/index.ts";
 import { errorText } from "./errors.ts";
 import { isActive } from "./rules.ts";
+import { failRun } from "./settle.ts";
 import {
 	type RunRecord,
 	type RunState,
@@ -109,7 +110,24 @@ async function loop(state: RunState, record: RunRecord): Promise<void> {
 		) {
 			continue;
 		}
-		const next = await step(state, record, outcome, progress, generation);
+		let next: Progress | undefined;
+		try {
+			next = await step(state, record, outcome, progress, generation);
+		} catch (error) {
+			// A corrupt result must not leave a running record with no watcher.
+			if (
+				state.stopped ||
+				record.generation !== generation ||
+				!isActive(record.status)
+			)
+				throw error;
+			await failRun(
+				state,
+				record,
+				`child settlement failed: ${errorText(error)}`,
+			);
+			return;
+		}
 		if (next === undefined) {
 			return;
 		}

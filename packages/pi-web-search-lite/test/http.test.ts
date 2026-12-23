@@ -417,6 +417,30 @@ describe("http：网络错误文案", () => {
 });
 
 describe("http：跨源重定向的认证头", () => {
+	it.each([307, 308])(
+		"does not send a provider request body to another origin on %i",
+		async (status) => {
+			const send = vi.fn(
+				async () =>
+					new Response(null, {
+						status,
+						headers: { location: "https://other.example.org/" },
+					}),
+			);
+			const client = createHttpClient({
+				timeoutMs: 5000,
+				userAgent: UA,
+				fetchImpl: send,
+			});
+			await expect(
+				client.fetchText("https://api.example.org/", {
+					method: "POST",
+					body: "private query",
+				}),
+			).rejects.toMatchObject({ type: "redirect" });
+			expect(send).toHaveBeenCalledTimes(1);
+		},
+	);
 	it("跨源跳转摘掉认证头，非认证头保留，首跳（同源）照常带", async () => {
 		const calls: Array<{ url: string; headers: Record<string, string> }> = [];
 		const client = createHttpClient({

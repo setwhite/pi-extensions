@@ -1,4 +1,4 @@
-import { errorText, ToolError } from "./errors.ts";
+import { ToolError } from "./errors.ts";
 import { closePaneOf } from "./pane.ts";
 import {
 	persist,
@@ -80,19 +80,18 @@ export async function stop(
 export async function closeChildren(
 	state: RunState,
 ): Promise<CloseChildrenResult> {
-	const failed: CloseChildrenResult["failed"] = [];
-	for (const record of state.runs.values()) {
-		const paneId = record.paneId;
-		if (paneId === undefined) {
-			continue;
-		}
-		record.paneId = undefined;
-		cancel(record);
-		try {
-			await state.client.closePane(paneId);
-		} catch (error) {
-			failed.push({ id: record.id, reason: errorText(error) });
-		}
-	}
+	// Wake all watchers before waiting for any slow pane. Failed closes keep
+	// the handle for an explicit retry, just like stop(id).
+	const open = [...state.runs.values()].filter(
+		(record) => record.paneId !== undefined,
+	);
+	for (const record of open) cancel(record);
+	const reasons = await Promise.all(
+		open.map((record) => closePaneOf(state, record)),
+	);
+	const failed = open.flatMap(({ id }, i) => {
+		const reason = reasons[i];
+		return reason === undefined ? [] : [{ id, reason }];
+	});
 	return { failed };
 }

@@ -58,7 +58,9 @@ describe("agent_before_settle", () => {
 				host.api,
 			);
 
-			await host.fire("agent_before_settle", { outcome: "completed" });
+			expect(
+				await host.fire("agent_before_settle", { outcome: "completed" }),
+			).toEqual([undefined]);
 
 			expect(host.notifications).toEqual(
 				logLevel === "debug"
@@ -256,6 +258,27 @@ describe("agent_before_settle", () => {
 });
 
 describe("session_before_compact", () => {
+	it.each([
+		{ reason: "overflow" },
+		{ reason: "threshold", willRetry: true },
+		{ reason: "manual", customInstructions: "focus on remaining bugs" },
+	])("preserves native retries and focused compaction: %o", async (event) => {
+		const { manager, host, configPath, pagesDir } = await setup();
+		append(manager, [
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+		]);
+		const supply = vi.fn(() => prepared(pagesDir));
+		createWiring({ configPath, prepared: supply })(host.api);
+		expect(
+			await host.fire("session_before_compact", {
+				...event,
+				signal: new AbortController().signal,
+				preparation: { tokensBefore: 1500 },
+			}),
+		).toEqual([undefined]);
+		expect(supply).not.toHaveBeenCalled();
+	});
 	it("substitutes the native threshold compaction with its own result", async () => {
 		const { manager, host, configPath, pagesDir } = await setup();
 		const ids = append(manager, [

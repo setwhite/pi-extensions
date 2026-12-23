@@ -27,6 +27,26 @@ export function createSession(questions: Question[]): Session {
 	};
 }
 
+// Single choice has one source of truth. Switching between an option, its
+// annotation and a custom answer must never send the previous choice as well.
+export function chooseOne(
+	session: Session,
+	index: number | undefined,
+): Session {
+	const i = session.active;
+	const previous = slot(session.selected, i)[0];
+	const keep = index !== undefined && previous === index;
+	const drafts = { ...slot(session.noteDrafts, i) };
+	if (!keep && previous !== undefined) delete drafts[previous];
+	return {
+		...session,
+		selected: session.selected.with(i, index === undefined ? [] : [index]),
+		optionNotes: keep ? session.optionNotes : session.optionNotes.with(i, {}),
+		noteDrafts: session.noteDrafts.with(i, drafts),
+		customs: session.customs.with(i, ""),
+	};
+}
+
 export function isAnswered(session: Session, index: number): boolean {
 	return (
 		slot(session.selected, index).length > 0 ||

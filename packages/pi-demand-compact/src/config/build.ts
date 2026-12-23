@@ -64,7 +64,9 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 	prewarm.unknown(["leadTokens", "retries", "backoffMs", "waitMs"]);
 
 	const compaction = root.group("compaction");
+	// Older configs may specify maxSkips. Never block native recovery.
 	compaction.unknown(["takeoverAuto", "takeoverManual", "maxSkips"]);
+	compaction.integer("maxSkips", 1, 1);
 
 	const prompt = root.group("prompt");
 	prompt.unknown([
@@ -182,7 +184,6 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 				"takeoverManual",
 				DEFAULTS.compaction.takeoverManual,
 			),
-			maxSkips: compaction.integer("maxSkips", DEFAULTS.compaction.maxSkips, 1),
 		},
 		prompt: {
 			prewarm: prompt.text("prewarm", DEFAULTS.prompt.prewarm),

@@ -1,15 +1,18 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-export function resolveCwd(raw: string | undefined): string {
+export function resolveCwd(
+	raw: string | undefined,
+	base = process.cwd(),
+): string {
 	if (raw === undefined) {
-		return process.cwd();
+		return base;
 	}
 	const expanded =
 		raw === "~" || raw.startsWith("~/") || raw.startsWith("~\\")
 			? join(homedir(), raw.slice(1))
 			: raw;
-	return resolve(process.cwd(), expanded);
+	return resolve(base, expanded);
 }
 
 export function promptText(

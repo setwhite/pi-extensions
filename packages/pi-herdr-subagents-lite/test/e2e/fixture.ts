@@ -17,14 +17,14 @@ import {
 	type Envelope,
 	type RunService,
 } from "../../src/run/index.ts";
-import { installExtension, prepareDirs } from "./env.ts";
+import { prepareDirs } from "./env.ts";
 import {
 	spawnSessionServer,
 	stopSessionServer,
 	waitForSessionServer,
 } from "./herdr-server.ts";
-import { HERDR_BIN } from "./prereq.ts";
-import { cleanEnv, sleep } from "./process.ts";
+import { HERDR_BIN, prereqs } from "./prereq.ts";
+import { cleanEnv } from "./process.ts";
 
 export interface E2e {
 	root: string;
@@ -47,22 +47,39 @@ export interface E2e {
 }
 
 export async function startE2e(): Promise<E2e> {
+	const prereq = prereqs();
+	if (!prereq.ok || !HERDR_BIN) throw new Error(prereq.reason);
 	const root = mkdtempSync(join(tmpdir(), "pi-herdr-e2e-"));
-	const { agentDir, project, runsDir, sessionsDir } = prepareDirs(root);
-	const env = cleanEnv({ PI_CODING_AGENT_DIR: agentDir });
-	await installExtension(env, root);
-
-	const server = {
-		bin: HERDR_BIN as string,
-		sessionName: `e2e-${process.pid}-${Date.now().toString(36)}`,
-		env,
-		cwd: root,
-	};
-	const spawned: ChildProcess = spawnSessionServer(server);
+	let spawned: ChildProcess | undefined;
 	let transport: Transport | undefined;
 	let client: HerdrClient | undefined;
-	let service: RunService | undefined;
+	const server = {
+		bin: HERDR_BIN,
+		sessionName: `e2e-${process.pid}-${Date.now().toString(36)}`,
+		env: cleanEnv({
+			PI_CODING_AGENT_DIR: join(root, "agent"),
+			PI_OFFLINE: "1",
+		}),
+		cwd: root,
+	};
+	const cleanup = async () => {
+		client?.close();
+		transport?.close();
+		try {
+			if (spawned) await stopSessionServer(server);
+		} finally {
+			spawned?.kill();
+			rmSync(root, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 300,
+			});
+		}
+	};
 	try {
+		const { agentDir, project, runsDir, sessionsDir } = prepareDirs(root);
+		spawned = spawnSessionServer(server);
 		const socket = await waitForSessionServer(server);
 		const endpoint = socketEndpoint(socket);
 		transport = createTransport(endpoint);
@@ -85,7 +102,7 @@ export async function startE2e(): Promise<E2e> {
 				},
 			]),
 		) as unknown as HerdrClient;
-		service = createRunService({
+		const service = createRunService({
 			client: recorded,
 			child: createPiChild(),
 			runsDir,
@@ -123,40 +140,20 @@ export async function startE2e(): Promise<E2e> {
 			},
 			async teardown() {
 				try {
-					await active.service.closeChildren();
-				} catch {
-					// 清理失败不阻止停服务器。
-				}
-				await sleep(500);
-				active.client.close();
-				transport?.close();
-				await stopSessionServer(server);
-				spawned.kill();
-				if (process.env.PI_E2E_KEEP === "1") {
-					return;
-				}
-				// Windows 上子进程句柄释放有延迟。
-				for (let attempt = 0; attempt < 5; attempt++) {
-					try {
-						rmSync(root, { recursive: true, force: true });
-						return;
-					} catch {
-						await sleep(500);
-					}
+					const { failed } = await active.service.closeChildren();
+					if (failed.length)
+						throw new Error(`Failed to close panes: ${JSON.stringify(failed)}`);
+				} finally {
+					await cleanup();
 				}
 			},
 		};
 	} catch (error) {
-		client?.close();
-		transport?.close();
-		await stopSessionServer(server);
-		spawned.kill();
-		rmSync(root, { recursive: true, force: true });
+		await cleanup();
 		throw error;
 	}
 }
 
-/** 文件被跳过时连 beforeAll 都不跑。 */
 export function useE2e(): () => E2e {
 	let current: E2e | undefined;
 	beforeAll(async () => {

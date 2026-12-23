@@ -58,7 +58,7 @@ export function run(
 export function cleanEnv(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
 	for (const [key, value] of Object.entries(process.env)) {
-		if (!key.startsWith("HERDR_")) {
+		if (!key.startsWith("HERDR_") && !key.startsWith("PI_SUBAGENT_")) {
 			env[key] = value;
 		}
 	}

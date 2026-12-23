@@ -1,7 +1,7 @@
 /**
  * 出站 HTTP 唯一出口：超时、UA、AbortSignal、错误归一化。
  * 代理不在这里：出站请求走宿主（pi）的全局 fetch 与它装好的 dispatcher，
- * 代理配置从 pi settings 的 httpProxy 或 HTTP(S)_PROXY 环境变量来（DEC-0015）。
+ * 代理配置从 pi settings 的 httpProxy 或 HTTP(S)_PROXY 环境变量来。
  * 不认 provider 语义；入口 URL 的 SSRF 校验由调用方在抓取前完成，
  * 本模块只对重定向的每一跳目标调用 `assertPublicUrl`。
  */
@@ -202,7 +202,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
 			try {
 				response = await send(current, {
 					method,
-					headers,
+					headers: { ...headers },
 					body,
 					signal,
 					redirect: "manual",
@@ -218,7 +218,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
 
 			await response.body?.cancel().catch(() => undefined); // 尽力释放连接，失败不影响重定向
 			const next = redirectTarget(current, location);
-			if (next.origin !== current.origin) dropSensitiveHeaders(headers);
+			const crossOrigin = next.origin !== current.origin;
 			if (
 				response.status === 303 ||
 				((response.status === 301 || response.status === 302) &&
@@ -227,6 +227,18 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
 			) {
 				method = "GET";
 				body = undefined;
+				for (const key of Object.keys(headers)) {
+					if (key.toLowerCase().startsWith("content-")) delete headers[key];
+				}
+			}
+			if (crossOrigin) {
+				if (body !== undefined)
+					throw new HttpError(
+						"redirect",
+						current.href,
+						"Refusing to forward a request body to another origin",
+					);
+				dropSensitiveHeaders(headers);
 			}
 			current = next;
 		}
@@ -386,12 +398,13 @@ function describeCause(cause: unknown): string {
 /**
  * 认证头按名字族判定：枚举具体头名会在下一家 provider 再漏（brave 用的是 `x-subscription-token`）；
  * 跨 origin 时多摘一个非认证头无害，漏摘 key 才是事故，所以宁可放宽。
- * 只收本仓库真的会发出去的凭据头——cookie / proxy-authorization 没有调用点，不进表。
  */
 function isSensitiveHeader(name: string): boolean {
 	const lower = name.toLowerCase();
 	return (
 		lower === "authorization" ||
+		lower === "cookie" ||
+		lower === "proxy-authorization" ||
 		lower.endsWith("token") ||
 		lower.endsWith("api-key") ||
 		lower.endsWith("api_key") ||

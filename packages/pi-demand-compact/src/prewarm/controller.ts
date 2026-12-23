@@ -1,13 +1,10 @@
 import {
 	buildTailInstruction,
-	groupsForPages,
 	renderPageList,
 	renderToolList,
-	toolHintsFor,
 	withTailInstruction,
 } from "../directory/index.ts";
-import { type PreparedToolFile, pad } from "../pages/index.ts";
-import { assemble } from "./assemble.ts";
+import { buildArchive, combinedUsage } from "./archive.ts";
 import {
 	abortableSleep,
 	isAbort,
@@ -15,8 +12,8 @@ import {
 	streamDirectory,
 	textOf,
 } from "./attempt.ts";
-import { pageBounds, pageEvidence } from "./evidence.ts";
-import { constraintsOf, workingMemory } from "./memory.ts";
+import { pageBounds } from "./evidence.ts";
+import { constraintsOf } from "./memory.ts";
 import type {
 	PrewarmJob,
 	PrewarmOptions,
@@ -38,14 +35,6 @@ type BranchState = { readonly key: string } & (
 	  }
 	| { readonly pending?: never; readonly result: PrewarmOutcome }
 );
-
-function uniqueToolFiles(
-	files: readonly PreparedToolFile[],
-): PreparedToolFile[] {
-	const byKey = new Map<string, PreparedToolFile>();
-	for (const file of files) byKey.set(file.relPath, file);
-	return [...byKey.values()];
-}
 
 export class PrewarmController {
 	private readonly options: PrewarmOptions;
@@ -195,95 +184,14 @@ export class PrewarmController {
 			this.options.sleep ?? abortableSleep,
 		);
 		const text = textOf(assistant);
-
-		const parsedToolHints = toolHintsFor(
-			tools.map((item) => item.listEntry.id),
-			text,
-			maxPointerChars,
-		);
-		const toolHints: Record<string, string> = {};
-		for (const item of tools) {
-			const hint = parsedToolHints.get(item.listEntry.id);
-			if (hint) toolHints[item.key] = hint;
-		}
-		const newPages =
-			parsedToolHints.size && job.applyToolHints
-				? await job.applyToolHints(toolHints)
-				: job.pages;
-		const pages = [...retained, ...newPages];
-		const entries = pages.map(({ entry }) => entry);
-		const missed = new Set<number>();
-		const groups = groupsForPages(
-			pages.map(({ entry, hint }) => ({ ...entry, hint })),
-			text,
-			maxPointerChars,
-			(index) => {
-				missed.add(index);
-				const page = pages[index];
-				return (
-					page &&
-					pageEvidence(page.page, maxPointerChars, page.entry.anchors.at(-1))
-				);
-			},
-		);
-		const { indexes, ...directory } = await assemble(job, groups);
-
-		const pending = [
-			...(job.previous.pending?.pages ?? []),
-			...pages.map((page, i) =>
-				missed.has(i) && i >= retained.length
-					? page
-					: { ...page, hint: groups[i]?.topic },
-			),
-		];
-		const { memory, overBudget, memoryFields } = workingMemory(
-			text,
-			memoryTokens,
-			job.previous.memory,
-			pending.flatMap(({ entry }) =>
-				entry.anchors.map((text) => `p${pad(entry.number)}: ${text}`),
-			),
-			job.lastChange,
-		);
-		const pendingTools = uniqueToolFiles([
-			...(job.previous.pending?.tools ?? []),
-			...(job.coldToolFiles ?? []),
-		]);
-		const toolFiles = [
-			...new Set([
-				...(job.previous.toolFiles ?? []),
-				...pendingTools.map((tool) => tool.relPath),
-				...(job.referencedToolKeys ?? []),
-			]),
-		];
-		const coveredTo = pending.reduce(
-			(max, { entry }) => Math.max(max, entry.to),
-			0,
-		);
+		const archive = await buildArchive(job, text);
 		return {
-			directory: {
-				...directory,
-				memory,
-				pages: [...job.previous.pages, ...entries],
-				...(toolFiles.length > 0 ? { toolFiles } : {}),
-			},
-			commit: {
-				pages: pending,
-				target: job.target,
-				...(pendingTools.length > 0 ? { tools: pendingTools } : {}),
-				indexes,
-			},
-			coveredTo,
-			usage: assistant.usage,
+			...archive,
+			usage: combinedUsage(job.priorUsage, assistant.usage),
 			stats: {
-				pages: requested.length,
-				pageHits: requested.length - missed.size,
-				tools: tools.length,
-				toolHits: parsedToolHints.size,
-				overBudget,
+				...archive.stats,
 				stopReason: assistant.stopReason,
 				hasText: /\S/.test(text),
-				memoryFields,
 			},
 		};
 	}

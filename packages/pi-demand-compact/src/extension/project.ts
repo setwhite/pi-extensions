@@ -13,14 +13,21 @@ import { extractOversizedInputs, extractToolTarget } from "./tools.ts";
 import type { AgentMessage, State, ViewEntry } from "./types.ts";
 
 /** 一次事件只取一次分支，按叶子缓存投影，避免单轮内反复全量扫描。 */
-export function snapshot(ctx: ExtensionContext, config: Config, state?: State) {
-	const usage = ctx.getContextUsage();
+export function snapshot(
+	ctx: ExtensionContext,
+	config: Config,
+	state?: State,
+	usage = ctx.getContextUsage(),
+) {
 	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
 	if (contextWindow === undefined || contextWindow <= 0) return undefined;
 
 	const branch = ctx.sessionManager.getBranch();
 	const projection = ctx.sessionManager.buildSessionProjection();
 	const root = branch[0]?.id;
+	const revision = branch.findLast(
+		(entry) => entry.type === "context_edit" || entry.type === "compaction",
+	)?.id;
 	const leaf = branch.at(-1)?.id;
 	const cached = state?.projectionCache;
 	const hit =
@@ -32,7 +39,7 @@ export function snapshot(ctx: ExtensionContext, config: Config, state?: State) {
 	const { entries, missingSources } = hit
 		? cached
 		: project(branch, projection, config);
-	if (state && !hit) {
+	if (state && !hit && missingSources === 0) {
 		state.projectionCache = {
 			rootId: root,
 			leafId: leaf,
@@ -42,13 +49,14 @@ export function snapshot(ctx: ExtensionContext, config: Config, state?: State) {
 			missingSources,
 		};
 	}
-	if (!hit && missingSources > 0) {
+	if (missingSources > 0) {
 		log(
 			ctx,
 			config,
 			"debug",
 			`projection entries skipped for missing branch index: ${missingSources}`,
 		);
+		return undefined;
 	}
 	return {
 		config,
@@ -60,7 +68,7 @@ export function snapshot(ctx: ExtensionContext, config: Config, state?: State) {
 		key:
 			root === undefined
 				? undefined
-				: `${ctx.sessionManager.getSessionId()}:${root}`,
+				: `${ctx.sessionManager.getSessionId()}:${root}:${revision ?? ""}`,
 	};
 }
 

@@ -22,6 +22,7 @@ export async function steer(
 	id: string,
 	message: string,
 ): Promise<SteerResult> {
+	if (state.stopped) throw new ToolError("cancelled", "session has ended");
 	const record = state.runs.get(id);
 	if (record === undefined) {
 		throw new ToolError("unknown_id", `no run named "${id}" in this session`);
@@ -99,7 +100,8 @@ export async function steer(
 		throw new ToolError("steer_failed", errorText(error));
 	}
 	transition(record, "running");
-	await persist(state, record);
-	watch(state, record);
+	const owned = await persist(state, record);
+	if (stale()) return { id, status: record.status };
+	if (owned) watch(state, record);
 	return { id, status: "running" };
 }

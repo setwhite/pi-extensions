@@ -28,7 +28,7 @@ export interface ChildResult {
 export interface Envelope {
 	id: string;
 	status: RunStatus;
-	/** 投递身份：同一次 run 的同一份结果只投一次（DEC-0077）。不渲染进模型面。 */
+	/** 投递身份：同一次 run 的同一份结果只投一次。不渲染进模型面。 */
 	runKey?: string;
 	seq?: number;
 	summary?: string;
@@ -49,26 +49,21 @@ export async function readChildResult(
 	let raw: string;
 	try {
 		raw = await readFile(resultPath(runDir), "utf8");
-	} catch {
-		return undefined;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+		throw error;
 	}
-	try {
-		const parsed = JSON.parse(raw) as Partial<ChildResult>;
-		if (
-			typeof parsed.seq !== "number" ||
-			Number.isInteger(parsed.seq) === false
-		) {
-			return undefined;
-		}
-		if (
-			parsed.state !== "turn_end" &&
+	const parsed: Partial<ChildResult> | null = JSON.parse(raw);
+	if (
+		!parsed ||
+		typeof parsed.seq !== "number" ||
+		!Number.isSafeInteger(parsed.seq) ||
+		parsed.seq < 1 ||
+		(parsed.state !== "turn_end" &&
 			parsed.state !== "needs_input" &&
-			parsed.state !== "error"
-		) {
-			return undefined;
-		}
-		return parsed as ChildResult;
-	} catch {
-		return undefined;
-	}
+			parsed.state !== "error") ||
+		(parsed.text !== undefined && typeof parsed.text !== "string")
+	)
+		throw new Error("invalid result.json");
+	return parsed as ChildResult;
 }

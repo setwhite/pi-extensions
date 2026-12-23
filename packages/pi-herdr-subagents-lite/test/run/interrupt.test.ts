@@ -7,6 +7,24 @@ afterEach(async () => {
 });
 
 describe("interrupt fallback", () => {
+	it("never resends instructions into the original busy pane if close failed", async () => {
+		const { service, fake, batches } = setupRun({
+			interruptGraceMs: 30,
+			wrapClient: (client) => ({
+				...client,
+				async closePane() {
+					throw new Error("busy");
+				},
+			}),
+		});
+		await service.spawn({ id: "alpha", objective: "x" });
+		fake.setAgentStatus("working");
+		await service.steer("alpha", "must not deliver");
+		await vi.waitFor(() => expect(batches[0]?.[0]?.status).toBe("failed"));
+		expect(fake.prompts).toHaveLength(1);
+		expect(fake.tabs).toHaveLength(1);
+		service.shutdown();
+	});
 	it("reopens the pane from the watch loop when a busy child ignores esc past the grace", async () => {
 		const { service, fake, problems } = setupRun({
 			interruptGraceMs: 30,

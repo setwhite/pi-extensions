@@ -32,6 +32,7 @@
     "check:imports": "node ../../scripts/check-imports.mjs",
     "check": "pnpm lint && pnpm check:imports && pnpm typecheck && pnpm test",
     "test": "vitest run",
+    "test:e2e": "vitest run --config ../../scripts/vitest.live.mjs",
     "typecheck": "tsc --noEmit"
   },
   "files": [

@@ -7,8 +7,10 @@ import { createFetchTool, createSearchTool } from "../tools/index.ts";
 import { activateDeferred } from "./activate.ts";
 import { cleanupSpill } from "./spill.ts";
 
-export function createExtension(pi: ExtensionAPI): void {
-	const config = loadConfig({ agentDir: getAgentDir() });
+export function createExtension(
+	pi: ExtensionAPI,
+	config = loadConfig({ agentDir: getAgentDir() }),
+): void {
 	const deferred = config.activation === "deferred";
 
 	if (config.context.spillToFile) cleanupSpill(config.spillRoot);

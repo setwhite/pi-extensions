@@ -81,7 +81,7 @@ async function removeByWorkspace(
 		record.worktree = undefined;
 		return "removed";
 	} catch (error) {
-		// workspace 被 herdr 自己收掉了：只剩磁盘 checkout，改走 git（research/0010 的事实一）。
+		// workspace 被 herdr 自己收掉了：只剩磁盘 checkout，改走 git。
 		if (error instanceof HerdrError && error.code === "workspace_not_found") {
 			return await removeFromDisk(state, record);
 		}

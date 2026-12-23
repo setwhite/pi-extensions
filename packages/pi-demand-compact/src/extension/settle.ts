@@ -5,18 +5,19 @@ import type {
 	TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import { reachedWatermark } from "../plan/index.ts";
-import type { CompactionInput, PrewarmWait } from "../prewarm/index.ts";
+import type { CompactionInput } from "../prewarm/index.ts";
 import { commitArtifact } from "./artifact.ts";
 import { fromPrepared } from "./details.ts";
 import { preflight } from "./preflight.ts";
 import {
 	discardPrewarm,
+	prewarmThreshold,
 	reportPrewarm,
 	triggerPrewarm,
 	waitForCoverage,
 } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
-import { log, notifyProgress } from "./status.ts";
+import { log } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export async function settle(
@@ -43,10 +44,19 @@ export async function settle(
 			? AbortSignal.any([escapeSignal, hostSignal])
 			: (escapeSignal ?? hostSignal);
 
-	const current = snapshot(ctx, config, state);
+	const usage = ctx.getContextUsage();
+	if (
+		usage?.tokens != null &&
+		usage.tokens < prewarmThreshold(config, usage.contextWindow)
+	)
+		return;
+	const current = snapshot(ctx, config, state, usage);
 	if (!current) return undefined;
 	if (!reachedWatermark(config, current.contextWindow, current.history)) {
-		if (event.type === "turn_end")
+		if (
+			event.type === "turn_end" &&
+			current.history >= prewarmThreshold(config, current.contextWindow)
+		)
 			await triggerPrewarm(state, ctx, event, options, current);
 		return undefined;
 	}
@@ -54,56 +64,40 @@ export async function settle(
 		state.turnLeaf = ctx.sessionManager.getLeafId();
 
 	let artifact: CompactionInput | undefined;
-	let waited: PrewarmWait | undefined;
-	if (options.prepared && !signal?.aborted) {
-		artifact = fromPrepared(current, options.prepared(ctx));
-	} else if (!signal?.aborted && event.type === "turn_end") {
-		waited = await waitForCoverage(state, ctx, options, current, signal, event);
-		// 切换会话已清空本轮标记，旧请求不能作废新会话的预热。
-		if (state.turnLeaf === undefined) return undefined;
-	} else if (!signal?.aborted && current.key !== undefined) {
-		const { controller } = state;
-		const { key } = current;
-		if (controller?.hasInflight(key))
-			notifyProgress(
-				ctx,
-				escapeSignal
-					? "Waiting for archive… · Esc to skip"
-					: "Waiting for archive…",
-				config,
-			);
-
-		waited = controller
-			? await controller.wait(key, config.prewarm.waitMs, signal)
-			: { kind: "none" };
-		// 切换会话后，本次等待不能更新新会话的跳过次数。
-		if (controller !== state.controller) return undefined;
-		reportPrewarm(state, ctx);
-	}
-	if (waited?.kind === "ready") artifact = waited.artifact;
 	if (signal?.aborted) {
 		discardPrewarm(state);
-		state.skips += 1;
-		return undefined;
+		return;
+	}
+	if (options.prepared) {
+		artifact = fromPrepared(current, options.prepared(ctx));
+	} else if (event.type === "turn_end" || state.controller) {
+		const result = await waitForCoverage(
+			state,
+			ctx,
+			options,
+			current,
+			signal,
+			event.type === "turn_end"
+				? event
+				: { type: event.type, canSkip: !!escapeSignal },
+		);
+		if (result.kind === "aborted" || signal?.aborted) return;
+		if (result.kind === "ready") artifact = result.artifact;
 	}
 	if (!artifact) {
-		if (waited?.kind === "timeout")
-			log(ctx, config, "warn", "prewarm timed out; skipped compaction");
-		else if (waited?.kind === "none")
+		if (!options.prepared)
 			log(ctx, config, "warn", "no prewarmed directory; skipped compaction");
-		if (options.prepared === undefined) state.skips += 1;
-		return undefined;
+		return;
 	}
 	const checked = preflight(current, artifact);
 	if (checked.kind !== "ready") {
-		if (checked.kind === "skip") {
+		if (checked.kind === "skip")
 			log(ctx, config, "warn", `${checked.message}; skipped compaction`);
-			state.skips += 1;
-		}
-		return undefined;
+		return;
 	}
 	const compaction = await commitArtifact(state, ctx, checked);
-	if (!compaction) return undefined;
+	if (!compaction || signal?.aborted || state.config !== config)
+		return undefined;
 	// 宿主保存边界草稿时不发 session_compact。
 	state.projectionCache = undefined;
 	discardPrewarm(state);

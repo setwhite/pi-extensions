@@ -93,6 +93,16 @@ describe("htmlToText", () => {
 });
 
 describe("htmlExtractor", () => {
+	it("keeps code, indentation and entity literals in Markdown", async () => {
+		const body = "    Array<T> &amp; <script>sample</script>";
+		const stub = await startTrackedStubServer(() => ({
+			contentType: "text/markdown; charset=utf-8",
+			body,
+		}));
+		expect(
+			(await htmlExtractor.extract(stub.base, makeContext())).content,
+		).toBe(body);
+	});
 	it("通过 http 抓取并返回正文与标题", async () => {
 		const stub = await startTrackedStubServer(() => ({
 			contentType: "text/html; charset=utf-8",

@@ -34,6 +34,7 @@ export async function cleanupRuns(): Promise<void> {
 }
 
 export interface RunOptions {
+	cwd?: string;
 	maxConcurrent?: number;
 	interruptGraceMs?: number;
 	aggregateWindowMs?: number;
@@ -71,6 +72,7 @@ export function setupRun(options: RunOptions = {}): RunEnv {
 	const problems: string[] = [];
 	const persists = { count: 0 };
 	const service = createRunService({
+		cwd: options.cwd,
 		client: options.wrapClient?.(fake.client) ?? fake.client,
 		child: options.child ?? createPiChild(),
 		runsDir,

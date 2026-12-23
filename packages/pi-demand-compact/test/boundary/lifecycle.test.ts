@@ -48,7 +48,7 @@ describe("archive diagnostics", () => {
 			await read(join(pagesDir, "other", "branch", "index-001.md"));
 			await read(
 				toolPath(
-					{ ...target, sessionId: target.sessionId + "other" },
+					{ ...target, sessionId: `${target.sessionId}other` },
 					"bash",
 					"abcd1234",
 				),
@@ -80,11 +80,20 @@ describe("prewarm wiring", () => {
 		const stream = vi.fn(pendingAnswer);
 		const { manager, host, configPath, pagesDir } = await setup({
 			stream,
-			prewarm: { waitMs: 10 },
+			prewarm: { waitMs: 200 },
 		});
 		prewarmEntries(manager);
 		createWiring({ configPath })(host.api);
-		expect(await endTurn(host)).toEqual([undefined]);
+		const [draft] = await endTurn(host);
+		expect(draft).toMatchObject({
+			entries: [
+				{
+					type: "compaction",
+					summary: expect.stringContaining("## Pages"),
+					usage: undefined,
+				},
+			],
+		});
 		await host.fire("agent_end");
 		expect(
 			await host.fire("agent_before_settle", { outcome: "completed" }),
@@ -94,7 +103,7 @@ describe("prewarm wiring", () => {
 		).toHaveLength(1);
 		expect(stream).toHaveBeenCalledTimes(1);
 		expect(host.notifications).toHaveLength(1);
-		expect(existsSync(pagesDir)).toBe(false);
+		expect(existsSync(pagesDir)).toBe(true);
 		await host.fire("session_shutdown");
 	});
 
@@ -120,7 +129,7 @@ describe("prewarm wiring", () => {
 	);
 
 	it.each(["warn", "silent"] as const)(
-		"skips on prewarm timeout and respects the %s log level",
+		"uses local pages on prewarm timeout and respects the %s log level",
 		async (logLevel) => {
 			const { manager, host, configPath } = await setup({
 				stream: pendingAnswer,
@@ -136,7 +145,17 @@ describe("prewarm wiring", () => {
 				outcome: "completed",
 			});
 
-			expect(result).toEqual([undefined]);
+			expect(result).toMatchObject([
+				{
+					entries: [
+						{
+							type: "compaction",
+							details: { pages: [{ from: 1, to: 2 }] },
+							usage: undefined,
+						},
+					],
+				},
+			]);
 			expect(manager.getBranch().map((entry) => entry.id)).toEqual(before);
 			expect(host.notifications).toEqual(
 				logLevel === "warn"
@@ -144,7 +163,7 @@ describe("prewarm wiring", () => {
 							{
 								type: "warning",
 								message:
-									"pi-demand-compact: prewarm timed out; skipped compaction",
+									"pi-demand-compact: prewarm timed out; using local page index",
 							},
 						]
 					: [],
@@ -153,7 +172,7 @@ describe("prewarm wiring", () => {
 		},
 	);
 
-	it("skips once when Esc aborts the wait and still counts the skip", async () => {
+	it("respects Esc without blocking later native compaction", async () => {
 		const abort = new AbortController();
 		const { manager, host, configPath, pagesDir } = await setup({
 			signal: abort.signal,
@@ -183,7 +202,7 @@ describe("prewarm wiring", () => {
 			})) as [{ cancel?: boolean } | undefined];
 			cancels.push(result?.cancel);
 		}
-		expect(cancels).toEqual([true, true, undefined]);
+		expect(cancels).toEqual([undefined, undefined, undefined]);
 		await host.fire("session_shutdown", { reason: "quit" });
 	});
 
@@ -205,7 +224,7 @@ describe("prewarm wiring", () => {
 	});
 
 	it.each(["none", "switch", "tree", "fork"] as const)(
-		"keeps the native fallback skip budget after interruption: %s",
+		"lets native recovery run immediately after interruption: %s",
 		async (interruption) => {
 			const { manager, host, configPath } = await setup({
 				stream: pendingAnswer,
@@ -235,12 +254,7 @@ describe("prewarm wiring", () => {
 				results.push(result ?? {});
 			}
 
-			expect(results.map((result) => result.cancel)).toEqual([
-				true,
-				true,
-				true,
-				undefined,
-			]);
+			expect(results).toEqual(Array.from({ length: 4 }, () => ({})));
 		},
 	);
 
@@ -278,7 +292,7 @@ describe("prewarm wiring", () => {
 		expect(host.notifications).toEqual([]);
 	});
 
-	it("counts plan skips and eventually lets native compaction through", async () => {
+	it("never vetoes native compaction when the hot zone cannot fit", async () => {
 		const { manager, host, configPath, pagesDir } = await setup();
 		append(manager, [
 			{ kind: "user", tokens: 100 },
@@ -298,14 +312,7 @@ describe("prewarm wiring", () => {
 			results.push(result ?? {});
 		}
 
-		expect(results.map((result) => result.cancel)).toEqual([
-			true,
-			true,
-			true,
-			undefined,
-			undefined,
-			undefined,
-		]);
+		expect(results).toEqual(Array.from({ length: 6 }, () => ({})));
 	});
 
 	it("times out without a second request if manual compaction is waiting for a prewarm", async () => {
@@ -324,15 +331,22 @@ describe("prewarm wiring", () => {
 			preparation: { tokensBefore: 1_500 },
 		});
 
-		expect(result).toEqual([{ cancel: true }]);
+		expect(result).toMatchObject([
+			{
+				compaction: {
+					details: { pages: [{ from: 1, to: 2 }] },
+					usage: undefined,
+				},
+			},
+		]);
 		expect(stream).toHaveBeenCalledTimes(1);
 		expect(host.notifications).toEqual([
 			{
 				type: "warning",
-				message: "pi-demand-compact: prewarm timed out; skipped compaction",
+				message: "pi-demand-compact: prewarm timed out; using local page index",
 			},
 		]);
-		expect(existsSync(pagesDir)).toBe(false);
+		expect(existsSync(pagesDir)).toBe(true);
 		await host.fire("session_shutdown", { reason: "quit" });
 	});
 

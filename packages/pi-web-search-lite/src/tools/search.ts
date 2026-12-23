@@ -10,6 +10,7 @@ import {
 	type SearchProvider,
 	type SearchResult,
 } from "../providers/index.ts";
+import { assertPublicUrl, SsrfError } from "../ssrf/index.ts";
 import { renderSearchCall, renderSearchResult } from "./render.ts";
 import {
 	type AgentToolResult,
@@ -49,6 +50,27 @@ export function clampMaxResults(
 	return Math.min(Math.max(1, value), config.search.maxResultsLimit);
 }
 
+// Use the fetch policy for citations, retain ranking and the original URL.
+function distinctSources(items: SearchResult[], limit: number): SearchResult[] {
+	const seen = new Set<string>();
+	const results: SearchResult[] = [];
+	for (const item of items) {
+		let url: URL;
+		try {
+			url = assertPublicUrl(item.url);
+		} catch (error) {
+			if (error instanceof SsrfError) continue;
+			throw error;
+		}
+		url.hash = "";
+		if (seen.has(url.href)) continue;
+		seen.add(url.href);
+		results.push(item);
+		if (results.length === limit) break;
+	}
+	return results;
+}
+
 export async function executeSearch(
 	config: ResolvedConfig,
 	params: SearchParams,
@@ -56,6 +78,9 @@ export async function executeSearch(
 	overrides: SearchOverrides = {},
 	sessionId?: string,
 ): Promise<AgentToolResult<SearchDetails>> {
+	signal?.throwIfAborted();
+	const query = params.query.trim();
+	if (!query) throw new Error("Search query must not be empty");
 	const providerId = resolveProviderId(config.provider);
 	const apiKey = resolveApiKey(providerId, config.apiKeys);
 	const http =
@@ -68,13 +93,11 @@ export async function executeSearch(
 		overrides.provider ?? createSearchProvider(providerId, { http, apiKey });
 	const maxResults = clampMaxResults(params.max_results, config);
 
-	const results = await provider.search({
-		query: params.query,
-		maxResults,
-		signal,
-	});
+	const sources = await provider.search({ query, maxResults, signal });
+	signal?.throwIfAborted();
+	const results = distinctSources(sources, maxResults);
 
-	const header = `web_search: ${results.length} results (provider: ${providerId}, max_results: ${maxResults})`;
+	const header = `${config.tools.web_search.name}: ${results.length} results (provider: ${providerId}, max_results: ${maxResults})`;
 	const body =
 		results.length === 0
 			? "No results returned."
@@ -96,7 +119,7 @@ export async function executeSearch(
 	});
 	return buildToolResult(envelope.content, {
 		provider: providerId,
-		query: params.query,
+		query,
 		count: results.length,
 		results,
 		truncated: envelope.truncated,

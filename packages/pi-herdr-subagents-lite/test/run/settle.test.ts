@@ -9,6 +9,26 @@ afterEach(async () => {
 });
 
 describe("settle", () => {
+	it("fails a malformed result immediately and releases the concurrency slot", async () => {
+		const { service, fake, batches } = setupRun({ maxConcurrent: 1 });
+		const { runDir } = await service.spawn({ id: "bad", objective: "x" });
+		await writeResult(runDir, {
+			seq: 1,
+			state: "turn_end",
+			text: { bad: true },
+		});
+		fake.resolveWait("idle");
+		await vi.waitFor(() =>
+			expect(batches[0]?.[0]).toMatchObject({
+				status: "failed",
+				summary: expect.stringContaining("invalid result.json"),
+			}),
+		);
+		await expect(
+			service.spawn({ id: "next", objective: "x" }),
+		).resolves.toMatchObject({ status: "running" });
+		service.shutdown();
+	});
 	it("delivers the child summary and closes the pane", async () => {
 		const { service, fake, batches } = setupRun();
 		const { runDir } = await service.spawn({ id: "alpha", objective: "x" });
@@ -25,11 +45,11 @@ describe("settle", () => {
 		expect(batches[0]?.[0]).toEqual({
 			id: "alpha",
 			status: "done",
-			// 投递身份：runKey + seq + status，outbox 按它去重（DEC-0077）。
+			// 投递身份：runKey + seq + status，outbox 按它去重。
 			runKey: expect.stringMatching(/^\d{13}-[a-z0-9]{8}-alpha$/),
 			seq: 1,
 			summary: "finished the job",
-			// 非空回复始终带本回合 output 文件指针，短回复也一样（DEC-0082）。
+			// 非空回复始终带本回合 output 文件指针，短回复也一样。
 			paths: { output: join(runDir, "output-1.md") },
 		});
 		expect(fake.closedPanes).toEqual(["w1:p1"]);

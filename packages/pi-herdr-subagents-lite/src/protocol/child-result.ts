@@ -27,17 +27,14 @@ async function readQuestions(
 	let raw: string;
 	try {
 		raw = await readFile(questionsPath(runDir), "utf8");
-	} catch {
-		return undefined;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+		throw error;
 	}
-	try {
-		const parsed = JSON.parse(raw) as unknown;
-		return Array.isArray(parsed) && parsed.length > 0
-			? (parsed as ChildQuestion[])
-			: undefined;
-	} catch {
-		return undefined;
-	}
+	const parsed: unknown = JSON.parse(raw);
+	if (!Array.isArray(parsed) || !parsed.length)
+		throw new Error("invalid questions.json");
+	return parsed;
 }
 
 /**

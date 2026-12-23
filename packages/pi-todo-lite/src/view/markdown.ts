@@ -1,11 +1,14 @@
-import type { Task } from "../plan/index.ts";
+import type { Status, Task } from "../plan/index.ts";
+
+const MARKS: Record<Status, string> = {
+	pending: " ",
+	in_progress: "-",
+	completed: "x",
+};
 
 export function toMarkdown(tasks: readonly Task[]): string {
 	return tasks
-		.map(
-			(task) =>
-				`- [${task.status === "completed" ? "x" : " "}] ${task.content}`,
-		)
+		.map((task) => `- [${MARKS[task.status]}] ${task.content}`)
 		.join("\n");
 }
 
@@ -21,7 +24,12 @@ export function parseChecklist(text: string): Task[] {
 		const mark = match[1];
 		tasks.push({
 			content,
-			status: mark === "x" || mark === "X" ? "completed" : "pending",
+			status:
+				mark?.toLowerCase() === MARKS.completed
+					? "completed"
+					: mark === MARKS.in_progress
+						? "in_progress"
+						: "pending",
 		});
 	}
 	return tasks;

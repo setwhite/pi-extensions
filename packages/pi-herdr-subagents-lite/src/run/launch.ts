@@ -1,3 +1,4 @@
+import { closePaneOf } from "./pane.ts";
 import { type RunRecord, type RunState, transition } from "./state.ts";
 import { reclaimWorktree } from "./worktree.ts";
 
@@ -20,13 +21,14 @@ export async function prepareWorktree(
 	await state.client.closePane(created.paneId);
 }
 
-/** spawn 半路失败：回滚 worktree 并关 pane、丢掉记录，别留半截 run 占槽。 */
+/** 只回收未投递的工作树。投递后可能已经有改动，保留句柄供用户显式清理。 */
 export async function rollback(
 	state: RunState,
 	record: RunRecord,
+	prompted: boolean,
 ): Promise<void> {
 	transition(record, "cancelled");
-	// 同 stop：删 worktree 必须排在关 pane 之前，否则 workspace 先被 herdr 收掉。
-	await reclaimWorktree(state, record);
-	state.runs.delete(record.id);
+	if (prompted) await closePaneOf(state, record);
+	else await reclaimWorktree(state, record);
+	if (!record.worktree && !record.paneId) state.runs.delete(record.id);
 }

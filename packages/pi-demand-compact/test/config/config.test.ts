@@ -66,12 +66,11 @@ describe("loadConfig", () => {
 				leadTokens: 32_768,
 				retries: 3,
 				backoffMs: 2_000,
-				waitMs: 180_000,
+				waitMs: 30_000,
 			},
 			compaction: {
 				takeoverAuto: true,
 				takeoverManual: true,
-				maxSkips: 3,
 			},
 			prompt: {
 				prewarm: expect.stringContaining("bounds"),

@@ -80,7 +80,6 @@ export type State = {
 	readyNotice?: number;
 	/** 本轮到线时的叶子。确认草稿落盘，并避免收尾再等同一次预热。 */
 	turnLeaf?: string | null;
-	skips: number;
 };
 
 export type ViewEntry = PlanEntry & {

@@ -192,6 +192,7 @@ describe("注册", () => {
 		const tool = firstTool(tools);
 		expect(tool.name).toBe("ask");
 		expect(tool.exposure).toBe("model-only");
+		expect(tool).toMatchObject({ executionMode: "sequential" });
 		expect(tool.description).not.toContain("tool-name");
 		for (const guideline of tool.promptGuidelines ?? []) {
 			expect(guideline).toMatch(/^ask: /);

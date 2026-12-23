@@ -1618,6 +1618,47 @@ describe("index：/todos export（T9）", () => {
 });
 
 describe("index：/todos import（T10）", () => {
+	it("导入与模型写入共用进行中限制，空文档不创建快照", async () => {
+		useConfig({ plan: { requireSingleInProgress: true } });
+		const cwd = makeTempDir("cwd");
+		const h = harness({ cwd });
+		piTodo(h.api);
+		writeFileSync(join(cwd, "many.md"), "- [-] A\n- [-] B");
+		writeFileSync(join(cwd, "empty.md"), "# Nothing here");
+		await h.run("import many.md");
+		expect(h.notes.at(-1)?.message).toContain("2 tasks are in_progress");
+		await h.run("import empty.md");
+		expect(h.notes.at(-1)?.type).toBe("warning");
+		expect(h.entries).toEqual([]);
+	});
+	it("同一份计划只写一次，模型已看过时不重复注入", async () => {
+		useConfig();
+		const h = harness();
+		piTodo(h.api);
+		const input = { tasks: [{ content: "Review", status: "in_progress" }] };
+		const result = await callTool(h, input);
+		await callTool(h, input);
+		expect(h.entries).toHaveLength(1);
+		const context = h.handlers.get("context")?.[0];
+		const user = { role: "user", content: "Continue" };
+		expect(context?.({ messages: [user] }, h.ctx)).toMatchObject({
+			messages: [
+				{ role: "custom", content: expect.stringContaining("[-] Review") },
+				user,
+			],
+		});
+		expect(
+			context?.(
+				{
+					messages: [
+						{ role: "toolResult", toolName: "todo", content: result.content },
+						user,
+					],
+				},
+				h.ctx,
+			),
+		).toBeUndefined();
+	});
 	it("T9 的产物原样读回：条数与状态一致，落账并重画", async () => {
 		useConfig();
 		const cwd = makeTempDir("cwd");

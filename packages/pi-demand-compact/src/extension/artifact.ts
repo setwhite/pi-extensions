@@ -24,7 +24,6 @@ export async function commitArtifact(
 		if (commit && snapshot.config.pages.retentionDays > 0) {
 			await cleanupExpired(ctx, snapshot.config, commit.target, details);
 		}
-		state.skips = 0;
 		return {
 			summary: ready.summary,
 			firstKeptEntryId: plan.firstKeptEntryId,

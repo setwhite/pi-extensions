@@ -30,9 +30,9 @@ export const DEFAULTS: Config = {
 		leadTokens: 32_768,
 		retries: 3,
 		backoffMs: 2_000,
-		waitMs: 180_000,
+		waitMs: 30_000,
 	},
-	compaction: { takeoverAuto: true, takeoverManual: true, maxSkips: 3 },
+	compaction: { takeoverAuto: true, takeoverManual: true },
 	prompt: {
 		prewarm:
 			"Use bounds to locate evidence. Name the subject and key decision, result or blocker.",

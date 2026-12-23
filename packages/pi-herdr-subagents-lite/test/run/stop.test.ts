@@ -6,6 +6,39 @@ afterEach(async () => {
 });
 
 describe("stop", () => {
+	it("closes independent panes without head-of-line blocking and retries failed closes", async () => {
+		let fail = true;
+		const { service, fake } = setupRun({
+			wrapClient: (client) => ({
+				...client,
+				async closePane(id) {
+					if (id === "w1:p2" && fail) {
+						fail = false;
+						throw new Error("offline");
+					}
+					await client.closePane(id);
+				},
+			}),
+		});
+		for (const id of ["a", "b", "c"])
+			await service.spawn({ id, objective: "x" });
+		const release = fake.holdNext("closePane");
+		const closing = service.closeChildren();
+		try {
+			await vi.waitFor(() => expect(fake.closedPanes).toEqual(["w1:p3"]));
+		} finally {
+			release();
+		}
+		expect((await closing).failed).toEqual([{ id: "b", reason: "offline" }]);
+		expect((await service.closeChildren()).failed).toEqual([]);
+		expect(fake.closedPanes).toEqual(["w1:p3", "w1:p1", "w1:p2"]);
+		await expect(
+			service.spawn({ id: "late", objective: "x" }),
+		).rejects.toMatchObject({ code: "cancelled" });
+		await expect(service.steer("a", "late")).rejects.toMatchObject({
+			code: "cancelled",
+		});
+	});
 	it("closes the pane once and stays idempotent", async () => {
 		const { service, fake } = setupRun();
 		await service.spawn({ id: "alpha", objective: "x" });
@@ -75,7 +108,7 @@ describe("stop", () => {
 			worktreeCleanup: "removed",
 		});
 		expect(fake.removedWorktrees).toEqual(["w9"]);
-		// research/0010：先删 worktree，再关 pane —— 关掉 workspace 最后一个 pane 会连 workspace 一起销毁。
+		// 先删 worktree，再关 pane。 关掉 workspace 最后一个 pane 会连 workspace 一起销毁。
 		expect(fake.calls.indexOf("removeWorktree")).toBeLessThan(
 			fake.calls.lastIndexOf("closePane"),
 		);

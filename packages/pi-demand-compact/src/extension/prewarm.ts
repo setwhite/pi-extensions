@@ -5,8 +5,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { coldCutIndex, effectiveWatermark } from "../plan/index.ts";
 import {
+	buildArchive,
+	type CompactionInput,
 	type PreviousDirectory,
 	PrewarmController,
+	type PrewarmJob,
+	type PrewarmResult,
 	type PrewarmWait,
 } from "../prewarm/index.ts";
 import { prewarmDirectory } from "./details.ts";
@@ -92,87 +96,121 @@ export async function triggerPrewarm(
 	if (!current.key || signal?.aborted || options.prepared || !messages.length)
 		return;
 
-	const { contextWindow, history } = current;
-	const watermark = effectiveWatermark(config, contextWindow);
-	const rawLead =
-		config.prewarm.leadTokens > 0
-			? config.prewarm.leadTokens
-			: config.hotZone.tokens;
-	const lead = Math.min(rawLead, Math.floor(watermark / 2));
-	if (history < watermark - lead) return;
-
-	const preparing = await startPrewarm(
-		state,
+	const controller = ensureController(state, ctx, options);
+	if (controller.hasInflight(current.key)) return;
+	const job = await prepareJob({
 		ctx,
 		options,
 		current,
-		signal,
+		base: controller.readyFor(current.key),
 		messages,
-	);
-	if (signal?.aborted) return;
+		background: true,
+	});
+	if (state.controller !== controller || signal?.aborted) return;
+	if (job) launch(state, controller, job, signal, true);
 	const progress: string[] = [];
 	if (state.readyNotice !== undefined) {
 		progress.push(`${pageCount(state.readyNotice)} ready`);
 		state.readyNotice = undefined;
 	}
-	if (preparing) {
-		const label =
-			preparing.tools > 0
-				? `${pageCount(preparing.pages)}, ${toolCount(preparing.tools)}`
-				: pageCount(preparing.pages);
+	if (job) {
+		const pages = pageCount(job.pages.length);
+		const label = job.tools?.length
+			? `${pages}, ${toolCount(job.tools.length)}`
+			: pages;
 		progress.push(`Preparing ${label}…`);
 	}
 	if (progress.length) notifyProgress(ctx, progress.join(" · "), config);
 }
 
-/** 到线和手动压缩都先等在途请求，再在同一截止时间内补齐新冷页。 */
+export function prewarmThreshold(
+	config: Snapshot["config"],
+	window: number,
+): number {
+	const watermark = effectiveWatermark(config, window);
+	const lead = config.prewarm.leadTokens || config.hotZone.tokens;
+	return watermark - Math.min(lead, Math.floor(watermark / 2));
+}
+
+type Coverage =
+	| { kind: "ready"; artifact: CompactionInput }
+	| { kind: "none" | "aborted" };
+
+// A single deadline covers both the running request and any newly cold pages.
+// On timeout, keep the actual transcripts searchable without inventing model usage.
 export async function waitForCoverage(
 	state: State,
 	ctx: ExtensionContext,
 	options: WiringOptions,
 	current: Snapshot,
 	signal: AbortSignal | undefined,
-	turn?: TurnEndEvent,
-): Promise<PrewarmWait> {
+	event?: TurnEndEvent | { type: "agent_before_settle"; canSkip: boolean },
+): Promise<Coverage> {
 	const { key, config } = current;
 	if (!key) return { kind: "none" };
 	const controller = ensureController(state, ctx, options);
+	const stale = () => state.controller !== controller || signal?.aborted;
 	const deadline = performance.now() + config.prewarm.waitMs;
 	let notified = false;
 	const wait = async (): Promise<PrewarmWait> => {
 		if (!notified && controller.hasInflight(key)) {
-			notifyProgress(
-				ctx,
-				turn && signal
-					? "Waiting for archive… · Esc to stop"
-					: "Waiting for archive…",
-				config,
-			);
+			const hint =
+				event?.type === "turn_end" && signal
+					? " · Esc to stop"
+					: event?.type === "agent_before_settle" && event.canSkip
+						? " · Esc to skip"
+						: "";
+			notifyProgress(ctx, `Waiting for archive…${hint}`, config);
 			notified = true;
 		}
-		const remaining = Math.max(0, deadline - performance.now());
-		const result = await controller.wait(key, remaining, signal);
-		if (state.controller !== controller) return { kind: "aborted" };
+		const result = await controller.wait(
+			key,
+			Math.max(0, deadline - performance.now()),
+			signal,
+		);
+		if (stale()) return { kind: "aborted" };
 		reportPrewarm(state, ctx);
 		return result;
 	};
 
-	if (controller.hasInflight(key)) {
-		const pending = await wait();
-		if (pending.kind !== "ready") return pending;
-	}
-	// 在途请求可能始于更早的 turn。沿用它的待写页，只为缺口再整理一次。
-	await startPrewarm(
-		state,
+	const pending = await wait();
+	if (stale() || pending.kind === "aborted") return { kind: "aborted" };
+	const messages =
+		event?.type === "turn_end" ? event.context.llmMessages : undefined;
+	const job = await prepareJob({
 		ctx,
 		options,
 		current,
-		signal,
-		turn?.context.llmMessages,
-	);
-	if (state.controller !== controller || signal?.aborted)
-		return { kind: "aborted" };
-	return wait();
+		base: controller.readyFor(key),
+		messages,
+	});
+	if (stale()) return { kind: "aborted" };
+	if (!job) {
+		const ready = controller.readyFor(key);
+		return ready ? { kind: "ready", artifact: ready } : { kind: "none" };
+	}
+	let reason = pending.kind;
+	if (
+		(pending.kind === "none" || pending.kind === "ready") &&
+		performance.now() < deadline
+	) {
+		launch(state, controller, job, signal, false);
+		const result = await wait();
+		if (stale() || result.kind === "aborted") return { kind: "aborted" };
+		if (result.kind === "ready") return result;
+		reason = result.kind;
+	}
+	controller.abortAll();
+	if (reason !== "failed")
+		log(ctx, config, "warn", "prewarm timed out; using local page index");
+	try {
+		const artifact = await buildArchive(job);
+		if (stale()) return { kind: "aborted" };
+		return { kind: "ready", artifact: { ...artifact, usage: job.priorUsage } };
+	} catch (error) {
+		log(ctx, config, "warn", `local archive failed: ${messageOf(error)}`);
+		return { kind: "none" };
+	}
 }
 
 // 只在尾页变化、补提示或合并未搬运的目录时重建。保留的页继续引用原工具文件。
@@ -201,42 +239,50 @@ function pageBatch(
 	};
 }
 
-async function startPrewarm(
-	state: State,
-	ctx: ExtensionContext,
-	options: WiringOptions,
-	current: Snapshot,
-	signal: AbortSignal | undefined,
-	turnMessages?: TurnEndEvent["context"]["llmMessages"],
-): Promise<{ pages: number; tools: number } | undefined> {
+async function prepareJob({
+	ctx,
+	options,
+	current,
+	base,
+	messages,
+	background,
+}: {
+	ctx: ExtensionContext;
+	options: WiringOptions;
+	current: Snapshot;
+	base?: PrewarmResult;
+	messages?: TurnEndEvent["context"]["llmMessages"];
+	background?: boolean;
+}): Promise<PrewarmJob | undefined> {
 	const { key, entries, branch, config } = current;
 	const model = ctx.model;
-	if (!key || !model || signal?.aborted) return;
+	if (!key || !model) return;
 	const cut = coldCutIndex(entries, config.hotZone.tokens);
-	const controller = ensureController(state, ctx, options);
-	if (controller.hasInflight(key)) return;
 	try {
-		const base = controller.readyFor(key);
 		const cold =
 			cut === undefined ? [] : uncoveredEntries(current, cut, base?.coveredTo);
 		if (!cold.length) return;
-		const messages = turnMessages ?? convertToLlm(current.messages);
+		// Coalesce small deltas during background work. Never defer them at commit.
+		if (
+			background &&
+			base &&
+			cold.reduce((sum, item) => sum + item.tokens, 0) <
+				Math.min(config.pages.minTokens, config.hotZone.tokens / 2)
+		)
+			return;
+		messages ??= convertToLlm(current.messages);
 		if (!messages.length) return;
 		cold.sort((a, b) => a.rawIndex - b.rawIndex);
 
 		const target = base?.commit.target ?? pageTarget(config, ctx, options);
 		const latest = prewarmDirectory(branch, base);
 		const planned = await planPrewarmPages(cold, latest, target, config);
-		if (
-			!planned.pages.length ||
-			signal?.aborted ||
-			state.controller !== controller
-		)
-			return;
+		if (!planned.pages.length) return;
 		const tools = collectPrewarmTools(cold, config);
 		const batch = pageBatch(branch, latest, planned);
-		const running = controller.start({
+		return {
 			key,
+			priorUsage: base?.usage,
 			messages,
 			model,
 			sessionId: target.sessionId,
@@ -246,20 +292,27 @@ async function startPrewarm(
 				?.confirmedChange,
 			target,
 			config,
-		});
-		void running.then((result) => {
-			if (state.controller !== controller || signal?.aborted) return;
-			if (result.kind === "ready") {
-				const { stats, usage } = result.artifact;
-				state.prewarmReport = { stats, usage };
-				if (turnMessages)
-					state.readyNotice = result.artifact.commit.pages.length;
-			} else if (result.kind === "failed") {
-				state.prewarmReport = result;
-			}
-		});
-		return { pages: batch.pages.length, tools: tools.length };
+		};
 	} catch (error) {
 		log(ctx, config, "warn", `prewarm setup failed: ${messageOf(error)}`);
 	}
+}
+
+function launch(
+	state: State,
+	controller: PrewarmController,
+	job: PrewarmJob,
+	signal: AbortSignal | undefined,
+	background: boolean,
+) {
+	void controller.start(job).then((result) => {
+		if (state.controller !== controller || signal?.aborted) return;
+		if (result.kind === "ready") {
+			const { stats, usage } = result.artifact;
+			state.prewarmReport = { stats, usage };
+			if (background) state.readyNotice = result.artifact.commit.pages.length;
+		} else if (result.kind === "failed") {
+			state.prewarmReport = result;
+		}
+	});
 }

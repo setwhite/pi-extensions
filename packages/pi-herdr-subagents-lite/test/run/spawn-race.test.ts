@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanupRuns, setupRun } from "../support/run-env.ts";
 
@@ -6,6 +7,32 @@ afterEach(async () => {
 });
 
 describe("spawn race", () => {
+	it("does not remove a worktree if the session ends during delivery", async () => {
+		const { service, fake } = setupRun();
+		const release = fake.holdNext("prompt");
+		const spawning = service.spawn({
+			id: "running",
+			objective: "x",
+			worktree: true,
+		});
+		await vi.waitFor(() => expect(fake.calls).toContain("prompt"));
+		service.shutdown();
+		release();
+		await expect(spawning).rejects.toMatchObject({ code: "cancelled" });
+		expect(fake.calls).not.toContain("removeWorktree");
+		expect(service.inspect("running")[0]?.status).toBe("cancelled");
+	});
+	it("uses the session directory for implicit and relative child paths", async () => {
+		const cwd = resolve("session");
+		const { service, fake } = setupRun({ cwd });
+		await service.spawn({ id: "one", objective: "x" });
+		await service.spawn({ id: "two", objective: "x", cwd: "nested" });
+		expect(fake.tabs.map((tab) => tab.cwd)).toEqual([
+			cwd,
+			resolve(cwd, "nested"),
+		]);
+		service.shutdown();
+	});
 	it("rolls back a spawn stopped while the tab is being created", async () => {
 		const { service, fake } = setupRun();
 		const release = fake.holdNext("createTab");

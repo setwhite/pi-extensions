@@ -33,17 +33,23 @@ export interface SearchProvider {
 	search(options: SearchOptions): Promise<SearchResult[]>;
 }
 
+function singleLine(value: unknown): string {
+	return typeof value === "string"
+		? value.replace(/[\s\p{Cc}]+/gu, " ").trim()
+		: "";
+}
+
 /** 统一映射：缺 title 用 url 顶替，snippet 折叠空白；缺 url 返回 undefined 由调用方丢弃。 */
 export function toSearchResult(raw: {
 	title?: string;
 	url?: string;
 	snippet?: string;
 }): SearchResult | undefined {
-	const url = raw.url?.trim();
+	const url = typeof raw.url === "string" ? raw.url.trim() : undefined;
 	if (!url) return undefined;
 	return {
-		title: raw.title?.trim() || url,
+		title: singleLine(raw.title) || url,
 		url,
-		snippet: (raw.snippet ?? "").replace(/\s+/g, " ").trim(),
+		snippet: singleLine(raw.snippet),
 	};
 }

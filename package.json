@@ -12,6 +12,7 @@
 		"check:docs": "node scripts/check-docs.mjs",
 		"typecheck": "pnpm -r --no-bail typecheck",
 		"test": "pnpm -r --no-bail test",
+		"test:e2e": "pnpm --filter pi-demand-compact --filter pi-ask-question-lite --filter pi-todo-lite --filter pi-web-search-lite --filter pi-herdr-subagents-lite --workspace-concurrency=1 --no-bail run test:e2e",
 		"check": "pnpm lint && pnpm check:imports && pnpm check:docs && pnpm typecheck && pnpm test"
 	}
 }

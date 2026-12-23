@@ -342,6 +342,47 @@ describe("补充说明", () => {
 });
 
 describe("自由输入", () => {
+	it("单选改为自定义后不再提交旧选项、预览和备注，改回选项也不会夹带自定义文本", () => {
+		const custom = apply(
+			pair(),
+			{ kind: "annotate" },
+			{ kind: "commitNote", text: "old" },
+			{ kind: "prevQuestion" },
+			{ kind: "down" },
+			{ kind: "down" },
+			{ kind: "confirm" },
+			{ kind: "commitCustom", text: "instead" },
+		);
+		expect(submitted(apply(custom, { kind: "submitEarly" })).answers).toEqual([
+			{ index: 0, question: "First", selected: [], custom: "instead" },
+		]);
+		const revised = apply(
+			custom,
+			{ kind: "prevQuestion" },
+			{ kind: "digit", value: 2 },
+			{ kind: "submitEarly" },
+		);
+		expect(submitted(revised).answers).toEqual([
+			{ index: 0, question: "First", selected: [1] },
+		]);
+	});
+
+	it("重开备注时保留取消前的修改，但提交仍使用已确认的版本", () => {
+		const draft = apply(
+			pair(),
+			{ kind: "annotate" },
+			{ kind: "commitNote", text: "saved" },
+			{ kind: "prevQuestion" },
+			{ kind: "annotate" },
+			{ kind: "cancelNote", text: "editing" },
+		);
+		expect(apply(draft, { kind: "annotate" }).phase).toMatchObject({
+			initial: "editing",
+		});
+		expect(
+			submitted(apply(draft, { kind: "submitEarly" })).answers[0]?.note,
+		).toBe("saved");
+	});
 	it("Enter 进编辑带出草稿，提交后和勾选并存", () => {
 		let session = createSession([question("Many", ["A", "B"], true)]);
 		session = apply(
