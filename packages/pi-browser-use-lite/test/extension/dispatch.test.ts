@@ -139,6 +139,7 @@ async function moduleOf(path: (typeof modules)[number]) {
 }
 
 afterEach(() => {
+	vi.useRealTimers();
 	uninstallChrome();
 	vi.clearAllMocks();
 });
@@ -715,21 +716,25 @@ it("AC10: 三条日志动作各走 capture.js 的一个函数", async () => {
 	expect(capture.networkRequest).toHaveBeenCalledWith(7, "r1");
 });
 
-it("AC9: 动作之后多出的标签会等加载、报回来并成为目标", async () => {
+const parentTab = { id: 7, windowId: 1 };
+const childTab = { id: 8, windowId: 1, openerTabId: 7 };
+const follow = {
+	sessionKey: "s1",
+	ref: "e1",
+	waitForOpened: true,
+	openedTimeoutMs: 15_000,
+};
+
+it("AC9: 唯一能确认来源的子标签会等加载、报回来并成为目标", async () => {
 	const target = await moduleOf("target.js");
 	const tabs = await moduleOf("tabs.js");
 	const stub = stubChrome();
 	stub.tabs.query
-		.mockResolvedValueOnce([{ id: 7, windowId: 1 }])
-		.mockResolvedValueOnce([
-			{ id: 7, windowId: 1 },
-			{
-				id: 8,
-				windowId: 1,
-				active: true,
-				title: "黑猫道",
-				url: "https://search.bilibili.com/all?keyword=x",
-			},
+		.mockResolvedValueOnce([parentTab])
+		.mockResolvedValueOnce([parentTab, childTab])
+		.mockResolvedValue([
+			parentTab,
+			{ ...childTab, active: true, title: "Loaded", url: "https://loaded" },
 		]);
 
 	const result = (await dispatch("page.click", {
@@ -741,6 +746,7 @@ it("AC9: 动作之后多出的标签会等加载、报回来并成为目标", as
 	expect(tabs.waitForTabLoad).toHaveBeenCalledWith(8, 15_000);
 	expect(target.adoptTarget).toHaveBeenCalledWith({
 		sessionKey: "s1",
+		openerTabId: 7,
 		tabId: 8,
 	});
 	expect(result.adopted).toBe(8);
@@ -753,6 +759,89 @@ it("AC9: 动作之后多出的标签会等加载、报回来并成为目标", as
 			url: "https://loaded",
 		},
 	]);
+});
+
+it("延迟 400ms 开页：不跟随无关活动页，不重复点击", async () => {
+	vi.useFakeTimers();
+	const stub = stubChrome();
+	const pointer = await moduleOf("input/pointer.js");
+	const target = await moduleOf("target.js");
+	const start = Date.now();
+	const other = { id: 9, active: true, windowId: 1, openerTabId: 3 };
+	stub.tabs.query.mockImplementation(async () => {
+		const elapsed = Date.now() - start;
+		if (elapsed >= 400) return [parentTab, other, childTab];
+		return elapsed ? [parentTab, other] : [parentTab];
+	});
+	const result = dispatch("page.click", follow);
+	await vi.advanceTimersByTimeAsync(399);
+	expect(target.adoptTarget).not.toHaveBeenCalled();
+	await vi.advanceTimersByTimeAsync(201);
+	await expect(result).resolves.toMatchObject({
+		adopted: 8,
+		opened: [{ id: 8 }],
+	});
+	expect(pointer.click).toHaveBeenCalledTimes(1);
+	expect(target.adoptTarget).toHaveBeenCalledTimes(1);
+	expect(stub.tabs.update).not.toHaveBeenCalled();
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it("没有子页时等待有界，不报动作失败", async () => {
+	vi.useFakeTimers();
+	const stub = stubChrome();
+	stub.tabs.query.mockResolvedValue([parentTab]);
+	const result = dispatch("page.key", { ...follow, key: "Enter" });
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(vi.getTimerCount()).toBe(0);
+	await expect(result).resolves.toMatchObject({
+		note: expect.stringContaining("target unchanged"),
+		changed: expect.anything(),
+	});
+	expect(stub.tabs.query.mock.calls.length).toBeLessThanOrEqual(6);
+	expect((await moduleOf("input/keyboard.js")).press).toHaveBeenCalledTimes(1);
+});
+
+it("来源不明、多个子页或加载期间又开一页，都不按 active 猜 target", async () => {
+	const target = await moduleOf("target.js");
+	const tabs = await moduleOf("tabs.js");
+	const other = { id: 9, active: true, windowId: 1 };
+	const both = [childTab, { ...other, openerTabId: 7 }];
+	for (const added of [[other], both, [childTab]]) {
+		const stub = stubChrome();
+		stub.tabs.query
+			.mockResolvedValueOnce([parentTab])
+			.mockResolvedValueOnce([parentTab, ...added])
+			.mockResolvedValue([parentTab, ...both]);
+		const result = await dispatch("page.click", {
+			sessionKey: "s1",
+			ref: "e1",
+			openedTimeoutMs: 15000,
+		});
+		expect(result).not.toHaveProperty("adopted");
+		expect(result).toMatchObject({ note: expect.stringContaining("target") });
+		expect(stub.tabs.update).not.toHaveBeenCalled();
+	}
+	expect(target.adoptTarget).not.toHaveBeenCalled();
+	expect(tabs.waitForTabLoad).toHaveBeenCalledTimes(1);
+});
+
+it("已存在的子页不算新开；来源标签离开后不跟随，观察失败不重放", async () => {
+	const stub = stubChrome();
+	const target = await moduleOf("target.js");
+	const pointer = await moduleOf("input/pointer.js");
+	const input = { sessionKey: "s1", ref: "e1" };
+	stub.tabs.query.mockResolvedValue([parentTab, childTab]);
+	expect(await dispatch("page.click", input)).not.toHaveProperty("opened");
+	stub.tabs.query
+		.mockResolvedValueOnce([parentTab])
+		.mockResolvedValueOnce([childTab]);
+	await expect(dispatch("page.click", input)).resolves.toMatchObject({
+		note: expect.stringContaining("source tab left"),
+		changed: expect.anything(),
+	});
+	expect(target.adoptTarget).not.toHaveBeenCalled();
+	expect(pointer.click).toHaveBeenCalledTimes(2);
 });
 
 it("AC9: 没有新标签时结果里不带 opened", async () => {

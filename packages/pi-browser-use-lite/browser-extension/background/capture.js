@@ -143,22 +143,45 @@ export function markAction(tabId) {
 /**
  * 读网络请求摘要，最早的在前。列表不带请求体、响应体与请求头，详情保留原记录。
  * @param {number} tabId 标签 id
- * @param {{ clear?: boolean, query?: string | string[], since?: "action" }} [options] `clear` 清掉读到的记录，`query` 只按 URL 子串过滤
+ * @param {{ clear?: boolean, query?: string | string[], since?: "action", waitForAction?: boolean }} [options] `waitForAction` 只短暂观察本次动作发起的请求
  * @returns {Promise<{ records: object[], note?: string }>} 请求与说明
  */
-export async function listNetwork(tabId, { clear = false, query, since } = {}) {
+export async function listNetwork(
+	tabId,
+	{ clear = false, query, since, waitForAction } = {},
+) {
 	const buffer = await bufferOf(tabId);
-	const needles = queryNeedles(query);
-	if (since && !buffer.sinceAction)
+	const action = buffer.sinceAction;
+	if (since && !action)
 		return { records: [], note: "no action observed on this tab" };
-	const matches = (record) => {
-		if (since && !buffer.sinceAction.has(record)) return false;
-		if (needles.length === 0) return true;
+	const needles = queryNeedles(query);
+	const extension = "chrome-extension://";
+	const matchesUrl = (record) => {
 		const url = String(record.url ?? "").toLowerCase();
-		return needles.some((needle) => url.includes(needle));
+		if (url.startsWith(extension))
+			return needles.some((n) => n.startsWith(extension) && url.includes(n));
+		return !needles.length || needles.some((n) => url.includes(n));
 	};
-	const matched = buffer.network.filter(matches);
-	const records = matched.map(networkSummary);
+	const inFlight = (record) => buffer.starts.has(record.id);
+	// 只看已有的事件缓冲区，不重新发请求。旧请求仍可列出，但不参与等待。
+	if (waitForAction === true && action && !clear) {
+		for (const ms of [50, 100, 200, 400]) {
+			if (buffer.offReason !== undefined) break;
+			const recent = buffer.network.filter(
+				(r) => action.has(r) && matchesUrl(r),
+			);
+			if (recent.length && !recent.some(inFlight)) break;
+			await new Promise((resolve) => setTimeout(resolve, ms));
+			if (buffers.get(tabId) !== buffer || buffer.sinceAction !== action)
+				throw new Error(
+					"page_error: network observation changed while waiting",
+				);
+		}
+	}
+	const matched = buffer.network.filter(
+		(r) => (!since || action.has(r)) && matchesUrl(r),
+	);
+	const records = matched.map((r) => networkSummary(r, inFlight(r)));
 	if (clear) {
 		if (!since && needles.length === 0) {
 			buffer.network.length = 0;
@@ -179,7 +202,10 @@ export async function listNetwork(tabId, { clear = false, query, since } = {}) {
 }
 
 /** 列表只给摘要字段；请求体、响应体与请求头留在单条详情里。 */
-function networkSummary({ id, method, url, status, durationMs, redirected }) {
+function networkSummary(
+	{ id, method, url, status, durationMs, redirected, failed },
+	inFlight,
+) {
 	return {
 		id,
 		method,
@@ -187,6 +213,8 @@ function networkSummary({ id, method, url, status, durationMs, redirected }) {
 		status,
 		durationMs,
 		...(redirected ? { redirected } : {}),
+		...(inFlight && { pending: true }),
+		...(failed === true && { failed: true }),
 	};
 }
 
@@ -237,7 +265,9 @@ async function handleEvent(source, method, params) {
 	if (method === "Runtime.consoleAPICalled") pushConsole(buffer, params);
 	else if (method === "Network.requestWillBeSent") pushRequest(buffer, params);
 	else if (method === "Network.responseReceived") markStatus(buffer, params);
-	else if (method === "Network.loadingFinished") markDuration(buffer, params);
+	else if (method === "Network.loadingFinished") finishRequest(buffer, params);
+	else if (method === "Network.loadingFailed")
+		finishRequest(buffer, params, true);
 	else return;
 	await saveSoon(tabId, buffer);
 }
@@ -276,7 +306,7 @@ function pushRequest(
 	if (redirectResponse !== undefined) {
 		if (previous !== undefined) {
 			previous.status = redirectResponse.status;
-			markDuration(buffer, { requestId, timestamp });
+			finishRequest(buffer, { requestId, timestamp });
 			// CDP 复用 requestId，留给最后一跳取响应体。
 			let hop = 1;
 			while (requestOf(buffer, `${requestId}:redirect:${hop}`) !== undefined)
@@ -319,13 +349,15 @@ function markStatus(buffer, { requestId, response = {} }) {
 	if (record !== undefined) record.status = response.status;
 }
 
-function markDuration(buffer, { requestId, timestamp }) {
+function finishRequest(buffer, { requestId, timestamp }, failed = false) {
 	const startedAt = buffer.starts.get(requestId);
 	// 耗时只算一次：起点时间用完就丢，否则每个完成的请求都在这儿留一条。
 	buffer.starts.delete(requestId);
 	const record = requestOf(buffer, requestId);
-	if (record === undefined || startedAt === undefined) return;
-	record.durationMs = Math.round((timestamp - startedAt) * 1000);
+	if (record === undefined) return;
+	if (failed) record.failed = true;
+	if (Number.isFinite(startedAt) && Number.isFinite(timestamp))
+		record.durationMs = Math.round((timestamp - startedAt) * 1000);
 }
 
 async function bufferOf(tabId) {

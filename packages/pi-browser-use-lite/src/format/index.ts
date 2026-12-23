@@ -388,14 +388,18 @@ function networkLine(record: unknown): string {
 	const entry = record as Record<string, unknown>;
 	if (typeof entry.id !== "string" || typeof entry.url !== "string")
 		return valueText(record);
+	const state =
+		entry.failed === true ? "failed" : entry.pending === true ? "pending" : "";
+	const status = typeof entry.status === "number" ? String(entry.status) : "";
 	const parts = [
 		entry.id,
-		typeof entry.status === "number" ? String(entry.status) : "-",
+		status || state || "-",
 		typeof entry.method === "string" ? entry.method : "?",
 		shortUrl(entry.url),
 	];
 	if (typeof entry.durationMs === "number") parts.push(`${entry.durationMs}ms`);
 	if (entry.redirected === true) parts.push("redirected");
+	if (status && state) parts.push(state);
 	return parts.join(" ");
 }
 

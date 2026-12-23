@@ -1,6 +1,6 @@
 # 决策
 
-当前设计：默认入口只注册 `browser` 工具，一次调用按顺序执行 `steps`；旧版五个 `chrome_*` 分派器工具保留在兼容入口 `src/extension/legacy.ts`。Pi 扩展在 `127.0.0.1` 上起本地桥，配套 Chrome 扩展轮询它，用 `chrome.debugger` 执行命令。输入走受信任的 CDP 事件。工具默认注册为不活动，`/chrome authorize on` 后才进模型可见面。代码见 [ARCHITECTURE](../ARCHITECTURE.md)。
+当前设计：默认入口只注册 `browser` 工具，一次调用按顺序执行 `steps`；旧版五个 `chrome_*` 分派器工具保留在兼容入口 `src/extension/legacy.ts`。Pi 扩展在 `127.0.0.1` 上起本地桥，配套 Chrome 扩展轮询它，用 `chrome.debugger` 执行命令。输入走受信任的 CDP 事件。工具默认注册为不活动，`/chrome on` 后才进模型可见面。代码见 [ARCHITECTURE](../ARCHITECTURE.md)。
 
 一条决策一份文件。文件名前缀就是编号（`0013` → [0013-structured-result-error.md](0013-structured-result-error.md)）。正文引用写 `DEC-0013`。契约见 [SPEC-0001](../specs/0001-tool-surface.md)。外部实测见 [research](../research/)。
 

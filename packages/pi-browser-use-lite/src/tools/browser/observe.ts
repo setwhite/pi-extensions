@@ -99,9 +99,27 @@ export function observations(
 				preview: true,
 			});
 		},
-		async observe(step: Observation, inline?: Snapshot, preview = false) {
+		async observe(
+			step: Observation,
+			inline?: Snapshot,
+			preview = false,
+			waitForText = false,
+		) {
 			const args = snapshotArgs(step, limits);
 			let result = inline ?? (await fetch(args));
+			if (
+				waitForText &&
+				inline &&
+				step.op === "text" &&
+				!step.value &&
+				!step.offset
+			)
+				result = await settle(
+					inline,
+					() => fetch(args),
+					signal,
+					(s) => s.text !== inline.text || s.url !== inline.url,
+				);
 			if (
 				step.op !== "changes" &&
 				step.value &&

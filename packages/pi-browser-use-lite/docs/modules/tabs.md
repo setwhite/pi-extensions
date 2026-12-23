@@ -6,6 +6,6 @@
 - 参数用 camelCase；宿主执行器已把 SPEC-0001 的字段转好。
 - 窗口用 `focused: false` 建，不抢前台。新标签在自己的窗口里永远是活动标签，激活标签不改窗口焦点。
 - 窗口刚建时用它自带的标签，不再多建空标签。建窗口不带 url：Vivaldi 的 `chrome.windows.create({ url })` 可能不 resolve。窗口建成空页后再用 `chrome.tabs.update` 导航。
-- `tab.activate` 先激活标签，再 `chrome.windows.update({ focused: true })`；只激活标签不亮窗口，被盖住时页面仍是 `hidden`。
+- `tab.activate` 只激活标签，不改变窗口焦点。接管窗口也一样。窗口被遮挡时页面可能仍是 `hidden`，输入前由[输入模块](pointer.md)处理。
 - `tab.new` 与 navigate 共用一个加载等待：先挂 `onUpdated` 再查或改标签，complete 可能在两步之间到达，已经 complete 就直接返回。更新失败或超时要取消等待。`tab.new` 带 `timeoutMs` 时等加载后返回 id、标题和 URL。
 - `finally` 里的 init script 清理只在调试器还挂着时发，并吞掉失败，避免盖掉导航真正的错误。

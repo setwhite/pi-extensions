@@ -91,13 +91,16 @@ type Value<T> = T extends { enum: readonly (infer E)[] }
 						: string;
 type Fields = { [K in keyof typeof fields]: Value<(typeof fields)[K]> };
 type Verb = keyof typeof commands;
-export type Step = {
+type RawStep = {
 	[K in Verb]: { op: K; value: Fields[K] } & Partial<
 		Pick<Fields, Extract<(typeof commands)[K][number], keyof Fields>>
 	>;
 }[Verb];
+export type Step = ReturnType<typeof parse>;
 export const MAX_STEPS = 50;
 export const BATCH_MS = 120_000;
+export const WAIT_USAGE =
+	'["wait","Results",5000] checks the current target tab for Results (optional timeout in ms, not sleep). Use plain text, css:selector or js:expression. text: is literal.';
 
 function invalid(message: string): never {
 	throw new BridgeError("bad_args", message);
@@ -157,6 +160,7 @@ function check(key: keyof Fields, x: unknown) {
 				if (typeof x === "boolean") return;
 				break;
 		}
+	if (key === "wait") invalid(`invalid wait: ${WAIT_USAGE}`);
 	invalid(`invalid ${key}`);
 }
 
@@ -193,7 +197,7 @@ const defaults: Partial<Record<Verb, string | boolean>> = {
 };
 
 // Decode only the declared positions. Never spread caller objects into a step.
-function parse(input: unknown, settings: Settings): Step {
+function parse(input: unknown, settings: Settings) {
 	if (
 		!Array.isArray(input) ||
 		typeof input[0] !== "string" ||
@@ -231,7 +235,7 @@ function parse(input: unknown, settings: Settings): Step {
 		check(key, value);
 		decoded[key === op ? "value" : key] = value;
 	}
-	const step = decoded as Step;
+	const step = decoded as RawStep;
 	if (
 		"timeout" in step &&
 		step.timeout !== undefined &&
@@ -270,9 +274,14 @@ function parse(input: unknown, settings: Settings): Step {
 		case "console":
 			if (!step.value) invalid(`${step.op} must be true`);
 			break;
-		case "wait":
-			if (/^(css|js):\s*$/.test(step.value)) invalid("empty wait condition");
-			break;
+		case "wait": {
+			const prefix = /^(css|js):/.exec(step.value);
+			if (!prefix) return { ...step, kind: "text" } as const;
+			const value = step.value.slice(prefix[0].length);
+			if (!nonblank(value)) invalid(`empty wait condition: ${WAIT_USAGE}`);
+			const kind = prefix[1] === "css" ? "selector" : "expression";
+			return { ...step, kind, value } as const;
+		}
 	}
 	return step;
 }

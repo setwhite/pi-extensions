@@ -46,7 +46,7 @@ it("reload 交接授权和 target，只有真正退出才清理", async () => {
 	const first = fakeApi();
 	piBrowserUseLite(first.api);
 	await first.startup();
-	await first.runCommand("chrome", "authorize on");
+	await first.runCommand("chrome", "on");
 	const act = first.registered.find((tool) => tool.name === "browser");
 	if (!act) throw new Error("browser missing");
 	expect(

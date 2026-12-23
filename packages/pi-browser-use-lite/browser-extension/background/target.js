@@ -92,14 +92,18 @@ export async function targetFor({ sessionKey, action } = {}) {
  * @param {object} params
  * @param {string} params.sessionKey 会话标识
  * @param {number} params.tabId 新标签 id
+ * @param {number} params.openerTabId 动作开始时的目标
  */
-export async function adoptTarget({ sessionKey, tabId } = {}) {
+export async function adoptTarget({ sessionKey, tabId, openerTabId } = {}) {
 	requireSessionKey(sessionKey);
 	requireTabId(tabId);
+	requireTabId(openerTabId);
 	if (!(await isTarget(sessionKey, tabId)))
 		throw new Error(
 			`tab_not_found: tab ${tabId} is not in session ${sessionKey}'s window or attached window`,
 		);
+	if ((await currentTarget({ sessionKey })) !== openerTabId)
+		throw new Error("target changed while waiting for a child tab");
 	await writeRecord(TARGET_KEY_PREFIX + sessionKey, tabId);
 }
 

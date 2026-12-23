@@ -1,12 +1,12 @@
 /**
- * `/chrome` 命令：authorize、attach 与 status。
+ * `/chrome` 命令：on、off、status 与 attach。
  * 只有 attach 会发浏览器命令；attach 必须由已授权且有交互 UI 的用户选择并确认窗口。
  * 子命令文本由 {@link ChromeCommand.run} 返回，打印交给入口的 ui.notify。
  */
 
 import { fileURLToPath } from "node:url";
 import type { Bridge } from "../bridge/index.ts";
-import type { SessionPolicy } from "../policy/index.ts";
+import { NOT_AUTHORIZED, type SessionPolicy } from "../policy/index.ts";
 
 /** 命令层用到的桥：起桥、问状态与 attach 的内部命令。 */
 export type ChromeBridge = Pick<Bridge, "start" | "describe" | "send">;
@@ -42,8 +42,11 @@ export interface ChromeCommandDeps {
 }
 
 export interface ChromeCommand {
-	/** 跑一条子命令，返回要打印的文本。 */
-	run(args: string, context?: ChromeCommandContext): Promise<string>;
+	/** 开关成功时不打印，其余命令返回通知文本。 */
+	run(
+		args: string,
+		context?: ChromeCommandContext,
+	): Promise<string | undefined>;
 }
 
 /** 装扩展的三步。`/chrome status` 未连上时打印它。 */
@@ -52,12 +55,6 @@ export const INSTALL_STEPS = [
 	"1. open chrome://extensions and turn on Developer mode",
 	`2. click Load unpacked and pick ${fileURLToPath(new URL("../../browser-extension/", import.meta.url))}`,
 	"3. leave the extension enabled; it polls the bridge by itself",
-].join("\n");
-
-const SUBCOMMANDS = [
-	"/chrome authorize on|off",
-	"/chrome attach",
-	"/chrome status",
 ].join("\n");
 
 /** 一条参数补全。形状与 pi 的 `AutocompleteItem` 一致，命令层不引 TUI 类型。 */
@@ -69,15 +66,15 @@ export interface ChromeCompletion {
 
 /** 整条子命令加一句说明，顺序即补全列表的顺序。 */
 const COMPLETIONS: ReadonlyArray<readonly [string, string]> = [
-	["authorize on", "unlock the tools for this session"],
-	["authorize off", "lock the tools until the next authorize on"],
-	["attach", "choose one user window to control in this session"],
+	["on", "unlock the tools for this session"],
+	["off", "lock the tools for this session"],
 	["status", "print host, extension, authorization, bridge and target state"],
+	["attach", "choose one user window to control in this session"],
 ];
+const SUBCOMMANDS = COMPLETIONS.map(([name]) => `/chrome ${name}`).join("\n");
 
 /**
- * `/chrome` 的参数补全：按整条子命令做前缀匹配，打到 `authorize ` 只剩 on 与 off。
- * 一个都没匹配上返回 null，让 pi 用它的默认补全。
+ * 按子命令前缀匹配。没有匹配时返回 null，让 pi 用默认补全。
  */
 export function completeChromeArgument(
 	prefix: string,
@@ -94,32 +91,17 @@ export function createChromeCommand(deps: ChromeCommandDeps): ChromeCommand {
 		run: async (args, context = {}) => {
 			const trimmed = args.trim();
 			if (trimmed === "") return SUBCOMMANDS;
-			const [verb, value] = trimmed.split(/\s+/);
-			if (verb === "authorize") return toggleAuthorize(deps, value);
-			if (verb === "attach") return attachWindow(deps, context);
-			if (verb === "status") return statusOf(deps);
+			if (trimmed === "on" || trimmed === "off") {
+				// 授权与连接状态无关。撤销不依赖桥。
+				if (trimmed === "on") await deps.bridge.start();
+				deps.policy.authorize(trimmed === "on");
+				return;
+			}
+			if (trimmed === "attach") return attachWindow(deps, context);
+			if (trimmed === "status") return statusOf(deps);
 			return `bad_args: unknown subcommand: ${trimmed}\nhint: run /chrome for the list`;
 		},
 	};
-}
-
-/**
- * 授权是用户的意图，与扩展此刻连没连上无关。连接状态只由 `/chrome status` 报。
- */
-async function toggleAuthorize(
-	deps: ChromeCommandDeps,
-	value: string | undefined,
-): Promise<string> {
-	const on = flagOf(value);
-	if (on === undefined) return usage("authorize on|off");
-	if (!on) {
-		deps.policy.authorize(false);
-		return "authorized: off";
-	}
-
-	await deps.bridge.start();
-	deps.policy.authorize(true);
-	return "authorized: on";
 }
 
 interface WindowCandidate {
@@ -207,7 +189,7 @@ async function attachWindow(
 }
 
 function lockedText(): string {
-	return "locked: browser control is locked\nhint: Run /chrome authorize on";
+	return `${NOT_AUTHORIZED.class}: ${NOT_AUTHORIZED.message}\nhint: ${NOT_AUTHORIZED.hint}`;
 }
 
 function clip(value: string, max: number): string {
@@ -300,14 +282,4 @@ async function statusOf(deps: ChromeCommandDeps): Promise<string> {
 	];
 	if (!bridge.connected) lines.push(INSTALL_STEPS);
 	return lines.join("\n");
-}
-
-function flagOf(value: string | undefined): boolean | undefined {
-	if (value === "on") return true;
-	if (value === "off") return false;
-	return undefined;
-}
-
-function usage(usage: string): string {
-	return `bad_args: expected /chrome ${usage}\nhint: run /chrome for the list`;
 }

@@ -60,14 +60,13 @@ export async function newTab({ sessionKey, url, timeoutMs } = {}) {
 }
 
 /**
- * 激活标签，并把它所在的窗口带到前台。
+ * 只激活标签，不把所在窗口带到前台。
  * @param {object} params
  * @param {number} params.tabId 标签 id
  * @returns {Promise<{ id: number, active: boolean, title: string, url: string }>}
  */
 export async function activateTab({ tabId } = {}) {
 	const tab = await chrome.tabs.update(tabId, { active: true });
-	await chrome.windows.update(tab.windowId, { focused: true });
 	return formatTab(tab);
 }
 

@@ -16,6 +16,11 @@ interface TargetModule {
 		sessionKey?: string;
 		action?: string;
 	}) => Promise<number>;
+	adoptTarget: (params: {
+		sessionKey: string;
+		tabId: number;
+		openerTabId: number;
+	}) => Promise<void>;
 	switchTarget: (params: {
 		sessionKey?: string;
 		tabId?: number;
@@ -49,6 +54,7 @@ interface TargetModule {
 
 const {
 	createTarget,
+	adoptTarget,
 	targetFor,
 	switchTarget,
 	closeSessionTab,
@@ -208,6 +214,24 @@ it("AC6: 用户关掉 target 后报 no_target 且不静默新建；navigate 才�
 	expect(stub.store["target.tabId.s1"]).toBe(recreated);
 });
 
+it("迟到的开页不能覆盖已切换的 target，跟随子页也不取得关闭权", async () => {
+	const stub = stubTabsChrome();
+	const { open } = liveBrowser(stub);
+	const sessionKey = "s1";
+	const parent = await createTarget({ sessionKey });
+	open.set(55, { id: 55, windowId: open.get(parent.id)?.windowId });
+	const child = { sessionKey, tabId: 55, openerTabId: parent.id };
+	const other = await createTarget({ sessionKey });
+	await expect(adoptTarget(child)).rejects.toThrow(/target changed/);
+	expect(stub.store["target.tabId.s1"]).toBe(other.id);
+	await switchTarget({ sessionKey, tabId: parent.id });
+	await adoptTarget(child);
+	expect(stub.store["target.tabId.s1"]).toBe(55);
+	expect(stub.store["target.owned.s1"]).toEqual([parent.id, other.id]);
+	await cleanupAutomation({ sessionKey, closeOwnTabs: true });
+	expect([...open.keys()]).toEqual([55]);
+});
+
 it("switch 激活本会话窗口的标签并改默认 target，不改 owned", async () => {
 	const stub = stubTabsChrome();
 	const { open } = liveBrowser(stub);
@@ -228,7 +252,7 @@ it("switch 激活本会话窗口的标签并改默认 target，不改 owned", as
 	const activated = await switchTarget({ sessionKey: "s1", tabId: 55 });
 
 	expect(stub.tabs.update).toHaveBeenCalledWith(55, { active: true });
-	expect(stub.windows.update).toHaveBeenCalledWith(windowId, { focused: true });
+	expect(stub.windows.update).not.toHaveBeenCalled();
 	expect(activated.id).toBe(55);
 	expect(stub.store["target.tabId.s1"]).toBe(55);
 	expect(stub.localStore["target.tabId.s1"]).toBe(55);
@@ -530,6 +554,8 @@ it("attach: 确认后把窗口设为本会话接管范围，默认操作活动 H
 	// 窗口受控，里面不是 target 的标签也算受控；switch 可以切到它。
 	expect(await isTabControlled(5)).toBe(true);
 	await switchTarget({ sessionKey: "s1", tabId: 5 });
+	expect(stub.tabs.update).toHaveBeenCalledWith(5, { active: true });
+	expect(stub.windows.update).not.toHaveBeenCalled();
 	expect(stub.store["target.tabId.s1"]).toBe(5);
 	// 接管窗口里的用户标签不能关。
 	await expect(closeSessionTab({ sessionKey: "s1", tabId: 5 })).rejects.toThrow(

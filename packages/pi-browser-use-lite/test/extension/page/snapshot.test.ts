@@ -834,6 +834,25 @@ it("overview 在已有控件旁提供有界正文，不重复标题、泄漏输�
 	expect(filtered.text).not.toContain("Room A");
 });
 
+it("main 外的草稿状态可读，不带入导航、隐藏内容或输入值", async () => {
+	stubChrome({ executeScript: runInPage });
+	mountPage(
+		el("body", {}, [
+			el("nav", {}, ["Menu"]),
+			el("output", {}, ["Saved 123", el("input", { value: "private" })]),
+			el("output", { visible: false }, ["hidden"]),
+			el("main", {}, ["Save"]),
+		]),
+	);
+	const result = await (await loadSnapshot()).snapshotPage({
+		tabId: 403,
+		mode: "text",
+		maxElements: 80,
+		textChars: 1000,
+	});
+	expect(result.text).toBe("Saved 123 Save");
+});
+
 it("text 保留标题与正文，默认抽取 main", async () => {
 	stubChrome({ executeScript: runInPage });
 	mountPage(

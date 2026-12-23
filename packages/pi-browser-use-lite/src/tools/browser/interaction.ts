@@ -5,6 +5,8 @@ import type { Batch } from "./run.ts";
 import type { Step } from "./steps.ts";
 
 interface Feedback {
+	textChanged?: boolean;
+	fieldChanged?: boolean;
 	adopted?: number;
 	opened?: TabInfo[];
 	note?: string;
@@ -48,7 +50,15 @@ export async function interact(
 		: !next && config.tools.chrome_see.enabled && expectResponse(step)
 			? snapshotArgs({ op: "read", value: "" }, limits, false)
 			: undefined;
-	const gesture = { openedTimeoutMs: load, snapshot };
+	const gesture = {
+		openedTimeoutMs: load,
+		...(next?.op === "text" &&
+			!next.value &&
+			!next.offset &&
+			expectResponse(step) && { trackText: true }),
+		...(next?.op === "tabs" && expectResponse(step) && { waitForOpened: true }),
+		snapshot,
+	};
 	const timeout = Math.max(load + 2000, DEFAULT_COMMAND_TIMEOUT_MS);
 
 	switch (step.op) {

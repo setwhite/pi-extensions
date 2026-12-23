@@ -176,11 +176,12 @@ Only a change to the root config (`package.json`, `biome.json`, `tsconfig`), the
 pnpm -C packages/pi-todo-lite test                 # one package's tests
 pnpm -C packages/pi-web-search-lite test:e2e       # real network, needs a provider key
 pnpm -C packages/pi-herdr-subagents-lite test:e2e  # isolated herdr session; needs herdr, pi and auth
-pnpm -C packages/pi-browser-use-lite test:e2e      # an open browser with the extension already loaded
+pnpm -C packages/pi-browser-use-lite test:smoke    # fixed browser steps, no model
+pnpm -C packages/pi-browser-use-lite test:e2e      # real model quota + running Vivaldi bridge
 pnpm -C packages/pi-demand-compact test:e2e       # real-host e2e tests, no network
 ```
 
-E2E runs in neither `pnpm check` nor CI. The web-search suite needs a provider key and the open internet. The herdr suite starts its own named herdr session and a temporary agent directory. It covers three real-machine paths: pane closed mid-run, question round trip, and steer while running. It skips as a group when herdr, pi or auth.json is missing. The browser-use suite starts no browser: it attaches to one that is already open with the extension loaded by hand. The demand-compact suite runs against the installed pi host with a fake model.
+E2E runs in neither `pnpm check` nor CI. The web-search suite needs a provider key and the open internet. The herdr suite starts its own named herdr session and a temporary agent directory. It covers three real-machine paths: pane closed mid-run, question round trip, and steer while running. It skips as a group when herdr, pi or auth.json is missing. The [browser-use tests](packages/pi-browser-use-lite/README.md#manual-tests) use an open browser. Only `test:e2e` sends local test data to the model provider. The demand-compact suite runs against the installed pi host with a fake model.
 
 ```sh
 export PI_E2E_MODEL=<model> # model the e2e runs use

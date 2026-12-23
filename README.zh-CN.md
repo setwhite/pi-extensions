@@ -176,11 +176,12 @@ pnpm -C packages/<pkg> check # 该包的 lint、imports、typecheck 与测试
 pnpm -C packages/pi-todo-lite test                 # 只跑单包测试
 pnpm -C packages/pi-web-search-lite test:e2e       # 真实网络，需要 provider key
 pnpm -C packages/pi-herdr-subagents-lite test:e2e  # 自起隔离 herdr session，需要 herdr、pi 与 auth
-pnpm -C packages/pi-browser-use-lite test:e2e      # 已打开的浏览器 + 已安装的扩展
+pnpm -C packages/pi-browser-use-lite test:smoke    # 固定浏览器动作，不调用模型
+pnpm -C packages/pi-browser-use-lite test:e2e      # 真实模型额度 + 已运行的 Vivaldi 桥
 pnpm -C packages/pi-demand-compact test:e2e       # 真机端到端测试，不访问网络
 ```
 
-E2E 不进 `pnpm check`，也不进 CI。web-search 的 e2e 需要 provider key 和外网。herdr 的 e2e 自起隔离的命名 session 与临时 agent 目录，只覆盖三条真实链路：pane 中途被关、提问往返、运行中转向；缺 herdr、pi 或 auth.json 时整组跳过。browser-use 的 e2e 不启动浏览器，只连接一个已经打开并手动加载扩展的浏览器。demand-compact 的 e2e 在已安装的 pi 宿主上用假模型运行。
+E2E 不进 `pnpm check`，也不进 CI。web-search 的 e2e 需要 provider key 和外网。herdr 的 e2e 自起隔离的命名 session 与临时 agent 目录，只覆盖三条真实链路：pane 中途被关、提问往返、运行中转向；缺 herdr、pi 或 auth.json 时整组跳过。[browser-use 的手动测试](packages/pi-browser-use-lite/README.zh-CN.md#手动测试)使用已打开的浏览器。只有 `test:e2e` 会把本地测试内容发送给模型供应商。demand-compact 的 e2e 在已安装的 pi 宿主上用假模型运行。
 
 ```sh
 export PI_E2E_MODEL=<model> # e2e 换模型

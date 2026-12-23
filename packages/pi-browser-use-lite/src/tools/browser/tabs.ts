@@ -4,8 +4,13 @@ import { clip } from "./page.ts";
 import type { Batch } from "./run.ts";
 import type { Step } from "./steps.ts";
 
-export function tabLine(tab: TabInfo) {
-	return [tab.id, clip(tab.title ?? "", 80), clip(tab.url ?? "", 160)]
+export function tabLine(tab: TabInfo, list = false) {
+	return [
+		tab.id,
+		list && tab.active && "[active]",
+		clip(tab.title ?? "", 80),
+		clip(tab.url ?? "", 160),
+	]
 		.filter(Boolean)
 		.join(" ");
 }
@@ -22,7 +27,9 @@ function matchTab(tabs: TabInfo[], value: string) {
 		matches.length ? "tab_ambiguous" : "tab_not_found",
 		[
 			clip(value, 80),
-			...(matches.length ? matches : tabs).slice(0, 5).map(tabLine),
+			...(matches.length ? matches : tabs)
+				.slice(0, 5)
+				.map((tab) => tabLine(tab)),
 		].join("\n"),
 	);
 }
@@ -67,7 +74,7 @@ export async function tabs(batch: Batch, step: TabStep) {
 			const { tabs, targetId } = await tabList();
 			add(
 				tabs
-					.map((tab) => (tab.id === targetId ? "*" : "") + tabLine(tab))
+					.map((tab) => (tab.id === targetId ? "*" : "") + tabLine(tab, true))
 					.join("\n") || "no tabs",
 			);
 			break;

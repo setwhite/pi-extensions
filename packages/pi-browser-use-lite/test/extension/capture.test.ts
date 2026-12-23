@@ -21,6 +21,7 @@ interface CaptureModule {
 			clear?: boolean;
 			query?: string | string[];
 			since?: "action";
+			waitForAction?: boolean;
 		},
 	) => Promise<{ records: Record<string, unknown>[]; note?: string }>;
 	networkRequest: (
@@ -51,6 +52,7 @@ async function setup(
 }
 
 afterEach(() => {
+	vi.useRealTimers();
 	uninstallChrome();
 });
 
@@ -260,6 +262,125 @@ it("重定向的各跳保留各自的状态与耗时，响应体只属于最后�
 		url: "https://a/final",
 		responseBody: "final",
 	});
+});
+
+it("网络默认隐藏扩展资源，只有明确的协议过滤词能命中它们", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	capture.markAction(7);
+	for (const [requestId, url] of [
+		["ext", "chrome-extension://private/api.js"],
+		["web", "https://a/api?from=chrome-extension://"],
+	])
+		stub.emit({ tabId: 7 }, "Network.requestWillBeSent", {
+			requestId,
+			request: { url },
+			timestamp: 1,
+		});
+	for (const query of [undefined, "api", ["api", "other"]]) {
+		const { records } = await capture.listNetwork(7, {
+			query,
+			since: "action",
+		});
+		expect(records.map((r) => r.id)).toEqual(["web"]);
+	}
+	const { records } = await capture.listNetwork(7, {
+		query: "CHROME-EXTENSION://private",
+	});
+	expect(records.map((r) => r.id)).toEqual(["ext"]);
+	await capture.listNetwork(7, { clear: true });
+	expect((await storedBuffer(stub, 7)).starts).toEqual({});
+});
+
+it("请求收到响应头后仍可失败；失败清起点，不把错误内容或正文塞进摘要", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	const source = { tabId: 7 };
+	const requestId = "post";
+	stub.emit(source, "Network.requestWillBeSent", {
+		requestId,
+		request: { method: "POST", url: "https://a/api", postData: "secret" },
+		timestamp: 1,
+	});
+	stub.emit(source, "Network.responseReceived", {
+		requestId,
+		response: { status: 200 },
+	});
+	expect((await capture.listNetwork(7)).records[0]).toMatchObject({
+		status: 200,
+		pending: true,
+	});
+	stub.emit(source, "Network.loadingFailed", {
+		requestId,
+		timestamp: 1.25,
+		errorText: "private",
+	});
+	expect((await capture.listNetwork(7)).records).toEqual([
+		{
+			id: requestId,
+			method: "POST",
+			url: "https://a/api",
+			status: 200,
+			failed: true,
+			durationMs: 250,
+		},
+	]);
+	await capture.startCapture(7);
+	expect((await storedBuffer(stub, 7)).starts).toEqual({});
+});
+
+it("动作后的网络观察只等匹配的新请求，长连接和空结果有上限", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	vi.useFakeTimers();
+	const source = { tabId: 7 };
+	const request = (requestId: string, url: string) =>
+		stub.emit(source, "Network.requestWillBeSent", {
+			requestId,
+			request: { url },
+			timestamp: 1,
+		});
+	request("old", "/api");
+	await capture.listNetwork(7);
+	capture.markAction(7);
+	request("stream", "/stream");
+	setTimeout(() => request("new", "/api"), 40);
+	setTimeout(() => {
+		stub.emit(source, "Network.loadingFinished", {
+			requestId: "new",
+			timestamp: 1.12,
+		});
+	}, 120);
+	const read = (query: string) =>
+		capture.listNetwork(7, { query, since: "action", waitForAction: true });
+	const delayed = read("api");
+	await vi.advanceTimersByTimeAsync(200);
+	expect(vi.getTimerCount()).toBe(0);
+	expect((await delayed).records).toMatchObject([
+		{ id: "new", durationMs: 120 },
+	]);
+	const stream = read("stream");
+	const miss = read("absent");
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(vi.getTimerCount()).toBe(0);
+	expect((await stream).records).toMatchObject([
+		{ id: "stream", pending: true },
+	]);
+	expect((await miss).records).toEqual([]);
+});
+
+it("等待时若开始了新动作，不混入另一批请求", async () => {
+	const { capture } = await setup(7);
+	await capture.startCapture(7);
+	vi.useFakeTimers();
+	capture.markAction(7);
+	const read = capture.listNetwork(7, { waitForAction: true });
+	const rejected = expect(read).rejects.toThrow(/observation changed/);
+	await vi.advanceTimersByTimeAsync(10);
+	capture.markAction(7);
+	await vi.advanceTimersByTimeAsync(100);
+	await rejected;
+	expect(vi.getTimerCount()).toBe(0);
 });
 
 it("网络列表按 URL 子串过滤，query 与 clear 同时只清命中项", async () => {

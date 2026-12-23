@@ -248,8 +248,13 @@ export const routes = new Map([
 	],
 	[
 		"page.network.list",
-		({ tabId, clear, query, since } = {}) =>
-			listNetwork(tabId, { clear: clear === true, query, since }),
+		({ tabId, clear, query, since, waitForAction } = {}) =>
+			listNetwork(tabId, {
+				clear: clear === true,
+				query,
+				since,
+				waitForAction,
+			}),
 	],
 	[
 		"page.network.get",
@@ -298,66 +303,47 @@ export async function dispatch(action, params = {}) {
 			markAction(tabId);
 		return await route(withTab);
 	}
-	const baseline = await markBaseline(tabId);
+	const baseline = await markBaseline(tabId, params.trackText === true);
 	const before = OPENING_ACTIONS.has(action)
-		? await windowTabIds(tabId)
+		? await windowBaseline(tabId)
 		: undefined;
 	markAction(tabId);
 	const result = await route(withTab);
 	// 到这里动作已经生效。观察失败单独报告，不能让调用方重做一次点击。
 	const reply = { ...result };
-	let activeTabId = tabId;
-	let switched = false;
 	if (before) {
 		try {
-			const opened = await openedSince(tabId, before);
-			if (opened.length > 0) {
-				const next = opened.find((tab) => tab.active) ?? opened[0];
-				if (Number.isInteger(params.openedTimeoutMs)) {
-					try {
-						Object.assign(
-							next,
-							await waitForTabLoad(next.id, params.openedTimeoutMs),
-						);
-					} catch (error) {
-						reply.note = `opened tab still loading: ${messageOf(error)}`;
-					}
-				}
-				if (typeof params.sessionKey === "string") {
-					try {
-						await adoptTarget({
-							sessionKey: params.sessionKey,
-							tabId: next.id,
-						});
-						switched = true;
-						activeTabId = next.id;
-						reply.adopted = next.id;
-					} catch (error) {
-						reply.note = `target not switched: ${messageOf(error)}`;
-					}
-				}
-				reply.opened = opened;
-			}
+			await followOpened(tabId, before, params, reply);
 		} catch (error) {
 			reply.note = `opened tabs unavailable: ${messageOf(error)}`;
 		}
 	}
 	try {
-		if (switched) {
+		if (reply.adopted !== undefined) {
 			if (params.snapshot) {
-				const payload = await collectPage(activeTabId, params.snapshot);
+				const payload = await collectPage(reply.adopted, params.snapshot);
 				reply.snapshot = await snapshotFromPayload(
-					activeTabId,
+					reply.adopted,
 					payload,
 					params.snapshot,
 				);
 			}
 		} else {
-			const payload = params.snapshot
-				? await collectPage(tabId, params.snapshot)
-				: undefined;
+			const fieldRef =
+				action === "page.type" && params.replace && !params.key
+					? params.ref
+					: undefined;
+			const options = params.snapshot ?? { mode: "changes" };
+			const payload = await collectPage(
+				tabId,
+				fieldRef ? { ...options, fieldRef } : options,
+			);
+			if (fieldRef && typeof payload.fieldChanged === "boolean")
+				reply.fieldChanged = payload.fieldChanged;
+			if (params.trackText && typeof baseline.bodyText === "string")
+				reply.textChanged = baseline.bodyText !== payload.bodyText;
 			reply.changed = await changesSince(tabId, baseline, payload);
-			if (payload)
+			if (params.snapshot)
 				reply.snapshot = await snapshotFromPayload(
 					tabId,
 					payload,
@@ -376,23 +362,71 @@ function messageOf(error) {
 	return error instanceof Error ? error.message : String(error);
 }
 
-/** 目标标签所在窗口里的标签 id。 */
-async function windowTabIds(tabId) {
-	const tabs = await windowTabs(tabId);
-	return new Set(tabs.flatMap((tab) => (tab.id === undefined ? [] : [tab.id])));
-}
-
-/** 动作之后新出现的标签。目标标签自己不会变，宿主只能靠这份清单知道页面开了新页。 */
-async function openedSince(tabId, before) {
-	const tabs = await windowTabs(tabId);
-	return tabs
-		.filter((tab) => tab.id !== undefined && !before.has(tab.id))
-		.map(({ id, active, title, url }) => ({ id, active, title, url }));
-}
-
-async function windowTabs(tabId) {
+/** 固定动作前的窗口和标签集合，不能把换窗口当作开新页。 */
+async function windowBaseline(tabId) {
 	const { windowId } = await chrome.tabs.get(tabId);
-	return await chrome.tabs.query({ windowId });
+	const tabs = await chrome.tabs.query({ windowId });
+	return { windowId, ids: new Set(tabs.map((tab) => tab.id)) };
+}
+
+async function openedSince(tabId, { windowId, ids }) {
+	const tabs = await chrome.tabs.query({ windowId });
+	const added = tabs.filter(
+		(tab) => Number.isInteger(tab.id) && !ids.has(tab.id),
+	);
+	if (added.length && !tabs.some((tab) => tab.id === tabId))
+		throw new Error("source tab left its window");
+	const opened = added
+		.filter((tab) => tab.openerTabId === tabId)
+		.map(({ id, active, title, url }) => ({ id, active, title, url }));
+	return { opened, unconfirmed: added.length > opened.length };
+}
+
+/** 只重查标签列表。active 只代表窗口里的活动页，不证明是本次动作打开的。 */
+async function followOpened(tabId, before, params, reply) {
+	let found = await openedSince(tabId, before);
+	if (params.waitForOpened === true) {
+		for (const ms of [100, 200, 300, 400]) {
+			if (found.opened.length) break;
+			await new Promise((resolve) => setTimeout(resolve, ms));
+			found = await openedSince(tabId, before);
+		}
+	}
+	if (!found.opened.length) {
+		if (found.unconfirmed || params.waitForOpened === true)
+			reply.note = "no confirmed child tab; target unchanged";
+		return;
+	}
+	reply.opened = found.opened;
+	if (found.opened.length !== 1) {
+		reply.note = "multiple child tabs; target unchanged";
+		return;
+	}
+	const [next] = found.opened;
+	if (Number.isInteger(params.openedTimeoutMs)) {
+		try {
+			await waitForTabLoad(next.id, params.openedTimeoutMs);
+		} catch (error) {
+			reply.note = `opened tab still loading: ${messageOf(error)}`;
+		}
+		// 加载期间可能又开了一个子页，或原来的候选已经离开。
+		reply.opened = (await openedSince(tabId, before)).opened;
+		if (reply.opened.length !== 1 || reply.opened[0].id !== next.id) {
+			reply.note = "child tabs changed during load; target unchanged";
+			return;
+		}
+	}
+	if (typeof params.sessionKey !== "string") return;
+	try {
+		await adoptTarget({
+			sessionKey: params.sessionKey,
+			tabId: next.id,
+			openerTabId: tabId,
+		});
+		reply.adopted = next.id;
+	} catch (error) {
+		reply.note = `target not switched: ${messageOf(error)}`;
+	}
 }
 
 /** 点名的标签 id 不合法就报错：退回会话 target 会作用到别的标签上。 */

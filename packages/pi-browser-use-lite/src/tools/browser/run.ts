@@ -11,7 +11,7 @@ import type { SessionTarget } from "../exec/common.ts";
 import { expectResponse, interact } from "./interaction.ts";
 import { observations } from "./observe.ts";
 import { clip, delta, json, observation } from "./page.ts";
-import { BATCH_MS, plan, type Step } from "./steps.ts";
+import { BATCH_MS, plan, type Step, WAIT_USAGE } from "./steps.ts";
 import { tabLine, tabs } from "./tabs.ts";
 
 export interface Session {
@@ -62,8 +62,17 @@ function output(
 	skipped: number,
 	error?: BridgeError,
 	phase = "",
+	step?: Step,
 ) {
-	const info = error?.details.error;
+	const info = error && { ...error.details.error };
+	if (
+		info?.class === "timeout" &&
+		info.execution !== "not_executed" &&
+		step?.op === "wait" &&
+		step.kind === "text" &&
+		step.value.startsWith("text:")
+	)
+		info.hint = [info.hint, WAIT_USAGE].filter(Boolean).join(" ");
 	const failure: string[] = [];
 	if (info) {
 		const hint =
@@ -104,7 +113,12 @@ function output(
 	};
 }
 
-async function execute(batch: Batch, step: Step, next?: Step) {
+async function execute(
+	batch: Batch,
+	step: Step,
+	next: Step | undefined,
+	waitForAction: boolean,
+) {
 	const {
 		session: { config },
 		add,
@@ -133,15 +147,7 @@ async function execute(batch: Batch, step: Step, next?: Step) {
 		}
 
 		case "wait": {
-			const kind = step.value.startsWith("css:")
-				? "selector"
-				: step.value.startsWith("js:")
-					? "expression"
-					: "text";
-			const value =
-				kind === "text"
-					? step.value
-					: step.value.slice(step.value.indexOf(":") + 1);
+			const { kind, value } = step;
 			const timeoutMs = step.timeout ?? 15000;
 			await send("page.waitFor", { kind, value, timeoutMs }, timeoutMs + 2000);
 			break;
@@ -181,6 +187,7 @@ async function execute(batch: Batch, step: Step, next?: Step) {
 					...(step.op === "network" && {
 						query: step.value || undefined,
 						since: step.since ? "action" : undefined,
+						...(waitForAction && { waitForAction }),
 					}),
 				},
 			);
@@ -221,6 +228,8 @@ export async function runBrowser(session: Session, input: unknown) {
 	let completed = 0;
 	let skipped = 0;
 	let phase = "";
+	let step: Step | undefined;
+	let waitForNetwork = false;
 	const budget = AbortSignal.timeout(BATCH_MS);
 	const signal = session.signal
 		? AbortSignal.any([session.signal, budget])
@@ -234,10 +243,15 @@ export async function runBrowser(session: Session, input: unknown) {
 		if (!(await bridge.waitForFirstPoll()).connected)
 			throw new BridgeError("extension_missing", "check /chrome status");
 		for (let i = 0; i < steps.length; i++) {
-			const step = steps[i];
+			step = steps[i];
 			if (!step) throw new Error("missing step");
 			const next = steps[i + 1];
-			const feedback = await execute(batch, step, next);
+			const feedback = await execute(batch, step, next, waitForNetwork);
+			waitForNetwork =
+				next?.op === "network" &&
+				feedback !== "skipped" &&
+				feedback?.adopted === undefined &&
+				expectResponse(step);
 			if (feedback === "skipped") {
 				skipped++;
 				add(`skipped ${i + 1}: label missing`);
@@ -258,6 +272,16 @@ export async function runBrowser(session: Session, input: unknown) {
 			if (feedback.adopted !== undefined) target.set(feedback.adopted);
 			for (const tab of feedback.opened ?? []) add(`opened ${tabLine(tab)}`);
 			add(feedback.note);
+			const replacement = step.op === "type" && step.replace && !step.key;
+			if (replacement) {
+				const state =
+					feedback.fieldChanged === undefined
+						? "replacement sent; value not verified"
+						: feedback.fieldChanged
+							? "field changed"
+							: "field unchanged";
+				add(`step ${i + 1}: ${state}`);
+			}
 			// Report an inline observation failure against the read, never the successful input.
 			if (feedback.snapshotError) {
 				if (observation(next))
@@ -284,11 +308,26 @@ export async function runBrowser(session: Session, input: unknown) {
 					completed++;
 				}
 			} else if (observation(next) && feedback.snapshot) {
-				add(await batch.observe(next, feedback.snapshot));
+				add(
+					await batch.observe(
+						next,
+						feedback.snapshot,
+						false,
+						feedback.textChanged === false,
+					),
+				);
 				i++;
 				completed++;
 			} else if (!next) {
-				add(delta(feedback.changed));
+				const change = feedback.changed;
+				if (
+					!replacement ||
+					change?.added ||
+					change?.removed ||
+					change?.updated ||
+					change?.note
+				)
+					add(delta(change));
 			}
 		}
 		return output(lines, completed, skipped);
@@ -301,6 +340,6 @@ export async function runBrowser(session: Session, input: unknown) {
 						"page_error",
 						error instanceof Error ? error.message : String(error),
 					);
-		return output(lines, completed, skipped, failure, phase);
+		return output(lines, completed, skipped, failure, phase, step);
 	}
 }

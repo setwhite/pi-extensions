@@ -2,6 +2,17 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。
 
+## 0.15.0 — 2026-12-23
+
+- **BREAKING**：用 `/chrome on` 和 `/chrome off` 取代 `/chrome authorize on` 和 `/chrome authorize off`。开关只更新 Pi 状态栏，详细信息仍用 `/chrome status` 查看。
+- **BREAKING**：`use` 和兼容入口的 `chrome_tab switch` 只激活标签，不再把窗口带到前台。
+- `network` 默认隐藏扩展资源。明确查看时用 `["network","chrome-extension://"]`。点击或回车后紧跟网络列表会短暂等待匹配请求，并标记 `pending` 或 `failed`。
+- 点击或回车后紧跟 `tabs` 会短暂等待异步开页。只跟随能确认来源的唯一子页，不再根据活动状态猜测目标。列表用 `*` 标记目标，用 `[active]` 标记窗口活动页。
+- 无提交键替换字段后只报告字段是否变化，不回显输入值；正文保留 `main` 外可见的 `status` 和 `alert`。
+- `wait` 的示例和报错说明正文直接写，不加 `text:`。只认 `css:` 与 `js:` 前缀，保留原有字面匹配。
+- 开发测试：`pnpm test:e2e` 改为真实模型驱动 Pi 和 Vivaldi，会使用模型额度。原 7 项固定步骤改用 `pnpm test:smoke`。
+- 浏览器端同步到 0.15.0。升级后重新加载已解压的扩展，用 `/chrome status` 检查连接。
+
 ## 0.14.0 — 2026-12-23
 
 - **BREAKING**：工具名仍是 `browser`，每步改用数组。把 `{open:"https://example.org"}` 改成 `["open","https://example.org"]`，把 `{read:""}` 改成 `["read"]`。不再接受对象步骤、导航 `init` 或日志 `clear` 参数。输入时先指定目标，例如 `["type","搜索","pi","Enter",true]`。

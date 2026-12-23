@@ -60,6 +60,7 @@ export interface FakeApi {
 /** 命令对话框的默认返回值与可选 UI 开关，测试 attach 时可覆盖。 */
 export interface FakeApiOptions {
 	hasUI?: boolean;
+	setStatus?: (key: string, text: string | undefined) => void;
 	select?: (title: string, options: string[]) => Promise<string | undefined>;
 	confirm?: (title: string, message: string) => Promise<boolean>;
 }
@@ -67,6 +68,8 @@ export interface FakeApiOptions {
 /** 只记注册项、命令与 session 事件的假 `ExtensionAPI`。 */
 export function fakeApi(options: FakeApiOptions = {}): FakeApi {
 	let sessionId = "s1";
+	const hasUI = options.hasUI ?? false;
+	const setStatus = options.setStatus ?? vi.fn();
 	const registered: ToolDefinition[] = [];
 	const activeTools: string[] = [];
 	const commands = new Map<string, (args: string) => Promise<string>>();
@@ -95,9 +98,10 @@ export function fakeApi(options: FakeApiOptions = {}): FakeApi {
 			commands.set(name, async (args) => {
 				const printed: string[] = [];
 				const ctx = {
-					hasUI: options.hasUI ?? false,
+					hasUI,
 					sessionManager: { getSessionId: () => sessionId },
 					ui: {
+						setStatus,
 						notify: (text: string) => void printed.push(text),
 						select: options.select ?? (async () => undefined),
 						confirm: options.confirm ?? (async () => false),
@@ -128,7 +132,11 @@ export function fakeApi(options: FakeApiOptions = {}): FakeApi {
 			for (const handler of startups)
 				await handler(
 					{ type: "session_start", reason },
-					{ sessionManager: { getSessionId: () => id } },
+					{
+						hasUI,
+						ui: { setStatus },
+						sessionManager: { getSessionId: () => id },
+					},
 				);
 		},
 		shutdown: async (reason = "quit") => {
@@ -137,7 +145,8 @@ export function fakeApi(options: FakeApiOptions = {}): FakeApi {
 					{ type: "session_shutdown", reason },
 					{
 						sessionManager: { getSessionId: () => sessionId },
-						ui: { notify: notifyMock },
+						hasUI,
+						ui: { notify: notifyMock, setStatus },
 					},
 				);
 		},
@@ -147,7 +156,7 @@ export function fakeApi(options: FakeApiOptions = {}): FakeApi {
 /**
  * 让桥不真的绑端口：起桥即成功、发命令即以 `bridge_unreachable` 拒绝。
  * 入口层测试只想看策略是否放行，不该占 17318，也不该依赖本机有没有装扩展。
- * `connected` 决定 `describe` 报扩展连没连上；`/chrome authorize on` 不再看它。
+ * `connected` 决定 `describe` 报扩展连没连上；`/chrome on` 不再看它。
  */
 export function stubBridge({
 	connected = false,

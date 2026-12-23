@@ -7,7 +7,7 @@ import {
 	useConfig,
 } from "../helpers/extension-api.ts";
 
-// `/chrome authorize on` 不查扩展连没连上，用例不依赖本机。
+// `/chrome on` 不查扩展连没连上，用例不依赖本机。
 beforeEach(() => stubBridge());
 
 afterEach(() => {
@@ -42,23 +42,23 @@ it("AC2: authorizeOnStart 为 true 时工具一启动就活动", () => {
 	expect(activeTools).toStrictEqual(ALL);
 });
 
-it("AC3: authorize on 挂上工具，off 摘掉", async () => {
+it("AC3: on 挂上工具，off 摘掉", async () => {
 	const { api, activeTools, runCommand } = fakeApi();
 	piBrowserUseLite(api);
 
-	await runCommand("chrome", "authorize on");
+	await runCommand("chrome", "on");
 	expect(activeTools).toStrictEqual(ALL);
 
-	await runCommand("chrome", "authorize off");
+	await runCommand("chrome", "off");
 	expect(activeTools).toStrictEqual([]);
 });
 
-it("AC4: 配置里关掉的工具不会被 authorize on 加回来", async () => {
+it("AC4: 配置里关掉的工具不会被 on 加回来", async () => {
 	useConfig({ tools: { chrome_cdp: { enabled: false } } });
 	const { api, activeTools, runCommand } = fakeApi();
 	piBrowserUseLite(api);
 
-	await runCommand("chrome", "authorize on");
+	await runCommand("chrome", "on");
 
 	expect(activeTools).toStrictEqual(
 		ALL.filter((name) => name !== "chrome_cdp"),
@@ -70,18 +70,18 @@ it("AC5: 改名后按新名字挂上", async () => {
 	const { api, activeTools, runCommand } = fakeApi();
 	piBrowserUseLite(api);
 
-	await runCommand("chrome", "authorize on");
+	await runCommand("chrome", "on");
 
 	expect(activeTools).toContain("chrome_click");
 	expect(activeTools).not.toContain("chrome_act");
 });
 
-it("AC6: authorize off 只摘本包的工具，别的工具留着", async () => {
+it("AC6: off 只摘本包的工具，别的工具留着", async () => {
 	const { api, activeTools, runCommand } = fakeApi();
 	piBrowserUseLite(api);
 	api.setActiveTools(["read", "bash", ...ALL]);
 
-	await runCommand("chrome", "authorize off");
+	await runCommand("chrome", "off");
 
 	expect(activeTools).toStrictEqual(["read", "bash"]);
 });

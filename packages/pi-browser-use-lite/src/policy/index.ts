@@ -12,10 +12,10 @@ export interface PolicyDenial {
 	hint: string;
 }
 
-const NOT_AUTHORIZED: PolicyDenial = {
+export const NOT_AUTHORIZED: PolicyDenial = {
 	class: "locked",
 	message: "browser control is locked",
-	hint: "Run /chrome authorize on",
+	hint: "Run /chrome on",
 };
 
 /** 会话内的授权状态。 */

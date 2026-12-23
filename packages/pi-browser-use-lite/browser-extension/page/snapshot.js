@@ -578,10 +578,11 @@
 		}
 	}
 
-	function readText(element, parts, lines) {
+	function readText(element, parts, lines, main) {
 		// children 只有元素。文本节点只在 childNodes 里。
 		for (const child of element.childNodes ?? []) {
 			if (child.nodeType === 3) {
+				if (main) continue;
 				const text = normalize(child.textContent);
 				if (text) parts.push(text);
 				continue;
@@ -593,6 +594,16 @@
 			if (!isVisible(child)) continue;
 			// 表单控件与可编辑正文不把输入内容并进页面正文。
 			if (isField(child)) continue;
+			// 保存结果可能在 main 外的 output 或实时状态区。
+			if (
+				main &&
+				child !== main &&
+				!["status", "alert"].includes(roleOf(child))
+			) {
+				if (child.shadowRoot) readText(child.shadowRoot, parts, lines, main);
+				readText(child, parts, lines, main);
+				continue;
+			}
 			const block =
 				lines &&
 				/^(p|div|li|section|article|h[1-6]|tr|br|pre|blockquote)$/.test(tag);
@@ -626,7 +637,12 @@
 		if (root !== null && !isEditable(root)) {
 			if (parts) {
 				if (ctx.lines) parts.push("\n");
-				readText(root, parts, ctx.lines);
+				readText(
+					doc.body,
+					parts,
+					ctx.lines,
+					root === doc.body ? undefined : root,
+				);
 			}
 			walkChildren(root, doc, depth, record, ctx, frames);
 		}
@@ -650,8 +666,17 @@
 		};
 		const parts = wantsText ? [] : null;
 		const topRecord = docRecord(document);
-		processDocument(document, 0, topRecord, headers, parts);
 		const payload = { title: document.title, url: location.href };
+		// 在观察更新 ref 前使用原草稿保护。仅返回变化，不返回值。
+		const entry = options.fieldRef && state().refs.get(options.fieldRef);
+		if (
+			entry?.unchanged &&
+			sameTarget(entry) &&
+			!isPassword(entry.element) &&
+			!/password/i.test(entry.element.autocomplete ?? "")
+		)
+			payload.fieldChanged = !entry.unchanged();
+		processDocument(document, 0, topRecord, headers, parts);
 		if (!light) payload.headings = headers.headings;
 		payload.elements = headers.elements;
 		if (wantsText)

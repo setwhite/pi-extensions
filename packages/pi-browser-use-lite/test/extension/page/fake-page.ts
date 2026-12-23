@@ -265,7 +265,10 @@ export function loadSnapshotPage(options: {
 	};
 	runInNewContext(PAGE_SOURCE, context);
 	const page = context.__piChromeSnapshotPage as {
-		collect: (options?: { light?: boolean }) => SnapshotPayload;
+		collect: (options?: {
+			light?: boolean;
+			fieldRef?: string;
+		}) => SnapshotPayload;
 		inspect: (target: {
 			ref?: string;
 			selector?: string;

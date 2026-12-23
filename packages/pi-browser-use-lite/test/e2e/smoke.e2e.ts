@@ -108,6 +108,7 @@ it("AC5: click 点 #go，页面判定 PASS", async () => {
 	await openChallenge();
 	const click = await run({ action: "click", selector: "#go" });
 	expect(textOf(click).split("\n")[0]).toBe("ok: click selector=#go");
+	await waitVisible();
 
 	const verdict = await run({
 		action: "eval",
@@ -295,11 +296,7 @@ it("隐藏页滚动后仍隐藏，实际位移等于请求值", async () => {
 
 let opened: Promise<void> | undefined;
 
-/**
- * 打开挑战页并把它切到前台。
- * 隐藏的标签页会被 Chrome 丢掉可信输入，所以点击前必须先让它可见。
- * 输入路径自己会把标签与窗口提到前台，这里显式走一次 chrome_tab switch，先验证这条路通。
- */
+/** 切换到挑战页。窗口可能仍被遮挡，由输入路径在需要时启用焦点模拟。 */
 function openChallenge(): Promise<void> {
 	opened ??= (async () => {
 		await ready();
@@ -311,13 +308,27 @@ function openChallenge(): Promise<void> {
 			SESSION,
 		);
 		const tabs = (detailsOf(listed).tabs ?? []) as { id: number }[];
+		const other = await executors.execute(
+			"chrome_tab",
+			{ action: "new" },
+			SESSION,
+		);
+		expect(other.isError).toBeUndefined();
+		expect(detailsOf(other)).toMatchObject({
+			result: { active: true },
+		});
 		const switched = await executors.execute(
 			"chrome_tab",
 			{ action: "switch", tab: String(tabs[0]?.id) },
 			SESSION,
 		);
-		expect(textOf(switched)).toBe(`ok: switch ${tabs[0]?.id}`);
-		await waitVisible();
+		expect(switched.isError).toBeUndefined();
+		expect(detailsOf(switched)).toMatchObject({
+			result: { id: tabs[0]?.id, active: true, url: `${origin}/` },
+		});
+		expect(textOf(switched)).toBe(
+			`ok: switch ${tabs[0]?.id} active [PENDING] is-trusted-click ${origin}/`,
+		);
 	})();
 	return opened;
 }
@@ -342,10 +353,7 @@ async function requireExtension(bridge: Bridge): Promise<void> {
 	}
 }
 
-/**
- * 等标签页真的可见。激活后 Chrome 要过一个 tick 才改 visibilityState，
- * 而窗口被别的窗口盖住时它一直是 hidden，那种情况只能请人把浏览器切到前台。
- */
+/** 在可信输入后检查页面可见性，不要求切换标签时窗口就已经在前台。 */
 async function waitVisible(): Promise<void> {
 	const deadline = Date.now() + 5_000;
 	let state: unknown;

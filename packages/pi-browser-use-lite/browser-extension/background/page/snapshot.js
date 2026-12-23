@@ -125,7 +125,7 @@ export async function snapshotFromPayload(
  */
 export async function collectPage(
 	tabId,
-	{ mode = "refs", query, overview } = {},
+	{ mode = "refs", query, overview, fieldRef } = {},
 ) {
 	requireOptionalQuery(query, "query");
 	const needles = queryNeedles(query);
@@ -133,6 +133,7 @@ export async function collectPage(
 	const light = mode === "changes" || (mode === "refs" && hasQuery);
 	return await runPage(tabId, "collect", {
 		...(light && { light }),
+		...(fieldRef && { fieldRef }),
 		...(mode === "refs" && overview === true && { lines: true }),
 		...(light && mode === "refs" && { observe: true }),
 		...(mode === "refs" &&
@@ -173,22 +174,25 @@ export async function elementAt(
  * 拍一次基线。改元素的动作前调它，`changesSince` 从这里开始比。
  * @param {number} tabId 标签 id
  */
-export async function markBaseline(tabId) {
-	const payload = await runPage(tabId, "collect", { light: true });
-	return rowsOf(payload);
+export async function markBaseline(tabId, trackText = false) {
+	const payload = await runPage(tabId, "collect", {
+		light: true,
+		...(trackText && { text: true, main: true }),
+	});
+	return { rows: rowsOf(payload), bodyText: payload.bodyText };
 }
 
 /**
  * 与动作前的临时基线比出增删改，不推进读取快照的基线。
  * 传入动作后的 payload 时不再重新采集。
  * @param {number} tabId 标签 id
- * @param {ReturnType<typeof rowsOf>} baseline 动作前的元素
+ * @param {Awaited<ReturnType<typeof markBaseline>>} baseline 动作前的元素
  * @param {object} [payload] 动作后已经采到的完整 payload
  * @returns {Promise<{ added: number, removed: number, updated: number, lines?: string[] }>} 变更量与变更行
  */
 export async function changesSince(tabId, baseline, payload) {
 	const current = payload ?? (await runPage(tabId, "collect", { light: true }));
-	const { lines, ...counts } = summarizeChanges(baseline, rowsOf(current));
+	const { lines, ...counts } = summarizeChanges(baseline.rows, rowsOf(current));
 	return lines.length > 0 ? { ...counts, lines } : counts;
 }
 

@@ -1,6 +1,6 @@
 {
 	"name": "pi-browser-use-lite",
-	"version": "0.14.0",
+	"version": "0.15.0",
 	"description": "Pi extension: drive your own Chrome through a companion browser extension.",
 	"keywords": ["pi-package", "pi-extension", "chrome", "browser"],
 	"type": "module",
@@ -24,7 +24,8 @@
 		"check:imports": "node ../../scripts/check-imports.mjs",
 		"check": "pnpm lint && pnpm check:imports && pnpm typecheck && pnpm test",
 		"test": "vitest run",
-		"test:e2e": "vitest run --config vitest.e2e.config.ts",
+		"test:smoke": "vitest run --config vitest.e2e.config.ts",
+		"test:e2e": "node test/e2e/model.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"files": ["src", "browser-extension", "CHANGELOG.md"],

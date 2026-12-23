@@ -82,6 +82,26 @@ it("logsText 把控制台与网络清单压成行并保留说明", () => {
 	expect(logsText("console", [], undefined, 200)).toBe("no records");
 });
 
+it("网络行区分等待、传输失败和已知的 HTTP 状态", () => {
+	const row = { id: "r", method: "POST", url: "https://a" };
+	expect(
+		logsText(
+			"network",
+			[
+				{ ...row, pending: true },
+				{ ...row, failed: true },
+				{ ...row, status: 200, failed: true },
+				{ ...row, status: 409, pending: true },
+				{ ...row, durationMs: 20 },
+			],
+			undefined,
+			500,
+		),
+	).toBe(
+		"r pending POST https://a\nr failed POST https://a\nr 200 POST https://a failed\nr 409 POST https://a pending\nr - POST https://a 20ms",
+	);
+});
+
 it("logsText 超限时保留较新的记录并注明丢弃数量", () => {
 	const records = Array.from({ length: 20 }, (_, index) => ({
 		id: `r${index}`,

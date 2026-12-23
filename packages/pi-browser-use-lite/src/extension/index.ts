@@ -1,5 +1,6 @@
 import {
 	type ExtensionAPI,
+	type ExtensionContext,
 	getAgentDir,
 } from "@earendil-works/pi-coding-agent";
 import { Bridge } from "../bridge/index.ts";
@@ -18,6 +19,8 @@ import { cleanupTabs } from "./cleanup.ts";
 import { registerable, syncToolVisibility } from "./register.ts";
 import { reloadState, sessionKeyOf } from "./session.ts";
 import { createTargetHolder } from "./target.ts";
+
+const STATUS_KEY = "pi-browser-use-lite";
 
 export function createExtension(
 	pi: ExtensionAPI,
@@ -81,14 +84,19 @@ export function createExtension(
 			},
 		});
 	}
-	function sync() {
+	function sync(ctx: ExtensionContext) {
 		if (!policy.authorized) access.abort();
 		else if (access.signal.aborted) access = new AbortController();
 		syncToolVisibility(pi, policy, toolNames);
+		if (ctx.hasUI)
+			ctx.ui.setStatus(
+				STATUS_KEY,
+				policy.authorized ? "chrome on" : "chrome off",
+			);
 	}
 
 	pi.registerCommand("chrome", {
-		description: "authorize the tools, or report the bridge state",
+		description: "toggle browser control, show status, or attach a window",
 		getArgumentCompletions: completeChromeArgument,
 		handler: async (args, ctx) => {
 			if (args.trim() && sessionKeyOf(ctx) !== active && mode !== "legacy")
@@ -100,10 +108,12 @@ export function createExtension(
 				confirm: (title: string, message: string) =>
 					ctx.ui.confirm(title, message),
 			};
-			ctx.ui.notify(
-				await chrome.run(args, { ui, sessionKey: sessionKeyOf(ctx) }),
-			);
-			sync();
+			const message = await chrome.run(args, {
+				ui,
+				sessionKey: sessionKeyOf(ctx),
+			});
+			if (message === undefined) sync(ctx);
+			else ctx.ui.notify(message);
 		},
 	});
 
@@ -116,7 +126,7 @@ export function createExtension(
 		policy.authorize(restored?.authorized ?? config.policy.authorizeOnStart);
 		if (restored?.targetId !== undefined) target.set(restored.targetId);
 		else target.clear();
-		sync();
+		sync(ctx);
 		// 先起桥，给扩展留出第一次轮询的时间；授权与首个工具调用不再和它抢跑。
 		await bridge.start();
 	});
@@ -131,6 +141,7 @@ export function createExtension(
 		active = undefined;
 		policy.endSession();
 		access.abort();
+		if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
 		try {
 			if (!reload) await cleanupTabs(bridge, config, target, ctx);
 		} finally {

@@ -97,7 +97,9 @@ it("内部采集不确认新草稿，替换前重新核对焦点和值，不回�
 	expect(() => page.inspect({ ref, replacing: true })).toThrow("lost focus");
 	Object.assign(document, { activeElement: field });
 	field.value = "new-private";
-	collect({ light: true });
+	const feedback = page.collect({ light: true, fieldRef: ref });
+	expect(feedback).toMatchObject({ fieldChanged: true });
+	expect(JSON.stringify(feedback)).not.toContain("private");
 	expect(() => page.inspect({ ref, replacing: true })).toThrow("field changed");
 	const next = collect();
 	expect(JSON.stringify(next)).not.toContain("private");

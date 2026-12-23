@@ -115,7 +115,7 @@ export type ErrorClass = (typeof ERROR_CLASSES)[number];
 
 /** 只在类别能指出具体下一步时提供提示。 */
 export const ERROR_HINTS: Record<ErrorClass, string> = {
-	locked: "Run /chrome authorize on",
+	locked: "Run /chrome on",
 	bridge_unreachable: "Run /chrome status, or change bridge.port",
 	extension_missing: "load the unpacked extension, then run /chrome status",
 	extension_version:

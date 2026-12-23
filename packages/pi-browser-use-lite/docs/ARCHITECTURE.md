@@ -26,7 +26,7 @@
 | [`tools`](modules/tools.md) / [exec](modules/exec.md) | 定义可见参数，预检整批步骤，执行并压缩返回内容 |
 | [`format`](modules/format.md) | 结构化结果转模型文本的纯函数，无依赖 |
 | [`fs`](modules/fs.md) | 截图落盘与按数量修剪，只依赖 `node:` |
-| [`commands`](modules/commands.md) | `/chrome` 子命令：`authorize`、`attach`、`status`。依赖 `bridge/`、`policy/` |
+| [`commands`](modules/commands.md) | `/chrome` 子命令：`on`、`off`、`status`、`attach`。依赖 `bridge/`、`policy/` |
 
 ### 2.2 Chrome 扩展侧
 
@@ -114,7 +114,7 @@
 - 参考仓库在 `_repos/`。根 `.gitignore` 已排除，`tsconfig.json` 必须 `exclude` 它。
 - 发布产物 `files` 列 `src`、`browser-extension`、`CHANGELOG.md`。`README.md` 与 `LICENSE` 由 npm 自动收录。
 - `package.json` 的 `pi.extensions` / `peerDependencies` / `devDependencies` / `scripts` 四项与兄弟包对齐，取值以本包 `package.json` 为准。
-- 真浏览器冒烟放 `test/e2e/`，不进 `pnpm test`，永不进 CI。e2e 不启动浏览器：它连一个已开着、已手动 load unpacked 装好扩展的 Chromium 系浏览器。浏览器没连上时失败并打印装扩展的三步，不 skip。
-- 同一时间只能有一份本扩展在轮询。跑 e2e 前关掉另一个浏览器。
-- 版本自愈只在版本号不一致时触发。改了扩展代码但没改版本号时桥不会叫扩展重载，跑 `pnpm test:e2e` 前仍要在扩展页手动刷新一次。
-- 交付前跑 `pnpm lint`、`pnpm check:imports`、`pnpm test`、`pnpm typecheck`，与根 `pnpm check` 同款。发版前另跑 `pnpm test:e2e`。
+- `test/e2e/` 放两组手动测试，均不启动浏览器，不进默认测试和 CI。运行条件和模型额度见[手动测试](../README.zh-CN.md#手动测试)。版本自愈只在版本号不一致时触发；同版本改动需要手动刷新已解压扩展。
+- `test:smoke` 通过兼容执行器验证受信任输入、页面采集、滚动和截图。`test:e2e` 使用真实 Pi SDK 会话和默认入口，模型自己决定调用步骤。独立临时目录不加载本机其他扩展、工具或上下文。沿用本机模型凭据和桥端口。桥只报告连接和扩展版本，不能识别浏览器品牌。
+- 模型测试只在会话自己的窗口运行。测试钩子预检整批步骤，限制导航和键盘操作，禁用脚本、CDP、文件和截图。任务页动态生成答案。逐轮记录工具参数与结果、模型用量、最终回答和实际事件。回答正确但重复提交仍失败。中途工具出错后恢复允许通过，错误保留在记录中。
+- 交付前跑包内 `pnpm check`。发版前另跑 `pnpm test:smoke` 和 `pnpm test:e2e`。

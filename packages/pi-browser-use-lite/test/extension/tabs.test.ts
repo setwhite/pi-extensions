@@ -165,7 +165,7 @@ it("质量: 两个 sessionKey 各用各的窗口", async () => {
 	expect(stub.store["tabs.windowId.s2"]).toBe(10);
 });
 
-it("AC4: 激活标签，并把它的窗口带到前台", async () => {
+it("AC4: 激活标签，不改变窗口焦点", async () => {
 	const stub = stubTabsChrome();
 	stub.tabs.update.mockResolvedValueOnce({
 		id: 5,
@@ -178,7 +178,7 @@ it("AC4: 激活标签，并把它的窗口带到前台", async () => {
 	const tab = await activateTab({ tabId: 5 });
 
 	expect(stub.tabs.update).toHaveBeenCalledWith(5, { active: true });
-	expect(stub.windows.update).toHaveBeenCalledWith(9, { focused: true });
+	expect(stub.windows.update).not.toHaveBeenCalled();
 	expect(tab.id).toBe(5);
 });
 

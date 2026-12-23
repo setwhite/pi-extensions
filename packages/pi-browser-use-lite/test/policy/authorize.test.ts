@@ -23,7 +23,7 @@ afterEach(() => {
 const LOCKED: PolicyDenial = {
 	class: "locked",
 	message: "browser control is locked",
-	hint: "Run /chrome authorize on",
+	hint: "Run /chrome on",
 };
 
 it("AC2: 未授权时 browser 返回 locked，执行器没跑", async () => {
@@ -39,7 +39,7 @@ it("AC2: 未授权时 browser 返回 locked，执行器没跑", async () => {
 		expect(result.content).toStrictEqual([
 			{
 				type: "text",
-				text: "locked: browser control is locked\nhint: Run /chrome authorize on",
+				text: "locked: browser control is locked\nhint: Run /chrome on",
 			},
 		]);
 		expect(result.details).toStrictEqual({ error: LOCKED });
@@ -109,7 +109,7 @@ it("reload 恢复同一会话的授权和工具，退出清除记录", async () 
 	useConfig();
 	stubBridge();
 	const first = await start("reloaded");
-	await first.runCommand("chrome", "authorize on");
+	await first.runCommand("chrome", "on");
 	await first.shutdown("reload");
 	const restored = await start("reloaded", "reload");
 	expect(restored.activeTools).toEqual(["browser"]);
@@ -123,14 +123,14 @@ it("独立会话不继承授权，显式关闭在 reload 后保留", async () =>
 	useConfig();
 	stubBridge();
 	const parent = await start("parent");
-	await parent.runCommand("chrome", "authorize on");
+	await parent.runCommand("chrome", "on");
 	const child = await start("child");
 	expect(child.activeTools).toHaveLength(0);
 	expect((await callTool(nth(child.registered, 0))).details).toEqual({
 		error: LOCKED,
 	});
-	await child.runCommand("chrome", "authorize on");
-	await child.runCommand("chrome", "authorize off");
+	await child.runCommand("chrome", "on");
+	await child.runCommand("chrome", "off");
 	await child.shutdown("reload");
 	const restored = await start("child", "reload");
 	expect(restored.activeTools).toHaveLength(0);

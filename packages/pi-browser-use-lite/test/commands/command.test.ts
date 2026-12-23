@@ -77,12 +77,13 @@ function commandOf(
 	};
 }
 
-it("AC2: 不带参数时列出 3 个子命令，不含 detach、doctor 与 onboard", async () => {
+it("AC2: 不带参数时列出 4 个子命令，不含 detach、doctor 与 onboard", async () => {
 	const { run } = commandOf(fakeBridge());
 
 	const text = await run("");
 
-	expect(text).toContain("/chrome authorize on|off");
+	expect(text).toContain("/chrome on");
+	expect(text).toContain("/chrome off");
 	expect(text).toContain("/chrome attach");
 	expect(text).toContain("/chrome status");
 	expect(text).not.toContain("/chrome detach");
@@ -95,7 +96,7 @@ it("AC2: 认不出的子命令给出报错与出路", async () => {
 
 	const text = await run("doctor");
 
-	expect(text.split("\n")[0]).toBe("bad_args: unknown subcommand: doctor");
+	expect(text?.split("\n")[0]).toBe("bad_args: unknown subcommand: doctor");
 	expect(text).toContain("hint: run /chrome for the list");
 });
 
@@ -138,41 +139,40 @@ it("AC3: 桥未连上时 status 打印装扩展的三步", async () => {
 	expect(text).toContain("browser-extension");
 });
 
-it("AC3: 未连上时 authorize on 照样授权，装扩展的三步只在 status", async () => {
+it("AC3: 未连上时 on 照样授权，装扩展的三步只在 status", async () => {
 	const bridge = fakeBridge({ connected: false });
 	const { policy, run } = commandOf(bridge);
 
-	const on = await run("authorize on");
+	const on = await run("on");
 	const status = await run("status");
 
-	expect(on).toBe("authorized: on");
-	expect(on).not.toContain("Load unpacked");
+	expect(on).toBeUndefined();
 	expect(status).toContain("Load unpacked");
 	expect(policy.authorized).toBe(true);
 });
 
-it("AC3: 连上以后 authorize on 打开授权，off 立刻关掉", async () => {
+it("AC3: 连上以后 on 打开授权，off 立刻关掉", async () => {
 	const { policy, run } = commandOf(fakeBridge());
 
-	expect(await run("authorize on")).toBe("authorized: on");
+	expect(await run("on")).toBeUndefined();
 	expect(policy.authorized).toBe(true);
-	expect(await run("authorize off")).toBe("authorized: off");
+	expect(await run("off")).toBeUndefined();
 	expect(policy.authorized).toBe(false);
 });
 
 it("AC3: 参数不对时给用法，不改状态", async () => {
 	const { policy, run } = commandOf(fakeBridge());
 
-	expect(await run("authorize")).toContain(
-		"bad_args: expected /chrome authorize on|off",
-	);
+	for (const args of ["authorize", "authorize on", "on extra", "off extra"]) {
+		expect(await run(args)).toContain("bad_args: unknown subcommand");
+	}
 	expect(policy.authorized).toBe(false);
 });
 
 it("client 模式下也能授权，status 报 client", async () => {
 	const { policy, run } = commandOf(fakeBridge({ mode: "client" }));
 
-	expect(await run("authorize on")).toBe("authorized: on");
+	expect(await run("on")).toBeUndefined();
 	expect(policy.authorized).toBe(true);
 	expect(await run("status")).toContain("bridge: client");
 });
@@ -181,7 +181,7 @@ it("AC4: 查看与授权子命令不发浏览器命令", async () => {
 	const bridge = fakeBridge();
 	const { run } = commandOf(bridge);
 
-	for (const args of ["", "status", "authorize on"]) {
+	for (const args of ["", "status", "on", "off"]) {
 		await run(args);
 	}
 
@@ -207,8 +207,63 @@ it("入口: /chrome 注册进扩展，打印走 ui.notify", async () => {
 	const text = await runCommand("chrome", "");
 
 	expect(text).toBe(
-		["/chrome authorize on|off", "/chrome attach", "/chrome status"].join("\n"),
+		["/chrome on", "/chrome off", "/chrome status", "/chrome attach"].join(
+			"\n",
+		),
 	);
+});
+
+it("入口: 开关只更新授权状态栏，status 仍打印详情，退出清除状态", async () => {
+	useConfig();
+	stubBridge();
+	const setStatus = vi.fn();
+	const app = fakeApi({ hasUI: true, setStatus });
+	piBrowserUseLite(app.api);
+	await app.startup();
+	expect(setStatus).toHaveBeenLastCalledWith(
+		"pi-browser-use-lite",
+		"chrome off",
+	);
+
+	expect(await app.runCommand("chrome", " on ")).toBe("");
+	expect(setStatus).toHaveBeenLastCalledWith(
+		"pi-browser-use-lite",
+		"chrome on",
+	);
+	const detail = await app.runCommand("chrome", "status");
+	expect(detail).toContain("authorized: on");
+	expect(detail).toContain("connected: no");
+	expect(await app.runCommand("chrome", "off")).toBe("");
+	expect(setStatus).toHaveBeenLastCalledWith(
+		"pi-browser-use-lite",
+		"chrome off",
+	);
+
+	await app.shutdown();
+	expect(setStatus).toHaveBeenLastCalledWith("pi-browser-use-lite", undefined);
+});
+
+it("入口: 状态栏反映启动配置和 reload 恢复的实际授权", async () => {
+	useConfig({ policy: { authorizeOnStart: true } });
+	stubBridge();
+	const setStatus = vi.fn();
+	const first = fakeApi({ hasUI: true, setStatus });
+	piBrowserUseLite(first.api);
+	await first.startup("footer");
+	expect(setStatus).toHaveBeenLastCalledWith(
+		"pi-browser-use-lite",
+		"chrome on",
+	);
+	await first.runCommand("chrome", "off");
+	await first.shutdown("reload");
+	const next = fakeApi({ hasUI: true, setStatus });
+	piBrowserUseLite(next.api);
+	await next.startup("footer", "reload");
+	expect(setStatus).toHaveBeenLastCalledWith(
+		"pi-browser-use-lite",
+		"chrome off",
+	);
+	await next.shutdown();
 });
 
 it("AC5: status 先起桥再读状态", async () => {
@@ -221,22 +276,19 @@ it("AC5: status 先起桥再读状态", async () => {
 	expect(bridge.describe).toHaveBeenCalledTimes(1);
 });
 
-it("补全: 空前缀列全部子命令，去掉 on|off 的写法", () => {
+it("补全: 空前缀列全部子命令", () => {
 	expect(completeChromeArgument("")?.map((item) => item.value)).toStrictEqual([
-		"authorize on",
-		"authorize off",
-		"attach",
+		"on",
+		"off",
 		"status",
+		"attach",
 	]);
 });
 
-it("补全: 打到一层只剩 on 与 off，每项带说明", () => {
-	const items = completeChromeArgument("authorize ");
+it("补全: 输入 o 只剩 on 与 off，每项带说明", () => {
+	const items = completeChromeArgument("o");
 
-	expect(items?.map((item) => item.value)).toStrictEqual([
-		"authorize on",
-		"authorize off",
-	]);
+	expect(items?.map((item) => item.value)).toStrictEqual(["on", "off"]);
 	expect(items?.every((item) => item.description !== "")).toBe(true);
 });
 
@@ -282,7 +334,7 @@ it("attach: 未授权时不问用户也不发命令", async () => {
 
 	const text = await run("attach", { sessionKey: "s1", ui });
 
-	expect(text.split("\n")[0]).toBe("locked: browser control is locked");
+	expect(text).toBe("locked: browser control is locked\nhint: Run /chrome on");
 	expect(select).not.toHaveBeenCalled();
 	expect(confirm).not.toHaveBeenCalled();
 	expect(bridge.send).not.toHaveBeenCalled();
@@ -291,7 +343,7 @@ it("attach: 未授权时不问用户也不发命令", async () => {
 it("attach: 没有交互 UI 时拒绝并说明出路", async () => {
 	const bridge = fakeBridge();
 	const { run } = commandOf(bridge);
-	await run("authorize on");
+	await run("on");
 
 	const text = await run("attach", {
 		sessionKey: "s1",
@@ -302,7 +354,7 @@ it("attach: 没有交互 UI 时拒绝并说明出路", async () => {
 		},
 	});
 
-	expect(text.split("\n")[0]).toBe(
+	expect(text?.split("\n")[0]).toBe(
 		"bad_args: /chrome attach needs an interactive UI",
 	);
 	expect(text).toContain("hint: run it in TUI or RPC mode");
@@ -312,7 +364,7 @@ it("attach: 没有交互 UI 时拒绝并说明出路", async () => {
 it("attach: 没有 sessionKey 时不发命令", async () => {
 	const bridge = fakeBridge();
 	const { run } = commandOf(bridge);
-	await run("authorize on");
+	await run("on");
 	const { ui } = attachUi(SECOND_LABEL, true);
 
 	const text = await run("attach", { ui });
@@ -324,7 +376,7 @@ it("attach: 没有 sessionKey 时不发命令", async () => {
 it("attach: 没有候选窗口时给出空结果", async () => {
 	const bridge = fakeBridge({}, async () => ({ windows: [] }));
 	const { run } = commandOf(bridge);
-	await run("authorize on");
+	await run("on");
 	const { select, confirm, ui } = attachUi(SECOND_LABEL, true);
 
 	const text = await run("attach", { sessionKey: "s1", ui });
@@ -347,7 +399,7 @@ it("attach: 用户取消选择或确认时不发 attach，目标不变", async (
 			clear: vi.fn(),
 		};
 		const { run } = commandOf(bridge, { target });
-		await run("authorize on");
+		await run("on");
 		const { select, confirm, ui } = attachUi(choice, confirmed);
 
 		const text = await run("attach", { sessionKey: "s1", ui });
@@ -379,7 +431,7 @@ it("attach: 只把用户选中的窗口报回，并写入会话目标", async ()
 		clear: vi.fn(),
 	};
 	const { run } = commandOf(bridge, { target });
-	await run("authorize on");
+	await run("on");
 	const { select, confirm, ui } = attachUi(SECOND_LABEL, true);
 
 	const text = await run("attach", { sessionKey: "s1", ui });
@@ -422,7 +474,7 @@ it("attach: 窗口在确认后变化时报告扩展错误，不写目标", async
 		clear: vi.fn(),
 	};
 	const { run } = commandOf(bridge, { target });
-	await run("authorize on");
+	await run("on");
 	const { ui } = attachUi(SECOND_LABEL, true);
 
 	const text = await run("attach", { sessionKey: "s1", ui });

@@ -5,6 +5,11 @@ import { createTargetHolder } from "../../src/extension/target.ts";
 import { type ActionName, BridgeError } from "../../src/protocol/index.ts";
 import { browserTool } from "../../src/tools/browser/compact.ts";
 import { runBrowser, type Session } from "../../src/tools/browser/run.ts";
+import {
+	extensionUrl,
+	stubChrome,
+	uninstallChrome,
+} from "../extension/input/chrome-stub.ts";
 
 function setup(...responses: unknown[]) {
 	const calls: { action: ActionName; args: Record<string, unknown> }[] = [];
@@ -175,6 +180,83 @@ test("unknown outcome and failed inline observation both stop without repeating 
 	assert.equal(failed.calls.length, 1);
 });
 
+test("only click or Enter followed by tabs requests delayed tab discovery", async () => {
+	for (const action of [
+		click,
+		["key", "Enter"],
+		["type", "@r1", "x", "Enter"],
+	]) {
+		const h = setup({ adopted: 8 }, { tabs: [tab, { id: 8 }], targetId: 8 });
+		const result = await h.run(action, ["tabs"]);
+		assert.equal(result.details.completed, 2);
+		assert.equal(h.calls[0]?.args.waitForOpened, true);
+		assert.equal(h.session.target.get(), 8);
+		assert.equal(h.calls.length, 2);
+	}
+	const h = setup({}, {}, {}, { tabs: [] });
+	await h.run(click, ["key", "Enter"], ["type", "@r1", "x"], ["tabs"]);
+	assert.equal(h.calls.length, 4);
+	assert.ok(h.calls.every((c) => !c.args.waitForOpened));
+});
+
+test("click → tabs → text reads the delayed child's number, not the same label on the parent", async () => {
+	const { dispatch } = await import(extensionUrl("dispatch.js"));
+	const h = setup();
+	h.session.bridge.send = dispatch;
+	const parent = { id: 4, windowId: 1, status: "complete" };
+	const child = { ...parent, id: 8, openerTabId: 4, active: true };
+	const tabs = [parent];
+	vi.useFakeTimers();
+	try {
+		const stub = stubChrome({
+			storage: { "target.tabId.test": 4, "tabs.windowId.test": 1 },
+			send(method, params) {
+				if (method === "Runtime.evaluate")
+					return { result: { value: "visible" } };
+				if (params.type === "mouseReleased")
+					setTimeout(() => tabs.push(child), 400);
+				return {};
+			},
+			executeScript({ target }) {
+				const { tabId } = target as { tabId: number };
+				const bodyText = tabId === 8 ? "编号：NEW" : "编号：OLD";
+				return [{ result: { ok: true, value: { bodyText } } }];
+			},
+		});
+		Object.assign(stub.tabs, {
+			onUpdated: { addListener: vi.fn(), removeListener: vi.fn() },
+		});
+		stub.tabs.get.mockImplementation(async (id) =>
+			tabs.find((t) => t.id === id),
+		);
+		stub.tabs.query.mockImplementation(async () => tabs);
+		const pending = h.run(["click", "xy:10,20"], ["tabs"], ["text", "编号"]);
+		await vi.advanceTimersByTimeAsync(1000);
+		const r = await pending;
+		const message = r.content[0]?.text ?? "";
+		assert.equal(r.details.completed, 3, message);
+		assert.match(message, /\*8 \[active\]/);
+		assert.match(message, /编号：NEW/);
+		assert.doesNotMatch(message, /编号：OLD|still loading/);
+		assert.equal(h.session.target.get(), 8);
+		assert.equal(tabs.length, 2);
+	} finally {
+		vi.useRealTimers();
+		uninstallChrome();
+	}
+});
+
+test("tabs distinguishes the automation target from the active tab without switching", async () => {
+	const h = setup({
+		targetId: 4,
+		tabs: [tab, { id: 8, title: "Report", active: true }],
+	});
+	const result = await h.run(["tabs"]);
+	assert.match(result.content[0]?.text ?? "", /\*4 First/);
+	assert.match(result.content[0]?.text ?? "", /8 \[active\] Report/);
+	assert.equal(h.calls.length, 1);
+});
+
 test("numeric tab id never falls through to title; no foreign tab IDs passed through", async () => {
 	const h = setup({ tabs: [{ ...tab, title: "2025" }] });
 	const r = await h.run(["close", "2025"]);
@@ -235,6 +317,140 @@ test("explicit refs, selectors and coordinates avoid lookup; changed refs are ac
 	assert.equal(r.content[0]?.text, "+ @r5 button Go");
 });
 
+test("wait explains the condition before any I/O; numbers are not delays", async () => {
+	const h = setup();
+	const example = '["wait","Results",5000]';
+	assert.ok(browserTool(h.session.config.tools).description.includes(example));
+	for (const value of [2000, "", "css: ", "js:"]) {
+		const r = await h.run(open, ["wait", value]);
+		assert.equal(r.details.error?.execution, "not_executed");
+		const message = r.content[0]?.text ?? "";
+		assert.ok(message.includes(example));
+		assert.match(message, /not sleep/);
+	}
+	assert.equal(h.starts(), 0);
+});
+
+test("wait preserves literal prefixes and digits, even when they resemble code", async () => {
+	const h = setup({}, {}, {});
+	const values = ["2000", "text:编号", "text:js:true"];
+	const r = await h.run(...values.map((value) => ["wait", value, 5000]));
+	assert.equal(r.details.completed, values.length);
+	assert.deepEqual(
+		h.calls.map((c) => c.args),
+		values.map((value) => ({
+			kind: "text",
+			value,
+			timeoutMs: 5000,
+			sessionKey: "test",
+		})),
+	);
+});
+
+test("a literal text: timeout explains the target without retrying or losing execution status", async () => {
+	const timeout = new BridgeError(
+		"timeout",
+		"waiting for text text:编号 timed out after 5000ms",
+		"unknown",
+	);
+	const h = setup(timeout);
+	const r = await h.run(["wait", "text:编号", 5000], ["tabs"], ["read"]);
+	assert.equal(r.details.completed, 0);
+	assert.equal(h.calls.length, 1);
+	assert.equal(r.details.error?.execution, "unknown");
+	assert.match(r.details.error.hint, /Outcome unknown/);
+	assert.match(r.content[0]?.text ?? "", /text:.*literal/);
+	assert.match(r.content[0]?.text ?? "", /current target/);
+	const plain = await setup(timeout).run(["wait", "编号"]);
+	assert.doesNotMatch(plain.details.error?.hint ?? "", /literal/);
+});
+
+test("click → network → console sees a delayed 409 and trace without replay", async () => {
+	vi.resetModules();
+	const { dispatch } = await import(extensionUrl("dispatch.js"));
+	const h = setup();
+	h.session.bridge.send = dispatch;
+	vi.useFakeTimers();
+	try {
+		const source = { tabId: 4 };
+		const requestId = "sync";
+		const stub = stubChrome({
+			storage: { "target.tabId.test": 4, "tabs.windowId.test": 1 },
+			executeScript: () => [{ result: { ok: true, value: {} } }],
+			send(method, params) {
+				if (method === "Runtime.evaluate")
+					return { result: { value: "visible" } };
+				if (params.type !== "mouseReleased") return {};
+				stub.emit(source, "Network.requestWillBeSent", {
+					requestId: "noise",
+					request: { url: "chrome-extension://private/content.js" },
+					timestamp: 1,
+				});
+				stub.emit(source, "Network.requestWillBeSent", {
+					requestId,
+					request: { method: "POST", url: "https://a/sync" },
+					timestamp: 1,
+				});
+				setTimeout(() => {
+					stub.emit(source, "Network.responseReceived", {
+						requestId,
+						response: { status: 409 },
+					});
+					stub.emit(source, "Network.loadingFinished", {
+						requestId,
+						timestamp: 1.12,
+					});
+					stub.emit(source, "Runtime.consoleAPICalled", {
+						type: "error",
+						args: [{ value: "trace 431" }],
+					});
+				}, 120);
+				return {};
+			},
+		});
+		const pending = h.run(["click", "xy:10,20"], ["network"], ["console"]);
+		await vi.advanceTimersByTimeAsync(200);
+		assert.equal(vi.getTimerCount(), 0);
+		const result = await pending;
+		assert.equal(result.details.completed, 3);
+		assert.equal(
+			result.content[0]?.text,
+			"sync 409 POST https://a/sync 120ms\nerror trace 431",
+		);
+		assert.equal(
+			stub.calls.filter((c) => c.params.type === "mouseReleased").length,
+			1,
+		);
+	} finally {
+		vi.useRealTimers();
+		uninstallChrome();
+	}
+});
+
+test("network only waits immediately after a successful same-tab click or Enter", async () => {
+	const empty = { records: [] };
+	const h = setup(empty, {}, empty, empty, { adopted: 8 }, empty, refs, empty);
+	const network = ["network", "api", true];
+	const r = await h.run(
+		network,
+		["key", "Enter"],
+		network,
+		network,
+		click,
+		network,
+		["click", "Missing", true],
+		network,
+	);
+	assert.equal(r.details.skipped, 1);
+	assert.equal(r.details.completed, 7);
+	assert.deepEqual(
+		h.calls
+			.filter((c) => c.action === "page.network.list")
+			.map((c) => !!c.args.waitForAction),
+		[false, true, false, false, false],
+	);
+});
+
 test("network, console, inspection and CDP are composable with waits", async () => {
 	const h = setup(
 		{},
@@ -255,8 +471,14 @@ test("network, console, inspection and CDP are composable with waits", async () 
 		["cdp", "Page.enable"],
 	);
 	assert.equal(r.details.completed, 7);
-	assert.equal(h.calls[0]?.args.kind, "selector");
-	assert.equal(h.calls[1]?.args.kind, "expression");
+	assert.partialDeepStrictEqual(h.calls[0]?.args, {
+		kind: "selector",
+		value: "#name",
+	});
+	assert.partialDeepStrictEqual(h.calls[1]?.args, {
+		kind: "expression",
+		value: "document.readyState",
+	});
 	assert.equal(h.calls[2]?.args.since, "action");
 	assert.equal(h.calls[4]?.args.requestId, "42");
 	assert.match(r.content[0]?.text ?? "", /input/);
@@ -422,6 +644,38 @@ test("show context for duplicate controls but never treat it as a selector", asy
 	const result = await h.run(["click", "Save"]);
 	assert.match(result.content[0]?.text ?? "", /ambiguous:[\s\S]*Save \| South/);
 	assert.equal(h.calls.filter((c) => c.action === "page.click").length, 0);
+});
+
+test("unchanged inline text waits for the draft result without resubmitting", async () => {
+	vi.useFakeTimers();
+	try {
+		const first = { mode: "text", tabId: 4, text: "Save" };
+		const h = setup({ snapshot: first, textChanged: false }, first, first, {
+			...first,
+			text: "Saved 123",
+		});
+		const pending = h.run(click, ["text"]);
+		await vi.runAllTimersAsync();
+		assert.equal((await pending).content[0]?.text, "Saved 123");
+		assert.equal(h.calls.filter((c) => c.action === "page.click").length, 1);
+		const fast = setup({ snapshot: first, textChanged: true });
+		assert.equal((await fast.run(click, ["text"])).details.completed, 2);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("replacement feedback never echoes input or claims an exact match", async () => {
+	const changed = { added: 0, removed: 0, updated: 0 };
+	const h = setup({ fieldChanged: true }, { fieldChanged: false, changed });
+	const r = await h.run(
+		["type", "@a", "private1", true],
+		["type", "@b", "private2", true],
+	);
+	assert.equal(
+		r.content[0]?.text,
+		"step 1: field changed\nstep 2: field unchanged",
+	);
 });
 
 test("a delayed status is evidence, not a reason to resubmit", async () => {

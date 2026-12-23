@@ -26,9 +26,9 @@ it("默认只注册一个串行工具。授权、撤销不影响其他工具", a
 		app.registered.map((t) => [t.name, t.defaultActive, t.executionMode]),
 	).toEqual([["browser", false, "sequential"]]);
 	expect(app.activeTools).toEqual(["read"]);
-	await app.runCommand("chrome", "authorize on");
+	await app.runCommand("chrome", "on");
 	expect(app.activeTools).toEqual(["read", "browser"]);
-	await app.runCommand("chrome", "authorize off");
+	await app.runCommand("chrome", "off");
 	expect(app.activeTools).toEqual(["read"]);
 	expect(
 		(await callTool(nth(app.registered, 0), { steps: [["tabs"]] })).isError,
@@ -69,7 +69,7 @@ it("browser is sequential, session-locked and hides disabled verbs", async () =>
 	const tool = nth(app.registered, 0);
 	expect(tool.description).not.toContain("cdp");
 	expect(tool.executionMode).toBe("sequential");
-	await app.runCommand("chrome", "authorize on");
+	await app.runCommand("chrome", "on");
 	expect(app.activeTools).toEqual(["browser"]);
 	expect((await callTool(tool, { steps: [["tabs"]] })).details).toMatchObject({
 		error: { class: "locked" },
@@ -122,8 +122,8 @@ it("撤销授权会停止未完成的批次。重新授权不恢复旧调用", a
 		.mocked(Bridge.prototype.send)
 		.mockImplementation(async (_action, params, options) => {
 			expect(params?.sessionKey).toBe("s1");
-			await app.runCommand("chrome", "authorize off");
-			await app.runCommand("chrome", "authorize on");
+			await app.runCommand("chrome", "off");
+			await app.runCommand("chrome", "on");
 			expect(options?.signal?.aborted).toBe(true);
 			return { tabs: [] };
 		});
