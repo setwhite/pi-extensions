@@ -1,6 +1,6 @@
 {
   "name": "pi-demand-compact",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Pi extension: page long session history out to local cold pages and keep one summary at the watermark.",
   "keywords": [
     "pi-package",
