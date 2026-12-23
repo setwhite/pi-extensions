@@ -16,17 +16,19 @@ Pi uses its own window by default. `/chrome attach` lets you select and confirm 
 
 ## One call, several steps
 
+Starting in 0.14, the tool is still named `browser`, but each step is an array: `[verb, ...args]`. Update saved prompts and scripts. Object steps are no longer accepted.
+
 ```js
 browser({ steps: [
-  { open: "https://example.org" },
-  { text: "Example Domain" }
+  ["open", "https://example.org"],
+  ["text", "Example Domain"]
 ] })
 ```
 
-- `open` creates a tab. `go` navigates the current target. Neither returns page content automatically.
-- Append `{read:""}` for controls, `{read:"Price"}` for matching controls and lines, or `{text:""}` for body text.
-- Submit with `{type:"pi",at:"Search",key:"Enter"}`. For asynchronous results, add `{wait:"Results"}` before reading.
-- Use a unique label, `@ref` or `css:selector` to click. Ambiguous labels return candidates. A failure stops the batch without undoing completed steps. Check progress before retrying.
+- `open` creates a tab; `go` navigates the current target. With reading enabled, a final navigation previews controls and a short text excerpt.
+- Use `["read"]` for controls, `["read","Price"]` for matching controls and lines, or `["text",["Price","Stock"]]` for body lines matching either term. Omit the filter for full text, not `{}`.
+- `["type","Search","pi","Enter",true]` replaces the field and submits. For a delayed result, append `["wait","Results"]` then a read.
+- Click by exact label, `@ref` or `css:selector`. Ambiguous labels return candidates. Validation errors run no steps. Runtime failures stop the batch without undoing completed actions. Check progress before retrying.
 
 ## Configuration
 

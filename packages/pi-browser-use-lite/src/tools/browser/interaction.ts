@@ -1,6 +1,6 @@
 import type { Snapshot, TabInfo } from "../../format/index.ts";
 import { DEFAULT_COMMAND_TIMEOUT_MS } from "../../protocol/index.ts";
-import { observation, resolve, snapshotArgs } from "./page.ts";
+import { observation, snapshotArgs } from "./page.ts";
 import type { Batch } from "./run.ts";
 import type { Step } from "./steps.ts";
 
@@ -18,6 +18,14 @@ type InputStep = Extract<
 	{ op: "click" | "hover" | "type" | "key" | "drag" | "scroll" | "upload" }
 >;
 
+export function expectResponse(step: Step) {
+	return (
+		step.op === "click" ||
+		(step.op === "key" && step.value === "Enter") ||
+		(step.op === "type" && step.key === "Enter")
+	);
+}
+
 // Consecutive input and observation can use the companion's single DOM
 // collection. A skipped input leaves the observation for the main loop.
 export async function interact(
@@ -28,22 +36,25 @@ export async function interact(
 	const {
 		send,
 		session: { config },
-		read,
+		locate,
 	} = batch;
 	const {
 		input: motion,
 		output: limits,
 		timing: { navigateTimeoutMs: load },
 	} = config;
-	const locate = (at?: string) => resolve(at, read);
-	const snapshot = observation(next) ? snapshotArgs(next, limits) : undefined;
+	const snapshot = observation(next)
+		? snapshotArgs(next, limits)
+		: !next && config.tools.chrome_see.enabled && expectResponse(step)
+			? snapshotArgs({ op: "read", value: "" }, limits, false)
+			: undefined;
 	const gesture = { openedTimeoutMs: load, snapshot };
 	const timeout = Math.max(load + 2000, DEFAULT_COMMAND_TIMEOUT_MS);
 
 	switch (step.op) {
 		case "click":
 		case "hover": {
-			const point = await resolve(step.value, read, step.optional);
+			const point = await locate(step.value, step.optional);
 			if (!point) return "skipped";
 			if (step.op === "click")
 				return send<Feedback>("page.click", { ...point, ...gesture }, timeout);

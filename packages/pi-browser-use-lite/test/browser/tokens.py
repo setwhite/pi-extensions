@@ -17,6 +17,7 @@ for version in ("old", "new"):
     print(version, "surface", count([data[version]]))
     rows = [s for s in data["samples"] if s["version"] == version]
     print("passed", sum(s["passed"] for s in rows), "/", len(rows))
+    print("one-call passes", sum(s["passed"] and s["turns"] == 1 for s in rows), "/", len(rows))
     for task in [*dict.fromkeys(s["task"] for s in rows), "ALL"]:
         group = [s for s in rows if task == "ALL" or s["task"] == task]
         values = [count(s["input"]) + count(s["output"]) for s in group]

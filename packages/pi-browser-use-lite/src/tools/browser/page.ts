@@ -8,11 +8,15 @@ import { BridgeError } from "../../protocol/index.ts";
 import { locator, type Step } from "./steps.ts";
 
 type Output = ResolvedConfig["output"];
-type Observation = Extract<Step, { op: "read" | "text" | "changes" }>;
+export type Observation = Extract<Step, { op: "read" | "text" | "changes" }>;
 export function observation(step?: Step): step is Observation {
 	return step?.op === "read" || step?.op === "text" || step?.op === "changes";
 }
-export function snapshotArgs(step: Observation, output: Output) {
+export function snapshotArgs(
+	step: Observation,
+	output: Output,
+	overview = true,
+) {
 	const { maxElements, textChars } = output;
 	if (step.op === "changes") return { mode: "changes", maxElements, textChars };
 	return {
@@ -20,6 +24,7 @@ export function snapshotArgs(step: Observation, output: Output) {
 		maxElements,
 		textChars,
 		query: step.value || undefined,
+		...(overview && step.op === "read" && !step.value && { overview: true }),
 		limit: Math.min(
 			step.limit ?? textChars,
 			textChars,
@@ -41,7 +46,7 @@ const states = [
 	"expanded",
 	"filled",
 ] as const;
-function row(el: SnapshotElement) {
+function row(el: SnapshotElement, showContext: boolean) {
 	const role =
 		el.type === "password" || el.type === "file" ? el.type : el.role || el.tag;
 	const label = [...new Set([el.name, el.text].filter(Boolean))]
@@ -54,6 +59,9 @@ function row(el: SnapshotElement) {
 		...states.filter((k) => el[k]),
 		el.frame,
 		el.href && clip(el.href, 180),
+		showContext &&
+			el.context &&
+			`| ${clip(el.context.replace(/\s+/g, " "), 60)}`,
 	]
 		.filter(Boolean)
 		.join(" ");
@@ -61,8 +69,12 @@ function row(el: SnapshotElement) {
 function controls(elements: SnapshotElement[], budget: number) {
 	const lines: string[] = [];
 	let remaining = budget;
+	const counts = new Map<string, number>();
+	const key = (el: SnapshotElement) => normalized(el.name || el.text);
+	for (const el of elements)
+		counts.set(key(el), (counts.get(key(el)) ?? 0) + 1);
 	for (const item of elements) {
-		const line = row(item);
+		const line = row(item, (counts.get(key(item)) ?? 0) > 1);
 		if (line.length + 1 > remaining) {
 			lines.push(`+${elements.length - lines.length} more; narrow read`);
 			break;
@@ -88,18 +100,36 @@ export function delta(change: Snapshot["changes"]) {
 		.join("\n");
 }
 
-export function render(snapshot: Snapshot, output: Output) {
+export function render(
+	snapshot: Snapshot,
+	output: Output,
+	{ preview = false, overview = false } = {},
+) {
 	if (!snapshot?.mode) throw new BridgeError("page_error", "missing snapshot");
 	if (snapshot.changes) return delta(snapshot.changes);
+	const elements = snapshot.elements ?? [];
+	// Put form controls before long menus in the navigation preview.
 	const lines = controls(
-		snapshot.elements ?? [],
-		Math.min(output.refsChars, 3600),
+		preview
+			? elements.toSorted(
+					(a, b) => Number(a.role === "link") - Number(b.role === "link"),
+				)
+			: elements,
+		Math.min(output.refsChars, preview ? 900 : 3600),
 	);
 	const body = snapshot.text || snapshot.summary;
-	if (body) lines.push(body);
+	if (body) {
+		if (overview) lines.push("[text]");
+		lines.push(body);
+	}
 	if (snapshot.nextOffset !== undefined)
 		lines.push(`[next offset=${snapshot.nextOffset}]`);
-	else if (snapshot.truncated) lines.push("[truncated]");
+	else if (snapshot.truncated)
+		lines.push(
+			overview && body
+				? '[truncated; filter with ["text",["term1","term2"]]]'
+				: "[truncated]",
+		);
 	lines.push(...(snapshot.hints ?? []));
 	return lines.join("\n") || "(empty)";
 }
@@ -111,6 +141,13 @@ export function json(value: unknown, limit: number) {
 type ReadControls = (query?: string) => Promise<Snapshot>;
 function normalized(s?: string) {
 	return (s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+export function exactLabel(element: SnapshotElement, needle: string) {
+	return (
+		element.tag !== "output" &&
+		(normalized(element.name) === needle || normalized(element.text) === needle)
+	);
 }
 
 // Never cache label matches across actions. Even the same page can replace
@@ -125,18 +162,9 @@ export async function resolve(
 	if (!("label" in target)) return target;
 	const needle = normalized(target.label);
 	const result = await read(needle);
-	const elements = result.elements ?? [];
-	const tiers = [
-		(el: SnapshotElement) => normalized(el.name) === needle,
-		(el: SnapshotElement) => normalized(el.text) === needle,
-		(el: SnapshotElement) =>
-			normalized(el.name).includes(needle) ||
-			normalized(el.text).includes(needle),
-	];
-	const hits =
-		tiers
-			.map((matches) => elements.filter(matches))
-			.find((tier) => tier.length) ?? [];
+	const elements = (result.elements ?? []).filter((el) => el.tag !== "output");
+	// A substring like "Pay" in "Pay later" must not win a race with a late control.
+	const hits = elements.filter((el) => exactLabel(el, needle));
 	const incomplete = result.hints?.some((h) =>
 		h.includes("more elements omitted"),
 	);

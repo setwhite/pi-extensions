@@ -68,7 +68,7 @@
 
 | seam | 位置 | 观察方式 |
 |---|---|---|
-| 工具定义 | `src/tools/browser/steps.ts` | 用 `test/browser/registration.test.ts` 核对默认入口、授权和能力开关 |
+| 工具定义 | `src/tools/browser/compact.ts`、`src/tools/browser/steps.ts` | 用 `test/browser/registration.test.ts` 核对默认入口、授权和能力开关 |
 | 工具执行 | `src/tools/browser/run.ts` | 以桥桩验证进度和错误，用 `test/browser/edge.mjs` 比较两版在独立浏览器中的调用与结果 |
 | 配置解析 | `src/config/index.ts` 的 `loadConfig` | 给临时 agent 目录，看返回值或抛错 |
 | 桥端点 | `src/bridge/` 起的真 HTTP 服务 | 发真请求，看状态码与 JSON |

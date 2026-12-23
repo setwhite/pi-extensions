@@ -9,8 +9,8 @@ import {
 } from "../commands/index.ts";
 import { HOST_VERSION, loadConfig } from "../config/index.ts";
 import { createSessionPolicy } from "../policy/index.ts";
+import { browserTool } from "../tools/browser/compact.ts";
 import { runBrowser } from "../tools/browser/run.ts";
-import { browserTool } from "../tools/browser/steps.ts";
 import { createExecutors } from "../tools/exec/index.ts";
 import { buildSurface } from "../tools/index.ts";
 import { errorResult } from "../tools/result.ts";
@@ -52,7 +52,7 @@ export function createExtension(
 	} else {
 		const tool = browserTool(config.tools);
 		toolNames.push(tool.name);
-		pi.registerTool({
+		pi.registerTool<typeof tool.parameters>({
 			...tool,
 			defaultActive: config.policy.authorizeOnStart,
 			executionMode: "sequential",
@@ -91,7 +91,7 @@ export function createExtension(
 		description: "authorize the tools, or report the bridge state",
 		getArgumentCompletions: completeChromeArgument,
 		handler: async (args, ctx) => {
-			if (args.trim() && sessionKeyOf(ctx) !== active && mode === "browser")
+			if (args.trim() && sessionKeyOf(ctx) !== active && mode !== "legacy")
 				throw new Error("inactive browser session");
 			const ui = {
 				hasUI: ctx.hasUI,

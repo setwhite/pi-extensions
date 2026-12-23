@@ -29,6 +29,49 @@ function withFrame(
 	return frame;
 }
 
+it("同名按钮保留可见行文案，不读编辑区或隐藏字段。行变更后旧 ref 失效", () => {
+	const button = el("button", {}, ["Copy"]);
+	const title = el("span", {}, ["Blue"]);
+	const row = el("div", {}, [
+		title,
+		el("span", { visible: false }, ["hidden-secret"]),
+		el("textarea", {}, ["private"]),
+		el("span", { attrs: { contenteditable: "true" } }, ["draft"]),
+		button,
+	]);
+	const other = el("div", {}, ["South ", el("button", {}, ["Copy"])]);
+	const { collect, page } = loadSnapshotPage({
+		body: el("body", {}, [row, other]),
+	});
+	const snapshot = collect();
+	const copies = snapshot.elements.filter((item) => item.name === "Copy");
+	expect(copies).toMatchObject([{ context: "Blue" }, { context: "South" }]);
+	expect(JSON.stringify(snapshot)).not.toMatch(/hidden-secret|private|draft/);
+	const ref = byName(copies, "Copy").ref;
+	title.childNodes.splice(0, 1, { nodeType: 3, textContent: "Red" });
+	expect(() => page.resolve({ ref })).toThrow("stale");
+});
+
+it("output 状态可见，空占位和内部隐藏文字不进入控件列表", () => {
+	const result = el("output", {}, [
+		"Ready",
+		el("span", { visible: false }, ["hidden-secret"]),
+		el("input", { value: "private" }),
+	]);
+	const { collect } = loadSnapshotPage({
+		body: el("body", {}, [el("output"), result]),
+	});
+	for (const light of [true, false]) {
+		const entries = collect({ light }).elements.filter(
+			(item) => item.tag === "output",
+		);
+		expect(entries).toMatchObject([
+			{ role: "status", name: "Ready", text: "Ready" },
+		]);
+		expect(JSON.stringify(entries)).not.toMatch(/hidden-secret|private/);
+	}
+});
+
 it("复用列表行或换表单时，旧 ref 不能点击新对象", () => {
 	const button = el("button", {}, ["Delete"]);
 	const row = el("tr", { attrs: { "data-id": "184" } }, [button]);

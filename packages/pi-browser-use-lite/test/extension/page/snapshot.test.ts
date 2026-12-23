@@ -26,6 +26,7 @@ interface SnapshotModule {
 	snapshotPage: (params: {
 		tabId: number;
 		mode?: string;
+		overview?: boolean;
 		query?: string | string[];
 		offset?: number;
 		limit?: number;
@@ -799,6 +800,38 @@ it("query 只返回命中元素，无命中时给短提示", async () => {
 	expect(missed).not.toHaveProperty("changes");
 	expect(missed.elements).toEqual([]);
 	expect(missed.hints).toEqual(['no element matched query "missing"']);
+});
+
+it("overview 在已有控件旁提供有界正文，不重复标题、泄漏输入或改变普通 refs", async () => {
+	stubChrome({ executeScript: runInPage });
+	mountPage(
+		el("body", {}, [
+			el("h1", {}, ["Schedule"]),
+			el("input", { value: "private", attrs: { type: "text" } }),
+			el("p", { visible: false }, ["hidden"]),
+			el("table", {}, [
+				el("tr", {}, [el("td", {}, ["Room A"]), el("td", {}, ["12:30"])]),
+			]),
+			el("p", {}, ["x".repeat(600)]),
+		]),
+	);
+	const { snapshotPage } = await loadSnapshot();
+	const options = { tabId: 402, maxElements: 80, textChars: 4000 };
+	const normal = await snapshotPage(options);
+	expect(normal.summary).toBeUndefined();
+	const preview = await snapshotPage({ ...options, overview: true });
+	expect(preview.elements).toEqual(normal.elements);
+	expect(preview.summary).toMatch(/^Room A 12:30/);
+	expect(preview.summary).not.toMatch(/Schedule|private|hidden/);
+	expect(String(preview.summary).length).toBeLessThanOrEqual(240);
+	expect(preview.truncated).toBe(true);
+	const filtered = await snapshotPage({
+		...options,
+		overview: true,
+		query: "Schedule",
+	});
+	expect(filtered.summary).toBeUndefined();
+	expect(filtered.text).not.toContain("Room A");
 });
 
 it("text 保留标题与正文，默认抽取 main", async () => {

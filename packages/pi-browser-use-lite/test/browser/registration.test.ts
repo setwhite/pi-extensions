@@ -31,8 +31,7 @@ it("默认只注册一个串行工具。授权、撤销不影响其他工具", a
 	await app.runCommand("chrome", "authorize off");
 	expect(app.activeTools).toEqual(["read"]);
 	expect(
-		(await callTool(nth(app.registered, 0), { steps: [{ tabs: true }] }))
-			.isError,
+		(await callTool(nth(app.registered, 0), { steps: [["tabs"]] })).isError,
 	).toBe(true);
 	expect(Bridge.prototype.send).not.toHaveBeenCalled();
 });
@@ -47,12 +46,59 @@ it("禁用的操作既不暴露给模型也不能通过直接调用执行", asyn
 	await app.startup();
 	expect(app.activeTools).toEqual(["browser"]);
 	const tool = nth(app.registered, 0);
-	expect(JSON.stringify(tool.parameters)).not.toContain('"cdp"');
+	expect(tool.parameters).toMatchObject({
+		properties: { steps: { items: { type: "array" } } },
+	});
+	expect(tool.description).not.toContain("cdp");
 	const result = await callTool(tool, {
-		steps: [{ open: "https://example.org" }, { cdp: "Page.enable" }],
+		steps: [
+			["open", "https://example.org"],
+			["cdp", "Page.enable"],
+		],
 	});
 	expect(result.details).toMatchObject({ error: { class: "bad_args" } });
 	expect(Bridge.prototype.send).not.toHaveBeenCalled();
+});
+
+it("browser is sequential, session-locked and hides disabled verbs", async () => {
+	useConfig({ tools: { chrome_cdp: { enabled: false } } });
+	const app = fakeApi();
+	browser(app.api);
+	await app.startup("s2");
+	expect(app.activeTools).toEqual([]);
+	const tool = nth(app.registered, 0);
+	expect(tool.description).not.toContain("cdp");
+	expect(tool.executionMode).toBe("sequential");
+	await app.runCommand("chrome", "authorize on");
+	expect(app.activeTools).toEqual(["browser"]);
+	expect((await callTool(tool, { steps: [["tabs"]] })).details).toMatchObject({
+		error: { class: "locked" },
+	});
+	expect(Bridge.prototype.send).not.toHaveBeenCalled();
+});
+
+it("browser dispatches tuples through the authorized session", async () => {
+	useConfig({ policy: { authorizeOnStart: true } });
+	const app = fakeApi();
+	browser(app.api);
+	await app.startup();
+	const send = vi
+		.mocked(Bridge.prototype.send)
+		.mockResolvedValueOnce({ tabs: [] });
+	const tool = nth(app.registered, 0);
+	const old = await callTool(tool, { steps: [{ tabs: true }] });
+	expect(old.details).toMatchObject({
+		completed: 0,
+		error: { class: "bad_args", execution: "not_executed" },
+	});
+	expect(send).not.toHaveBeenCalled();
+	const result = await callTool(tool, { steps: [["tabs"]] });
+	expect(result.details).toMatchObject({ ok: true, completed: 1 });
+	expect(send).toHaveBeenCalledWith(
+		"tab.list",
+		{ sessionKey: "s1" },
+		expect.anything(),
+	);
 });
 
 it("阻止非当前会话调用", async () => {
@@ -61,7 +107,7 @@ it("阻止非当前会话调用", async () => {
 	browser(app.api);
 	await app.startup("s2");
 	const result = await callTool(nth(app.registered, 0), {
-		steps: [{ tabs: true }],
+		steps: [["tabs"]],
 	});
 	expect(result.details).toMatchObject({ error: { class: "locked" } });
 	expect(Bridge.prototype.send).not.toHaveBeenCalled();
@@ -82,7 +128,7 @@ it("撤销授权会停止未完成的批次。重新授权不恢复旧调用", a
 			return { tabs: [] };
 		});
 	const result = await callTool(nth(app.registered, 0), {
-		steps: [{ tabs: true }, { click: "@r1" }],
+		steps: [["tabs"], ["click", "@r1"]],
 	});
 	expect(result.details).toMatchObject({
 		completed: 1,

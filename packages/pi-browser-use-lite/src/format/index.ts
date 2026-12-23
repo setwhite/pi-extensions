@@ -275,6 +275,7 @@ export interface SnapshotElement {
 	name?: string;
 	text?: string;
 	href?: string;
+	context?: string;
 	type?: string;
 	frame?: string;
 	checked?: boolean;

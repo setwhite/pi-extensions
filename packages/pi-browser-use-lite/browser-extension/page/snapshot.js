@@ -29,6 +29,7 @@
 		select: "combobox",
 		textarea: "textbox",
 		summary: "button",
+		output: "status",
 	};
 	const ROLE_BY_INPUT = {
 		button: "button",
@@ -325,6 +326,42 @@
 		}
 	}
 
+	// A row label is context, not part of the accessible name. Prefer the
+	// first table cell, or plain text next to a button in a small row.
+	function buttonContext(element) {
+		if (roleOf(element) !== "button") return;
+		const parent = element.parentElement;
+		if (!parent) return;
+		const cell = parent.closest?.("td,th");
+		const first = cell?.parentElement?.cells?.[0];
+		const root = first && first !== cell ? first : parent;
+		if (
+			!/^(DIV|LI|TD|TH|P)$/i.test(root.tagName) ||
+			root.childNodes.length > 12 ||
+			root.hasAttribute("hidden") ||
+			root.getAttribute("aria-hidden") === "true" ||
+			isEditable(root) ||
+			!isVisible(root)
+		)
+			return;
+		const parts = [];
+		for (const node of root.childNodes) {
+			if (node === element) continue;
+			if (node.nodeType === 3) parts.push(node.textContent);
+			else if (
+				node.nodeType === 1 &&
+				/^(SPAN|B|STRONG|SMALL)$/i.test(node.tagName) &&
+				!node.children.length &&
+				!isInteractive(node) &&
+				!isField(node) &&
+				node.getAttribute("aria-hidden") !== "true" &&
+				isVisible(node)
+			)
+				parts.push(node.textContent);
+		}
+		return compact(parts.join(" "), 60) || undefined;
+	}
+
 	function identity(element) {
 		const text = staticText(element);
 		return JSON.stringify([
@@ -332,6 +369,7 @@
 			nameOf(element, text),
 			text,
 			rowKey(element),
+			buttonContext(element),
 			...["id", "name", "type", "href", "formaction", "data-id"].map((key) =>
 				element.getAttribute(key),
 			),
@@ -463,7 +501,14 @@
 	function readElement(element, record, light, observe, hrefs) {
 		const tag = element.tagName.toLowerCase();
 		const role = roleOf(element);
-		const text = compact(staticText(element), TEXT_LIMIT);
+		// Status output can contain hidden markup and form fields. Use the
+		// same visible-text rules as body extraction, never the field value.
+		const parts = [];
+		if (tag === "output" && !isField(element)) readText(element, parts, false);
+		const text = compact(
+			tag === "output" ? parts.join(" ") : staticText(element),
+			TEXT_LIMIT,
+		);
 		const out = {
 			ref: refFor(element, record, observe),
 			tag,
@@ -471,6 +516,8 @@
 			name: nameOf(element, text),
 			text,
 		};
+		const context = buttonContext(element);
+		if (context) out.context = context;
 		if (hrefs && (role === "link" || tag === "a")) {
 			const href = hrefOf(element, record);
 			if (href) out.href = href;
@@ -513,10 +560,17 @@
 					level: headingLevel(child),
 					text: compact(staticText(child), TEXT_LIMIT),
 				});
-			if (isInteractive(child))
-				ctx.elements.push(
-					readElement(child, record, ctx.light, ctx.observe, ctx.hrefs),
+			if (isInteractive(child)) {
+				const entry = readElement(
+					child,
+					record,
+					ctx.light,
+					ctx.observe,
+					ctx.hrefs,
 				);
+				if (tag !== "output" || entry.text || entry.name)
+					ctx.elements.push(entry);
+			}
 			if (isEditable(child)) continue;
 			if (child.shadowRoot)
 				walkChildren(child.shadowRoot, doc, depth, record, ctx, frames);

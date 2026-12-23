@@ -8,16 +8,9 @@ import {
 	DEFAULT_COMMAND_TIMEOUT_MS,
 } from "../../protocol/index.ts";
 import type { SessionTarget } from "../exec/common.ts";
-import { interact } from "./interaction.ts";
-import {
-	clip,
-	delta,
-	json,
-	observation,
-	render,
-	resolve,
-	snapshotArgs,
-} from "./page.ts";
+import { expectResponse, interact } from "./interaction.ts";
+import { observations } from "./observe.ts";
+import { clip, delta, json, observation } from "./page.ts";
 import { BATCH_MS, plan, type Step } from "./steps.ts";
 import { tabLine, tabs } from "./tabs.ts";
 
@@ -48,16 +41,14 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 			{ timeoutMs, signal },
 		)) as T;
 	}
-	const read = (query = "") =>
-		send<Snapshot>(
-			"page.snapshot",
-			snapshotArgs({ op: "read", value: query }, limits),
-		);
-
 	return {
 		session,
 		send,
-		read,
+		...observations(
+			(args) => send<Snapshot>("page.snapshot", args),
+			limits,
+			signal,
+		),
 		add(text?: string) {
 			if (text) lines.push(text);
 		},
@@ -70,6 +61,7 @@ function output(
 	completed: number,
 	skipped: number,
 	error?: BridgeError,
+	phase = "",
 ) {
 	const info = error?.details.error;
 	const failure: string[] = [];
@@ -78,10 +70,11 @@ function output(
 			info.class === "no_target"
 				? "open a page first"
 				: info.class === "tab_not_found"
-					? "use tabs:true"
+					? 'use ["tabs"]'
 					: info.hint;
-		const where =
-			info.class === "bad_args" && !completed && !skipped
+		const where = phase
+			? phase
+			: info.class === "bad_args" && !completed && !skipped
 				? ""
 				: `step ${completed + skipped + 1} `;
 		failure.push(`${where}${info.class}: ${clip(info.message, 1200)}`);
@@ -116,7 +109,7 @@ async function execute(batch: Batch, step: Step, next?: Step) {
 		session: { config },
 		add,
 		send,
-		read,
+		locate,
 	} = batch;
 	const limits = config.output;
 	switch (step.op) {
@@ -129,16 +122,11 @@ async function execute(batch: Batch, step: Step, next?: Step) {
 		case "read":
 		case "text":
 		case "changes":
-			add(
-				render(
-					await send<Snapshot>("page.snapshot", snapshotArgs(step, limits)),
-					limits,
-				),
-			);
+			add(await batch.observe(step));
 			break;
 		case "inspect": {
 			const { element } = await send<Snapshot>("page.inspect", {
-				...(await resolve(step.value, read)),
+				...(await locate(step.value)),
 			});
 			add(json(element, limits.refsChars));
 			break;
@@ -190,7 +178,6 @@ async function execute(batch: Batch, step: Step, next?: Step) {
 			const logs = await send<{ records: unknown[]; note?: string }>(
 				step.op === "network" ? "page.network.list" : "page.console.list",
 				{
-					clear: step.clear,
 					...(step.op === "network" && {
 						query: step.value || undefined,
 						since: step.since ? "action" : undefined,
@@ -233,6 +220,7 @@ export async function runBrowser(session: Session, input: unknown) {
 	const lines: string[] = [];
 	let completed = 0;
 	let skipped = 0;
+	let phase = "";
 	const budget = AbortSignal.timeout(BATCH_MS);
 	const signal = session.signal
 		? AbortSignal.any([session.signal, budget])
@@ -256,6 +244,16 @@ export async function runBrowser(session: Session, input: unknown) {
 				continue;
 			}
 			completed++;
+			if (
+				!next &&
+				config.tools.chrome_see.enabled &&
+				(step.op === "use" ||
+					step.op === "go" ||
+					(step.op === "open" && step.value))
+			) {
+				phase = "navigation preview ";
+				add(await batch.observe({ op: "read", value: "" }, undefined, true));
+			}
 			if (!feedback) continue;
 			if (feedback.adopted !== undefined) target.set(feedback.adopted);
 			for (const tab of feedback.opened ?? []) add(`opened ${tabLine(tab)}`);
@@ -265,8 +263,28 @@ export async function runBrowser(session: Session, input: unknown) {
 				if (observation(next))
 					throw new BridgeError("page_error", feedback.snapshotError);
 				add(`diff unavailable: ${feedback.snapshotError}`);
+			} else if (
+				config.tools.chrome_see.enabled &&
+				expectResponse(step) &&
+				feedback.snapshot &&
+				!feedback.adopted &&
+				(!next || (next.op === "read" && !next.value))
+			) {
+				if (!next) phase = "action feedback ";
+				add(
+					await batch.afterAction(
+						feedback.snapshot,
+						feedback.changed,
+						step.op !== "click",
+						!!next,
+					),
+				);
+				if (next) {
+					i++;
+					completed++;
+				}
 			} else if (observation(next) && feedback.snapshot) {
-				add(render(feedback.snapshot, config.output));
+				add(await batch.observe(next, feedback.snapshot));
 				i++;
 				completed++;
 			} else if (!next) {
@@ -283,6 +301,6 @@ export async function runBrowser(session: Session, input: unknown) {
 						"page_error",
 						error instanceof Error ? error.message : String(error),
 					);
-		return output(lines, completed, skipped, failure);
+		return output(lines, completed, skipped, failure, phase);
 	}
 }

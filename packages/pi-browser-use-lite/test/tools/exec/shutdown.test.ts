@@ -39,16 +39,24 @@ afterEach(() => {
 it("reload 交接授权和 target，只有真正退出才清理", async () => {
 	useConfig();
 	stubBridge({ connected: true });
-	const send = vi.mocked(Bridge.prototype.send).mockResolvedValue({ id: 19 });
+	const send = vi
+		.mocked(Bridge.prototype.send)
+		.mockResolvedValueOnce({ id: 19 })
+		.mockResolvedValueOnce({ mode: "refs" });
 	const first = fakeApi();
 	piBrowserUseLite(first.api);
 	await first.startup();
 	await first.runCommand("chrome", "authorize on");
 	const act = first.registered.find((tool) => tool.name === "browser");
 	if (!act) throw new Error("browser missing");
-	await callTool(act, { steps: [{ go: "https://a" }] });
+	expect(
+		(await callTool(act, { steps: [["go", "https://a"]] })).details,
+	).toMatchObject({ ok: true });
 	await first.shutdown("reload");
-	expect(send).toHaveBeenCalledTimes(1);
+	expect(send.mock.calls.map(([action]) => action)).toEqual([
+		"page.navigate",
+		"page.snapshot",
+	]);
 	const second = fakeApi();
 	piBrowserUseLite(second.api);
 	await second.startup("s1", "reload");
@@ -113,7 +121,10 @@ it("AC14: 清理失败要对用户说出来，不吞", async () => {
 
 it("AC14: 本会话建过 target 时，扩展没连着也发 cleanup", async () => {
 	vi.spyOn(Bridge.prototype, "start").mockResolvedValue(undefined);
-	const send = vi.spyOn(Bridge.prototype, "send").mockResolvedValue({ id: 9 });
+	const send = vi
+		.spyOn(Bridge.prototype, "send")
+		.mockResolvedValueOnce({ id: 9 })
+		.mockResolvedValueOnce({ mode: "refs" });
 	// 第一次 describe 是 navigate 的首次轮询检查，之后是退出时的连接检查。
 	vi.spyOn(Bridge.prototype, "describe")
 		.mockResolvedValueOnce(status(true))
@@ -125,7 +136,9 @@ it("AC14: 本会话建过 target 时，扩展没连着也发 cleanup", async () 
 	const navigate = registered.find((tool) => tool.name === "browser");
 	if (navigate === undefined) throw new Error("browser is not registered");
 
-	await callTool(navigate, { steps: [{ go: "https://a" }] });
+	expect(
+		(await callTool(navigate, { steps: [["go", "https://a"]] })).details,
+	).toMatchObject({ ok: true });
 	await shutdown();
 
 	expect(send).toHaveBeenLastCalledWith(

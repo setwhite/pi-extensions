@@ -40,7 +40,9 @@ export async function tabs(batch: Batch, step: TabStep) {
 
 	const showTab = (tab: TabInfo) => {
 		target.set(tab.id);
-		add(tabLine(tab));
+		const redundant =
+			(step.op === "open" || step.op === "go") && tab.url === step.value;
+		add(tabLine(redundant ? { ...tab, url: undefined } : tab));
 	};
 
 	switch (step.op) {
@@ -55,7 +57,7 @@ export async function tabs(batch: Batch, step: TabStep) {
 						)
 					: await send<TabInfo>(
 							"page.navigate",
-							{ url: step.value, initScript: step.init, timeoutMs: load },
+							{ url: step.value, timeoutMs: load },
 							load + 2000,
 						);
 			showTab(tab);

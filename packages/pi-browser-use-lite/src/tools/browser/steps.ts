@@ -11,7 +11,6 @@ const integer = { type: "integer", minimum: 1 } as const;
 const fields = {
 	open: string,
 	go: string,
-	init: string,
 	tabs: flag,
 	use: string,
 	close: string,
@@ -40,7 +39,6 @@ const fields = {
 	console: flag,
 	network: query,
 	since: flag,
-	clear: flag,
 	request: string,
 	shot: { type: "string", enum: ["view", "full"] },
 	cdp: string,
@@ -54,7 +52,7 @@ const commands = {
 	tabs: ["chrome_tab"],
 	use: ["chrome_tab"],
 	close: ["chrome_tab"],
-	go: ["chrome_act", "init"],
+	go: ["chrome_act"],
 	click: ["chrome_act", "optional"],
 	hover: ["chrome_act", "optional"],
 	drag: ["chrome_act", "to"],
@@ -68,8 +66,8 @@ const commands = {
 	text: ["chrome_see", "offset", "limit"],
 	changes: ["chrome_see"],
 	inspect: ["chrome_see"],
-	console: ["chrome_see", "clear"],
-	network: ["chrome_see", "since", "clear"],
+	console: ["chrome_see"],
+	network: ["chrome_see", "since"],
 	request: ["chrome_see"],
 	shot: ["chrome_vision"],
 	cdp: ["chrome_cdp", "params"],
@@ -98,51 +96,8 @@ export type Step = {
 		Pick<Fields, Extract<(typeof commands)[K][number], keyof Fields>>
 	>;
 }[Verb];
-const MAX_STEPS = 50;
+export const MAX_STEPS = 50;
 export const BATCH_MS = 120_000;
-
-export function browserTool(settings: Settings) {
-	const properties: Record<string, unknown> = {};
-	for (const [name, [group, ...options]] of Object.entries(commands)) {
-		if (!settings[group].enabled) continue;
-		for (const key of [name, ...options])
-			properties[key] = fields[key as keyof Fields];
-	}
-	const { chrome_act: act, chrome_see: see, chrome_tab: tab } = settings;
-	const description = [
-		"Batch ordered Chrome steps, one verb each. Stops on error; output ≤8k chars.",
-		tab.enabled &&
-			'open:new URL ("" blank); tabs:true; use/close:user-named ID or title.',
-		act.enabled &&
-			"go:URL in target. click/hover/at: @ref, label, css:selector or xy:x,y. drag needs to; scroll:dy. wait:text/css:/js:. timeout ms. optional skips missing labels. Follow new tabs.",
-		see.enabled &&
-			'Append read:"" for controls, read:keyword for controls+lines; text:"" body or text:keyword. Arrays match any. changes/console:true; network:filter (since:true last action).',
-		act.enabled &&
-			see.enabled &&
-			'E.g. steps:[{type:"pi",at:"Search",key:"Enter"},{wait:"Results"},{read:"Price"}].',
-		settings.chrome_cdp.enabled && "cdp:method + params.",
-	]
-		.filter(Boolean)
-		.join(" ");
-	return {
-		name: "browser",
-		label: "Browser",
-		description,
-		parameters: {
-			type: "object",
-			required: ["steps"],
-			additionalProperties: false,
-			properties: {
-				steps: {
-					type: "array",
-					minItems: 1,
-					maxItems: MAX_STEPS,
-					items: { type: "object", properties, additionalProperties: false },
-				},
-			},
-		},
-	};
-}
 
 function invalid(message: string): never {
 	throw new BridgeError("bad_args", message);
@@ -164,6 +119,9 @@ function check(key: keyof Fields, x: unknown) {
 			(Array.isArray(x) && x.length > 0 && x.every(nonblank))
 		)
 			return;
+		invalid(
+			`invalid ${key}: pass a string or nonempty list of nonblank strings; use "" to omit the filter`,
+		);
 	} else
 		switch (schema.type) {
 			case "string":
@@ -223,28 +181,57 @@ export function locator(value: string) {
 	return { label: value };
 }
 
+const defaults: Partial<Record<Verb, string | boolean>> = {
+	open: "",
+	tabs: true,
+	read: "",
+	text: "",
+	changes: true,
+	console: true,
+	network: "",
+	shot: "view",
+};
+
+// Decode only the declared positions. Never spread caller objects into a step.
 function parse(input: unknown, settings: Settings): Step {
-	if (!record(input)) invalid("expected an object");
-	const keys = Object.keys(input);
-	const verbs = keys.filter(
-		(k) =>
-			Object.hasOwn(commands, k) &&
-			!(k === "key" && Object.hasOwn(input, "type")),
-	);
-	if (verbs.length !== 1) invalid("expected one verb per step");
-	const op = verbs[0] as Verb;
+	if (
+		!Array.isArray(input) ||
+		typeof input[0] !== "string" ||
+		!Object.hasOwn(commands, input[0])
+	)
+		invalid("expected [verb,...args]");
+	const op = input[0] as Verb;
 	const [group, ...options] = commands[op];
 	if (!settings[group].enabled) invalid(`${op} is disabled`);
-	const modifiers: Record<string, unknown> = {};
-	for (const key of keys) {
-		if (key !== op) {
-			if (!options.some((k) => k === key))
-				invalid(`${op} does not take ${key}`);
-			modifiers[key] = input[key];
-		}
-		check(key as keyof Fields, input[key]);
+	const args = input.slice(1);
+	if (
+		(op === "use" || op === "close") &&
+		Number.isSafeInteger(args[0]) &&
+		args[0] >= 0
+	)
+		args[0] = String(args[0]);
+	// A boolean after the text requests replacement without a submit key.
+	if (op === "type") {
+		if (typeof args[2] === "boolean") args.splice(2, 0, "");
+		else if (args[2] === null && typeof args[3] === "boolean") args[2] = "";
 	}
-	const step = { op, value: input[op], ...modifiers } as Step;
+	const fallback = defaults[op];
+	if (typeof fallback === "boolean") args.unshift(fallback);
+	else if (!args.length && fallback !== undefined) args.push(fallback);
+	// type takes the target first; its value is the second argument.
+	const keys: (keyof Fields)[] =
+		op === "type" ? ["at", "type", ...options.slice(1)] : [op, ...options];
+	if (args.length > keys.length || args.length < (op === "type" ? 2 : 1))
+		invalid(`expected ${op} (${keys.join(", ")})`);
+	const decoded: Record<string, unknown> = { op };
+	for (const [i, key] of keys.entries()) {
+		if (i >= args.length) break;
+		const value = args[i];
+		if (op === "type" && key === "key" && value === "") continue;
+		check(key, value);
+		decoded[key === op ? "value" : key] = value;
+	}
+	const step = decoded as Step;
 	if (
 		"timeout" in step &&
 		step.timeout !== undefined &&
@@ -290,6 +277,13 @@ function parse(input: unknown, settings: Settings): Step {
 	return step;
 }
 export function plan(input: unknown, settings: Settings): Step[] {
+	function reject(message: string): never {
+		throw new BridgeError(
+			"bad_args",
+			`${message}. No steps ran; fix and resend the whole batch.`,
+			"not_executed",
+		);
+	}
 	if (
 		!record(input) ||
 		Object.keys(input).length !== 1 ||
@@ -297,13 +291,13 @@ export function plan(input: unknown, settings: Settings): Step[] {
 		!input.steps.length ||
 		input.steps.length > MAX_STEPS
 	)
-		invalid(`expected 1..${MAX_STEPS} steps`);
+		reject(`expected 1..${MAX_STEPS} steps`);
 	return Array.from(input.steps, (item, index) => {
 		try {
 			return parse(item, settings);
 		} catch (error) {
 			if (error instanceof BridgeError)
-				invalid(`step ${index + 1}: ${error.message}`);
+				reject(`step ${index + 1}: ${error.message}`);
 			throw error;
 		}
 	});

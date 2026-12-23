@@ -1,4 +1,5 @@
 // pnpm --dir packages/pi-browser-use-lite exec node test/browser/edge.mjs
+// Compare the opt-in chrome_* baseline with the default browser tool.
 // Pipe stdout to tokens.py for o200k_base counts. Only local, disposable pages.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -9,15 +10,15 @@ import { join } from "node:path";
 import { Bridge } from "../../src/bridge/index.ts";
 import { HOST_VERSION, loadConfig } from "../../src/config/index.ts";
 import { createTargetHolder } from "../../src/extension/target.ts";
+import { browserTool } from "../../src/tools/browser/compact.ts";
 import { runBrowser } from "../../src/tools/browser/run.ts";
-import { browserTool } from "../../src/tools/browser/steps.ts";
 import { createExecutors } from "../../src/tools/exec/index.ts";
 import { buildSurface } from "../../src/tools/index.ts";
 
 const temp = await mkdtemp(join(tmpdir(), "browser-ab-"));
 const bridge = new Bridge({ port: 0, hostVersion: HOST_VERSION });
 const config = loadConfig(temp);
-const site = createServer((_req, res) => {
+const site = createServer((req, res) => {
 	res.writeHead(200, {
 		"Content-Type": "text/html; charset=utf-8",
 		"Cache-Control": "no-store",
@@ -28,7 +29,16 @@ const site = createServer((_req, res) => {
  <output>Ready</output>
  <button onclick="document.querySelector('output').textContent='Price: $42'">Quote</button>
  <button>Copy</button><button>Copy</button>
- <main><p>Shipping: next day</p><p>Stock: 19</p></main>`);
+ <main><p>Shipping: next day</p><p>Stock: 19</p></main>
+ ${
+		req.url === "/late"
+			? `<script>setTimeout(() => {
+  const b = document.createElement("button"); b.textContent = "Late";
+  b.onclick = () => document.querySelector("output").textContent = "Completed once";
+  document.body.append(b);
+ },500)</script>`
+			: ""
+ }`);
 });
 let child;
 const report = {};
@@ -98,29 +108,29 @@ try {
 		see: { query: "Found pi" },
 	};
 	const search = [
-		{ type: "pi", at: "Search", key: "Enter" },
-		{ wait: "Found pi" },
-		{ read: "Found pi" },
+		["type", "Search", "pi", "Enter"],
+		["wait", "Found pi"],
+		["read", "Found pi"],
 	];
 	const sku = "document.querySelector('meta[name=sku]').content";
 	const tasks = [
-		["open-only", [tab({ action: "new", url })], [{ open: url }], /Catalog/],
+		["open-only", [tab({ action: "new", url })], [["open", url]], /Catalog/],
 		[
 			"open+controls",
 			[tab({ action: "new", url, see: "refs" })],
-			[{ open: url }, { read: "" }],
+			[["open", url], ["read"]],
 			/Search/,
 		],
 		[
 			"new+search",
 			[tab({ action: "new", url }), batch(submit, wait)],
-			[{ open: url }, ...search],
+			[["open", url], ...search],
 			/Found pi/,
 		],
 		[
 			"navigate+search",
 			[batch(navigate, submit, wait)],
-			[{ go: url }, ...search],
+			[["go", url], ...search],
 			/Found pi/,
 		],
 		[
@@ -132,27 +142,66 @@ try {
 					see: { query: "Price" },
 				}),
 			],
-			[{ go: url }, { click: "Quote" }, { read: "Price" }],
+			[
+				["go", url],
+				["click", "Quote"],
+				["read", "Price"],
+			],
 			/Price: \$42/,
 		],
 		[
 			"body",
 			[act({ ...navigate, see: { mode: "text", query: "Shipping" } })],
-			[{ go: url }, { text: "Shipping" }],
+			[
+				["go", url],
+				["text", "Shipping"],
+			],
 			/Shipping: next day/,
 		],
 		[
 			"new+eval",
 			[tab({ action: "new", url }), act({ action: "eval", js: sku })],
-			[{ open: url }, { eval: sku }],
+			[
+				["open", url],
+				["eval", sku],
+			],
 			/sample-42/,
 		],
 		[
 			"ambiguous",
 			[batch(navigate, { action: "click", label: "Copy" })],
-			[{ go: url }, { click: "Copy" }],
+			[
+				["go", url],
+				["click", "Copy"],
+			],
 			/matches 2|ambiguous/,
 			true,
+		],
+		[
+			"async",
+			[batch(navigate, { ...submit, see: wait.see })],
+			[["go", url], search[0], search[2]],
+			/Found pi/,
+		],
+		[
+			"late",
+			[
+				batch(
+					{ ...navigate, url: `${url}late` },
+					{ action: "wait", kind: "text", value: "Late" },
+					{
+						action: "click",
+						label: "Late",
+						see: { mode: "text", query: "Completed once" },
+					},
+				),
+			],
+			[
+				["go", `${url}late`],
+				["click", "Late"],
+				["text", "Completed once"],
+			],
+			/Completed once/,
 		],
 	];
 	for (let pass = 0; pass < 3; pass++) {
@@ -165,7 +214,8 @@ try {
 		] of tasks) {
 			for (const version of pass % 2 ? ["new", "old"] : ["old", "new"]) {
 				const sessionKey = `test-${version}-${pass}-${task}`;
-				const calls = version === "old" ? baseline : [["browser", { steps }]];
+				const call = (steps) => ["browser", { steps }];
+				const calls = version === "old" ? [...baseline] : [call(steps)];
 				const commands = [];
 				const deps = {
 					config,
@@ -208,12 +258,32 @@ try {
 						sample.input.push(
 							JSON.stringify({ name: tool, arguments: params }),
 						);
-						const result =
-							version === "old"
-								? await old.execute(tool, params, sessionKey)
-								: await runBrowser({ ...deps, sessionKey }, params);
-						sample.output.push(result.content[0].text);
-						if (result.isError || result.details?.error) {
+						const result = tool.startsWith("chrome_")
+							? await old.execute(tool, params, sessionKey)
+							: await runBrowser({ ...deps, sessionKey }, params);
+						const reply = result.content[0].text;
+						sample.output.push(reply);
+						const error = !!(result.isError || result.details?.error);
+						if (
+							sample.turns === 1 &&
+							task === "async" &&
+							!error &&
+							/no element matched query|\(no match\)/.test(reply)
+						) {
+							calls.push(version === "old" ? act(wait) : call(search.slice(1)));
+						}
+						if (
+							sample.turns === 1 &&
+							version === "new" &&
+							task === "late" &&
+							error &&
+							/not found: Late/.test(reply) &&
+							!commands.includes("page.click")
+						) {
+							calls.push(call([["wait", "Late"], ...steps.slice(1)]));
+							continue;
+						}
+						if (error) {
 							failed = true;
 							break;
 						}
@@ -231,6 +301,11 @@ try {
 								))) &&
 						failed === expectError &&
 						expected.test(sample.output.at(-1)) &&
+						!sample.output.at(-1).includes("no element matched query") &&
+						(task !== "async" ||
+							commands.filter((c) => c === "page.type").length === 1) &&
+						(task !== "late" ||
+							commands.filter((c) => c === "page.click").length === 1) &&
 						(!expectError || !commands.includes("page.click")) &&
 						(!task.endsWith("search") ||
 							(commands.includes("page.waitFor") &&

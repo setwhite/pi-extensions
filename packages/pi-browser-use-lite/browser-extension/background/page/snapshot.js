@@ -32,6 +32,7 @@ globalThis.chrome?.tabs?.onRemoved?.addListener((tabId) => {
  * @param {string | string[]} [params.query] 不分大小写子串查找，数组命中任一关键词
  * @param {string} [params.ref] 深查的元素 ref
  * @param {string} [params.selector] 深查的 CSS 选择器，同时给 ref 时以 ref 为准
+ * @param {boolean} [params.overview] 在无过滤 refs 旁附正文节选
  * @param {number} params.maxElements 元素上限
  * @param {number} params.textChars `text` 模式的正文上限
  * @returns {Promise<object>} 按模式裁剪过的快照
@@ -40,6 +41,7 @@ export async function snapshotPage({
 	tabId,
 	mode = "refs",
 	query,
+	overview,
 	offset,
 	limit,
 	ref,
@@ -63,10 +65,11 @@ export async function snapshotPage({
 			element: target.element,
 		};
 	}
-	const payload = await collectPage(tabId, { mode, query });
+	const payload = await collectPage(tabId, { mode, query, overview });
 	return await snapshotFromPayload(tabId, payload, {
 		mode,
 		query,
+		overview,
 		offset,
 		limit,
 		maxElements,
@@ -78,13 +81,21 @@ export async function snapshotPage({
  * 用已经采到的 payload 生成快照并推进读取基线。动作后的快照复用它，少采一次。
  * @param {number} tabId 标签 id
  * @param {object} payload 页面采集结果
- * @param {{ mode?: string, query?: string | string[], maxElements: number, textChars: number }} options 模式与上限
+ * @param {{ mode?: string, query?: string | string[], overview?: boolean, offset?: number, limit?: number, maxElements: number, textChars: number }} options 模式与上限
  * @returns {Promise<object>} 按模式裁剪过的快照
  */
 export async function snapshotFromPayload(
 	tabId,
 	payload,
-	{ mode = "refs", query, offset = 0, limit, maxElements, textChars } = {},
+	{
+		mode = "refs",
+		query,
+		overview,
+		offset = 0,
+		limit,
+		maxElements,
+		textChars,
+	} = {},
 ) {
 	if (!MODES.has(mode)) throw new Error(`bad_args: unknown mode: ${mode}`);
 	requirePositive(maxElements, "maxElements");
@@ -96,6 +107,7 @@ export async function snapshotFromPayload(
 		...format(payload, {
 			mode,
 			query,
+			overview,
 			offset,
 			limit,
 			maxElements,
@@ -108,15 +120,20 @@ export async function snapshotFromPayload(
 /**
  * 采一次完整 payload。供请求复用与外部调用。
  * @param {number} tabId 标签 id
+ * @param {{ mode?: string, query?: string | string[], overview?: boolean }} options 采集选项
  * @returns {Promise<object>} 页面采集结果
  */
-export async function collectPage(tabId, { mode = "refs", query } = {}) {
+export async function collectPage(
+	tabId,
+	{ mode = "refs", query, overview } = {},
+) {
 	requireOptionalQuery(query, "query");
 	const needles = queryNeedles(query);
 	const hasQuery = needles.length > 0;
 	const light = mode === "changes" || (mode === "refs" && hasQuery);
 	return await runPage(tabId, "collect", {
 		...(light && { light }),
+		...(mode === "refs" && overview === true && { lines: true }),
 		...(light && mode === "refs" && { observe: true }),
 		...(mode === "refs" &&
 			hasQuery && { text: true, lines: true, hrefs: true }),
@@ -178,7 +195,16 @@ export async function changesSince(tabId, baseline, payload) {
 /** 按模式裁剪采集结果。空字段不出现，refs 不重复 fields/headings/changes。 */
 function format(
 	payload,
-	{ mode, query, offset, maxElements, textChars, limit = textChars, changes },
+	{
+		mode,
+		query,
+		overview,
+		offset,
+		maxElements,
+		textChars,
+		limit = textChars,
+		changes,
+	},
 ) {
 	const head = { mode, url: payload.url, title: payload.title };
 	const needles = queryNeedles(query);
@@ -244,12 +270,36 @@ function format(
 		needles,
 		maxElements,
 	});
+	if (overview === true) {
+		const excerpt = overviewText(
+			payload,
+			elements,
+			Math.min(limit, textChars, 240),
+		);
+		return withOptionalHints({ ...head, elements, ...excerpt }, hints);
+	}
 	if (elements.length > 0)
 		return withOptionalHints({ ...head, elements }, hints);
 	const summary = String(payload.bodyText ?? "").slice(0, SUMMARY_LIMIT);
 	const snapshot = { ...head, elements };
 	if (summary !== "") snapshot.summary = summary;
 	return withOptionalHints(snapshot, hints);
+}
+
+// 正文已由同一次采集排除隐藏内容和输入值。跳过控件列表已有的行。
+function overviewText(payload, elements, cap) {
+	const labels = new Set(elements.flatMap((el) => [el.name, el.text]));
+	let summary = "";
+	for (const line of (payload.bodyText ?? "").split("\n")) {
+		if (!line || labels.has(line)) continue;
+		summary += (summary ? "\n" : "") + line;
+		if (summary.length > cap)
+			return {
+				summary: summary.slice(0, cap).replace(/[\uD800-\uDBFF]$/, ""),
+				truncated: true,
+			};
+	}
+	return summary ? { summary } : {};
 }
 
 /** query 命中行只留命中附近，避免一整段连写正文把结果撑大。 */

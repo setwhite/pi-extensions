@@ -55,7 +55,7 @@ it("AC3: 授权打开后放行，关掉后同一调用立即被拒", async () =>
 	await startup();
 
 	const allowed = await callTool(nth(registered, 0), {
-		steps: [{ tabs: true }],
+		steps: [["tabs"]],
 	});
 	expect(allowed.details).toMatchObject({
 		error: { class: "extension_missing" },
