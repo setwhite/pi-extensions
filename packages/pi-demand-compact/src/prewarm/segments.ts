@@ -1,4 +1,8 @@
-import { DEFAULTS } from "../config/index.ts";
+import {
+	DEFAULTS,
+	PAGE_READ_MAX_BYTES,
+	PAGE_READ_MAX_LINES,
+} from "../config/index.ts";
 import { type DirectoryGroup, renderGroupLines } from "../directory/index.ts";
 import {
 	type IndexLink,
@@ -10,14 +14,12 @@ import {
 import type { IndexFile, PrewarmJob } from "./types.ts";
 
 // Pi read 默认 50 KiB / 2000 行；为最后的换行和工具包装留余量。
-const MAX_BYTES = 48 * 1024;
-const MAX_LINES = 1900;
 const FANOUT = 8;
 
 function fits(text: string): boolean {
 	return (
-		Buffer.byteLength(text) + 1 <= MAX_BYTES &&
-		text.split("\n").length <= MAX_LINES
+		Buffer.byteLength(text) + 1 <= PAGE_READ_MAX_BYTES &&
+		text.split("\n").length <= PAGE_READ_MAX_LINES
 	);
 }
 
@@ -127,7 +129,8 @@ export function planIndexes(
 		const length = text.split("\n").length;
 		if (
 			batch.length &&
-			(bytes + size > MAX_BYTES || lines + length > MAX_LINES)
+			(bytes + size > PAGE_READ_MAX_BYTES ||
+				lines + length > PAGE_READ_MAX_LINES)
 		) {
 			seal(batch);
 			batch = [];

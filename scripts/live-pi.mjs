@@ -63,11 +63,11 @@ export async function withLivePi(sdk, options, run) {
 		session = await openSession(sdk, cwd, options);
 		const { provider, id } = session.model;
 		const replies = [];
-		const limit = 12;
+		const limit = options.maxReplies ?? 12;
 		session.subscribe((event) => {
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				replies.push(event.message);
-				if (replies.length === limit) void session.abort();
+				if (replies.length >= limit) void session.abort();
 			}
 		});
 		console.log(`[live] ${provider}/${id}`);

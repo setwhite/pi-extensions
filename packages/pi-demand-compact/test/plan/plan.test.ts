@@ -112,6 +112,7 @@ describe("plan", () => {
 			entries,
 			contextWindow: 2000,
 			usageTokens: 1000,
+			fixedTokens: 0,
 			summaryTokens: 20,
 			cutIndex: 2,
 		});
@@ -128,6 +129,7 @@ describe("plan", () => {
 			entries,
 			contextWindow: 2000,
 			usageTokens: 1000,
+			fixedTokens: 0,
 			summaryTokens: 20,
 			cutIndex: 2,
 		});
@@ -143,6 +145,7 @@ describe("plan", () => {
 			entries,
 			contextWindow: 2000,
 			usageTokens: 500,
+			fixedTokens: 0,
 			summaryTokens: 20,
 		};
 		expect(planCompaction(input)).toEqual({ kind: "below" });
@@ -157,6 +160,7 @@ describe("plan", () => {
 				entries,
 				contextWindow: 2000,
 				usageTokens: 1000,
+				fixedTokens: 0,
 				summaryTokens: 20,
 				cutIndex: 99,
 			}),
@@ -167,6 +171,7 @@ describe("plan", () => {
 				entries,
 				contextWindow: 2000,
 				usageTokens: 1000,
+				fixedTokens: 0,
 				summaryTokens: 850,
 				cutIndex: 0,
 			}),
@@ -185,9 +190,25 @@ describe("plan", () => {
 				entries,
 				contextWindow: 2000,
 				usageTokens: 1000,
+				fixedTokens: 0,
 				summaryTokens: 20,
 				cutIndex: 2,
 			}),
 		).toEqual({ kind: "skip", reason: "no-cut" });
+	});
+
+	it("counts fixed system and tool context against the watermark", () => {
+		const entries = [entry("u1", "user"), entry("a1")];
+		expect(
+			planCompaction({
+				config: config({ watermark: 1000, hotZone: 300 }),
+				entries,
+				contextWindow: 2000,
+				usageTokens: 1000,
+				fixedTokens: 900,
+				summaryTokens: 20,
+				cutIndex: 0,
+			}),
+		).toEqual({ kind: "skip", reason: "over-watermark" });
 	});
 });

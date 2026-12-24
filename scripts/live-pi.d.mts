@@ -8,6 +8,6 @@ export function withLivePi<Session, Extension>(
 			extensionFactories: Extension[];
 		}) => unknown;
 	},
-	options: { extensions: Extension[]; tools: string[] },
+	options: { extensions: Extension[]; tools: string[]; maxReplies?: number },
 	run: (session: Session) => Promise<void>,
 ): Promise<void>;

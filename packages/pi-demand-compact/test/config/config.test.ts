@@ -56,19 +56,20 @@ describe("loadConfig", () => {
 				retentionDays: 0,
 			},
 			index: {
+				recentUserTokens: 1_024,
+				recentUserTotalTokens: 4_096,
 				memoryTokens: 1_024,
-				carryConstraints: true,
 				budgetTokens: 8_192,
 				maxAnchorChars: 40,
 				maxPointerChars: 60,
 			},
 			prewarm: {
-				leadTokens: 32_768,
 				waitMs: 30_000,
 			},
 			compaction: {
 				takeoverAuto: true,
 				takeoverManual: true,
+				reopenAutoOnManual: true,
 			},
 			prompt: {
 				prewarm: expect.stringContaining("bounds"),
@@ -85,11 +86,23 @@ describe("loadConfig", () => {
 		});
 	});
 
-	it("accepts legacy retry settings without enabling extra requests", () => {
-		const config = loadConfig({
-			configPath: configPath('{"prewarm":{"retries":3,"backoffMs":50}}'),
-		});
-		expect(config.prewarm).toEqual({ leadTokens: 32768, waitMs: 30000 });
+	it("rejects removed legacy fields with their paths", () => {
+		const message = invalidMessage(
+			JSON.stringify({
+				prewarm: { leadTokens: 1, retries: 3, backoffMs: 50 },
+				index: { carryConstraints: false },
+				compaction: { maxSkips: 3 },
+			}),
+		);
+		for (const field of [
+			"index.carryConstraints",
+			"prewarm.leadTokens",
+			"prewarm.retries",
+			"prewarm.backoffMs",
+			"compaction.maxSkips",
+		]) {
+			expect(message).toContain(`${field}: unknown field`);
+		}
 	});
 
 	it("keeps valid overrides and fills the missing fields", () => {
@@ -183,9 +196,28 @@ describe("loadConfig", () => {
 		);
 	});
 
+	it("rejects page limits above the host read ceiling", () => {
+		const message = invalidMessage(
+			'{ "pages": { "maxBytes": 49153, "maxLines": 1901 } }',
+		);
+		expect(message).toContain("pages.maxBytes");
+		expect(message).toContain("pages.maxLines");
+	});
+
+	it("supports disabling manual reopen, total request memory, and manual takeover", () => {
+		const config = loadConfig({
+			configPath: configPath(
+				'{"index":{"recentUserTotalTokens":0},"compaction":{"reopenAutoOnManual":false,"takeoverManual":false}}',
+			),
+		});
+		expect(config.index.recentUserTotalTokens).toBe(0);
+		expect(config.compaction.reopenAutoOnManual).toBe(false);
+		expect(config.compaction.takeoverManual).toBe(false);
+	});
+
 	it("rejects a negative value where zero is allowed", () => {
-		expect(invalidMessage('{ "prewarm": { "retries": -1 } }')).toContain(
-			"prewarm.retries: expected a non-negative integer",
+		expect(invalidMessage('{ "prewarm": { "waitMs": -1 } }')).toContain(
+			"prewarm.waitMs: expected a non-negative integer",
 		);
 	});
 
@@ -331,20 +363,17 @@ describe("resolveConfigPath", () => {
 		);
 	});
 
-	it("uses the legacy config only when the new default path is missing", () => {
+	it("does not read the old package config path", () => {
 		const dir = mkdtempSync(join(tmpdir(), "pi-demand-compact-agent-"));
 		temps.push(dir);
 		const env = { PI_CODING_AGENT_DIR: dir };
 		const old = join(dir, "pi-download-more-ram");
 		mkdirSync(old);
 		writeFileSync(join(old, "config.json"), '{"ui":{"notices":false}}');
-		expect(loadConfig({ env }).ui.notices).toBe(false);
+		expect(loadConfig({ env }).ui.notices).toBe(true);
 		expect(
 			loadConfig({ env, configPath: join(dir, "other.json") }).ui.notices,
 		).toBe(true);
-		mkdirSync(join(dir, "pi-demand-compact"));
-		writeFileSync(resolveConfigPath({ env }), "{}");
-		expect(loadConfig({ env }).ui.notices).toBe(true);
 	});
 
 	it("lets a test point at one exact file", () => {

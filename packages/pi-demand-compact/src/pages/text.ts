@@ -1,6 +1,11 @@
+/** 把多行提问压成一行，保留全部文字。 */
+function userText(text: string): string {
+	return text.trim().replace(/\s+/gu, " ");
+}
+
 /** 把多行提问压成一行，长度按 Unicode 码点计。 */
 export function userExcerpt(text: string, maxChars: number): string {
-	const line = text.trim().replace(/\s+/gu, " ");
+	const line = userText(text);
 	return Array.from(line.slice(0, maxChars * 2))
 		.slice(0, maxChars)
 		.join("");

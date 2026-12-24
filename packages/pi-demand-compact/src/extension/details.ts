@@ -1,5 +1,4 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { LEGACY_NAME } from "../config/index.ts";
 import type { DirectoryGroup, PageRef } from "../directory/index.ts";
 import { pageNamesIn, toolRelPathsIn } from "../pages/index.ts";
 import type { DirectorySnapshot, PreviousDirectory } from "../prewarm/index.ts";
@@ -7,9 +6,11 @@ import { contentText } from "./project.ts";
 import { isRecord } from "./text.ts";
 import { KIND, VERSION } from "./types.ts";
 
+const LEGACY_DETAILS_KIND = "pi-download-more-ram";
+
 export function ownDetails(details: unknown) {
 	return isRecord(details) &&
-		(details.kind === KIND || details.kind === LEGACY_NAME)
+		(details.kind === KIND || details.kind === LEGACY_DETAILS_KIND)
 		? details
 		: undefined;
 }

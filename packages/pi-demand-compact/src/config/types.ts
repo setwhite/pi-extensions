@@ -20,19 +20,20 @@ export type Config = {
 		retentionDays: number;
 	};
 	index: {
+		recentUserTokens: number;
+		recentUserTotalTokens: number;
 		memoryTokens: number;
-		carryConstraints: boolean;
 		budgetTokens: number;
 		maxAnchorChars: number;
 		maxPointerChars: number;
 	};
 	prewarm: {
-		leadTokens: number;
 		waitMs: number;
 	};
 	compaction: {
 		takeoverAuto: boolean;
 		takeoverManual: boolean;
+		reopenAutoOnManual: boolean;
 	};
 	prompt: {
 		prewarm: string;

@@ -33,6 +33,7 @@ export function createWiring(
 			state.attempt = undefined;
 			state.projectionCache = undefined;
 			state.turnLeaf = undefined;
+			state.justCompacted = false;
 			resetPrewarm(state);
 		};
 
@@ -49,6 +50,7 @@ export function createWiring(
 			state.sessionId = ctx.sessionManager.getSessionId();
 			state.closed = false;
 			state.turnLeaf = undefined;
+			state.justCompacted = false;
 			state.projectionCache = undefined;
 			resetPrewarm(state);
 			ensureConfig(state, options, ctx);
@@ -135,6 +137,13 @@ export function createWiring(
 		});
 
 		pi.on("session_compact", (event, ctx) => {
+			if (
+				event.reason === "manual" &&
+				state.config?.compaction.reopenAutoOnManual === true
+			) {
+				state.closed = false;
+				state.justCompacted = false;
+			}
 			state.projectionCache = undefined;
 			state.turnLeaf = undefined;
 			resetPrewarm(state);
@@ -146,6 +155,7 @@ export function createWiring(
 			state.turnLeaf = undefined;
 			state.projectionCache = undefined;
 			state.attempt = undefined;
+			state.justCompacted = false;
 			resetPrewarm(state);
 		};
 		pi.on("session_before_switch", abort);

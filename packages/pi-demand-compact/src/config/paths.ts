@@ -31,12 +31,6 @@ export function dataDir(agentDirectory: string): string {
 	return join(agentDirectory, "pi-demand-compact");
 }
 
-export const LEGACY_NAME = "pi-download-more-ram";
-
-export function legacyConfigPath(options: LoadOptions): string {
-	return join(agentDir(options.env), LEGACY_NAME, "config.json");
-}
-
 export function resolveConfigPath(options: LoadOptions = {}): string {
 	if (options.configPath !== undefined) return resolve(options.configPath);
 	return join(dataDir(agentDir(options.env)), "config.json");

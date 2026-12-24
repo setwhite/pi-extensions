@@ -29,6 +29,30 @@ type Captured = {
 const temps: string[] = [];
 const servers: Server[] = [];
 
+/** https://fetch.spec.whatwg.org/#block-bad-port：抽到就关掉重抽。 */
+const BAD_PORTS = new Set([
+	1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79,
+	87, 95, 101, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139,
+	143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540,
+	548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049,
+	3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679,
+	6697, 10_080,
+]);
+
+async function listenFetchable(server: Server): Promise<number> {
+	for (let attempt = 0; attempt < 10; attempt += 1) {
+		await new Promise<void>((resolve) =>
+			server.listen(0, "127.0.0.1", resolve),
+		);
+		const address = server.address();
+		const port =
+			typeof address === "object" && address !== null ? address.port : 0;
+		if (!BAD_PORTS.has(port)) return port;
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+	throw new Error("连续抽到 fetch 拒发的端口");
+}
+
 afterEach(async () => {
 	for (const server of servers.splice(0)) {
 		await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -89,7 +113,10 @@ describe("prewarm request over fetch", () => {
 				JSON.stringify({
 					role: "assistant",
 					content: [
-						{ type: "text", text: "p001 uuuu\ngoal: 确认页文件可回读" },
+						{
+							type: "text",
+							text: "p001 uuuu\n## Working state\ngoal: 确认页文件可回读",
+						},
 					],
 					api: "anthropic-messages",
 					provider: "fake",
@@ -101,14 +128,8 @@ describe("prewarm request over fetch", () => {
 			);
 		});
 		servers.push(server);
-		await new Promise<void>((resolve) =>
-			server.listen(0, "127.0.0.1", resolve),
-		);
-		const address = server.address();
-		if (address === null || typeof address === "string") {
-			throw new Error("missing port");
-		}
-		const url = `http://127.0.0.1:${address.port}/`;
+		const port = await listenFetchable(server);
+		const url = `http://127.0.0.1:${port}/`;
 
 		const directory = await temporaryDir();
 		const configPath = join(directory, "config.json");
@@ -187,7 +208,7 @@ describe("prewarm request over fetch", () => {
 			model: { contextWindow: 2_000 },
 			modelRegistry: { streamSimple: fetchStream(url) },
 			getContextUsage: () => ({
-				tokens: 1_500,
+				tokens: 1_000,
 				contextWindow: 2_000,
 				percent: 75,
 			}),

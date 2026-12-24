@@ -10,13 +10,14 @@ export function preflight(
 	artifact: CompactionInput,
 	manual = false,
 ) {
-	const { config, entries, contextWindow, history } = snapshot;
+	const { config, entries, contextWindow, history, fixedTokens } = snapshot;
 	const summary = summaryOf(snapshot.branch, artifact.directory);
 	const result = planCompaction({
 		config,
 		entries,
 		contextWindow,
 		usageTokens: history,
+		fixedTokens,
 		summaryTokens: estimateTokens(summary),
 		manual,
 		cutIndex: artifact.cutIndex,

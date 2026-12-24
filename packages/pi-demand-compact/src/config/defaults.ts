@@ -1,5 +1,8 @@
 import type { Config } from "./types.ts";
 
+export const PAGE_READ_MAX_BYTES = 48 * 1024;
+export const PAGE_READ_MAX_LINES = 1_900;
+
 export const DEFAULTS: Config = {
 	watermark: { tokens: 131_072, reserveTokens: 16_384, enabled: true },
 	hotZone: { tokens: 16_384 },
@@ -12,25 +15,29 @@ export const DEFAULTS: Config = {
 	pages: {
 		minTokens: 4_096,
 		maxTokens: 16_384,
-		maxBytes: 49_152,
-		maxLines: 1_900,
+		maxBytes: PAGE_READ_MAX_BYTES,
+		maxLines: PAGE_READ_MAX_LINES,
 		splitByUserTurn: true,
 		stripThinking: true,
 		dir: "",
 		retentionDays: 0,
 	},
 	index: {
+		recentUserTokens: 1_024,
+		recentUserTotalTokens: 4_096,
 		memoryTokens: 1_024,
-		carryConstraints: true,
 		budgetTokens: 8_192,
 		maxAnchorChars: 40,
 		maxPointerChars: 60,
 	},
 	prewarm: {
-		leadTokens: 32_768,
 		waitMs: 30_000,
 	},
-	compaction: { takeoverAuto: true, takeoverManual: true },
+	compaction: {
+		takeoverAuto: true,
+		takeoverManual: true,
+		reopenAutoOnManual: true,
+	},
 	prompt: {
 		prewarm:
 			"Use bounds to locate evidence. Name the subject and key decision, result or blocker.",

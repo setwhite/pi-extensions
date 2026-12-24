@@ -6,7 +6,6 @@ import type {
 import { type Config, DEFAULTS } from "../config/index.ts";
 import { estimateTokens } from "../pages/index.ts";
 import { historyTokens, type PlanEntry } from "../plan/index.ts";
-import { evidenceLine } from "../prewarm/index.ts";
 import { log } from "./status.ts";
 import { isRecord } from "./text.ts";
 import { extractOversizedInputs, extractToolTarget } from "./tools.ts";
@@ -61,13 +60,20 @@ export function snapshot(
 		);
 		return undefined;
 	}
+	const history = historyTokens(entries, usage?.tokens ?? null);
+	const system = branch.findLast(
+		(entry) => entry.type === "message" && entry.message.role === "system",
+	);
+	const fixedTokens =
+		system?.type === "message" ? estimateSystemTokens(system.message) : 0;
 	return {
 		config,
 		branch,
 		entries,
 		messages: projection.messages,
 		contextWindow,
-		history: historyTokens(entries, usage?.tokens ?? null),
+		history,
+		fixedTokens,
 		cycle,
 		frozen: state?.attempt?.cycle === cycle ? state?.attempt : undefined,
 		key: cycle === undefined ? undefined : `${cycle}:${edit ?? ""}`,
@@ -144,18 +150,6 @@ export function project(
 		const args = isRecord(call?.arguments) ? call.arguments : undefined;
 		const command = args?.command;
 		const toolTarget = args && extractToolTarget(args);
-		const path = args?.path;
-		// 只有同名调用的成功回包能证明写入。路径必须完整、单行，不把泛用的 target 当文件名。
-		const confirmedChange =
-			config.index.memoryTokens &&
-			result?.isError === false &&
-			(toolName === "edit" || toolName === "write") &&
-			call?.name === toolName &&
-			typeof path === "string" &&
-			path &&
-			evidenceLine(path, path.length) === path
-				? `${toolName} succeeded: ${path}`
-				: undefined;
 		entries.push({
 			id: source.id,
 			kind,
@@ -171,7 +165,6 @@ export function project(
 			pageText,
 			...(toolName === undefined ? {} : { toolName }),
 			...(typeof command === "string" ? { command } : {}),
-			...(confirmedChange ? { confirmedChange } : {}),
 			...(toolTarget === undefined ? {} : { toolTarget }),
 			...(assistantMessage && Array.isArray(assistantMessage.content)
 				? { assistantContent: assistantMessage.content }
@@ -180,6 +173,22 @@ export function project(
 		});
 	}
 	return { entries, missingSources };
+}
+
+function estimateSystemTokens(message: unknown): number {
+	if (!isRecord(message) || message.role !== "system") return 0;
+	let chars = 0;
+	if (typeof message.content === "string") chars += message.content.length;
+	else if (Array.isArray(message.content))
+		chars += JSON.stringify(message.content).length;
+	if (isRecord(message.sections)) {
+		for (const section of Object.values(message.sections)) {
+			if (typeof section === "string") chars += section.length;
+		}
+	}
+	if (Array.isArray(message.toolsAdded))
+		chars += JSON.stringify(message.toolsAdded).length;
+	return Math.ceil(chars / 4);
 }
 
 function kindOf(

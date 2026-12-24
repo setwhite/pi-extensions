@@ -183,6 +183,60 @@ describe("prewarm controller", () => {
 		expect(stream).toHaveBeenCalledTimes(4);
 	});
 
+	it("puts the whole user request in working memory even when page anchors are short", async () => {
+		const request = [
+			"1. 把那个测试给我修掉。类似的问题也修掉。",
+			"2. 我再问问你，demand-compact的运行逻辑是什么样的？",
+			"3. 修subagent扩展，确定能解决问题吗？",
+		].join("\n");
+		const job = await jobOf({
+			config: config((c) => {
+				c.index.memoryTokens = 1024;
+			}),
+		});
+		const first = job.pages[0];
+		const second = job.pages[1];
+		if (!first || !second) throw new Error("missing test pages");
+		const stream = vi.fn(() =>
+			answer("p001 一\np002 二\n## Working state\n模型摘要"),
+		) as unknown as PrewarmStream;
+		const controller = new PrewarmController({ stream });
+
+		const result = await controller.start({
+			...job,
+			pages: [
+				{
+					...first,
+					entry: { ...first.entry, anchors: ["截断的锚点"] },
+					page: {
+						...first.page,
+						task: "截断的任务",
+						turns: [
+							{
+								entries: [{ index: 1, role: "user", content: request }],
+							},
+						],
+					},
+				},
+				{
+					...second,
+					page: {
+						...second.page,
+						turns: [
+							{
+								entries: [{ index: 2, role: "assistant", content: "完成" }],
+							},
+						],
+					},
+				},
+			],
+		});
+
+		expect(result.kind).toBe("ready");
+		if (result.kind !== "ready") return;
+		expect(result.artifact.directory.memory).toContain(request);
+	});
+
 	it("asks the model to fix missing hints on retry and succeeds", async () => {
 		const calls: string[] = [];
 		const stream = vi.fn<PrewarmStream>((_model, context) => {
@@ -206,6 +260,38 @@ describe("prewarm controller", () => {
 		expect(calls).toHaveLength(2);
 		expect(calls[1]).toContain("Previous reply was invalid");
 		expect(calls[1]).toContain("p2");
+	});
+
+	it("retries missing or empty working state until the model writes it", async () => {
+		const calls: string[] = [];
+		const replies = [
+			"p001 一\np002 二",
+			"p001 一\np002 二\n## Working state",
+			"p001 一\np002 二\n## Working state\n模型摘要",
+		];
+		const stream = vi.fn<PrewarmStream>((_model, context) => {
+			const last = context.messages.at(-1);
+			calls.push(
+				typeof last?.content === "string"
+					? last.content
+					: JSON.stringify(last?.content),
+			);
+			return answer(replies[calls.length - 1] ?? "");
+		});
+		const controller = new PrewarmController({
+			stream,
+			sleep: async () => undefined,
+		});
+		const job = await jobOf({
+			config: config((c) => {
+				c.index.memoryTokens = 1024;
+			}),
+		});
+		const result = await controller.start(job);
+		expect(result.kind).toBe("ready");
+		expect(calls).toHaveLength(3);
+		expect(calls[1]).toContain("missing working state section");
+		expect(calls[2]).toContain("empty working state section");
 	});
 
 	it("fails after retries when output stays invalid", async () => {

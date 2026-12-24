@@ -97,7 +97,7 @@ describe("renderPageList", () => {
 });
 
 describe("tail instruction", () => {
-	it("renders tool list and parses oN tool hints with previous constraints carried forward", () => {
+	it("renders tool list, hint count and free-form working memory request", () => {
 		const toolLines = renderToolList(
 			[
 				{
@@ -115,20 +115,16 @@ describe("tail instruction", () => {
 		const tail = buildTailInstruction(["p001  t1-2  u: a"], 512, 60, {
 			prompt: DEFAULTS.prompt,
 			toolLines,
-			previousConstraints: ["Never push to remote"],
 		});
 		expect(tail).toContain("Tools:\no1");
+		expect(tail).toContain("Output exactly 2 hint lines");
+		expect(tail).toContain("Do not skip any ID.");
 		expect(tail).toContain(DEFAULTS.prompt.prewarm);
 		expect(tail).toContain(DEFAULTS.prompt.memory);
-		expect(tail).toContain("resume without rereading history");
-		expect(tail).toContain("decisions: chosen approach and why");
-		expect(tail).toContain("progress: actual changes");
-		expect(tail).toContain("next: first concrete action");
-		expect(tail).toContain("paths and symbols");
+		expect(tail).toContain("free-form working memory");
+		expect(tail).toContain("## Working state");
 		expect(tail).toContain("Page example: p001 ");
 		expect(tail).toContain("Tool example: o1 ");
-		expect(tail).toContain("Never refer to temporary tool IDs");
-		expect(tail).toContain("Never push to remote");
 		const parsed = toolHintsFor(
 			["o1", "o2"],
 			"o1 测试失败堆栈：auth.test.ts 报 401\no9 无关",
@@ -152,15 +148,14 @@ describe("tail instruction", () => {
 		expect(tail).toContain("Pages:\np001  t1-2  u: a\n");
 		expect(tail).toContain("48 characters");
 		expect(tail).toContain("when to reopen");
-		expect(tail).toContain("at most 512 tokens");
-		expect(tail).toContain("constraints:");
+		expect(tail).toContain("within 512 tokens");
+		expect(tail).toContain("## Working state");
 	});
 
-	it("omits memory and past constraints when memory is off", () => {
+	it("omits memory when memory is off", () => {
 		const tail = buildTailInstruction(["p001  t1-2"], 0, 60, {
 			prompt: DEFAULTS.prompt,
 			toolLines: ["o1  bash(output, 120L)"],
-			previousConstraints: ["Never push"],
 		});
 		expect(tail).toContain("Tools:\no1");
 		expect(tail).toContain("Pages:\np001");

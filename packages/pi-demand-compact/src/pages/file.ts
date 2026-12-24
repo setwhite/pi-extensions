@@ -17,14 +17,6 @@ import type {
 const UTF8 = new TextEncoder();
 const FINGERPRINT_CHARS = 8;
 
-/** 只预览路径；需要后续落盘时直接保留 preparePageFile 的结果。 */
-export async function pagePathFor(
-	page: PagePlan,
-	target: PageWriteTarget,
-): Promise<string> {
-	return (await preparePageFile(page, target)).path;
-}
-
 /** 原件落盘：不覆盖同路径文件，内容冲突则拒绝提交。 */
 export async function writePage(
 	page: PagePlan,

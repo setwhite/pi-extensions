@@ -61,7 +61,6 @@ export type ToolListEntry = {
 export type TailInstructionOptions = {
 	readonly prompt: { readonly prewarm: string; readonly memory: string };
 	readonly toolLines?: readonly string[];
-	readonly previousConstraints?: readonly string[];
 	readonly correction?: string;
 };
 

@@ -1,7 +1,6 @@
 export { cleanExpiredPages } from "./clean.ts";
 export {
 	pageMarkers,
-	pagePathFor,
 	preparePageFile,
 	readPageListEntry,
 	readTextFile,

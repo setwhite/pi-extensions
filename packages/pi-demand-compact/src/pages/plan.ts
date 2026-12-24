@@ -1,3 +1,7 @@
+import {
+	PAGE_READ_MAX_BYTES,
+	PAGE_READ_MAX_LINES,
+} from "../config/defaults.ts";
 import { pageHeader, renderTurn } from "./file.ts";
 import { CJK, userExcerpt } from "./text.ts";
 import type {
@@ -9,8 +13,6 @@ import type {
 } from "./types.ts";
 
 const TASK_CHARS = 60;
-const MAX_READ_BYTES = 48 * 1024;
-const MAX_READ_LINES = 1_900;
 
 /** 估算口径：CJK 一字约 1 token，其余约 4 字符 1 token。 */
 export function estimateTokens(text: string): number {
@@ -33,8 +35,11 @@ export function planPages(
 	let task: string | undefined;
 	let breaks = 0;
 	const maxTokens = limits.maxTokens ?? Number.MAX_SAFE_INTEGER;
-	const maxBytes = Math.min(MAX_READ_BYTES, limits.maxBytes);
-	const maxLines = Math.min(MAX_READ_LINES, limits.maxLines ?? MAX_READ_LINES);
+	const maxBytes = Math.min(PAGE_READ_MAX_BYTES, limits.maxBytes);
+	const maxLines = Math.min(
+		PAGE_READ_MAX_LINES,
+		limits.maxLines ?? PAGE_READ_MAX_LINES,
+	);
 	const byUserTurn = limits.splitByUserTurn === true;
 	const sealTokens = byUserTurn ? maxTokens : limits.minTokens;
 	const room = (label: string) => {

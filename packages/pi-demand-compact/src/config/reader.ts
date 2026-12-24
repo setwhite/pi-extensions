@@ -29,19 +29,28 @@ export class Reader {
 		return new Reader(this.at(key), value, this.faults);
 	}
 
-	integer(key: string, fallback: number, min: number): number {
+	integer(
+		key: string,
+		fallback: number,
+		min: number,
+		max = Number.MAX_SAFE_INTEGER,
+	): number {
 		const value = this.raw[key];
 		if (value === undefined) return fallback;
 		if (typeof value !== "number" || !Number.isInteger(value)) {
 			this.report(key, "expected an integer");
 			return fallback;
 		}
-		if (value < min) {
+		if (value < min || value > max) {
 			this.report(
 				key,
-				min === 0
-					? "expected a non-negative integer"
-					: `expected an integer >= ${min}`,
+				max === Number.MAX_SAFE_INTEGER
+					? min === 0
+						? "expected a non-negative integer"
+						: `expected an integer >= ${min}`
+					: min === 0
+						? `expected an integer between 0 and ${max}`
+						: `expected an integer between ${min} and ${max}`,
 			);
 			return fallback;
 		}

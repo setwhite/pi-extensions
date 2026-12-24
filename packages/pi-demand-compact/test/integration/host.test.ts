@@ -41,7 +41,7 @@ function stubModelEndpoint(prewarmGate?: Promise<void>) {
 		const prewarm = init.body.includes(PREWARM_PROMPT);
 		if (prewarm && prewarmGate !== undefined) await prewarmGate;
 		const content = prewarm
-			? ["p001 History", ...HANDOFF].join("\n")
+			? ["p001 History", "## Working state", ...HANDOFF].join("\n")
 			: "History".padEnd(400, "x");
 		const chunk = {
 			id: "chatcmpl-test",
@@ -307,9 +307,27 @@ it("compacts automatically with cold pages plus directory while keeping later tu
 	expect(existsSync(pagesDir)).toBe(true);
 	expect(status).not.toHaveBeenCalled();
 	const retained = JSON.stringify(session.messages);
-	expect(retained).not.toContain("a".repeat(400));
+	expect(retained.match(/Historyx{390}/g) ?? []).toHaveLength(1);
+	expect(retained).toContain("a".repeat(400));
 	expect(retained).toContain("d".repeat(400));
 	expect(retained).toContain("## Pages");
+});
+
+it("skips compaction without retrying requests when the watermark cannot cover fixed context", async () => {
+	const { session, manager, pagesDir, fetchModel, waitForPrewarm } =
+		await startSession(1, { hotZone: 150 });
+	const prewarmRequests = () =>
+		fetchModel.mock.calls.filter(([, init]) =>
+			String(init?.body).includes(PREWARM_PROMPT),
+		);
+	await fillHistory(session, "ab");
+	await vi.waitFor(() => expect(prewarmRequests()).toHaveLength(1));
+	await waitForPrewarm();
+	await session.prompt("c".repeat(400));
+
+	expect(prewarmRequests()).toHaveLength(1);
+	expect(compactions({ manager })).toHaveLength(0);
+	expect(existsSync(pagesDir)).toBe(false);
 });
 
 it("supports manual compaction below the watermark with one fresh request", async () => {

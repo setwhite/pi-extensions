@@ -151,7 +151,7 @@ describe("tool archiving in cold pages", () => {
 
 	it("keeps oversized tools in the hot zone without writing tool files", async () => {
 		const { manager, host, configPath } = await setup({
-			tokens: 1_500,
+			tokens: 1_000,
 			hotZone: 700,
 			tools: { maxInputTokens: 50, maxOutputTokens: 100 },
 		});

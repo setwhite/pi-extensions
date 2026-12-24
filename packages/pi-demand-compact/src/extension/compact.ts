@@ -52,6 +52,7 @@ export async function compact(
 	const committed = await commitArtifact(state, ctx, checked);
 	if (event.signal.aborted) return { cancel: true };
 	if (!committed) return undefined;
+	if (!manual) state.justCompacted = true;
 	return {
 		compaction: {
 			...committed,

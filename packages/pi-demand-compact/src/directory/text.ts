@@ -1,3 +1,9 @@
+export const WORKING_STATE = "## Working state";
+
+export function isWorkingStateLine(line: string): boolean {
+	return /^##\s+Working state\b/i.test(line.trim());
+}
+
 export function firstLine(text: string): string {
 	return (text.split(/\r?\n/, 1)[0] ?? "").trim();
 }

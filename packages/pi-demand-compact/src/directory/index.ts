@@ -14,6 +14,10 @@ export {
 	renderToolList,
 	withTailInstruction,
 } from "./render.ts";
+export {
+	isWorkingStateLine,
+	WORKING_STATE,
+} from "./text.ts";
 export type {
 	DirectoryGroup,
 	DirectoryPointer,

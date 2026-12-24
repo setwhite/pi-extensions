@@ -31,7 +31,9 @@ export function answer(
 			if (gate) await gate;
 			return {
 				role: "assistant",
-				content: [{ type: "text", text }],
+				content: [
+					{ type: "text", text: `${text}\n## Working state\n模型摘要` },
+				],
 				api: "anthropic-messages",
 				provider: "fake",
 				model: "model",

@@ -37,6 +37,8 @@ export type PlanInput = {
 	readonly entries: readonly PlanEntry[];
 	readonly contextWindow: number;
 	readonly usageTokens: number | null;
+	/** 系统提示与工具定义等压缩后仍保留的固定上下文。 */
+	readonly fixedTokens: number;
 	/** 新摘要的 token 估算；压缩后总量要把它算进去。 */
 	readonly summaryTokens: number;
 	/** 手动 /compact 不看水位线，其余判定相同。 */
@@ -156,7 +158,7 @@ export function planCompaction(input: PlanInput): PlanResult {
 		(total, entry) => total + entry.tokens,
 		0,
 	);
-	if (input.summaryTokens + hotZoneTokens >= watermark) {
+	if (input.fixedTokens + input.summaryTokens + hotZoneTokens >= watermark) {
 		return { kind: "skip", reason: "over-watermark" };
 	}
 	const first = input.entries[cutIndex];

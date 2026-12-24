@@ -1,4 +1,9 @@
-import { DEFAULTS, LOG_LEVELS } from "./defaults.ts";
+import {
+	DEFAULTS,
+	LOG_LEVELS,
+	PAGE_READ_MAX_BYTES,
+	PAGE_READ_MAX_LINES,
+} from "./defaults.ts";
 import { isHomePath } from "./paths.ts";
 import { describe, isRecord, Reader } from "./reader.ts";
 import type { Config, Fault } from "./types.ts";
@@ -53,23 +58,19 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 
 	const index = root.group("index");
 	index.unknown([
+		"recentUserTokens",
+		"recentUserTotalTokens",
 		"memoryTokens",
-		"carryConstraints",
 		"budgetTokens",
 		"maxAnchorChars",
 		"maxPointerChars",
 	]);
 
 	const prewarm = root.group("prewarm");
-	prewarm.unknown(["leadTokens", "retries", "backoffMs", "waitMs"]);
-	// Validate legacy keys; retry policy is fixed in the controller.
-	prewarm.integer("retries", 0, 0);
-	prewarm.integer("backoffMs", 0, 0);
+	prewarm.unknown(["waitMs"]);
 
 	const compaction = root.group("compaction");
-	// Older configs may specify maxSkips. Never block native recovery.
-	compaction.unknown(["takeoverAuto", "takeoverManual", "maxSkips"]);
-	compaction.integer("maxSkips", 1, 1);
+	compaction.unknown(["takeoverAuto", "takeoverManual", "reopenAutoOnManual"]);
 
 	const prompt = root.group("prompt");
 	prompt.unknown([
@@ -129,8 +130,18 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 		pages: {
 			minTokens,
 			maxTokens,
-			maxBytes: pages.integer("maxBytes", DEFAULTS.pages.maxBytes, 1),
-			maxLines: pages.integer("maxLines", DEFAULTS.pages.maxLines, 1),
+			maxBytes: pages.integer(
+				"maxBytes",
+				DEFAULTS.pages.maxBytes,
+				1,
+				PAGE_READ_MAX_BYTES,
+			),
+			maxLines: pages.integer(
+				"maxLines",
+				DEFAULTS.pages.maxLines,
+				1,
+				PAGE_READ_MAX_LINES,
+			),
 			splitByUserTurn: pages.boolean(
 				"splitByUserTurn",
 				DEFAULTS.pages.splitByUserTurn,
@@ -147,14 +158,20 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 			),
 		},
 		index: {
+			recentUserTokens: index.integer(
+				"recentUserTokens",
+				DEFAULTS.index.recentUserTokens,
+				0,
+			),
+			recentUserTotalTokens: index.integer(
+				"recentUserTotalTokens",
+				DEFAULTS.index.recentUserTotalTokens,
+				0,
+			),
 			memoryTokens: index.integer(
 				"memoryTokens",
 				DEFAULTS.index.memoryTokens,
 				0,
-			),
-			carryConstraints: index.boolean(
-				"carryConstraints",
-				DEFAULTS.index.carryConstraints,
 			),
 			budgetTokens: index.integer(
 				"budgetTokens",
@@ -173,7 +190,6 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 			),
 		},
 		prewarm: {
-			leadTokens: prewarm.integer("leadTokens", DEFAULTS.prewarm.leadTokens, 0),
 			waitMs: prewarm.integer("waitMs", DEFAULTS.prewarm.waitMs, 0),
 		},
 		compaction: {
@@ -184,6 +200,10 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 			takeoverManual: compaction.boolean(
 				"takeoverManual",
 				DEFAULTS.compaction.takeoverManual,
+			),
+			reopenAutoOnManual: compaction.boolean(
+				"reopenAutoOnManual",
+				DEFAULTS.compaction.reopenAutoOnManual,
 			),
 		},
 		prompt: {

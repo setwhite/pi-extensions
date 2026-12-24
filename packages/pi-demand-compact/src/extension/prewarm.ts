@@ -39,7 +39,7 @@ export function discardPrewarm(state: State): void {
 	state.controller = undefined;
 }
 
-function closeAuto(
+export function closeAuto(
 	state: State,
 	ctx: ExtensionContext,
 	config: Snapshot["config"],
@@ -174,8 +174,6 @@ async function prepareJob(
 			previous,
 			...planned,
 			tools,
-			lastChange: cold.findLast((entry) => entry.confirmedChange)
-				?.confirmedChange,
 			target,
 			config,
 		};

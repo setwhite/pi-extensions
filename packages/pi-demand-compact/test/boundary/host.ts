@@ -142,7 +142,7 @@ export function hostOf(
 	manager: SessionManager,
 	options: HostOptions = {},
 ): Host {
-	const tokens = options.tokens ?? 1_500;
+	const tokens = options.tokens ?? 1_000;
 	const contextWindow = 2_000;
 	const usage: ContextUsage = {
 		tokens,
@@ -217,11 +217,9 @@ export async function setup(
 		minPageTokens?: number;
 		retentionDays?: number;
 		prewarm?: {
-			leadTokens?: number;
-			retries?: number;
-			backoffMs?: number;
 			waitMs?: number;
 		};
+		compaction?: Record<string, unknown>;
 		index?: { budgetTokens?: number; memoryTokens?: number };
 		watermark?: number;
 		tools?: Record<string, unknown>;
@@ -248,8 +246,10 @@ export async function setup(
 					? {}
 					: { minTokens: options.minPageTokens }),
 			},
-			compaction: { maxSkips: 3 },
 			...(options.prewarm === undefined ? {} : { prewarm: options.prewarm }),
+			...(options.compaction === undefined
+				? {}
+				: { compaction: options.compaction }),
 			...(options.index === undefined ? {} : { index: options.index }),
 			...(options.tools === undefined ? {} : { tools: options.tools }),
 			...(options.ui === undefined ? {} : { ui: options.ui }),

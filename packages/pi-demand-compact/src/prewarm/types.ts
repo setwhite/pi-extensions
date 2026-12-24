@@ -61,18 +61,7 @@ export type CompactionInput = {
 };
 
 /** 固定产物可省略写入与计费信息，真实预热必须提供。 */
-export type PrewarmResult = Required<CompactionInput> & {
-	readonly stats: {
-		readonly pages: number;
-		readonly pageHits: number;
-		readonly tools: number;
-		readonly toolHits: number;
-		readonly overBudget: number;
-		readonly stopReason: AssistantMessage["stopReason"];
-		readonly hasText: boolean;
-		readonly memoryFields?: number;
-	};
-};
+export type PrewarmResult = Required<CompactionInput>;
 
 export type PrewarmPage = {
 	readonly entry: PageListEntry & PageRef;
@@ -100,7 +89,6 @@ export type PrewarmJob = {
 	readonly model: Parameters<Stream>[0];
 	readonly sessionId: string;
 	readonly pages: readonly PrewarmPage[];
-	readonly lastChange?: string;
 	/** 新增冷页中需要回读提示的大工具。 */
 	readonly tools?: readonly PrewarmToolItem[];
 	/** 用本轮拿到的工具提示定稿，先更新冷页指纹再生成目录。 */

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { AgentBeforeSettleEventResult } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createWiring } from "../../src/index.ts";
@@ -5,6 +6,7 @@ import type { PrewarmStream } from "../../src/prewarm/index.ts";
 import { append, hostOf, setup } from "./host.ts";
 import {
 	answer,
+	appendSettledCompaction,
 	finishPrewarm,
 	prewarmEntries,
 	settleCompaction,
@@ -157,6 +159,59 @@ describe("compaction decisions", () => {
 			}),
 		).toEqual([undefined]);
 		expect(stream).not.toHaveBeenCalled();
+	});
+
+	it("closes auto when actual usage stays above the watermark after compaction", async () => {
+		const { manager, host, configPath } = await setup({ hotZone: 300 });
+		prewarmEntries(manager);
+		const stream = vi.fn(() => answer("p001 主题"));
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+		await finishPrewarm(host);
+		await appendSettledCompaction(host, manager);
+
+		expect(
+			await host.fire("agent_before_settle", { outcome: "completed" }),
+		).toEqual([undefined]);
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(host.notifications).toContainEqual({
+			type: "warning",
+			message: expect.stringContaining(
+				"context is still above the watermark after compaction",
+			),
+		});
+	});
+
+	it("skips and does not repeat when fixed context alone reaches the watermark", async () => {
+		const { manager, host, configPath, pagesDir } = await setup({
+			tokens: 1_500,
+			hotZone: 150,
+		});
+		manager.appendMessage({
+			role: "system",
+			content: "",
+			sections: { rules: "x".repeat(4_000) },
+			timestamp: 1,
+		} as never);
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		const stream = vi.fn(() => answer("p001 x"));
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+
+		for (let turn = 0; turn < 2; turn += 1) {
+			expect(
+				await host.fire("agent_before_settle", { outcome: "completed" }),
+			).toEqual([undefined]);
+		}
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(existsSync(pagesDir)).toBe(false);
+		expect(host.notifications).toContainEqual({
+			type: "warning",
+			message: expect.stringContaining(
+				"compacted history would still reach the watermark",
+			),
+		});
 	});
 
 	it("takes over manual compaction below the watermark with a fresh request", async () => {

@@ -60,6 +60,22 @@ describe("compaction lifecycle", () => {
 		expect(existsSync(pagesDir)).toBe(false);
 	});
 
+	it("does not start a request when usage is unknown and history is below the trigger", async () => {
+		const stream = vi.fn(() => answer("p001 主题"));
+		const { manager, host, configPath, pagesDir } = await setup({
+			hotZone: 300,
+			stream,
+		});
+		prewarmEntries(manager);
+		host.usage.tokens = null;
+		createWiring({ configPath })(host.api);
+
+		await endTurn(host);
+
+		expect(stream).not.toHaveBeenCalled();
+		expect(existsSync(pagesDir)).toBe(false);
+	});
+
 	it("waits at the watermark for the in-flight background request", async () => {
 		let release = (): void => undefined;
 		const gate = new Promise<void>((resolve) => {
@@ -94,7 +110,7 @@ describe("compaction lifecycle", () => {
 	it("keeps the last complete turn as hot zone when one turn crosses both lines", async () => {
 		const stream = vi.fn(() => answer("p001 主题"));
 		const { manager, host, configPath } = await setup({
-			tokens: 1_500,
+			tokens: 1_000,
 			hotZone: 300,
 			stream,
 		});
@@ -191,6 +207,66 @@ describe("compaction lifecycle", () => {
 			expect(host.progress).toContain("Compact · 1 page ready"),
 		);
 		expect(stream).toHaveBeenCalledTimes(6);
+	});
+
+	it("restores auto compaction after a successful manual compaction", async () => {
+		let calls = 0;
+		const stream = vi.fn<PrewarmStream>(() => {
+			calls += 1;
+			if (calls <= 4) throw new Error("rate limit");
+			if (calls === 5) return answer("p001 手动");
+			return answer("p002 自动");
+		});
+		const { manager, host, configPath } = await setup({
+			hotZone: 300,
+		});
+		prewarmEntries(manager);
+		createWiring({
+			configPath,
+			prewarm: { stream, sleep: async () => undefined },
+		})(host.api);
+
+		host.usage.tokens = 900;
+		await endTurn(host);
+		await vi.waitFor(() =>
+			expect(host.notifications).toContainEqual(
+				expect.objectContaining({
+					message: expect.stringContaining(
+						"auto compaction disabled for this session",
+					),
+				}),
+			),
+		);
+		expect(stream).toHaveBeenCalledTimes(4);
+
+		const [manual] = (await host.fire("session_before_compact", {
+			reason: "manual",
+			preparation: { tokensBefore: 1_500 },
+			signal: new AbortController().signal,
+		})) as [{ compaction?: Record<string, unknown> }];
+		if (manual?.compaction === undefined)
+			throw new Error("missing manual compaction");
+		manager.appendCompaction(
+			manual.compaction.summary as string,
+			manual.compaction.firstKeptEntryId as string | null,
+			1_500,
+			manual.compaction.details,
+			true,
+			manual.compaction.usage as Parameters<typeof manager.appendCompaction>[5],
+		);
+		await host.fire("session_compact", {
+			compactionEntry: manager.getLeafEntry(),
+			reason: "manual",
+			fromExtension: true,
+			willRetry: false,
+		});
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+
+		await endTurn(host);
+		await vi.waitFor(() => expect(stream).toHaveBeenCalledTimes(6));
 	});
 
 	it("treats timeout as failure, retries, then closes auto without local fallback", async () => {

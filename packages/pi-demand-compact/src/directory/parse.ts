@@ -14,24 +14,20 @@ export function groupsForPages(
 	pages: readonly (PageRef & { hint?: string })[],
 	text: string,
 	maxPointerChars: number,
-	onMissing?: (index: number) => string | undefined,
 ): DirectoryGroup[] {
 	const hints = hintsFor(
 		pages.map((page) => `p${page.number}`),
 		text,
 		maxPointerChars,
 	);
-	return pages.map((page, index) => {
+	return pages.map((page) => {
 		const anchor = firstLine(page.anchors?.[0] ?? "");
 		return {
 			number: page.number,
 			topic:
 				page.hint ??
 				hints.get(`p${page.number}`) ??
-				truncate(
-					onMissing?.(index) || anchor || `t${page.from}–${page.to}`,
-					maxPointerChars,
-				),
+				truncate(anchor || `t${page.from}–${page.to}`, maxPointerChars),
 			path: slash(page.path),
 		};
 	});

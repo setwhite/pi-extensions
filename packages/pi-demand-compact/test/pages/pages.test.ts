@@ -525,6 +525,14 @@ describe("readPageListEntry", () => {
 		});
 	});
 
+	it("does not report an unreadable page as missing", async () => {
+		const path = join(await temporaryDir(), "p001-t1-1-abcdef12.md");
+		vi.mocked(readFile).mockRejectedValueOnce(
+			Object.assign(new Error("denied"), { code: "EACCES" }),
+		);
+		await expect(readPageListEntry(path)).rejects.toThrow("denied");
+	});
+
 	it("returns undefined for a missing or malformed page", async () => {
 		const directory = await temporaryDir();
 		const standard = join(directory, "p001-t1-1-abcdef12.md");

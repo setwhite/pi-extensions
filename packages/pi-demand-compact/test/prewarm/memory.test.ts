@@ -1,304 +1,236 @@
 import { describe, expect, it } from "vitest";
 import { estimateTokens } from "../../src/pages/index.ts";
-import { constraintsOf, workingMemory } from "../../src/prewarm/memory.ts";
+import type { PrewarmJob } from "../../src/prewarm/index.ts";
+import { workingMemory } from "../../src/prewarm/memory.ts";
 
-const LEGACY_HEADER =
-	"## Working state (summary; newer messages take precedence)";
+type Page = PrewarmJob["pages"][number];
 
-describe("workingMemory parsing and priority", () => {
-	it("accepts markdown lists, formatted labels and Chinese colons", () => {
+function page(
+	number: number,
+	text: string,
+	options: { path?: string; part?: number; index?: number } = {},
+): Page {
+	const target = { dir: "/pages", sessionId: "s", branchLeafId: "l" };
+	const path = options.path ?? `/pages/p${String(number).padStart(3, "0")}.md`;
+	return {
+		target,
+		entry: {
+			number,
+			from: number,
+			to: number,
+			task: "任务",
+			path,
+			anchors: ["任务"],
+			tools: [],
+		},
+		page: {
+			number,
+			from: number,
+			to: number,
+			task: "任务",
+			tokens: 1,
+			bytes: 1,
+			turns: [
+				{
+					entries: [
+						{
+							index: options.index ?? number,
+							role: "user",
+							content: text,
+							...(options.part === undefined ? {} : { part: options.part }),
+						},
+					],
+				},
+			],
+		},
+	};
+}
+
+describe("working memory", () => {
+	it("keeps every compressed user request verbatim, including before a short follow-up", () => {
+		const request = "第一行\n  第二行\n\n3. 保留缩进和换行";
 		const result = workingMemory(
-			[
-				"- **Goal**：完成修复",
-				"* `constraints`: 只读",
-				"+ decisions: 保持签名",
-				"1. progress：已复现",
-				"2) next: 运行测试",
-				"unknown: 忽略",
-			].join("\r\n"),
+			[page(1, "旧请求"), page(2, request), page(3, "继续")],
+			"修复中，下一步运行测试。",
 			1024,
-			undefined,
-			undefined,
-		);
-
-		expect(result.overBudget).toBe(0);
-		expect(result.memory).toContain("- goal: 完成修复");
-		expect(result.memory).toContain("- constraints: 只读");
-		expect(result.memory).toContain("- decisions: 保持签名");
-		expect(result.memory).toContain("- progress: 已复现");
-		expect(result.memory).toContain("- next: 运行测试");
-		expect(result.memory).not.toContain("忽略");
-	});
-
-	it("keeps constraints and next, then reserves one fact for each secondary field", () => {
-		const goals = Array.from(
-			{ length: 40 },
-			(_, index) => `goal: 目标${index} ${"目标细节".repeat(12)}`,
-		);
-		const decisions = Array.from(
-			{ length: 40 },
-			(_, index) => `decisions: 决策${index} ${"决策细节".repeat(12)}`,
-		);
-		const result = workingMemory(
-			[
-				"constraints: 不改公开接口",
-				"next: 跑聚焦测试",
-				...goals,
-				...decisions,
-				"progress: 关键进展已验证",
-			].join("\n"),
+			4096,
 			1024,
-			undefined,
-			undefined,
 		);
 		const memory = result.memory ?? "";
-
-		expect(estimateTokens(memory)).toBeLessThanOrEqual(1024);
-		expect(memory).toContain("- constraints: 不改公开接口");
-		expect(memory).toContain("- next: 跑聚焦测试");
-		expect(memory).toContain("- goal: 目标0");
-		expect(memory).toContain("- decisions: 决策0");
-		expect(memory).toContain("- progress: 关键进展已验证");
-		expect(memory).not.toContain("目标39");
-		expect(result.overBudget).toBeGreaterThan(0);
+		expect(memory).toContain("## Working state");
+		expect(memory).toContain("旧请求");
+		expect(memory).toContain(request);
+		expect(memory).toContain("继续");
+		expect(memory.indexOf("旧请求")).toBeLessThan(memory.indexOf(request));
+		expect(memory.indexOf(request)).toBeLessThan(memory.indexOf("继续"));
+		expect(memory).toContain("修复中，下一步运行测试。");
 	});
 
-	it("keeps the reason and verified location ahead of a long backlog", () => {
-		const backlog = Array.from({ length: 30 }, (_, i) => `next: 后续任务 ${i}`);
+	it("truncates only the tail and points to the local page files and parts", () => {
+		const request = `开头-${"长".repeat(500)}-结尾`;
 		const result = workingMemory(
 			[
-				"constraints: 保留旧配置",
-				"next: 修改 src/config.ts 的 parseDir",
-				...backlog,
-				"goal: 拒绝空路径",
-				"decisions: 区分空串与缺省，避免误用工作目录",
-				"progress: test/config.test.ts 已补用例，仍失败",
-			].join("\n"),
-			160,
-			undefined,
-			undefined,
-		);
-		const memory = result.memory ?? "";
-		expect(estimateTokens(memory)).toBeLessThanOrEqual(160);
-		expect(memory).toContain("constraints: 保留旧配置");
-		expect(memory).toContain("next: 修改 src/config.ts 的 parseDir");
-		expect(memory).toContain("goal: 拒绝空路径");
-		expect(memory).toContain("decisions: 区分空串与缺省，避免误用工作目录");
-		expect(memory).toContain("progress: test/config.test.ts 已补用例，仍失败");
-		expect(result.overBudget).toBeGreaterThan(0);
-	});
-
-	it("deduplicates the same fact across fields and repeated labels", () => {
-		const result = workingMemory(
-			[
-				"progress: 同一结论",
-				"goal: 同一结论",
-				"goal: 同一结论",
-				"constraints: 同一约束",
-				"next: 同一约束",
-				"decisions: 另一种结论",
-			].join("\n"),
+				page(25, request.slice(0, 250), {
+					path: "/pages/p025.md",
+					part: 1,
+					index: 1,
+				}),
+				page(26, request.slice(250), {
+					path: "/pages/p026.md",
+					part: 2,
+					index: 1,
+				}),
+			],
+			"模型摘要",
+			120,
 			1024,
-			undefined,
-			undefined,
-		);
-		const memory = result.memory ?? "";
-
-		expect(memory.match(/同一结论/g)).toHaveLength(1);
-		expect(memory.match(/同一约束/g)).toHaveLength(1);
-		expect(memory).toContain("- goal: 同一结论");
-		expect(memory).toContain("- constraints: 同一约束");
-		expect(result.overBudget).toBe(0);
-	});
-});
-
-describe("workingMemory budget and fallback", () => {
-	it("skips whole overlong facts without truncating and counts budget losses", () => {
-		const overlong = `progress: ${"很长的事实".repeat(100)}`;
-		const result = workingMemory(
-			[
-				"constraints: 只读",
-				overlong,
-				"next: 验证",
-				"goal: 唯一目标",
-				"decisions: 唯一决策",
-			].join("\n"),
-			128,
-			undefined,
-			undefined,
-		);
-		const memory = result.memory ?? "";
-
-		expect(estimateTokens(memory)).toBeLessThanOrEqual(128);
-		expect(memory).toContain("- constraints: 只读");
-		expect(memory).toContain("- next: 验证");
-		expect(memory).toContain("- goal: 唯一目标");
-		expect(memory).toContain("- decisions: 唯一决策");
-		expect(memory).not.toContain("很长的事实");
-		expect(result.overBudget).toBe(1);
-	});
-
-	it("reports all valid facts as over budget when none fit", () => {
-		expect(
-			workingMemory("goal: a\nprogress: b", 1, undefined, undefined),
-		).toEqual({ memory: undefined, overBudget: 2, memoryFields: 2 });
-	});
-
-	it("uses confirmed changes only as a fallback within the same budget", () => {
-		const change = "edit succeeded: src/config.ts";
-		const result = workingMemory(
-			"progress: verified changes",
-			100,
-			undefined,
-			undefined,
-			change,
-		);
-		expect(result.memory).not.toContain(change);
-		const sameFact = workingMemory(
-			`decisions: ${change}`,
-			100,
-			undefined,
-			undefined,
-			change,
-		);
-		expect(sameFact.overBudget).toBe(0);
-		expect(sameFact.memory?.match(/edit succeeded/g)).toHaveLength(1);
-		expect(
-			workingMemory("", 1, undefined, undefined, change).memory,
-		).toBeUndefined();
-		expect(
-			workingMemory("", 0, undefined, undefined, change).memory,
-		).toBeUndefined();
-	});
-
-	it("keeps memory disabled at budget zero", () => {
-		expect(workingMemory("goal: a", 0, "old memory", ["request"])).toEqual({
-			memory: undefined,
-			overBudget: 0,
-		});
-	});
-
-	it("does not carry old progress and drops stale facts with oN references", () => {
-		const previous = [
-			LEGACY_HEADER,
-			"- goal: 旧目标",
-			"- progress: 旧进展不应沿用",
-			"- constraints: 见 o1 的输出",
-			"- next: 继续 o2",
-			"- decisions: 保留 o3-mini",
-		].join("\n");
-		const result = workingMemory("unknown: x", 1024, previous, ["新的请求"]);
-		const memory = result.memory ?? "";
-
-		expect(memory).toContain("- request excerpt: 新的请求");
-		expect(memory).toContain("- goal: 旧目标");
-		expect(memory).toContain("- decisions: 保留 o3-mini");
-		expect(memory).not.toContain("旧进展不应沿用");
-		expect(memory).not.toContain("见 o1");
-		expect(memory).not.toContain("继续 o2");
-		expect(result.overBudget).toBe(0);
-	});
-
-	it("repacks an older handoff without reviving completed work or an old next step", () => {
-		const old = [
-			LEGACY_HEADER,
-			"- constraints: 只读",
-			"- next: 发布",
-			"- progress: 已完成",
-			"- decisions: 保留旧接口",
-			`- goal: ${"冗长".repeat(200)}`,
-		].join("\n");
-		const result = workingMemory("", 80, old, ["继续"]);
-		expect(result.memory).toContain("constraints: 只读");
-		expect(result.memory).toContain("decisions: 保留旧接口");
-		expect(result.memory).not.toMatch(/发布|已完成|冗长/);
-		expect(estimateTokens(result.memory ?? "")).toBeLessThanOrEqual(80);
-	});
-
-	it("uses a request excerpt when no new facts fit, without reviving the previous task", () => {
-		const result = workingMemory(
-			`goal: ${"长".repeat(200)}`,
-			64,
-			"- goal: 旧任务",
-			["新请求"],
-		);
-		expect(result.memory).toContain("request excerpt: 新请求");
-		expect(result.memory).not.toContain("旧任务");
-		expect(result.overBudget).toBe(1);
-	});
-
-	it("reserves space for the newest request and never revives an older one in its place", () => {
-		const requests = ["很早的任务".repeat(20), "最新任务"];
-		const result = workingMemory("", 40, undefined, requests);
-		expect(result.memory).toContain("request excerpt: 最新任务");
-		expect(result.memory).not.toContain("很早的任务");
-		expect(estimateTokens(result.memory ?? "")).toBeLessThanOrEqual(40);
-		expect(
-			workingMemory("", 40, undefined, requests.toReversed()).memory,
-		).toBeUndefined();
-	});
-
-	it("falls back to the request when old memory has only progress", () => {
-		const previous = `${LEGACY_HEADER}\n- progress: 旧进展`;
-		const result = workingMemory("", 1024, previous, ["继续实现"]);
-
-		expect(result.memory).toContain("- request excerpt: 继续实现");
-		expect(result.memory).not.toContain("旧进展");
-		expect(result.overBudget).toBe(0);
-	});
-});
-
-describe("temporary oN references", () => {
-	it("does not reintroduce a temporary tool ID through the request fallback", () => {
-		expect(
-			workingMemory("", 1024, undefined, ["检查 o4 原文"]).memory,
-		).toBeUndefined();
-	});
-	it("drops whole facts containing temporary ids or ranges but keeps model names", () => {
-		const result = workingMemory(
-			[
-				"constraints: 不发布",
-				"constraints: 参考 o1-o3 的差异",
-				"goal: 核对 o1 输出并确认",
-				"decisions: 读取 o2~o4 范围",
-				"progress: 合并 o5 到 o6 的结果",
-				"progress: 采用 o3-mini 模型验证通过",
-				"next: 检查 gpt-o1 与 audio2 兼容",
-				"goal: 版本 o1.5 对齐",
-			].join("\n"),
 			1024,
-			undefined,
-			undefined,
 		);
 		const memory = result.memory ?? "";
-
-		expect(memory).toContain("- constraints: 不发布");
-		expect(memory).toContain("- progress: 采用 o3-mini 模型验证通过");
-		expect(memory).toContain("- next: 检查 gpt-o1 与 audio2 兼容");
-		expect(memory).toContain("- goal: 版本 o1.5 对齐");
-		expect(memory).not.toContain("的差异");
-		expect(memory).not.toContain("并确认");
-		expect(memory).not.toContain("范围");
-		expect(memory).not.toContain("的结果");
-		expect(result.overBudget).toBe(0);
+		const recent = memory.split("\n\n模型摘要")[0] ?? "";
+		const prefix = recent
+			.slice(recent.indexOf("### User request"))
+			.split("\n")[1]
+			?.split("\n\n[truncated")[0];
+		expect(estimateTokens(prefix ?? "")).toBeLessThanOrEqual(120);
+		expect(memory).toContain("开头-");
+		expect(memory).not.toContain("-结尾");
+		expect(memory).toContain("truncated; full request:");
+		expect(memory).toContain("/pages/p025.md (p025)");
+		expect(memory).toContain("/pages/p026.md (p026 part=2)");
+		expect(memory).toContain("模型摘要");
+		const body = recent
+			.slice(recent.indexOf("### User request"))
+			.replace(/^[^\n]*\n/, "");
+		expect(estimateTokens(body)).toBeLessThanOrEqual(120);
 	});
 
-	it("filters replayed constraints and tolerates markdown formatting", () => {
-		const memory = [
-			LEGACY_HEADER,
-			"- constraints: 只读",
-			"* **Constraints**：不要推送 o2 之外的引用",
-			"1. constraints: 参考 o1-o3 差异",
-			"- constraints: 使用 o3-mini 模型",
-			"- constraints： 保留 gpt-o1 兼容",
-			"- progress: 忽略",
-		].join("\n");
+	it("identifies requests by branch index even when they share a page", () => {
+		const first = page(7, "第一条", { index: 41 });
+		const result = workingMemory(
+			[
+				{
+					...first,
+					page: {
+						...first.page,
+						turns: [
+							{
+								entries: [
+									{ index: 41, role: "user", content: "第一条" },
+									{ index: 44, role: "user", content: "第二条" },
+								],
+							},
+						],
+					},
+				},
+			],
+			"模型摘要",
+			1024,
+			4096,
+			1024,
+		);
+		expect(result.memory).toContain("### User request t41\n第一条");
+		expect(result.memory).toContain("### User request t44\n第二条");
+	});
 
-		expect(constraintsOf(memory)).toEqual([
-			"只读",
-			"使用 o3-mini 模型",
-			"保留 gpt-o1 兼容",
-		]);
-		expect(constraintsOf(undefined)).toEqual([]);
+	it("gives every compressed user request its own budget and pointer", () => {
+		const first = `第一条-${"甲".repeat(300)}-第一条尾`;
+		const second = `第二条-${"乙".repeat(300)}-第二条尾`;
+		const result = workingMemory(
+			[page(1, first), page(2, second)],
+			"",
+			120,
+			1024,
+			1024,
+		);
+		const memory = result.memory ?? "";
+		for (const [marker, tail, pagePath] of [
+			["第一条-", "-第一条尾", "/pages/p001.md (p001)"],
+			["第二条-", "-第二条尾", "/pages/p002.md (p002)"],
+		] as const) {
+			expect(memory).toContain(marker);
+			expect(memory).not.toContain(tail);
+			expect(memory).toContain(pagePath);
+		}
+		const sections = memory.split("### User request").slice(1);
+		expect(sections).toHaveLength(2);
+		for (const section of sections) {
+			const prefix = section
+				.replace(/^[^\n]*\n/, "")
+				.split("\n\n[truncated")[0];
+			expect(estimateTokens(prefix ?? "")).toBeLessThanOrEqual(120);
+		}
+	});
+
+	it("leaves model memory free-form without field parsing or temporary ID filtering", () => {
+		const result = workingMemory(
+			[page(1, "请求")],
+			"goal 可以是任意格式\n参考 o1 和 o2 的输出\n普通段落",
+			1024,
+			4096,
+			1024,
+		);
+		expect(result.memory).toContain(
+			"goal 可以是任意格式\n参考 o1 和 o2 的输出\n普通段落",
+		);
+	});
+
+	it("enforces the model memory token budget without touching the recent request", () => {
+		const result = workingMemory(
+			[page(1, "请求")],
+			"摘要".repeat(100),
+			1024,
+			4096,
+			20,
+		);
+		const memory = result.memory ?? "";
+		expect(memory).toContain("请求");
+		expect(memory).toContain("摘要");
+		expect(memory.match(/摘要/g)?.length ?? 0).toBeLessThan(100);
+		expect(memory).toContain("[working memory truncated]");
+		const modelOnly = workingMemory([], "摘要".repeat(100), 1024, 4096, 20);
+		expect(
+			estimateTokens(modelOnly.memory?.split("\n").slice(1).join("\n") ?? ""),
+		).toBeLessThanOrEqual(20);
+	});
+
+	it("allows either section to be disabled independently", () => {
+		const modelOnly = workingMemory(
+			[page(1, "请求")],
+			"模型摘要",
+			0,
+			4096,
+			1024,
+		);
+		expect(modelOnly.memory).toContain("## Working state");
+		expect(modelOnly.memory).toContain("模型摘要");
+		expect(modelOnly.memory).not.toContain("请求");
+		const recentOnly = workingMemory(
+			[page(1, "请求")],
+			"模型摘要",
+			1024,
+			4096,
+			0,
+		);
+		expect(recentOnly.memory).toContain("请求");
+		expect(recentOnly.memory).not.toContain("模型摘要");
+		expect(workingMemory([page(1, "请求")], "模型摘要", 0, 0, 0)).toEqual({});
+	});
+
+	it("caps the total of all recent user request sections", () => {
+		const first = "旧".repeat(80);
+		const second = "新".repeat(80);
+		const result = workingMemory(
+			[page(1, first), page(2, second)],
+			"",
+			1024,
+			150,
+			0,
+		);
+		const recent = (result.memory ?? "").replace(/^[^\n]*\n/, "");
+		expect(estimateTokens(recent)).toBeLessThanOrEqual(150);
+		expect(recent).toContain("新");
+		expect(recent).toContain("旧");
+		expect(recent).toContain("/pages/p001.md");
 	});
 });

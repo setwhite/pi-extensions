@@ -3,8 +3,9 @@ import { link, readFile, rename, rm, writeFile } from "node:fs/promises";
 export async function readText(path: string): Promise<string | undefined> {
 	try {
 		return await readFile(path, "utf8");
-	} catch {
-		return undefined;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
 	}
 }
 

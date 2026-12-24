@@ -8,6 +8,7 @@ import { effectiveWatermark, triggerThreshold } from "../plan/index.ts";
 import { commitArtifact } from "./artifact.ts";
 import { preflight } from "./preflight.ts";
 import {
+	closeAuto,
 	discardPrewarm,
 	resetPrewarm,
 	triggerPrewarm,
@@ -50,8 +51,24 @@ export async function settle(
 	if (!current) return undefined;
 
 	const watermark = effectiveWatermark(config, current.contextWindow);
+	if (state.justCompacted) {
+		state.justCompacted = false;
+		if (current.history >= watermark) {
+			closeAuto(
+				state,
+				ctx,
+				config,
+				"auto compaction disabled for this session (context is still above the watermark after compaction)",
+			);
+			return undefined;
+		}
+	}
 	if (current.history < watermark) {
-		if (event.type === "turn_end" && !state.closed) {
+		if (
+			event.type === "turn_end" &&
+			!state.closed &&
+			current.history >= triggerThreshold(config, current.contextWindow)
+		) {
 			await triggerPrewarm(state, ctx, event, options, current);
 		}
 		return undefined;
@@ -81,6 +98,7 @@ export async function settle(
 	if (!compaction || signal?.aborted || state.config !== config)
 		return undefined;
 	state.projectionCache = undefined;
+	state.justCompacted = true;
 	resetPrewarm(state);
 	return {
 		entries: [...event.entries, { type: "compaction", ...compaction }],

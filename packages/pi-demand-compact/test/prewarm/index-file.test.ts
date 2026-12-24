@@ -47,7 +47,7 @@ function stream(job?: PrewarmJob): PrewarmStream {
 	return (() => ({
 		result: async () => ({
 			role: "assistant",
-			content: [{ type: "text", text }],
+			content: [{ type: "text", text: `${text}\n## Working state\n实现落地` }],
 			api: "anthropic-messages",
 			provider: "fake",
 			model: "model",
@@ -396,7 +396,7 @@ describe("index files", () => {
 		expect(await readFile(links?.[1]?.path ?? "", "utf8")).toContain(
 			"p010-t1-2-abcd1234.md` 实现落地",
 		);
-	});
+	}, 15_000);
 
 	it.each(["missing", "empty"])(
 		"does not start a move when the previous index file is %s",

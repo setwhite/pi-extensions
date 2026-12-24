@@ -30,14 +30,14 @@ Compact · 2 pages ready
 | 操作 | 行为 |
 | --- | --- |
 | 每轮结束 | 到 `watermark.tokens - hotZone.tokens` 时在后台发起一次压缩请求，用户继续对话。到水位线时等待并替换成冷页目录加热区。 |
-| `/compact` | 复用已有结果、等待在途请求或立即发起一次；自动压缩关闭后仍可用。 |
+| `/compact` | 复用已有结果、等待在途请求或立即发起一次；自动压缩关闭后仍可用，且成功一次后恢复自动压缩。 |
 | 等待时按 `Esc` | 中止请求，关闭本会话自动压缩，不写盘；提示始终显示。 |
 
 触发时把触发点之前的全部消息做成冷页，触发点之后新增的消息作为热区原样保留。单轮直接跨过两条线时，尝试保留最后一个完整轮次；该轮次超过 `hotZone.tokens` 就一起算进冷页，热区为空。压缩后只保留目录和热区，页与大工具文件按需回读。
 
-每次请求有单次超时 30 秒（`prewarm.waitMs`）。失败或超时按 1、2、4 秒指数退避重试 3 次；模型输出缺少清单 ID 时下次重试附带纠错。到达水位线时若请求未完成就一直等到有结果。全部失败、超时或等待时按 `Esc` 会关闭本会话自动压缩；新会话或重启恢复，手动 `/compact` 始终可用。没有本地拼目录兜底。溢出、自动重试和带自定义指令的压缩始终交给 Pi 原生压缩；扩展不追加 `context_edit`。
+每次请求有单次超时 30 秒（`prewarm.waitMs`）。失败或超时按 1、2、4 秒指数退避重试 3 次；模型输出缺少清单 ID 时下次重试附带纠错。到达水位线时若请求未完成就一直等到有结果。全部失败、超时、等待时按 `Esc`、或一次压缩后实际上下文仍不低于水位线，会关闭本会话自动压缩；手动 `/compact` 成功一次、新会话或重启恢复自动压缩。没有本地拼目录兜底。溢出、自动重试和带自定义指令的压缩始终交给 Pi 原生压缩；扩展不追加 `context_edit`。
 
-压缩后先看工作记忆和较新的消息。代码核对当前源码；只有缺少证据时才搜索相关页并只读命中片段。工作记忆默认限 1,024 token，不额外发起请求；模型漏写进度时回退到页内请求摘录或最近一次成功的 `edit`/`write` 路径。
+压缩后先看工作记忆和较新的消息。代码核对当前源码；只有缺少证据时才搜索相关页并只读命中片段。工作记忆由程序按新到旧保留本次压缩范围内的用户请求原文，用消息序号标识请求，每条默认上限 1,024 token（`index.recentUserTokens`），合计默认上限 4,096 token（`index.recentUserTotalTokens`）；单条超长或旧请求超过总量时截断并附本地页路径和分卷号，截断说明计入预算。其余由模型在 `index.memoryTokens` 内自由书写，截断标记同样计入预算。更早的用户请求仍保存在冷页中。不额外发起请求。
 
 ### 本地文件
 
@@ -49,7 +49,7 @@ Compact · 2 pages ready
 
 ## 配置
 
-唯一全局文件：`<agent-dir>/pi-demand-compact/config.json`。`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。每次 `session_start` 重新加载；文件缺失时回退读取旧版 `pi-download-more-ram/config.json`。
+唯一全局文件：`<agent-dir>/pi-demand-compact/config.json`。`<agent-dir>` 默认 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。每次 `session_start` 重新加载；文件缺失时使用默认值。
 
 ```json
 {
@@ -57,9 +57,9 @@ Compact · 2 pages ready
   "hotZone": { "tokens": 16384 },
   "tools": { "enabled": true, "maxOutputTokens": 4096, "maxInputTokens": 4096, "excludeTools": [] },
   "pages": { "minTokens": 4096, "maxTokens": 16384, "maxBytes": 49152, "maxLines": 1900, "splitByUserTurn": true, "stripThinking": true, "dir": "", "retentionDays": 0 },
-  "index": { "memoryTokens": 1024, "carryConstraints": true, "budgetTokens": 8192, "maxAnchorChars": 40, "maxPointerChars": 60 },
-  "prewarm": { "leadTokens": 32768, "waitMs": 30000 },
-  "compaction": { "takeoverAuto": true, "takeoverManual": true },
+  "index": { "recentUserTokens": 1024, "recentUserTotalTokens": 4096, "memoryTokens": 1024, "budgetTokens": 8192, "maxAnchorChars": 40, "maxPointerChars": 60 },
+  "prewarm": { "waitMs": 30000 },
+  "compaction": { "takeoverAuto": true, "takeoverManual": true, "reopenAutoOnManual": true },
   "ui": { "notices": true },
   "log": { "level": "warn" }
 }
@@ -78,7 +78,7 @@ Compact · 2 pages ready
 
 两项都是普通文本，不是模板；扩展自动添加清单、输出格式和长度限制。全部默认值与所有提示模板见 [src/config/defaults.ts](src/config/defaults.ts)。
 
-校验采用严格 JSON：未知键、类型错误或越界值会在加载时一次报出全部字段。`pages.dir` 为空表示使用 agent 目录；`~` 展开家目录，相对路径按进程 cwd 解析，拒绝 `~user`。`pages.retentionDays: 0` 永久保留；正数清理过期且无引用的文件。`index.memoryTokens: 0` 关闭工作记忆。旧配置中的 `compaction.maxSkips` 可以删除；`prewarm.leadTokens`、`prewarm.retries`、`prewarm.backoffMs` 保留也不生效。
+校验采用严格 JSON：未知键、类型错误或越界值会在加载时一次报出全部字段。已删除的旧配置键会作为未知字段报错，需要从配置中删除。`pages.dir` 为空表示使用 agent 目录；`~` 展开家目录，相对路径按进程 cwd 解析，拒绝 `~user`。`pages.retentionDays: 0` 永久保留；正数清理过期且无引用的文件。`index.recentUserTokens: 0` 或 `index.recentUserTotalTokens: 0` 关闭压缩范围内的用户请求区块；`compaction.reopenAutoOnManual` 控制手动 `/compact` 成功后是否恢复自动压缩；`pages.maxBytes` 和 `pages.maxLines` 不能超过宿主读取上限；`index.memoryTokens: 0` 关闭模型自由工作记忆。
 
 ## 安全与隐私
 
@@ -91,9 +91,9 @@ Compact · 2 pages ready
 ## 排错
 
 - **配置在会话开始时失败**：错误列出所有非法字段路径。修正文件后，下次 `session_start` 重新加载。
-- **查看预热与归档回读**：设置 `"log": { "level": "debug" }`。调试输出报告提示命中、工作记忆字段、预热 token 与缓存用量，以及每次运行的归档 `read` 次数、不同文件数和估算返回 token。不记录响应原文或路径。
-- **没有触发压缩**：触发阈值是 `min(watermark.tokens, contextWindow - reserveTokens) - hotZone.tokens`。检查 `watermark.enabled`。本会话自动压缩关闭、没有安全切点、冷消息覆盖不全或分支源缺失时会跳过归档并交回 Pi。打开调试日志可排查分支源缺失。
-- **失败与关闭**：进度提示显示 `Preparing…`、`Waiting for compaction… · Esc to cancel` 与重试次数。失败、超时或 Esc 关闭本会话自动压缩时告警始终显示，不受 `ui.notices: false` 影响。新会话或重启恢复自动压缩。
+- **查看归档回读**：设置 `"log": { "level": "debug" }`。调试输出报告投影缺失和每次运行的归档 `read` 次数、不同文件数和估算返回 token。不记录响应原文或路径。
+- **没有触发压缩**：触发阈值是 `min(watermark.tokens, contextWindow - reserveTokens) - hotZone.tokens`。水位线按完整上下文计算，包含系统提示与工具定义；如果固定上下文、摘要加热区估算仍达到水位线，会跳过压缩。一次压缩后实际用量仍不低于水位线时关闭本会话自动压缩，不反复提交。检查 `watermark.enabled` 和水位线是否高于固定开销。本会话自动压缩关闭、没有安全切点、冷消息覆盖不全或分支源缺失时会跳过归档并交回 Pi。打开调试日志可排查分支源缺失。
+- **失败与关闭**：进度提示显示 `Preparing…`、`Waiting for compaction… · Esc to cancel` 与重试次数。失败、超时或 Esc 关闭本会话自动压缩时告警始终显示，不受 `ui.notices: false` 影响。手动 `/compact` 成功一次、新会话或重启恢复自动压缩。
 - **写盘失败**：错误提示指出失败的页。已写入的不可变文件保留，本次结果丢弃，不本地重建。同一路径内容冲突会中止本次提交。
 
 ## 文档

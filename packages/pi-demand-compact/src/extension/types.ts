@@ -50,6 +50,8 @@ export type State = {
 	projectionCache?: ProjectionCache;
 	/** 本轮到线时的叶子，避免收尾重复提交同一份草稿。 */
 	turnLeaf?: string | null;
+	/** 刚提交一次自动压缩；下一轮若仍高于水位线就关闭自动压缩，避免反复提交。 */
+	justCompacted?: boolean;
 };
 
 export type ViewEntry = PlanEntry & {
@@ -65,7 +67,6 @@ export type ViewEntry = PlanEntry & {
 	readonly toolName?: string;
 	readonly command?: string;
 	readonly toolTarget?: string;
-	readonly confirmedChange?: string;
 	/** 用投影中的正文和工具调用渲染冷页，不修改会话消息。 */
 	readonly assistantContent?: readonly unknown[];
 	readonly oversizedInputs?: readonly ToolCallInput[];

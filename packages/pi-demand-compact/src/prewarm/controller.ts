@@ -7,7 +7,6 @@ import {
 import { buildArchive, InvalidOutputError } from "./archive.ts";
 import { isAbort, messageOf, streamDirectory, textOf } from "./attempt.ts";
 import { pageBounds } from "./evidence.ts";
-import { constraintsOf } from "./memory.ts";
 import type {
 	PrewarmHooks,
 	PrewarmJob,
@@ -216,11 +215,6 @@ export class PrewarmController {
 			const result: PrewarmResult = {
 				...archive,
 				usage: assistant.usage,
-				stats: {
-					...archive.stats,
-					stopReason: assistant.stopReason,
-					hasText: /\S/.test(text),
-				},
 			};
 			return { kind: "ready", artifact: result };
 		} catch (error) {
@@ -232,7 +226,7 @@ export class PrewarmController {
 				return {
 					kind: "failed",
 					message: error.message,
-					correction: `Previous reply was invalid (${error.correction}). Output only one plain line per listed ID, in order.`,
+					correction: error.correction,
 				};
 			}
 			if (isAbort(error)) return { kind: "failed", message: "request aborted" };
@@ -245,16 +239,11 @@ export class PrewarmController {
 
 	private messages(job: PrewarmJob, correction: string | undefined) {
 		const tools = job.tools ?? [];
-		const { maxAnchorChars, maxPointerChars, carryConstraints, memoryTokens } =
-			job.config.index;
+		const { maxAnchorChars, maxPointerChars, memoryTokens } = job.config.index;
 		const requested = job.pages.map(({ entry, page }) => ({
 			...entry,
 			bounds: pageBounds(page, maxAnchorChars),
 		}));
-		const previousConstraints =
-			carryConstraints && memoryTokens
-				? constraintsOf(job.previous.memory)
-				: [];
 		const instruction = buildTailInstruction(
 			renderPageList(requested, maxAnchorChars),
 			memoryTokens,
@@ -265,7 +254,6 @@ export class PrewarmController {
 					tools.map((item) => item.listEntry),
 					maxAnchorChars,
 				),
-				previousConstraints,
 				correction,
 			},
 		);
