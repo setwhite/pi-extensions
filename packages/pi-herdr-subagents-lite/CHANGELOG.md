@@ -2,6 +2,10 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 0.16.4 — 2026-12-24
+
+- 修：`subagent` 参数的 JSON Schema 去掉根部 `oneOf`，兼容 opencode/gpt-6.3 等按默认 strict 编译工具定义的 OpenAI Responses 网关；各动作缺少必填字段时返回 `invalid_params`。此改动对旧会话不生效，旧会话中已记录的旧工具声明仍需新开会话替换。
+
 ## 0.16.3 — 2026-12-24
 
 - 修：子代理默认工作目录取所属 pi 会话目录，不再取进程 cwd；相对 cwd 也按会话目录解析。
