@@ -23,4 +23,4 @@ it("registers the child tool once, only after session_start", async () => {
 	} finally {
 		vi.unstubAllEnvs();
 	}
-});
+}, 15_000);

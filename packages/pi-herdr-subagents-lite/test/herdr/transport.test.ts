@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	createTransport,
 	HerdrError,
@@ -73,7 +73,9 @@ describe("transport", () => {
 		const transport = useTransport(server.endpoint);
 
 		const pending = transport.request("ping", {});
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		await vi.waitFor(() => expect(server.requests).toHaveLength(1), {
+			timeout: 5_000,
+		});
 		server.dropConnections();
 		await expect(pending).rejects.toBeInstanceOf(HerdrError);
 		await expect(pending).rejects.toMatchObject({ code: "herdr_disconnected" });

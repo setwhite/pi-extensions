@@ -5,7 +5,6 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -19,6 +18,7 @@ import {
 	type SessionTarget,
 } from "../../src/tools/exec/index.ts";
 import type { ToolResult } from "../../src/tools/result.ts";
+import { listenFetchable } from "../helpers/listen.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/", import.meta.url));
 const SESSION = "e2e-smoke";
@@ -60,8 +60,8 @@ beforeAll(async () => {
 			response.end();
 		}
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const port = await listenFetchable(server);
+	origin = `http://127.0.0.1:${port}`;
 
 	const config = loadConfig(getAgentDir());
 	bridge = new Bridge({ port: config.bridge.port, hostVersion: HOST_VERSION });

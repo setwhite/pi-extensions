@@ -1,8 +1,8 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { isDeepStrictEqual } from "node:util";
+import { listenFetchable } from "../helpers/listen.ts";
 
 export const tasks = [
 	"search",
@@ -164,9 +164,8 @@ export async function startSite(task: Task) {
 		}
 		res.writeHead(404).end();
 	});
-	server.listen(0, "127.0.0.1");
-	await once(server, "listening");
-	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`;
+	const port = await listenFetchable(server);
+	const url = `http://127.0.0.1:${port}${path}`;
 	return {
 		url,
 		goal: spec.goal,

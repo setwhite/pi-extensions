@@ -1,12 +1,14 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
-import { Bridge } from "../../src/bridge/index.ts";
+import type { Bridge } from "../../src/bridge/index.ts";
 import { DEFAULTS, HOST_VERSION } from "../../src/config/index.ts";
 import {
 	BridgeError,
 	EXTENSION_VERSION_HEADER,
 	HOST_VERSION_HEADER,
 } from "../../src/protocol/index.ts";
+import { startBridge as openBridge } from "../bridge/start.ts";
+import { listenFetchable } from "../helpers/listen.ts";
 import { stubChrome } from "./input/chrome-stub.ts";
 
 interface Transport {
@@ -94,10 +96,7 @@ async function startStubBridge(
 		});
 	});
 	servers.push(server);
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const address = server.address();
-	const port =
-		typeof address === "object" && address !== null ? address.port : 0;
+	const port = await listenFetchable(server);
 	return { url: `http://127.0.0.1:${port}`, requests };
 }
 
@@ -163,9 +162,8 @@ async function reportedVersion(url: string): Promise<string | undefined> {
 /** 用真桥跑一段真传输，等握手完成。 */
 async function startPaired(version: string): Promise<Bridge> {
 	stubChrome({ version });
-	const bridge = new Bridge({ port: 0, holdMs: 50, hostVersion: HOST_VERSION });
+	const bridge = await openBridge({ holdMs: 50 });
 	bridges.push(bridge);
-	await bridge.start();
 	transports.push(
 		startTransport({ url: bridge.url, pollIntervalMs: 20, version, dispatch }),
 	);
@@ -319,10 +317,7 @@ it("请求超过时限就结束循环，等下一次唤醒重起", async () => {
 		// 收下请求但不答：模拟半死的连接。
 	});
 	servers.push(server);
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const address = server.address();
-	const port =
-		typeof address === "object" && address !== null ? address.port : 0;
+	const port = await listenFetchable(server);
 
 	const transport = startTransport({
 		url: `http://127.0.0.1:${port}`,
@@ -487,9 +482,8 @@ it("磁盘上仍是旧代码时不再重载，只报错停下", async () => {
 });
 
 it("版本对不上时 /next 不发命令，先入队的也留着", async () => {
-	const bridge = new Bridge({ port: 0, holdMs: 20, hostVersion: HOST_VERSION });
+	const bridge = await openBridge({ holdMs: 20 });
 	bridges.push(bridge);
-	await bridge.start();
 
 	const sending = bridge.send("tab.list", undefined, { timeoutMs: 100 });
 	const failure = sending.then(
@@ -514,9 +508,8 @@ it("版本对不上时 /next 不发命令，先入队的也留着", async () => 
 });
 
 it("版本相同就把命令交给扩展", async () => {
-	const bridge = new Bridge({ port: 0, holdMs: 50, hostVersion: HOST_VERSION });
+	const bridge = await openBridge({ holdMs: 50 });
 	bridges.push(bridge);
-	await bridge.start();
 
 	// 报一次与宿主一致的版本。桥只在版本一致时才发命令。
 	await fetch(`${bridge.url}/next`, {

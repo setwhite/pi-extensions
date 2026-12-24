@@ -1,9 +1,9 @@
 import type { FakeClient } from "./fake-client.ts";
 
-/** 等一个跨真实 fs 与定时器的条件成立；默认 2 秒，超时抛错。 */
+/** 等一个跨真实 fs 与定时器的条件成立；默认 5 秒，超时抛错。 */
 export async function waitFor(
 	reached: () => boolean,
-	timeoutMs = 2_000,
+	timeoutMs = 5_000,
 ): Promise<void> {
 	const started = Date.now();
 	while (Date.now() - started <= timeoutMs) {

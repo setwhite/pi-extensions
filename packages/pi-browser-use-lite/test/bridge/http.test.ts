@@ -5,6 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import { type BridgeHost, createHandler } from "../../src/bridge/http.ts";
 import { CommandQueue, type PendingEntry } from "../../src/bridge/queue.ts";
 import { BridgeError, type BridgeStatus } from "../../src/protocol/index.ts";
+import { listenFetchable } from "../helpers/listen.ts";
 import { startBridge as openBridge } from "./start.ts";
 
 const closers: Array<() => Promise<void>> = [];
@@ -42,10 +43,7 @@ async function startHandler(host: BridgeHost): Promise<{
 	close: () => Promise<void>;
 }> {
 	const server = createServer(createHandler(host));
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const address = server.address();
-	const port =
-		typeof address === "object" && address !== null ? address.port : 0;
+	const port = await listenFetchable(server);
 	const close = async () => {
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 	};

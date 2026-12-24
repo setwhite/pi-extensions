@@ -34,7 +34,9 @@ describe("abort", () => {
 			{},
 			{ timeoutMs: 500, signal: controller.signal },
 		);
-		await new Promise((resolve) => setTimeout(resolve, 30));
+		await vi.waitFor(() => expect(server.requests).toHaveLength(1), {
+			timeout: 5_000,
+		});
 		controller.abort();
 
 		await expect(pending).rejects.toMatchObject({ code: "herdr_aborted" });
@@ -49,7 +51,9 @@ describe("abort", () => {
 		const controller = new AbortController();
 
 		const pending = client.waitAgent("w1:p1", ["idle"], 500, controller.signal);
-		await new Promise((resolve) => setTimeout(resolve, 30));
+		await vi.waitFor(() => expect(server.requests).toHaveLength(1), {
+			timeout: 5_000,
+		});
 		controller.abort();
 
 		await expect(pending).rejects.toMatchObject({ code: "herdr_aborted" });

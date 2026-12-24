@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Envelope } from "../../src/protocol/index.ts";
 import { enqueue } from "../../src/run/batch.ts";
 import type { BatchState } from "../../src/run/state.ts";
@@ -35,8 +35,8 @@ describe("batch queue", () => {
 
 		enqueue(state, envelope);
 		expect(delivered).toEqual([]);
-		await new Promise((resolve) => setTimeout(resolve, 30));
-
-		expect(delivered).toEqual([[envelope]]);
+		await vi.waitFor(() => expect(delivered).toEqual([[envelope]]), {
+			timeout: 5_000,
+		});
 	});
 });

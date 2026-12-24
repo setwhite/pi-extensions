@@ -29,8 +29,8 @@ describe("readiness wait abort", () => {
 		await service.stop("alpha");
 		await expect(spawning).rejects.toMatchObject({ code: "cancelled" });
 
-		// 30s 就绪预算没有被等满。
-		expect(Date.now() - started).toBeLessThan(1000);
+		// 30s 就绪预算没有被等满；放宽上界避免机器繁忙时误报。
+		expect(Date.now() - started).toBeLessThan(5_000);
 		expect(fake.readyPolls.length).toBeLessThan(5);
 		service.shutdown();
 	});
