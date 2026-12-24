@@ -29,15 +29,13 @@ Run `/compact` at any time to page cold history immediately.
 
 | Action | Behavior |
 | --- | --- |
-| End of each turn | Near the watermark, prewarm once in the background. At the watermark, use that result without another model request. If a turn crosses both thresholds, start the single request then. |
-| `/compact` | Use the same result or wait for it. Start a request only if none has been made in this cycle. |
-| `Esc` while waiting | Stops the turn or wait without committing a partial archive. If usage is still at or above the watermark, a notice suggests `/compact`. |
+| End of each turn | At `watermark.tokens - hotZone.tokens`, start one background compaction request while the user keeps chatting. At the watermark, wait and replace history with the cold-page directory plus the hot zone. |
+| `/compact` | Reuse a result, wait for the in-flight request, or start one now; still available after auto compaction is closed. |
+| `Esc` while waiting | Aborts the request, closes auto compaction for the session and writes nothing; the notice is always shown. |
 
-Prewarm freezes the archive boundary. All newer messages remain verbatim, even if the retained history grows beyond `hotZone.tokens`. With the default 128K watermark and enough context, prewarm starts around 96K. A 16K hot zone plus 32K of new messages leaves about 48K of history, plus the directory and working memory.
+At the trigger point, all messages before it become cold pages; messages added afterwards form the hot zone and stay verbatim. If one turn crosses both lines, the extension tries to keep the last complete turn; if that turn exceeds `hotZone.tokens`, it joins the cold pages and the hot zone is empty. The result keeps only the directory plus the hot zone; pages and tool files are read on demand.
 
-A successful compaction starts a new cycle. If the compacted history would still reach the watermark, or no safe cut point or full cold-message coverage exists, the extension skips and leaves recovery to Pi. Overflow, retry and custom-instruction compactions are always left to Pi native compaction; the extension never appends `context_edit` entries.
-
-If the wait expires or prewarm fails, the extension builds the index locally. It does not retry. Legacy `prewarm.retries` and `prewarm.backoffMs` are accepted but ignored. The deadline is `prewarm.waitMs` (default 30 seconds). `Esc` or a session/branch switch cancels without writing.
+Each request has a 30-second timeout (`prewarm.waitMs`). Failures and timeouts retry 3 times with 1, 2 and 4 second exponential backoff; missing list IDs in model output add a correction to the next retry. If the request is still running at the watermark, wait until it finishes. Exhausted retries, timeouts or `Esc` while waiting close auto compaction for this session; a new session or restart restores it, and manual `/compact` always works. There is no local directory fallback. Overflow, retry and custom-instruction compactions are always left to Pi native compaction; the extension never appends `context_edit` entries.
 
 After compaction, start from the working state and newer messages. Check current source for code; only when evidence is missing, search the relevant page and read matching lines. Working memory defaults to 1,024 tokens, takes no separate request, and falls back to page excerpts or the last successful `edit`/`write` path when the model omits progress.
 
@@ -80,7 +78,7 @@ Values shown are the defaults. The guidance for page/tool hints and working memo
 
 Both fields are plain text, not templates; the extension adds lists, output format and length limits. See [src/config/defaults.ts](src/config/defaults.ts) for every default and all prompt templates.
 
-Validation is strict JSON: unknown keys, wrong types or out-of-range values fail at load with every bad field listed. `pages.dir` empty means the agent directory; `~` expands home, relative paths resolve against the process cwd, and `~user` is rejected. `pages.retentionDays: 0` keeps files forever; positive values clean expired unreferenced files. `index.memoryTokens: 0` disables working memory. Remove `compaction.maxSkips` from old configs. Positive integers are still accepted but ignored.
+Validation is strict JSON: unknown keys, wrong types or out-of-range values fail at load with every bad field listed. `pages.dir` empty means the agent directory; `~` expands home, relative paths resolve against the process cwd, and `~user` is rejected. `pages.retentionDays: 0` keeps files forever; positive values clean expired unreferenced files. `index.memoryTokens: 0` disables working memory. Remove `compaction.maxSkips` from old configs; `prewarm.leadTokens`, `prewarm.retries` and `prewarm.backoffMs` are accepted but ignored.
 
 ## Safety and privacy
 
@@ -93,10 +91,10 @@ Validation is strict JSON: unknown keys, wrong types or out-of-range values fail
 ## Troubleshooting
 
 - **Config fails at session start**: the error lists every invalid field path. Fix the file; the next `session_start` reloads it.
-- **Inspect prewarm and archive reads**: set `"log": { "level": "debug" }`. Debug output reports hint hits, memory fields, prewarm token and cache usage, fallback warnings, and per-run counts of archive `read` calls, distinct files and estimated returned tokens. It does not log response text or paths.
-- **Compaction does not happen**: the effective watermark is `min(watermark.tokens, contextWindow - reserveTokens)`. Check `watermark.enabled`. When the result would still reach the watermark, lower `hotZone.tokens` or raise `watermark.tokens`. Missing safe cut points, incomplete cold coverage or missing branch sources prevent archiving. Enable debug logging to check for missing sources.
-- **Waiting or timeout**: progress notices show `Waiting for archive…` with an `Esc` hint. On timeout or failure, a warning notes the local page index fallback. Set `ui.notices: false` to hide progress notices; config and write errors still show.
-- **Write failure**: an error notice reports the failed page. Already written immutable files remain, the prewarm result is discarded, and a later turn rebuilds locally with a new page number. A path conflict on differing content aborts that commit.
+- **Inspect prewarm and archive reads**: set `"log": { "level": "debug" }`. Debug output reports hint hits, memory fields, prewarm token and cache usage, and per-run counts of archive `read` calls, distinct files and estimated returned tokens. It does not log response text or paths.
+- **Compaction does not happen**: the trigger threshold is `min(watermark.tokens, contextWindow - reserveTokens) - hotZone.tokens`. Check `watermark.enabled`. Auto compaction closed for this session, missing safe cut points, incomplete cold coverage or missing branch sources skip archiving and leave recovery to Pi. Enable debug logging to check for missing sources.
+- **Failure and close**: progress notices show `Preparing…`, `Waiting for compaction… · Esc to cancel` and retry attempts. Failure, timeout or Esc close warnings always show even with `ui.notices: false`. A new session or restart restores auto compaction.
+- **Write failure**: an error notice reports the failed page. Already written immutable files remain, the result is discarded and there is no local rebuild. A path conflict on differing content aborts that commit.
 
 ## Docs
 

@@ -46,6 +46,14 @@ export function toolHintsFor(
 	return hintsFor(ids, text, maxPointerChars);
 }
 
+export function hintsForIds(
+	ids: readonly string[],
+	text: string,
+	maxPointerChars: number,
+): Map<string, string> {
+	return hintsFor(ids, text, maxPointerChars);
+}
+
 function hintsFor(
 	ids: readonly string[],
 	text: string,

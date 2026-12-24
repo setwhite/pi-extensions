@@ -3,11 +3,9 @@ import type {
 	SessionBeforeCompactEvent,
 	SessionBeforeCompactResult,
 } from "@earendil-works/pi-coding-agent";
-import type { CompactionInput } from "../prewarm/index.ts";
 import { commitArtifact } from "./artifact.ts";
-import { fromPrepared } from "./details.ts";
 import { preflight } from "./preflight.ts";
-import { reportPrewarm, waitForCoverage } from "./prewarm.ts";
+import { waitForCompaction } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
 import { log } from "./status.ts";
 import type { State, WiringOptions } from "./types.ts";
@@ -18,7 +16,6 @@ export async function compact(
 	event: SessionBeforeCompactEvent,
 	options: WiringOptions,
 ): Promise<SessionBeforeCompactResult | undefined> {
-	reportPrewarm(state, ctx);
 	const config = state.config;
 	if (config?.watermark.enabled !== true) return undefined;
 	const manual = event.reason === "manual";
@@ -26,8 +23,6 @@ export async function compact(
 		? config.compaction.takeoverManual
 		: config.compaction.takeoverAuto;
 	if (!takeover) return undefined;
-
-	// Pi must be able to recover immediately, and only Pi handles custom instructions.
 	if (
 		event.reason === "overflow" ||
 		event.willRetry ||
@@ -35,36 +30,32 @@ export async function compact(
 	)
 		return;
 	if (event.signal.aborted) return { cancel: true };
+	if (!manual && state.closed) return undefined;
+
 	const current = snapshot(ctx, config, state);
-	if (!current) return;
-	let artifact: CompactionInput | undefined;
-	if (options.prepared) {
-		artifact = fromPrepared(current, options.prepared(ctx));
-	} else if (manual) {
-		const result = await waitForCoverage(
-			state,
-			ctx,
-			options,
-			current,
-			event.signal,
-		);
-		if (event.signal.aborted || result.kind === "aborted")
-			return { cancel: true };
-		if (result.kind === "ready") artifact = result.artifact;
-	} else if (current.key) {
-		artifact = state.controller?.readyFor(current.key);
-	}
-	if (!artifact) return;
-	const checked = preflight(current, artifact, manual);
+	if (!current) return undefined;
+	const result = await waitForCompaction(
+		state,
+		ctx,
+		options,
+		current,
+		event.signal,
+		{ manual },
+	);
+	if (event.signal.aborted || result.kind === "aborted")
+		return { cancel: true };
+	if (result.kind !== "ready") return undefined;
+	const checked = preflight(current, result.artifact, manual);
 	if (checked.kind === "skip")
 		log(ctx, config, "warn", `${checked.message}; using native compaction`);
-	if (checked.kind !== "ready") return;
-	const result = await commitArtifact(state, ctx, checked);
+	if (checked.kind !== "ready") return undefined;
+	const committed = await commitArtifact(state, ctx, checked);
 	if (event.signal.aborted) return { cancel: true };
-	if (!result) return;
+	if (!committed) return undefined;
 	return {
 		compaction: {
-			...result,
+			...committed,
+			firstKeptEntryId: committed.firstKeptEntryId as unknown as string,
 			tokensBefore: event.preparation.tokensBefore,
 		},
 	};

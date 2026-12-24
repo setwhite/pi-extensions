@@ -1,4 +1,4 @@
-/** 压缩的纯决策：水位线、切点与跳过/放行。入参出参都是普通值。 */
+/** 压缩的纯决策：水位线、触发阈值、切点、热区与跳过判定。 */
 
 import type { Config } from "../config/index.ts";
 
@@ -16,11 +16,11 @@ export type PlanEntry = {
 export type CompactionPlan = {
 	readonly watermark: number;
 	readonly historyTokens: number;
-	/** 切点：entries[cutIndex] 是热区首条。 */
+	/** 切点：entries[cutIndex] 是热区首条；等于长度表示热区为空。 */
 	readonly cutIndex: number;
-	readonly firstKeptEntryId: string;
+	/** 热区为空时为 null，按 Pi 的 retain-none 语义处理。 */
+	readonly firstKeptEntryId: string | null;
 	readonly hotZone: readonly PlanEntry[];
-	/** 热区原样保留的估算。 */
 	readonly hotZoneTokens: number;
 };
 
@@ -41,8 +41,8 @@ export type PlanInput = {
 	readonly summaryTokens: number;
 	/** 手动 /compact 不看水位线，其余判定相同。 */
 	readonly manual?: boolean;
-	/** 预热已固定的热区起点，之后追加的消息不参与本次归档。 */
-	readonly firstKeptEntryId?: string;
+	/** 触发点冻结的冷区条数；提交时用它决定热区起点。 */
+	readonly cutIndex?: number;
 };
 
 export function effectiveWatermark(
@@ -56,6 +56,15 @@ export function effectiveWatermark(
 			contextWindow - config.watermark.reserveTokens,
 		),
 	);
+}
+
+/** 后台触发线：到水位线减热区就开始压缩。 */
+export function triggerThreshold(
+	config: Config,
+	contextWindow: number,
+): number {
+	const watermark = effectiveWatermark(config, contextWindow);
+	return Math.max(0, watermark - config.hotZone.tokens);
 }
 
 export function historyTokens(
@@ -95,48 +104,53 @@ export function cutPoints(entries: readonly PlanEntry[]): number[] {
 	return cuts.filter((cut) => cut < entries.length);
 }
 
-/** 预热切点：先留出不超过 hotZone.tokens 的最长后缀，冷区到切点为止。 */
-export function coldCutIndex(
+/**
+ * 触发点的冷区条数。正常从水位线减热区触发时，此刻之前的消息全部做成冷页，
+ * 之后新增的消息就是热区。若单轮直接跨过两条线，尝试保留最后一个完整轮次；
+ * 该轮次超过热区上限就一起算进冷页，热区为空。
+ */
+export function triggerCutIndex(
 	entries: readonly PlanEntry[],
-	hotZoneTokens: number,
-	firstKeptEntryId?: string,
-): number | undefined {
-	const cuts = cutPoints(entries);
-	if (firstKeptEntryId !== undefined) {
-		const frozen = entries.findIndex((entry) => entry.id === firstKeptEntryId);
-		return cuts.includes(frozen) ? frozen : undefined;
+	config: Config,
+	contextWindow: number,
+	history: number,
+): number {
+	if (history < effectiveWatermark(config, contextWindow)) {
+		return entries.length;
 	}
-	const last = cuts.at(-1);
-	if (last === undefined) return undefined;
-
-	// 从后往前扩展到预算内最早的安全切点。最后一段超预算时也不能拆开。
-	let cut = last;
-	let tokens = 0;
-	let end = entries.length;
-	for (const start of cuts.reverse()) {
-		while (end > start) tokens += entries[--end]?.tokens ?? 0;
-		if (tokens > hotZoneTokens) break;
-		cut = start;
+	let start = 0;
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		if (entries[index]?.kind === "user") {
+			start = index;
+			break;
+		}
 	}
-	return cut;
+	const tokens = entries
+		.slice(start)
+		.reduce((total, entry) => total + entry.tokens, 0);
+	return tokens > 0 && tokens <= config.hotZone.tokens ? start : entries.length;
 }
 
-/** 预热和提交共用切点。压缩后仍达水位线则跳过，不再收缩热区。 */
+function safeCut(cutIndex: number, entries: readonly PlanEntry[]): boolean {
+	if (cutIndex < 0 || cutIndex > entries.length) return false;
+	if (cutIndex === entries.length || cutIndex === 0) return true;
+	if (entries[cutIndex]?.kind === "user") return true;
+	return cutPoints(entries).includes(cutIndex);
+}
+
+/** 提交判定：切点安全、摘要加热区仍低于水位线。 */
 export function planCompaction(input: PlanInput): PlanResult {
 	const watermark = effectiveWatermark(input.config, input.contextWindow);
 	const history = historyTokens(input.entries, input.usageTokens);
 	if (input.manual !== true && history < watermark) {
 		return { kind: "below" };
 	}
-
-	const cutIndex = coldCutIndex(
-		input.entries,
-		input.config.hotZone.tokens,
-		input.firstKeptEntryId,
-	);
-	if (cutIndex === undefined) return { kind: "skip", reason: "no-cut" };
-	const first = input.entries[cutIndex];
-	if (first === undefined) return { kind: "skip", reason: "no-cut" };
+	const cutIndex =
+		input.cutIndex ??
+		triggerCutIndex(input.entries, input.config, input.contextWindow, history);
+	if (!safeCut(cutIndex, input.entries)) {
+		return { kind: "skip", reason: "no-cut" };
+	}
 	const hotZone = input.entries.slice(cutIndex);
 	const hotZoneTokens = hotZone.reduce(
 		(total, entry) => total + entry.tokens,
@@ -145,13 +159,14 @@ export function planCompaction(input: PlanInput): PlanResult {
 	if (input.summaryTokens + hotZoneTokens >= watermark) {
 		return { kind: "skip", reason: "over-watermark" };
 	}
+	const first = input.entries[cutIndex];
 	return {
 		kind: "plan",
 		plan: {
 			watermark,
 			historyTokens: history,
 			cutIndex,
-			firstKeptEntryId: first.id,
+			firstKeptEntryId: first?.id ?? null,
 			hotZone,
 			hotZoneTokens,
 		},

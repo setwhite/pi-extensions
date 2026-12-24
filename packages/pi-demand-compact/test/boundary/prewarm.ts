@@ -9,6 +9,8 @@ import {
 } from "../../src/prewarm/index.ts";
 import { append, type Host, USAGE } from "./host.ts";
 
+export const USAGE_HELPER = USAGE;
+
 export function prewarmEntries(manager: SessionManager): string[] {
 	return append(manager, [
 		{ kind: "user", tokens: 100 },

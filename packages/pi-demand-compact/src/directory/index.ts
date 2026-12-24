@@ -1,4 +1,9 @@
-export { groupsForPages, isEnvelopeLine, toolHintsFor } from "./parse.ts";
+export {
+	groupsForPages,
+	hintsForIds,
+	isEnvelopeLine,
+	toolHintsFor,
+} from "./parse.ts";
 export {
 	buildTailInstruction,
 	directoryBudget,

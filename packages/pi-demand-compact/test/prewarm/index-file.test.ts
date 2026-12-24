@@ -36,11 +36,18 @@ function budget(tokens: number): Config {
 	return config;
 }
 
-function stream(): PrewarmStream {
+function stream(job?: PrewarmJob): PrewarmStream {
+	const text = job
+		? job.pages
+				.map(
+					({ entry }) => `p${String(entry.number).padStart(3, "0")} 实现落地`,
+				)
+				.join("\n")
+		: "p001 实现落地";
 	return (() => ({
 		result: async () => ({
 			role: "assistant",
-			content: [{ type: "text", text: "p001 实现落地" }],
+			content: [{ type: "text", text }],
 			api: "anthropic-messages",
 			provider: "fake",
 			model: "model",
@@ -100,6 +107,8 @@ function jobOf(
 	};
 	return {
 		key: "leaf0001",
+		cycle: "session0001:root:",
+		cutIndex: 2,
 		messages: [{ role: "user", content: "主会话", timestamp: 1 }],
 		model: { id: "model" } as PrewarmJob["model"],
 		sessionId: target.sessionId,
@@ -112,7 +121,10 @@ function jobOf(
 }
 
 async function prepare(job: PrewarmJob) {
-	const controller = new PrewarmController({ stream: stream() });
+	const controller = new PrewarmController({
+		stream: stream(job),
+		sleep: async () => undefined,
+	});
 	const result = await controller.start(job);
 	if (result.kind !== "ready")
 		throw new Error(

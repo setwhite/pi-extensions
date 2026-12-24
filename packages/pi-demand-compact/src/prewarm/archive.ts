@@ -1,9 +1,21 @@
-import { groupsForPages, toolHintsFor } from "../directory/index.ts";
+import {
+	groupsForPages,
+	hintsForIds,
+	toolHintsFor,
+} from "../directory/index.ts";
 import { type PreparedToolFile, pad } from "../pages/index.ts";
 import { assemble } from "./assemble.ts";
-import { pageEvidence } from "./evidence.ts";
 import { workingMemory } from "./memory.ts";
 import type { PrewarmJob } from "./types.ts";
+
+export class InvalidOutputError extends Error {
+	readonly correction: string;
+	constructor(message: string) {
+		super(message);
+		this.name = "InvalidOutputError";
+		this.correction = message;
+	}
+}
 
 function uniqueToolFiles(
 	files: readonly PreparedToolFile[],
@@ -13,45 +25,48 @@ function uniqueToolFiles(
 	return [...byKey.values()];
 }
 
-// Page contents and references never depend on a model being available.
+/** 把模型输出变成冷页目录；缺少任一清单 ID 的提示都算无效输出。 */
 export async function buildArchive(job: PrewarmJob, text = "") {
+	if (!job.pages.length) throw new InvalidOutputError("no pages to archive");
 	const { maxPointerChars, memoryTokens } = job.config.index;
 	const tools = job.tools ?? [];
-	const parsedToolHints = toolHintsFor(
-		tools.map((item) => item.listEntry.id),
-		text,
-		maxPointerChars,
-	);
+
+	const pages = job.pages;
+	const entries = pages.map(({ entry }) => entry);
+	const pageIds = entries.map((entry) => `p${entry.number}`);
+	const parsedPageHints = hintsForIds(pageIds, text, maxPointerChars);
+	const toolIds = tools.map((item) => item.listEntry.id);
+	const parsedToolHints = toolHintsFor(toolIds, text, maxPointerChars);
+	const missing = [
+		...pageIds.filter((id) => !parsedPageHints.has(id)),
+		...toolIds.filter((id) => !parsedToolHints.has(id)),
+	];
+	if (missing.length) {
+		throw new InvalidOutputError(
+			`missing hints for ${missing.slice(0, 8).join(", ")}`,
+		);
+	}
+
 	const toolHints: Record<string, string> = {};
 	for (const item of tools) {
 		const hint = parsedToolHints.get(item.listEntry.id);
 		if (hint) toolHints[item.key] = hint;
 	}
-	const pages =
-		parsedToolHints.size && job.applyToolHints
-			? await job.applyToolHints(toolHints)
-			: job.pages;
-	const entries = pages.map(({ entry }) => entry);
-	const missed = new Set<number>();
-	const groups = groupsForPages(entries, text, maxPointerChars, (index) => {
-		missed.add(index);
-		const page = pages[index];
-		return (
-			page &&
-			pageEvidence(page.page, maxPointerChars, page.entry.anchors.at(-1))
-		);
-	});
-	const { indexes, ...directory } = await assemble(job, groups);
-
+	const finalPages = job.applyToolHints
+		? await job.applyToolHints(toolHints)
+		: pages;
+	const finalEntries = finalPages.map(({ entry }) => entry);
+	const groups = groupsForPages(finalEntries, text, maxPointerChars);
 	const { memory, overBudget, memoryFields } = workingMemory(
 		text,
 		memoryTokens,
 		job.previous.memory,
-		pages.flatMap(({ entry }) =>
+		finalPages.flatMap(({ entry }) =>
 			entry.anchors.map((text) => `p${pad(entry.number)}: ${text}`),
 		),
 		job.lastChange,
 	);
+	const { indexes, ...directory } = await assemble(job, groups);
 	const pendingTools = uniqueToolFiles([
 		...(job.previous.pending?.tools ?? []),
 		...(job.coldToolFiles ?? []),
@@ -63,27 +78,28 @@ export async function buildArchive(job: PrewarmJob, text = "") {
 			...(job.referencedToolKeys ?? []),
 		]),
 	];
-	const coveredTo = pages.reduce(
+	const coveredTo = finalPages.reduce(
 		(max, { entry }) => Math.max(max, entry.to),
 		0,
 	);
 	return {
+		cutIndex: job.cutIndex,
 		directory: {
 			...directory,
 			memory,
-			pages: [...job.previous.pages, ...entries],
+			pages: [...job.previous.pages, ...finalEntries],
 			...(toolFiles.length > 0 ? { toolFiles } : {}),
 		},
 		commit: {
-			pages,
+			pages: finalPages,
 			target: job.target,
 			...(pendingTools.length > 0 ? { tools: pendingTools } : {}),
 			indexes,
 		},
 		coveredTo,
 		stats: {
-			pages: pages.length,
-			pageHits: pages.length - missed.size,
+			pages: finalPages.length,
+			pageHits: finalPages.length,
 			tools: tools.length,
 			toolHits: parsedToolHints.size,
 			overBudget,

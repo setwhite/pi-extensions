@@ -19,7 +19,7 @@ export function preflight(
 		usageTokens: history,
 		summaryTokens: estimateTokens(summary),
 		manual,
-		firstKeptEntryId: snapshot.frozen?.firstKeptEntryId,
+		cutIndex: artifact.cutIndex,
 	});
 	if (result.kind === "below") return result;
 	if (result.kind === "skip") {

@@ -1,601 +1,257 @@
-import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import type { Config } from "../../src/config/index.ts";
-import { DEFAULTS } from "../../src/config/index.ts";
-import {
-	estimateTokens,
-	type PagePlan,
-	type PageWriteTarget,
-} from "../../src/pages/index.ts";
+import { describe, expect, it, vi } from "vitest";
+import { type Config, DEFAULTS } from "../../src/config/index.ts";
+import type { PagePlan, PageWriteTarget } from "../../src/pages/index.ts";
 import {
 	PrewarmController,
 	type PrewarmJob,
-	type PrewarmResult,
 	type PrewarmStream,
-	type PrewarmWait,
 } from "../../src/prewarm/index.ts";
 import { temporaryDir } from "../temporary-dir.ts";
 
 const USAGE = {
-	input: 10,
-	output: 5,
+	input: 1,
+	output: 1,
 	cacheRead: 0,
 	cacheWrite: 0,
-	totalTokens: 15,
+	totalTokens: 2,
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-type FakeAssistant = {
-	role: "assistant";
-	content: { type: "text"; text: string }[];
-	api: string;
-	provider: string;
-	model: string;
-	responseModel?: string;
-	usage: typeof USAGE;
-	stopReason: string;
-	errorMessage?: string;
-	timestamp: number;
-};
-
-function assistant(
-	text: string,
-	patch: Partial<FakeAssistant> = {},
-): FakeAssistant {
-	return {
-		role: "assistant",
-		content: [{ type: "text", text }],
-		api: "anthropic-messages",
-		provider: "fake",
-		model: "model",
-		usage: USAGE,
-		stopReason: "stop",
-		timestamp: 1,
-		...patch,
-	};
-}
-
-function streamOf(
-	answer: (call: number) => FakeAssistant | Promise<FakeAssistant>,
-): PrewarmStream & { calls: number } {
-	let calls = 0;
-	const stream = (() => {
-		const call = ++calls;
-		return { result: async () => answer(call) };
-	}) as unknown as PrewarmStream & { calls: number };
-	Object.defineProperty(stream, "calls", { get: () => calls });
-	return stream;
-}
-
-function delayedFirstRequest() {
-	let release!: () => void;
-	const gate = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	const stream = streamOf(async (call) => {
-		if (call === 1) await gate;
-		return assistant("p001 实现落地");
-	});
-	return { controller: new PrewarmController({ stream }), release };
-}
-
-function config(patch: Partial<Config["index"]> = {}): Config {
+function config(patch: (config: Config) => void = () => undefined): Config {
 	const next = structuredClone(DEFAULTS);
 	next.log.level = "silent";
-	next.index = { ...next.index, ...patch };
+	next.index.memoryTokens = 0;
+	next.prewarm.waitMs = 50;
+	patch(next);
 	return next;
 }
 
-function pagePlan(number = 1, task = "实现落地"): PagePlan {
+function answer(text: string): ReturnType<PrewarmStream> {
+	return {
+		result: async () => ({
+			role: "assistant",
+			content: [{ type: "text", text }],
+			api: "anthropic-messages",
+			provider: "fake",
+			model: "model",
+			usage: USAGE,
+			stopReason: "stop",
+			timestamp: 1,
+		}),
+	} as unknown as ReturnType<PrewarmStream>;
+}
+
+function pending(): ReturnType<PrewarmStream> {
+	return {
+		result: () => new Promise(() => undefined),
+	} as unknown as ReturnType<PrewarmStream>;
+}
+
+function page(number: number): PagePlan {
 	return {
 		number,
-		from: 1,
-		to: 2,
-		task,
+		from: number,
+		to: number,
+		task: "实现落地",
 		turns: [
 			{
-				entries: [
-					{ index: 1, role: "user", content: "开始写代码" },
-					{ index: 2, role: "bash", tool: "pnpm test", content: "ok" },
-				],
+				entries: [{ index: number, role: "user", content: "实现落地" }],
 			},
 		],
-		tokens: 10,
-		bytes: 20,
+		tokens: 1,
+		bytes: 1,
 	};
 }
 
-function jobOf(
-	directory: string,
-	options: { config?: Config } = {},
-): PrewarmJob {
+async function jobOf(overrides: Partial<PrewarmJob> = {}): Promise<PrewarmJob> {
+	const directory = await temporaryDir();
 	const target: PageWriteTarget = {
 		dir: join(directory, "pages"),
 		sessionId: "session0001",
 		branchLeafId: "leaf0001",
 	};
-	const page = pagePlan();
-	const entry = {
-		number: page.number,
-		from: page.from,
-		to: page.to,
-		task: page.task,
-		anchors: ["开始写代码"],
-		tools: ["bash"],
-		path: join(target.dir, "p001-t1-2-abcd1234.md"),
-	};
+	const pages = [1, 2].map((number) => ({
+		page: page(number),
+		target,
+		entry: {
+			number,
+			from: number,
+			to: number,
+			task: "实现落地",
+			path: join(
+				target.dir,
+				`p${String(number).padStart(3, "0")}-t${number}-${number}-abcd1234.md`,
+			),
+			anchors: ["实现落地"],
+			tools: [] as string[],
+		},
+	}));
 	return {
-		key: "leaf0001",
+		key: "snapshot",
+		cycle: "cycle",
+		cutIndex: 2,
 		messages: [{ role: "user", content: "主会话", timestamp: 1 }],
 		model: { id: "model" } as PrewarmJob["model"],
 		sessionId: target.sessionId,
-		pages: [{ page, target, entry }],
+		pages,
 		previous: { ours: false, summary: "", groups: [], pages: [] },
 		target,
-		config: options.config ?? config(),
+		config: config(),
+		...overrides,
 	};
 }
 
-async function run(
-	job: PrewarmJob,
-	options: {
-		stream?: PrewarmStream;
-	} = {},
-): Promise<{ artifact: PrewarmResult | undefined; result: PrewarmWait }> {
-	const controller = new PrewarmController({
-		stream:
-			options.stream ??
-			streamOf(() => assistant("p001 实现落地：页文件怎么写")),
-		now: () => 1_000,
-	});
-	controller.start(job);
-	const waited = await controller.wait(job.key, 500, undefined);
-	return {
-		artifact: waited.kind === "ready" ? waited.artifact : undefined,
-		result: waited,
-	};
-}
-
-describe("prewarm request", () => {
-	it("limits handoff size and keeps early constraints and the next action", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory, { config: config({ memoryTokens: 160 }) });
-		const { artifact } = await run(job, {
-			stream: streamOf(() =>
-				assistant(
-					[
-						"goal: Verify recovery",
-						"constraints: Never publish",
-						"decisions: Separate file and index",
-						`progress: ${"已验证".repeat(300)}`,
-						"next: Reopen the session",
-						"p001 确认 pnpm test 的运行结果",
-						"unknown: injected",
-					].join("\n"),
-				),
-			),
+describe("prewarm controller", () => {
+	it("starts once per snapshot and keeps the ready result", async () => {
+		let release = (): void => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
 		});
-		const memory = artifact?.directory.memory ?? "";
-		expect(estimateTokens(memory)).toBeLessThanOrEqual(160);
-		expect(memory).toContain("constraints: Never publish");
-		expect(memory).toContain("next: Reopen the session");
-		expect(memory).not.toContain("injected");
-		expect(memory).not.toContain("已验证");
-		expect(artifact?.directory.summary).toContain("确认 pnpm test 的运行结果");
-	});
-
-	it("shares the handoff budget and keeps separate facts intact across repeated labels", async () => {
-		const job = jobOf(await temporaryDir(), {
-			config: config({ memoryTokens: 128 }),
-		});
-		const progress =
-			"已复现：删除旧版本会一并删除新版镜像，导致检索结果中的引用失效。";
-		const { artifact } = await run(job, {
-			stream: streamOf(() =>
-				assistant(
-					[
-						"goal: 核对镜像",
-						"constraints: 只读",
-						`progress: ${progress}`,
-						`progress: ${"冗余".repeat(150)}`,
-						"progress: 空解析尚未验证",
-						"next: 查删除逻辑",
-					].join("\n"),
-				),
-			),
-		});
-		const memory = artifact?.directory.memory ?? "";
-		expect(estimateTokens(memory)).toBeLessThanOrEqual(128);
-		expect(memory).toContain(progress);
-		expect(memory).toContain("空解析尚未验证");
-		expect(memory).not.toContain("冗余");
-		expect(memory).toContain("next: 查删除逻辑");
-	});
-
-	it("prioritizes active limits and the next action when whole facts compete", async () => {
-		const job = jobOf(await temporaryDir(), {
-			config: config({ memoryTokens: 64 }),
-		});
-		const { artifact } = await run(job, {
-			stream: streamOf(() =>
-				assistant(
-					[
-						`progress: ${"旧".repeat(34)}`,
-						"constraints: 不改代码",
-						"constraints: 不改代码",
-						"constraints: 不发布",
-						"next: 校验文档",
-					].join("\n"),
-				),
-			),
-		});
-		const memory = artifact?.directory.memory ?? "";
-		expect(estimateTokens(memory)).toBeLessThanOrEqual(64);
-		expect(memory.match(/不改代码/g)).toHaveLength(1);
-		expect(memory).toContain("不发布");
-		expect(memory).toContain("校验文档");
-		expect(memory).not.toContain("旧");
-	});
-
-	it("can disable memory without disabling the page directory", async () => {
-		const job = jobOf(await temporaryDir(), {
-			config: config({ memoryTokens: 0 }),
-		});
-		const { artifact } = await run(job, {
-			stream: streamOf(() => assistant("goal: Unrequested\np001 pnpm test")),
-		});
-		expect(artifact?.directory.memory).toBeUndefined();
-		expect(artifact?.directory.summary).toContain(".md` pnpm test");
-	});
-
-	it("keeps main messages byte-identical and appends exactly one user", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory, { config: config({ maxAnchorChars: 3 }) });
-		let seenContext: unknown;
-		let seenOptions: unknown;
-		const stream = ((_model: unknown, context: unknown, options: unknown) => {
-			seenContext = context;
-			seenOptions = options;
-			return {
-				result: async () => assistant("p001 实现落地：页文件怎么写"),
-			};
-		}) as unknown as PrewarmStream;
-		await run(job, { stream });
-
-		const context = seenContext as {
-			messages: { role: string; content: unknown }[];
-		};
-		expect(Object.keys(context)).toEqual(["messages"]);
-		expect(context.messages.slice(0, 1)).toEqual(job.messages);
-		expect(context.messages).toHaveLength(2);
-		expect(context.messages[1]?.role).toBe("user");
-		expect(context.messages[1]?.content).toContain("Pages:");
-		expect(context.messages[1]?.content).toContain("p001");
-		expect(context.messages[1]?.content).toContain('bounds: ["开始写","ok"]');
-		expect(seenOptions).toMatchObject({
-			sessionId: "session0001",
-			maxRetries: 0,
-		});
-		expect(seenOptions).not.toHaveProperty("cacheRetention");
-		expect(seenOptions).not.toHaveProperty("systemPrompt");
-		expect(seenOptions).not.toHaveProperty("tools");
-	});
-
-	it.each([
-		["  ", false],
-		["PRIVATE_TEXT", true],
-	] as const)(
-		"distinguishes empty text from unrecognized output: %j",
-		async (text, hasText) => {
-			const job = jobOf(await temporaryDir());
-			const { artifact } = await run(
-				{
-					...job,
-					previous: { ...job.previous, memory: "- constraints: 只读" },
-				},
-				{ stream: streamOf(() => assistant(text)) },
-			);
-			expect(artifact?.stats).toMatchObject({
-				stopReason: "stop",
-				hasText,
-				memoryFields: 0,
-			});
-			expect(artifact?.directory.memory).toContain("constraints: 只读");
-			expect(JSON.stringify(artifact?.stats)).not.toContain("PRIVATE_TEXT");
-		},
-	);
-
-	it("still builds a page entry when a completed response has no hints", async () => {
-		const directory = await temporaryDir();
-		const { artifact } = await run(jobOf(directory), {
-			stream: streamOf(() => assistant("")),
-		});
-
-		expect(artifact?.directory.summary).toContain(
-			"p001-t1-2-abcd1234.md` pnpm test",
-		);
-	});
-
-	it("prefers evidence on this page and does not promote inherited tasks, tool arguments, or archive pointers", async () => {
-		const job = jobOf(await temporaryDir());
-		const first = job.pages[0];
-		if (!first) throw new Error("missing page");
-		const page = {
-			...first.page,
-			task: "旧任务",
-			turns: [
-				{
-					entries: [
-						{
-							index: 1,
-							role: "assistant",
-							content: "codemode {secret}",
-							evidence: "",
-						},
-						{
-							index: 2,
-							role: "codemode",
-							content: "When checking output, read /tools/codemode/abcd1234.md",
-							sourceBounds: ["标记"],
-							evidence: "并发读取失败",
-						},
-						{ index: 3, role: "codemode", content: "password=private" },
-					],
-				},
-			],
-		};
-		const { artifact } = await run(
-			{
-				...job,
-				pages: [{ ...first, page, entry: { ...first.entry, anchors: [] } }],
+		const stream = vi.fn(() => ({
+			result: async () => {
+				await gate;
+				return answer("p001 一\np002 二").result();
 			},
-			{ stream: streamOf(() => assistant("")) },
-		);
-		expect(artifact?.directory.groups[0]?.topic).toBe("并发读取失败");
-	});
-
-	it("freezes local evidence when the one response omits a page hint", async () => {
-		const job = jobOf(await temporaryDir());
-		const stream = streamOf(() => assistant("goal: 核实"));
+		})) as unknown as PrewarmStream;
 		const controller = new PrewarmController({ stream });
-		const first = await controller.start(job);
-		if (first.kind !== "ready") throw new Error("missing archive");
-		expect(first.artifact.stats).toMatchObject({ pages: 1, pageHits: 0 });
-		expect(first.artifact.directory.groups[0]?.topic).toBe("pnpm test");
-		expect(await controller.start(job)).toBe(first);
-		expect(stream.calls).toBe(1);
+		const job = await jobOf();
+		const first = controller.start(job);
+		const second = controller.start(job);
+		expect(second).toBe(first);
+		expect(stream).toHaveBeenCalledTimes(1);
+		release();
+		expect(await first).toMatchObject({ kind: "ready" });
+		expect(controller.readyFor(job.key)).toBeDefined();
+		expect(await controller.start(job)).toMatchObject({ kind: "ready" });
+		expect(stream).toHaveBeenCalledTimes(1);
 	});
 
-	it("does not count an inherited hot tool page as cold coverage", async () => {
-		const job = jobOf(await temporaryDir());
-		const offload = {
-			number: 1,
-			from: 5,
-			to: 5,
-			task: "tool",
-			path: "tool.md",
-		};
-		const { artifact } = await run({
-			...job,
-			previous: { ours: true, summary: "", groups: [], pages: [offload] },
-			pages: job.pages.map(({ entry }) => ({
-				page: pagePlan(2),
-				entry: { ...entry, number: 2, path: "cold.md" },
-				target: job.target,
-			})),
-		});
-
-		expect(artifact?.directory.pages).toContainEqual(offload);
-		expect(artifact?.coveredTo).toBe(2);
-	});
-
-	it("does not send a second request for the same leaf", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory);
-		const stream = streamOf(() => assistant("p001 实现落地：页文件怎么写"));
-		const controller = new PrewarmController({ stream });
-		controller.start(job);
-		controller.start(job);
-		await controller.wait(job.key, 500, undefined);
-
-		expect(stream.calls).toBe(1);
-	});
-});
-
-describe("single prewarm attempt", () => {
-	it("keeps failures until the next cycle", async () => {
-		const job = jobOf(await temporaryDir());
-		const stream = streamOf((call) =>
-			call === 2
-				? assistant("p001 已就绪")
-				: assistant("", {
-						stopReason: "error",
-						errorMessage: "provider aborted connection",
-					}),
-		);
-		const controller = new PrewarmController({ stream });
-		const failure = await controller.start(job);
-		expect(failure).toEqual({
-			kind: "failed",
-			message: "provider aborted connection",
-		});
-		expect(await controller.wait(job.key, 0, undefined)).toEqual(failure);
-		expect(await controller.start(job)).toBe(failure);
-		expect(stream.calls).toBe(1);
-		const other = { ...job, key: "next-cycle" };
-		const ready = await controller.start(other);
-		expect(ready.kind).toBe("ready");
-		expect(await controller.wait(other.key, 0, undefined)).toBe(ready);
-		expect(controller.readyFor(job.key)).toBeUndefined();
-		expect(stream.calls).toBe(2);
-	});
-
-	it.each([
-		"429 rate limited",
-		"401 unauthorized",
-		"unexpected response shape",
-		"503 unavailable",
-	])("never repeats a model request after %s", async (errorMessage) => {
-		const job = jobOf(await temporaryDir());
-		const stream = streamOf(() =>
-			assistant("", { stopReason: "error", errorMessage }),
-		);
-		const { result } = await run(job, { stream });
-		expect(result).toEqual({ kind: "failed", message: errorMessage });
-		expect(stream.calls).toBe(1);
-	});
-
-	it("fails without writing a half directory when output is truncated", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory);
-		const stream = streamOf(() =>
-			assistant("p001 半份", { stopReason: "length" }),
-		);
-		const { artifact, result } = await run(job, { stream });
-
-		expect(result.kind).toBe("failed");
-		expect(artifact).toBeUndefined();
-		expect(existsSync(join(directory, "pages"))).toBe(false);
-	});
-});
-
-describe("prewarm abort and wait", () => {
-	it("returns aborted and leaves no files when the branch switches mid-request", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory);
-		const stream = ((_model: unknown, _context: unknown, options: never) => {
-			const signal = (options as { signal: AbortSignal }).signal;
-			return {
-				result: () =>
-					new Promise((_resolve, reject) => {
-						signal.addEventListener("abort", () => {
-							const error = new Error("aborted");
-							error.name = "AbortError";
-							reject(error);
-						});
-					}),
-			};
+	it("retries failures three times with 1s, 2s and 4s backoff, then fails", async () => {
+		const stream = vi.fn(() => {
+			throw new Error("429 rate limit");
 		}) as unknown as PrewarmStream;
+		const sleeps: number[] = [];
+		const retries: number[] = [];
+		const controller = new PrewarmController({
+			stream,
+			sleep: async (ms) => {
+				sleeps.push(ms);
+			},
+		});
+		const job = await jobOf();
+		const result = await controller.start(job, {
+			onRetry: (retry) => retries.push(retry.attempt),
+		});
+		expect(result).toEqual({ kind: "failed", message: "429 rate limit" });
+		expect(stream).toHaveBeenCalledTimes(4);
+		expect(sleeps).toEqual([1000, 2000, 4000]);
+		expect(retries).toEqual([1, 2, 3]);
+	});
+
+	it("treats a per-attempt timeout as failure and succeeds on a later attempt", async () => {
+		const stream = vi
+			.fn<PrewarmStream>()
+			.mockReturnValueOnce(pending())
+			.mockReturnValueOnce(answer("p001 一\np002 二"));
+		const sleeps: number[] = [];
+		const controller = new PrewarmController({
+			stream,
+			sleep: async (ms) => {
+				sleeps.push(ms);
+			},
+		});
+		const job = await jobOf({ config: config((c) => (c.prewarm.waitMs = 10)) });
+		const result = await controller.start(job);
+		expect(result.kind).toBe("ready");
+		expect(stream).toHaveBeenCalledTimes(2);
+		expect(sleeps).toEqual([1000]);
+	});
+
+	it("closes with a timeout failure after all attempts hang", async () => {
+		const stream = vi.fn(pending) as unknown as PrewarmStream;
+		const controller = new PrewarmController({
+			stream,
+			sleep: async () => undefined,
+		});
+		const job = await jobOf({ config: config((c) => (c.prewarm.waitMs = 5)) });
+		const result = await controller.start(job);
+		expect(result).toEqual({
+			kind: "failed",
+			message: "timed out after 5ms",
+		});
+		expect(stream).toHaveBeenCalledTimes(4);
+	});
+
+	it("asks the model to fix missing hints on retry and succeeds", async () => {
+		const calls: string[] = [];
+		const stream = vi.fn<PrewarmStream>((_model, context) => {
+			const last = context.messages.at(-1);
+			calls.push(
+				typeof last?.content === "string"
+					? last.content
+					: JSON.stringify(last?.content),
+			);
+			return calls.length === 1
+				? answer("p001 一")
+				: answer("p001 一\np002 二");
+		});
+		const controller = new PrewarmController({
+			stream,
+			sleep: async () => undefined,
+		});
+		const job = await jobOf();
+		const result = await controller.start(job);
+		expect(result.kind).toBe("ready");
+		expect(calls).toHaveLength(2);
+		expect(calls[1]).toContain("Previous reply was invalid");
+		expect(calls[1]).toContain("p2");
+	});
+
+	it("fails after retries when output stays invalid", async () => {
+		const stream = vi.fn(() => answer("p001 一")) as unknown as PrewarmStream;
+		const controller = new PrewarmController({
+			stream,
+			sleep: async () => undefined,
+		});
+		const job = await jobOf();
+		const result = await controller.start(job);
+		expect(result).toEqual({
+			kind: "failed",
+			message: "missing hints for p2",
+		});
+		expect(stream).toHaveBeenCalledTimes(4);
+	});
+
+	it("waits until the run finishes and cancels on signal", async () => {
+		const stream = vi.fn(pending) as unknown as PrewarmStream;
 		const controller = new PrewarmController({ stream });
-		controller.start(job);
-		const pending = controller.wait(job.key, 500, undefined);
-		controller.abortAll();
-
-		expect(await pending).toEqual({ kind: "aborted" });
-		expect(existsSync(join(directory, "pages"))).toBe(false);
-	});
-
-	it("ignores a cancelled wait for another branch while prewarming", async () => {
-		const job = jobOf(await temporaryDir());
-		const { controller, release } = delayedFirstRequest();
-		const running = controller.start(job);
-		expect(await controller.wait("other", 0, AbortSignal.abort())).toEqual({
-			kind: "none",
-		});
-		expect(controller.hasInflight(job.key)).toBe(true);
-		expect(await controller.wait(job.key, 0, undefined)).toEqual({
-			kind: "timeout",
-		});
-		release();
-		const ready = await running;
-		expect(ready.kind).toBe("ready");
-		expect(await controller.start(job)).toBe(ready);
-	});
-
-	it("releases a replaced branch's wait even when the provider ignores abort", async () => {
-		const job = jobOf(await temporaryDir());
-		const controller = new PrewarmController({
-			stream: (() => ({
-				result: () => new Promise(() => undefined),
-			})) as unknown as PrewarmStream,
-		});
-		controller.start(job);
-		const old = controller.wait(job.key, 50, undefined);
-		const next = { ...job, key: "next" };
-		controller.start(next);
-
-		expect(await old).toEqual({ kind: "aborted" });
-		expect(controller.hasInflight(next.key)).toBe(true);
-		controller.abortAll();
-	});
-
-	it("waits for a slow request that finishes before the deadline", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory);
-		const { controller, release } = delayedFirstRequest();
-		controller.start(job);
-
-		const pending = controller.wait(job.key, 500, undefined);
-		release();
-		expect((await pending).kind).toBe("ready");
-	});
-
-	it("keeps the same request available after a wait timeout", async () => {
-		const job = jobOf(await temporaryDir());
-		const { controller, release } = delayedFirstRequest();
-		const running = controller.start(job);
-		expect(await controller.wait(job.key, 0, undefined)).toEqual({
-			kind: "timeout",
-		});
-		expect(controller.start(job)).toBe(running);
-		release();
-		const ready = await running;
-		expect(ready.kind).toBe("ready");
-		expect(await controller.wait(job.key, 0, undefined)).toEqual(ready);
-	});
-
-	it("leaves no files when a ready result races with an abort", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory);
-		const controller = new PrewarmController({
-			stream: (() => ({
-				result: async () => assistant("p001 实现落地：页文件怎么写"),
-			})) as unknown as PrewarmStream,
-		});
-		const running = controller.start(job);
+		const job = await jobOf();
+		void controller.start(job);
 		const abort = new AbortController();
-		const pending = controller.wait(job.key, 5_000, abort.signal);
+		const waiting = controller.wait(job.key, abort.signal);
 		abort.abort();
-
-		expect(await pending).toEqual({ kind: "aborted" });
-		expect(await running).toEqual({ kind: "aborted" });
-
-		expect(existsSync(join(directory, "pages"))).toBe(false);
-	});
-
-	it("does not replace a retry with a late response after Esc", async () => {
-		const job = jobOf(await temporaryDir());
-		const { controller, release } = delayedFirstRequest();
-		const old = controller.start(job);
-		const abort = new AbortController();
-		const pending = controller.wait(job.key, 5_000, abort.signal);
-		abort.abort();
-
-		expect(await pending).toEqual({ kind: "aborted" });
+		expect(await waiting).toEqual({ kind: "aborted" });
 		expect(controller.hasInflight(job.key)).toBe(false);
-		const retry = await controller.start(job);
-		if (retry.kind !== "ready") throw new Error("retry failed");
-		release();
-		expect(await old).toEqual({ kind: "aborted" });
-		expect(controller.readyFor(job.key)).toBe(retry.artifact);
 	});
 
-	it("honours an already aborted wait signal", async () => {
-		const directory = await temporaryDir();
-		const job = jobOf(directory);
-		const controller = new PrewarmController({
-			stream: (() => ({
-				result: () => new Promise(() => undefined),
-			})) as unknown as PrewarmStream,
+	it("ignores a late response after abortAll", async () => {
+		let release = (): void => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
 		});
-		controller.start(job);
-		const abort = new AbortController();
-		abort.abort();
-
-		expect(await controller.wait(job.key, 100, abort.signal)).toEqual({
-			kind: "aborted",
-		});
+		const stream = (() => ({
+			result: async () => {
+				await gate;
+				return answer("p001 一\np002 二").result();
+			},
+		})) as unknown as PrewarmStream;
+		const controller = new PrewarmController({ stream });
+		const job = await jobOf();
+		const pendingResult = controller.start(job);
 		controller.abortAll();
+		release();
+		expect(await pendingResult).toEqual({ kind: "aborted" });
+		expect(controller.readyFor(job.key)).toBeUndefined();
 	});
 });

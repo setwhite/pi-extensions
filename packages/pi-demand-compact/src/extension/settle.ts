@@ -4,18 +4,14 @@ import type {
 	ExtensionContext,
 	TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
-import { reachedWatermark } from "../plan/index.ts";
-import type { CompactionInput } from "../prewarm/index.ts";
+import { effectiveWatermark, triggerThreshold } from "../plan/index.ts";
 import { commitArtifact } from "./artifact.ts";
-import { fromPrepared } from "./details.ts";
 import { preflight } from "./preflight.ts";
 import {
 	discardPrewarm,
-	prewarmThreshold,
-	reportPrewarm,
 	resetPrewarm,
 	triggerPrewarm,
-	waitForCoverage,
+	waitForCompaction,
 } from "./prewarm.ts";
 import { snapshot } from "./project.ts";
 import { log } from "./status.ts";
@@ -28,7 +24,6 @@ export async function settle(
 	options: WiringOptions,
 	escapeSignal?: AbortSignal,
 ): Promise<AgentBeforeSettleEventResult | undefined> {
-	reportPrewarm(state, ctx);
 	const config = state.config;
 	if (
 		!config?.watermark.enabled ||
@@ -39,6 +34,7 @@ export async function settle(
 		)
 	)
 		return undefined;
+
 	const hostSignal = ctx.signal;
 	const signal =
 		escapeSignal && hostSignal
@@ -46,60 +42,44 @@ export async function settle(
 			: (escapeSignal ?? hostSignal);
 
 	const usage = ctx.getContextUsage();
-	if (
-		usage?.tokens != null &&
-		usage.tokens < prewarmThreshold(config, usage.contextWindow)
-	)
-		return;
+	const window = usage?.contextWindow ?? ctx.model?.contextWindow;
+	if (usage?.tokens != null && window !== undefined) {
+		if (usage.tokens < triggerThreshold(config, window)) return undefined;
+	}
 	const current = snapshot(ctx, config, state, usage);
 	if (!current) return undefined;
-	if (!reachedWatermark(config, current.contextWindow, current.history)) {
-		if (
-			event.type === "turn_end" &&
-			current.history >= prewarmThreshold(config, current.contextWindow)
-		)
+
+	const watermark = effectiveWatermark(config, current.contextWindow);
+	if (current.history < watermark) {
+		if (event.type === "turn_end" && !state.closed) {
 			await triggerPrewarm(state, ctx, event, options, current);
+		}
 		return undefined;
 	}
+	if (state.closed) return undefined;
 	if (event.type === "turn_end")
 		state.turnLeaf = ctx.sessionManager.getLeafId();
-
-	let artifact: CompactionInput | undefined;
 	if (signal?.aborted) {
 		discardPrewarm(state);
-		return;
+		return undefined;
 	}
-	if (options.prepared) {
-		artifact = fromPrepared(current, options.prepared(ctx));
-	} else if (event.type === "turn_end" || state.controller || current.frozen) {
-		const result = await waitForCoverage(
-			state,
-			ctx,
-			options,
-			current,
-			signal,
-			event.type === "turn_end"
-				? event
-				: { type: event.type, canSkip: !!escapeSignal },
-		);
-		if (result.kind === "aborted" || signal?.aborted) return;
-		if (result.kind === "ready") artifact = result.artifact;
-	}
-	if (!artifact) {
-		if (!options.prepared)
-			log(ctx, config, "warn", "no prewarmed directory; skipped compaction");
-		return;
-	}
-	const checked = preflight(current, artifact);
+
+	const result = await waitForCompaction(state, ctx, options, current, signal, {
+		manual: false,
+		messages: event.type === "turn_end" ? event.context.llmMessages : undefined,
+	});
+	if (result.kind === "aborted" || signal?.aborted) return undefined;
+	if (result.kind !== "ready") return undefined;
+
+	const checked = preflight(current, result.artifact);
 	if (checked.kind !== "ready") {
 		if (checked.kind === "skip")
 			log(ctx, config, "warn", `${checked.message}; skipped compaction`);
-		return;
+		return undefined;
 	}
 	const compaction = await commitArtifact(state, ctx, checked);
 	if (!compaction || signal?.aborted || state.config !== config)
 		return undefined;
-	// 宿主保存边界草稿时不发 session_compact。
 	state.projectionCache = undefined;
 	resetPrewarm(state);
 	return {

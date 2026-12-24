@@ -1,52 +1,17 @@
-import type {
-	ExtensionContext,
-	ProjectedSessionEntry,
-} from "@earendil-works/pi-coding-agent";
+import type { ProjectedSessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import type { DirectoryGroup, PageRef } from "../directory/index.ts";
 import type { PlanEntry } from "../plan/index.ts";
-import type {
-	PrewarmCommit,
-	PrewarmController,
-	PrewarmOptions,
-	PrewarmResult,
-	Usage,
-} from "../prewarm/index.ts";
+import type { PrewarmController, PrewarmOptions } from "../prewarm/index.ts";
 
 export const KIND = "pi-demand-compact";
 export const VERSION = 2;
 
 export type AgentMessage = ProjectedSessionEntry["messages"][number];
 
-/** 仅用于 createWiring 的固定产物注入，保持已有调用方的字段约定。 */
-export type PreparedCompaction = {
-	/** 页清单覆盖到的全部页（含旧页）；详情合并时按路径去重。 */
-	readonly pages: readonly PageRef[];
-	/** 新组；旧组由接线层从 details 里续上。 */
-	readonly groups: readonly DirectoryGroup[];
-	/** 预热已经拼好的最终摘要（含搬运指针）；缺省时接线层走旧行继承。 */
-	readonly summary?: string;
-	/** 最终留在目录里的组；搬运后只含未搬走的部分。 */
-	readonly detailsGroups?: readonly DirectoryGroup[];
-	/** 本轮待提交的冷页覆盖到的最后一条原文序号（1 基）。 */
-	readonly coveredTo?: number;
-	readonly indexRef?: string;
-	/** 模型成功后才提交；等待被打断时不落盘。 */
-	readonly commit?: PrewarmCommit;
-	readonly usage?: {
-		readonly provider: string;
-		readonly model: string;
-		readonly usage: Usage;
-		readonly note?: string;
-	};
-};
-
 export type WiringOptions = {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly configPath?: string;
-	/** 预热结果来源；测试可注入固定产物，注入后不启动后台预热。 */
-	readonly prepared?: (ctx: ExtensionContext) => PreparedCompaction | undefined;
-	/** 预热依赖的测试替身；正常运行时留空。 */
+	/** 测试可注入模型流与退避等待；正常运行时留空。 */
 	readonly prewarm?: Partial<PrewarmOptions>;
 };
 
@@ -71,20 +36,19 @@ export type ProjectionCache = {
 export type State = {
 	/** undefined 尚未加载，null 表示本会话已报告配置错误。 */
 	config?: Config | null;
-	/** 同一压缩周期只允许一次预热。即使旧页因编辑、超时或写入失败失效，也保留切点。 */
+	/** 当前会话 ID；变化时视为新会话并恢复自动压缩。 */
+	sessionId?: string;
+	/** 本会话自动压缩已关闭（Esc、超时或重试耗尽）。新会话恢复。 */
+	closed?: boolean;
+	/** 当前周期的后台压缩尝试；同一周期只触发一次。 */
 	attempt?: {
 		readonly cycle: string;
-		readonly firstKeptEntryId: string;
-		usage?: Usage;
+		readonly key: string;
+		readonly cutIndex: number;
 	};
 	controller?: PrewarmController;
-	prewarmReport?:
-		| Pick<PrewarmResult, "stats" | "usage">
-		| { readonly message: string };
 	projectionCache?: ProjectionCache;
-	/** 后台完成的页数留到下一个 turn_end 提示。 */
-	readyNotice?: number;
-	/** 本轮到线时的叶子。确认草稿落盘，并避免收尾再等同一次预热。 */
+	/** 本轮到线时的叶子，避免收尾重复提交同一份草稿。 */
 	turnLeaf?: string | null;
 };
 

@@ -62,7 +62,7 @@ export function buildConfig(input: unknown, faults: Fault[]): Config {
 
 	const prewarm = root.group("prewarm");
 	prewarm.unknown(["leadTokens", "retries", "backoffMs", "waitMs"]);
-	// Validate legacy keys, but never retry a prewarm.
+	// Validate legacy keys; retry policy is fixed in the controller.
 	prewarm.integer("retries", 0, 0);
 	prewarm.integer("backoffMs", 0, 0);
 

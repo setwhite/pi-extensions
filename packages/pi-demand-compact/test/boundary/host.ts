@@ -6,7 +6,6 @@ import {
 	type ExtensionContext,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import type { PreparedCompaction } from "../../src/index.ts";
 import type { PrewarmStream } from "../../src/prewarm/index.ts";
 import { temporaryDir } from "../temporary-dir.ts";
 
@@ -130,6 +129,7 @@ export interface Host {
 	progress: string[];
 	usage: ContextUsage;
 	fire(event: string, payload?: Record<string, unknown>): Promise<unknown[]>;
+	fireInput(data: string): void;
 }
 
 type HostOptions = {
@@ -153,6 +153,7 @@ export function hostOf(
 	const records: Host["records"] = [];
 	const notifications: Host["notifications"] = [];
 	const progress: string[] = [];
+	const inputHandlers = new Set<(data: string) => unknown>();
 	const api = {
 		on(event: string, handler: Handler) {
 			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
@@ -172,7 +173,12 @@ export function hostOf(
 					progress.push(message);
 				else notifications.push({ message, type });
 			},
-			onTerminalInput: () => () => {},
+			onTerminalInput(handler: (data: string) => unknown) {
+				inputHandlers.add(handler);
+				return () => {
+					inputHandlers.delete(handler);
+				};
+			},
 			setStatus() {
 				throw new Error("Compact must not write to the footer");
 			},
@@ -198,6 +204,9 @@ export function hostOf(
 			}
 			return results;
 		},
+		fireInput(data: string) {
+			for (const handler of [...inputHandlers]) handler(data);
+		},
 	};
 }
 
@@ -213,7 +222,8 @@ export async function setup(
 			backoffMs?: number;
 			waitMs?: number;
 		};
-		index?: { budgetTokens?: number };
+		index?: { budgetTokens?: number; memoryTokens?: number };
+		watermark?: number;
 		tools?: Record<string, unknown>;
 		ui?: { notices?: boolean };
 	} = {},
@@ -229,7 +239,7 @@ export async function setup(
 	await writeFile(
 		configPath,
 		JSON.stringify({
-			watermark: { tokens: 1_000, reserveTokens: 0 },
+			watermark: { tokens: options.watermark ?? 1_000, reserveTokens: 0 },
 			hotZone: { tokens: options.hotZone ?? 800 },
 			pages: {
 				dir: pagesDir,
@@ -250,30 +260,4 @@ export async function setup(
 	const manager = SessionManager.create("/work", join(dir, "sessions"));
 	const host = hostOf(manager, options);
 	return { manager, host, configPath, pagesDir };
-}
-
-export function prepared(
-	pagesDir: string,
-	overrides: Partial<PreparedCompaction> = {},
-): PreparedCompaction {
-	const page = {
-		number: 1,
-		from: 1,
-		to: 2,
-		task: "实现落地",
-		path: join(pagesDir, "p001-t1-2-abcd1234.md"),
-	};
-	return {
-		pages: [page],
-		groups: [
-			{
-				from: 1,
-				to: 1,
-				topic: "实现落地",
-				pointers: [{ when: "页文件怎么写", path: page.path }],
-			},
-		],
-		usage: { provider: "fake", model: "model", usage: USAGE, note: "prewarm" },
-		...overrides,
-	};
 }

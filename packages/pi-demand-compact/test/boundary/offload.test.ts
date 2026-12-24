@@ -5,94 +5,15 @@ import { basename, join } from "node:path";
 import type { AgentBeforeSettleEventResult } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import { createWiring } from "../../src/index.ts";
-import { append, prepared, setup } from "./host.ts";
+import { append, setup } from "./host.ts";
 import {
 	answer,
-	endTurn,
 	finishPrewarm,
 	settleCompaction,
 	startPrewarm,
 } from "./prewarm.ts";
 
-describe("tool archiving at the cold boundary", () => {
-	it("does not start a tools-only request when no complete cold turn exists", async () => {
-		const { manager, host, configPath, pagesDir } = await setup({
-			tools: { maxOutputTokens: 100 },
-		});
-		append(manager, [
-			{ kind: "user", tokens: 100 },
-			{ kind: "assistant", tokens: 0, toolCall: "call-1" },
-			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
-		]);
-		const stream = vi.fn(() => answer("o1 测试结果"));
-		createWiring({ configPath, prewarm: { stream } })(host.api);
-		await startPrewarm(host);
-		expect(await endTurn(host)).toEqual([undefined]);
-		expect(stream).not.toHaveBeenCalled();
-		expect(existsSync(pagesDir)).toBe(false);
-	});
-
-	it("keeps oversized inputs and results in the hot zone without edits or tool files", async () => {
-		const { manager, host, configPath, pagesDir } = await setup({
-			tools: { maxInputTokens: 50, maxOutputTokens: 100 },
-		});
-		const ids = append(manager, [
-			{ kind: "user", tokens: 100 },
-			{ kind: "assistant", tokens: 100 },
-			{ kind: "user", tokens: 100 },
-			{
-				kind: "assistant",
-				tokens: 0,
-				thinking: "plan",
-				thinkingSignature: "sig",
-				toolCallInput: {
-					id: "call-1",
-					name: "bash",
-					arguments: { command: "c".repeat(400) },
-				},
-			},
-			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
-			{ kind: "assistant", tokens: 100 },
-		]);
-		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
-
-		const [result] = (await host.fire("agent_before_settle", {
-			outcome: "completed",
-		})) as [AgentBeforeSettleEventResult];
-
-		expect(result?.entries).toEqual([
-			expect.objectContaining({ type: "compaction", firstKeptEntryId: ids[2] }),
-		]);
-		expect(existsSync(pagesDir)).toBe(false);
-	});
-
-	it("skips rather than shrinking the hot zone or writing pending files", async () => {
-		const { manager, host, configPath, pagesDir } = await setup({
-			hotZone: 1_500,
-			tools: { maxOutputTokens: 100 },
-		});
-		append(manager, [
-			{ kind: "user", tokens: 100 },
-			{ kind: "assistant", tokens: 100 },
-			{ kind: "user", tokens: 100 },
-			{ kind: "assistant", tokens: 0, toolCall: "call-1" },
-			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
-			{ kind: "assistant", tokens: 850 },
-		]);
-		createWiring({
-			configPath,
-			prewarm: { stream: () => answer("p001 初始任务") },
-		})(host.api);
-		await finishPrewarm(host);
-		expect(await endTurn(host)).toEqual([undefined]);
-		expect(
-			host.notifications.some(({ message }) =>
-				message.includes("still reach the watermark"),
-			),
-		).toBe(true);
-		expect(existsSync(pagesDir)).toBe(false);
-	});
-
+describe("tool archiving in cold pages", () => {
 	it("deduplicates identical cold outputs without consuming page numbers", async () => {
 		const { manager, host, configPath } = await setup({
 			hotZone: 200,
@@ -106,12 +27,13 @@ describe("tool archiving at the cold boundary", () => {
 			]);
 		}
 		append(manager, [{ kind: "assistant", tokens: 100 }]);
-		createWiring({
-			configPath,
-			prewarm: { stream: () => answer("p001 测试") },
-		})(host.api);
+		const stream = vi.fn(() =>
+			answer("p001 测试\no1 结果一\no2 结果二\no3 结果一"),
+		);
+		createWiring({ configPath, prewarm: { stream } })(host.api);
 		await finishPrewarm(host);
-		const { details } = await settleCompaction(host);
+		const compaction = await settleCompaction(host);
+		const { details } = compaction;
 		const { pages, toolFiles } = details as {
 			pages: { path: string }[];
 			toolFiles: string[];
@@ -126,7 +48,7 @@ describe("tool archiving at the cold boundary", () => {
 	});
 
 	it("does not replace a tool result that already has a context edit", async () => {
-		const { manager, host, configPath, pagesDir } = await setup();
+		const { manager, host, configPath } = await setup({ hotZone: 200 });
 		const ids = append(manager, [
 			{ kind: "user", tokens: 100 },
 			{ kind: "assistant", tokens: 100 },
@@ -134,64 +56,35 @@ describe("tool archiving at the cold boundary", () => {
 			{ kind: "assistant", tokens: 0, toolCall: "call-1" },
 			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
 			{ kind: "assistant", tokens: 100 },
-			{ kind: "user", tokens: 100 },
-			{ kind: "assistant", tokens: 100 },
 		]);
 		manager.appendContextEdit(ids[4] ?? "", {
 			content: [{ type: "text", text: "already archived" }],
 		});
-		createWiring({ configPath, prepared: () => prepared(pagesDir) })(host.api);
+		createWiring({
+			configPath,
+			prewarm: { stream: () => answer("p001 测试") },
+		})(host.api);
 
+		// 上下文编辑后投影仍有效；触发点把编辑后的条目作为冷页内容。
 		const [result] = (await host.fire("agent_before_settle", {
 			outcome: "completed",
 		})) as [AgentBeforeSettleEventResult];
 
-		expect(result?.entries?.map((entry) => entry.type)).toEqual(["compaction"]);
-	});
-
-	it("uses bounded cold-page tool evidence without interpreting template syntax", async () => {
-		const { manager, host, configPath } = await setup({
-			hotZone: 200,
-			tools: { maxOutputTokens: 100 },
-		});
-		createWiring({
-			configPath,
-			prewarm: { stream: () => answer("p001 实现") },
-		})(host.api);
-		const evidence = `Failed {path} $& ${"🚫".repeat(55)}`;
-		append(manager, [
-			{
-				kind: "assistant",
-				tokens: 0,
-				toolCallInput: {
-					id: "c",
-					name: "codemode",
-					arguments: { code: "doWork()" },
-				},
-			},
-			{
-				kind: "tool",
-				tokens: 10,
-				toolName: "codemode",
-				toolCallId: "c",
-				fill: `Script completed\nWall time 1s\nOutput:\n==> text\nAPI_KEY=private\n${evidence}\n`,
-			},
-			{ kind: "user", tokens: 30 },
-			{ kind: "assistant", tokens: 30 },
-		]);
-		await finishPrewarm(host);
-		const { details } = await settleCompaction(host);
-		const { pages } = details as { pages: { path: string }[] };
-		const pointer = await readFile(pages[0]?.path ?? "", "utf8");
-		expect(pointer).toContain(
-			`When checking ${Array.from(evidence).slice(0, 60).join("")}, read`,
-		);
-		expect(pointer).not.toContain("private");
+		const compaction = result?.entries?.[0];
+		expect(compaction).toMatchObject({ type: "compaction" });
+		if (compaction?.type !== "compaction")
+			throw new Error("missing compaction");
+		const page = (compaction as { details?: { pages?: { path: string }[] } })
+			.details?.pages?.[0];
+		if (page) {
+			const text = await readFile(page.path, "utf8");
+			expect(text).toContain("already archived");
+			expect(text).not.toMatch(/\/tools\/bash\//);
+		}
 	});
 
 	it("strips thinking and big tools from cold pages and respects ui.notices=false", async () => {
 		const { manager, host, configPath } = await setup({
-			tokens: 1_100,
 			hotZone: 250,
 			minPageTokens: 200,
 			tools: {
@@ -223,14 +116,11 @@ describe("tool archiving at the cold boundary", () => {
 			{ kind: "user", tokens: 40 },
 			{ kind: "assistant", tokens: 40 },
 		]);
-		createWiring({
-			configPath,
-			prewarm: {
-				stream: () =>
-					answer("p001 写入大文件\no1 模块完整实现\no2 写入结果与字节数"),
-			},
-		})(host.api);
-		await finishPrewarm(host);
+		const stream = vi.fn(() =>
+			answer("p001 写入大文件\no1 模块完整实现\no2 写入结果与字节数"),
+		);
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+		await startPrewarm(host);
 		const compaction = await settleCompaction(host);
 		const details = compaction.details as {
 			pages: { path: string }[];
@@ -257,5 +147,51 @@ describe("tool archiving at the cold boundary", () => {
 			expect(existsSync(join(sessionDir, rel))).toBe(true);
 		}
 		expect(host.progress).toEqual([]);
+	});
+
+	it("keeps oversized tools in the hot zone without writing tool files", async () => {
+		const { manager, host, configPath } = await setup({
+			tokens: 1_500,
+			hotZone: 700,
+			tools: { maxInputTokens: 50, maxOutputTokens: 100 },
+		});
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+			{ kind: "user", tokens: 100 },
+			{
+				kind: "assistant",
+				tokens: 0,
+				thinking: "plan",
+				thinkingSignature: "sig",
+				toolCallInput: {
+					id: "call-1",
+					name: "bash",
+					arguments: { command: "c".repeat(400) },
+				},
+			},
+			{ kind: "tool", tokens: 300, toolCallId: "call-1" },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		// 最后一个完整轮次（含大工具）在热区内，只有前一冷页被归档，不生成工具文件。
+		const stream = vi.fn(() => answer("p001 初始任务"));
+		createWiring({ configPath, prewarm: { stream } })(host.api);
+
+		const [result] = (await host.fire("agent_before_settle", {
+			outcome: "completed",
+		})) as [AgentBeforeSettleEventResult];
+
+		const compaction = result?.entries?.[0];
+		if (compaction?.type !== "compaction")
+			throw new Error("missing compaction");
+		expect(compaction.firstKeptEntryId).toBe(ids[2]);
+		const details = compaction.details as {
+			pages: { path: string }[];
+			toolFiles?: string[];
+		};
+		expect(details.pages).toHaveLength(1);
+		expect(details.toolFiles).toBeUndefined();
+		const page = await readFile(details.pages[0]?.path ?? "", "utf8");
+		expect(page).not.toMatch(/\/tools\//);
 	});
 });

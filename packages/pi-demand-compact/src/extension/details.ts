@@ -1,19 +1,11 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { LEGACY_NAME } from "../config/index.ts";
-import {
-	type DirectoryGroup,
-	inheritSummary,
-	type PageRef,
-} from "../directory/index.ts";
+import type { DirectoryGroup, PageRef } from "../directory/index.ts";
 import { pageNamesIn, toolRelPathsIn } from "../pages/index.ts";
-import type {
-	CompactionInput,
-	DirectorySnapshot,
-	PreviousDirectory,
-} from "../prewarm/index.ts";
-import { contentText, type Snapshot } from "./project.ts";
+import type { DirectorySnapshot, PreviousDirectory } from "../prewarm/index.ts";
+import { contentText } from "./project.ts";
 import { isRecord } from "./text.ts";
-import { KIND, type PreparedCompaction, VERSION } from "./types.ts";
+import { KIND, VERSION } from "./types.ts";
 
 export function ownDetails(details: unknown) {
 	return isRecord(details) &&
@@ -106,28 +98,6 @@ export function prewarmDirectory(
 		foreignSummary: previous.ours
 			? retainedForeignSummary(branch, previous.summary)
 			: undefined,
-	};
-}
-
-/** 兼容固定产物只传新增组的调用方式；真实预热不走这条路径。 */
-export function fromPrepared(
-	{ branch, config }: Snapshot,
-	input: PreparedCompaction | undefined,
-): CompactionInput | undefined {
-	if (!input?.pages.length || !input.groups.length) return undefined;
-	const previous = previousDirectory(branch);
-	const summary =
-		input.summary ?? inheritSummary(previous, input.groups, config.prompt);
-	return {
-		directory: {
-			summary,
-			pages: uniquePages([...previous.pages, ...input.pages]),
-			groups: input.detailsGroups ?? [...previous.groups, ...input.groups],
-			indexRef: input.indexRef ?? previous.indexRef,
-		},
-		commit: input.commit,
-		coveredTo: input.coveredTo,
-		usage: input.usage?.usage,
 	};
 }
 

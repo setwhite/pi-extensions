@@ -51,6 +51,8 @@ export type DirectorySnapshot = {
 };
 
 export type CompactionInput = {
+	/** 触发点冻结的冷区条数；提交时热区从这里开始。 */
+	readonly cutIndex: number;
 	readonly directory: DirectorySnapshot;
 	readonly commit?: PrewarmCommit;
 	/** 本轮待提交的冷页覆盖到的最后一条原文序号（1 基）。 */
@@ -91,6 +93,9 @@ export type PreviousDirectory = DirectorySnapshot & {
 export type PrewarmJob = {
 	/** 同一压缩周期内的投影版本；上下文编辑后不可复用。 */
 	readonly key: string;
+	readonly cycle: string;
+	/** 触发点冻结的冷区条数；提交时热区从这里开始。 */
+	readonly cutIndex: number;
 	readonly messages: readonly Message[];
 	readonly model: Parameters<Stream>[0];
 	readonly sessionId: string;
@@ -117,16 +122,26 @@ export type PrewarmOutcome =
 	| { readonly kind: "failed"; readonly message: string }
 	| { readonly kind: "aborted" };
 
-export type PrewarmWait =
-	| PrewarmOutcome
-	| { readonly kind: "timeout" }
-	| { readonly kind: "none" };
+export type PrewarmWait = PrewarmOutcome | { readonly kind: "none" };
 
 export type PrewarmStream = Stream;
+
+export type PrewarmRetry = {
+	readonly attempt: number;
+	readonly retries: number;
+	readonly delayMs: number;
+	readonly reason: string;
+};
+
+export type PrewarmHooks = {
+	readonly onRetry?: (retry: PrewarmRetry) => void;
+};
 
 export type PrewarmOptions = {
 	readonly stream: PrewarmStream;
 	readonly now?: () => number;
+	/** 测试可注入退避等待；运行时默认 setTimeout，可被取消。 */
+	readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 
 export type IndexFile = {

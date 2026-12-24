@@ -87,7 +87,8 @@ export function uncoveredEntries(
 		.filter(
 			(entry) =>
 				entry.rawIndex >= coveredTo &&
-				branch[entry.rawIndex]?.type !== "compaction",
+				branch[entry.rawIndex]?.type !== "compaction" &&
+				branch[entry.rawIndex]?.type !== "context_edit",
 		);
 }
 

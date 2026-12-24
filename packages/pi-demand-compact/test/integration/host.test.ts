@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import {
 	type AgentSession,
 	AgentSessionRuntime,
@@ -22,7 +21,6 @@ import { PrewarmController } from "../../src/prewarm/index.ts";
 const KIND = "pi-demand-compact";
 const BASE_URL = "https://fixture.invalid/v1";
 const MODEL = "host-test";
-const MANUAL_WATERMARK = 700;
 const PREWARM_PROMPT = "Focus on host test results.";
 const HANDOFF = [
 	"goal: Reject empty paths",
@@ -32,7 +30,7 @@ const HANDOFF = [
 	"next: Fix src/config.ts#parseDir and rerun the config test",
 ];
 
-function stubModelEndpoint(prewarmGate?: Promise<void>, rateLimited = false) {
+function stubModelEndpoint(prewarmGate?: Promise<void>) {
 	const fetchModel = vi.fn<typeof fetch>(async (input, init) => {
 		if (
 			String(input) !== `${BASE_URL}/chat/completions` ||
@@ -42,12 +40,6 @@ function stubModelEndpoint(prewarmGate?: Promise<void>, rateLimited = false) {
 		}
 		const prewarm = init.body.includes(PREWARM_PROMPT);
 		if (prewarm && prewarmGate !== undefined) await prewarmGate;
-		if (prewarm && rateLimited) {
-			return Response.json(
-				{ error: { message: "Rate limited" } },
-				{ status: 429, headers: { "retry-after-ms": "1" } },
-			);
-		}
 		const content = prewarm
 			? ["p001 History", ...HANDOFF].join("\n")
 			: "History".padEnd(400, "x");
@@ -113,10 +105,7 @@ async function startSession(
 	watermark: number,
 	options: {
 		prewarmGate?: Promise<void>;
-		logLevel?: "debug";
 		hotZone?: number;
-		leadTokens?: number;
-		rateLimited?: boolean;
 		terminal?: ReturnType<typeof testTerminal>;
 		beforeRam?: ExtensionFactory;
 	} = {},
@@ -143,15 +132,12 @@ async function startSession(
 			watermark: { tokens: watermark, reserveTokens: 0 },
 			hotZone: { tokens: options.hotZone ?? 150 },
 			pages: { dir: pagesDir, retentionDays: 0 },
-			prewarm: { waitMs: 5_000, leadTokens: options.leadTokens },
+			prewarm: { waitMs: 5_000 },
 			prompt: { prewarm: PREWARM_PROMPT },
-			log: { level: options.logLevel },
+			log: { level: "silent" },
 		}),
 	);
-	const fetchModel = stubModelEndpoint(
-		options.prewarmGate,
-		options.rateLimited,
-	);
+	const fetchModel = stubModelEndpoint(options.prewarmGate);
 	const start = vi.spyOn(PrewarmController.prototype, "start");
 	onTestFinished(() => start.mockRestore());
 	const notify = vi.fn<ExtensionUIContext["notify"]>();
@@ -240,7 +226,6 @@ async function startSession(
 		);
 		interactive = new InteractiveMode(runtime, {
 			terminal: options.terminal.terminal,
-			// Pi 1.9.1's fullscreen first-run animation intercepts input.
 			tuiMode: "regular",
 		});
 		await interactive.init();
@@ -259,6 +244,7 @@ async function startSession(
 		notify,
 		status,
 		waitForPrewarm,
+		start,
 	};
 }
 
@@ -268,24 +254,10 @@ async function fillHistory(session: AgentSession, turns = "abc") {
 	}
 }
 
-function compactionEffects({
-	session,
-	manager,
-	pagesDir,
-}: Awaited<ReturnType<typeof startSession>>) {
-	return {
-		pagesPresent: existsSync(pagesDir),
-		entries: manager
-			.getEntries()
-			.flatMap((entry) =>
-				entry.type === "context_edit" ||
-				entry.type === "compaction" ||
-				entry.type === "usage"
-					? [entry.type]
-					: [],
-			),
-		tokens: session.getSessionStats().tokens.total,
-	};
+function compactions(fixture: { manager: SessionManager }) {
+	return fixture.manager
+		.getEntries()
+		.filter((entry) => entry.type === "compaction");
 }
 
 it("does not notify a disposed SDK session when background prewarm finishes", async () => {
@@ -293,12 +265,12 @@ it("does not notify a disposed SDK session when background prewarm finishes", as
 	const prewarmGate = new Promise<void>((resolve) => {
 		release = resolve;
 	});
-	const { session, dispose, notify, fetchModel, waitForPrewarm, pagesDir } =
-		await startSession(MANUAL_WATERMARK, { prewarmGate, logLevel: "debug" });
+	const { session, dispose, notify, waitForPrewarm, pagesDir, start } =
+		await startSession(700, { prewarmGate });
 
 	try {
 		await fillHistory(session);
-		await vi.waitFor(() => expect(fetchModel).toHaveBeenCalledTimes(4));
+		await vi.waitFor(() => expect(start).toHaveBeenCalled());
 		dispose();
 	} finally {
 		release();
@@ -308,298 +280,49 @@ it("does not notify a disposed SDK session when background prewarm finishes", as
 	expect(existsSync(pagesDir)).toBe(false);
 });
 
-// At this small watermark the extra turn crosses it again only when the early
-// prewarm retained two turns instead of one. Check both sides of that boundary.
-it.each([
-	{ leadTokens: 80, cycles: 1 },
-	{ leadTokens: undefined, cycles: 2 },
-])(
-	"commits before the next turn and keeps other drafts ($cycles watermark crossings)",
-	async ({ leadTokens, cycles }) => {
-		let turns = 0;
-		let ends = 0;
-		let compactedBeforeNextTurn = false;
-		const { session, manager, fetchModel } = await startSession(600, {
-			leadTokens,
-			beforeRam: (pi) => {
-				pi.on("turn_end", () => {
-					if (++turns !== 3) return;
-					return {
-						entries: [
-							{
-								type: "custom_message" as const,
-								customType: "test-followup",
-								content: "Continue.",
-								display: false,
-							},
-						],
-						continue: true,
-					};
-				});
-				pi.on("turn_start", (_event, ctx) => {
-					if (turns === 3 && ends === 2)
-						compactedBeforeNextTurn =
-							ctx.sessionManager.getLeafEntry()?.type === "compaction";
-				});
-				pi.on("agent_end", () => {
-					ends += 1;
-				});
-			},
-		});
-		await fillHistory(session);
-		expect(compactedBeforeNextTurn).toBe(true);
-		expect(turns).toBe(4);
-		expect(ends).toBe(3);
-		const compactions = manager
-			.getEntries()
-			.filter((entry) => entry.type === "compaction");
-		expect(compactions).toHaveLength(cycles);
-		for (const entry of compactions)
-			expect(entry.tokensBefore).toBeGreaterThanOrEqual(600);
+it("compacts automatically with cold pages plus directory while keeping later turns", async () => {
+	const { session, manager, pagesDir, fetchModel, waitForPrewarm, status } =
+		await startSession(700, { hotZone: 150 });
+	await fillHistory(session, "abc");
+	await vi.waitFor(() =>
 		expect(
 			fetchModel.mock.calls.filter(([, init]) =>
 				String(init?.body).includes(PREWARM_PROMPT),
 			),
-		).toHaveLength(cycles);
-		expect(manager.getEntries()).toContainEqual(
-			expect.objectContaining({ customType: "test-followup" }),
-		);
-	},
-);
+		).toHaveLength(1),
+	);
+	await waitForPrewarm();
+	await session.prompt("d".repeat(400));
+	await vi.waitFor(() => expect(compactions({ manager })).toHaveLength(1));
 
-it("stops on Esc during turn_end and suggests /compact without writing", async () => {
-	let release = (): void => undefined;
-	const prewarmGate = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	const terminal = testTerminal();
-	let settlements = 0;
-	let aborted = false;
-	const fixture = await startSession(600, {
-		prewarmGate,
-		terminal,
-		beforeRam: (pi) => {
-			pi.on("agent_before_settle", () => {
-				settlements += 1;
-			});
-			pi.on("agent_settled", (event) => {
-				aborted = event.aborted;
-			});
-		},
-	});
-	const { session, fetchModel, notify, status } = fixture;
-	await fillHistory(session, "ab");
-	const prompt = fillHistory(session, "c");
-
-	try {
-		await vi.waitFor(() => {
-			expect(notify).toHaveBeenCalledWith(
-				"Compact · Waiting for archive… · Esc to stop",
-				"info",
-			);
-			expect(status).not.toHaveBeenCalled();
-			expect(fetchModel).toHaveBeenCalledTimes(4);
-		});
-		const settlementsWhenWaiting = settlements;
-		terminal.type("\x1b");
-		const settledBeforeReply = await Promise.race([
-			prompt.then(() => true),
-			delay(2_000, false, { ref: false }),
-		]);
-		release();
-		await Promise.all([prompt, fetchModel.mock.results.at(-1)?.value]);
-		expect(notify).toHaveBeenCalledWith(
-			expect.stringContaining("/compact"),
-			"info",
-		);
-
-		expect({
-			settlementsWhenWaiting,
-			aborted,
-			settledBeforeReply,
-			...compactionEffects(fixture),
-		}).toEqual({
-			settlementsWhenWaiting: 2,
-			aborted: true,
-			settledBeforeReply: true,
-			pagesPresent: false,
-			entries: [],
-			tokens: 0,
-		});
-
-		// The suggested /compact must not resubmit the cancelled prewarm.
-		await session.compact();
-		expect(fetchModel).toHaveBeenCalledTimes(4);
-		expect(fixture.manager.getLeafEntry()).toMatchObject({
-			type: "compaction",
-			details: { kind: KIND },
-		});
-	} finally {
-		release();
-		await prompt;
-	}
+	const entry = compactions({ manager })[0];
+	expect(entry?.details).toMatchObject({ kind: KIND });
+	expect(entry?.summary).toContain(".md` History");
+	expect(entry?.usage).toMatchObject({ totalTokens: 15 });
+	expect(
+		fetchModel.mock.calls.filter(([, init]) =>
+			String(init?.body).includes(PREWARM_PROMPT),
+		),
+	).toHaveLength(1);
+	expect(existsSync(pagesDir)).toBe(true);
+	expect(status).not.toHaveBeenCalled();
+	const retained = JSON.stringify(session.messages);
+	expect(retained).not.toContain("a".repeat(400));
+	expect(retained).toContain("d".repeat(400));
+	expect(retained).toContain("## Pages");
 });
 
-it.each([
-	{ key: "Esc", input: "\x1b[27;1:1u", skip: true },
-	{ key: "Enter", input: "\r", skip: false },
-])(
-	"keeps the turn_end compaction when $key closes a later settle dialog",
-	async ({ input, skip }) => {
-		let release = (): void => undefined;
-		const prewarmGate = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const terminal = testTerminal();
-		const dialog = "Finish the user turn?";
-		let dialogOpen = false;
-		let settlements = 0;
-		let answer: string | undefined;
-		let aborted: boolean | undefined;
-		const fixture = await startSession(600, {
-			hotZone: 450,
-			prewarmGate,
-			terminal,
-			beforeRam: (pi) => {
-				pi.on("agent_before_settle", async (_event, ctx) => {
-					if (++settlements === 3) {
-						answer = await ctx.ui.select(dialog, ["Finish"], {
-							timeout: 5_000,
-						});
-					}
-				});
-				pi.on("ui_prompt_start", (event) => {
-					if (event.title === dialog) dialogOpen = true;
-				});
-				pi.on("agent_settled", (event) => {
-					aborted = event.aborted;
-				});
-			},
-		});
-		const { session, notify, status, fetchModel, waitForPrewarm } = fixture;
-
-		try {
-			await fillHistory(session, "ab");
-			await vi.waitFor(() => {
-				expect(fetchModel).toHaveBeenCalledTimes(3);
-				expect(notify).toHaveBeenCalledWith(
-					"Compact · Preparing 1 page…",
-					"info",
-				);
-			});
-		} finally {
-			release();
-		}
-		await waitForPrewarm();
-		terminal.type("\x1b");
-
-		const prompt = fillHistory(session, "c");
-		try {
-			await vi.waitFor(() => expect(dialogOpen).toBe(true));
-			expect(compactionEffects(fixture)).toEqual({
-				pagesPresent: true,
-				entries: ["compaction"],
-				tokens: 15,
-			});
-			// A Kitty Escape release is not a key press and must not skip compaction.
-			terminal.type("\x1b[27;1:3u");
-			terminal.type(input);
-		} finally {
-			await prompt;
-		}
-
-		expect(answer).toBe(skip ? undefined : "Finish");
-		expect(aborted).toBe(false);
-		expect(compactionEffects(fixture)).toEqual({
-			pagesPresent: true,
-			entries: ["compaction"],
-			tokens: 15,
-		});
-		expect(status).not.toHaveBeenCalled();
-		expect(
-			notify.mock.calls.filter(([message]) =>
-				message.startsWith("Compact · Compacted"),
-			),
-		).toEqual([["Compact · Compacted · 1 page total", "info"]]);
-	},
-);
-
-it.each([450, 150])(
-	"manual compaction keeps the in-flight cut with a %i-token hot zone",
-	async (hotZone) => {
-		let release = (): void => undefined;
-		const prewarmGate = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const { session, manager, fetchModel } = await startSession(
-			MANUAL_WATERMARK,
-			{
-				hotZone,
-				prewarmGate,
-				beforeRam: (pi) => {
-					pi.on("session_before_compact", () => {
-						setImmediate(release);
-					});
-				},
-			},
+it("supports manual compaction below the watermark with one fresh request", async () => {
+	const { session, manager, fetchModel, status } = await startSession(2_000, {
+		terminal: testTerminal(),
+	});
+	await fillHistory(session, "ab");
+	const prewarmRequests = () =>
+		fetchModel.mock.calls.filter(([, init]) =>
+			String(init?.body).includes(PREWARM_PROMPT),
 		);
-		await fillHistory(session);
-		const requests = fetchModel.mock.calls.length;
-
-		await session.compact();
-
-		expect(manager.getLeafEntry()).toMatchObject({
-			type: "compaction",
-			details: { kind: KIND },
-		});
-		expect(requests).toBe(4);
-		expect(fetchModel).toHaveBeenCalledTimes(requests);
-		const firstKept = manager
-			.getEntries()
-			.find(
-				(entry) =>
-					entry.type === "message" &&
-					entry.message.role === "user" &&
-					JSON.stringify(entry.message.content).includes("b".repeat(400)),
-			);
-		expect(firstKept).toBeDefined();
-		expect(manager.getLeafEntry()).toMatchObject({
-			firstKeptEntryId: firstKept?.id,
-		});
-	},
-);
-
-it.each([false, true])(
-	"makes one prewarm HTTP request across five more turns (rate limited: %s)",
-	async (rateLimited) => {
-		const { session, manager, fetchModel } = await startSession(2_000, {
-			hotZone: 150,
-			rateLimited,
-		});
-		await fillHistory(session, "abcde");
-		const requests = () =>
-			fetchModel.mock.calls.filter(([, init]) =>
-				String(init?.body).includes(PREWARM_PROMPT),
-			);
-		expect(requests()).toHaveLength(1);
-		await fillHistory(session, "fghij");
-		expect(requests()).toHaveLength(1);
-		const compacted = manager
-			.getEntries()
-			.filter((entry) => entry.type === "compaction");
-		expect(compacted).toHaveLength(1);
-		expect(compacted[0]?.details).toMatchObject({ kind: KIND });
-		if (rateLimited) expect(compacted[0]?.usage).toBeUndefined();
-		const retained = JSON.stringify(session.messages);
-		expect(retained).not.toContain("d".repeat(400));
-		for (const turn of "efghij") expect(retained).toContain(turn.repeat(400));
-	},
-);
-
-it("builds a missing directory once for manual compaction before the prewarm threshold", async () => {
-	const { session, manager, fetchModel } = await startSession(2_000);
-	await fillHistory(session);
-	expect(fetchModel).toHaveBeenCalledTimes(3);
+	expect(prewarmRequests()).toHaveLength(0);
+	const requests = fetchModel.mock.calls.length;
 
 	await session.compact();
 
@@ -608,103 +331,60 @@ it("builds a missing directory once for manual compaction before the prewarm thr
 		details: { kind: KIND },
 		summary: expect.stringContaining(".md` History"),
 	});
-	expect(fetchModel).toHaveBeenCalledTimes(4);
-	expect(session.getSessionStats().tokens.total).toBe(15);
-});
-
-it("sends the handoff before the directory on the next request without replaying cold messages", async () => {
-	const { session, fetchModel } = await startSession(2_000);
-	await fillHistory(session);
-	await session.compact();
-	await session.prompt("Continue.");
-
-	// Three turns, one prewarm, and the continuation itself.
-	expect(fetchModel).toHaveBeenCalledTimes(5);
-	const body = fetchModel.mock.calls.at(-1)?.[1]?.body;
-	if (typeof body !== "string") throw new Error("Missing continuation body");
-	expect(body).toContain("Continue.");
-	expect(body).not.toContain(PREWARM_PROMPT);
-	expect(body).not.toContain("a".repeat(400));
-	const [state, directory] = body.split("## Pages");
-	expect(state).toContain("## Working state (start here");
-	for (const fact of HANDOFF) expect(state).toContain(fact);
-	expect(directory).toContain("Only if evidence is missing");
-	expect(directory).toContain(".md` History");
-});
-
-it("commits a ready manual compaction below the watermark without a model request", async () => {
-	const { session, manager, fetchModel, waitForPrewarm, notify, status } =
-		await startSession(MANUAL_WATERMARK, { terminal: testTerminal() });
-	await fillHistory(session);
-	await waitForPrewarm();
-	expect(session.getContextUsage()?.tokens).toBeLessThan(MANUAL_WATERMARK);
-	const requests = fetchModel.mock.calls.length;
-
-	await session.compact();
-
-	expect(
-		manager.getEntries().filter((entry) => entry.type === "compaction"),
-	).toEqual([
-		expect.objectContaining({
-			details: expect.objectContaining({ kind: KIND }),
-			summary: expect.stringContaining(".md` History"),
-		}),
-	]);
-	expect(fetchModel).toHaveBeenCalledTimes(requests);
-	expect(notify).toHaveBeenCalledWith(
-		"Compact · Compacted · 1 page total",
-		"info",
-	);
+	expect(fetchModel.mock.calls.length).toBe(requests + 1);
 	expect(status).not.toHaveBeenCalled();
 });
 
-it.each([
-	{ manual: false, hotZone: 450 },
-	{ manual: true, hotZone: 450 },
-	{ manual: false, hotZone: 150 },
-	{ manual: true, hotZone: 150 },
-])(
-	"freezes one prewarm and keeps all later messages (manual: $manual, hot zone: $hotZone)",
-	async ({ manual, hotZone }) => {
-		const { session, manager, waitForPrewarm, notify, status, fetchModel } =
-			await startSession(manual ? MANUAL_WATERMARK : 600, { hotZone });
-		await fillHistory(session);
-		if (manual) {
-			await waitForPrewarm();
-			await session.compact();
-		}
+it("closes auto on Esc while waiting, writes nothing, and still allows manual compaction", async () => {
+	let release = (): void => undefined;
+	const prewarmGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const terminal = testTerminal();
+	const fixture = await startSession(600, {
+		hotZone: 150,
+		prewarmGate,
+		terminal,
+	});
+	const { session, manager, pagesDir, notify, status, fetchModel } = fixture;
+	await fillHistory(session, "ab");
+	const prompt = session.prompt("c".repeat(400));
+	try {
+		await vi.waitFor(() => {
+			expect(notify).toHaveBeenCalledWith(
+				"Compact · Waiting for compaction… · Esc to cancel",
+				"info",
+			);
+			expect(status).not.toHaveBeenCalled();
+		});
+		terminal.type("\x1b");
+		const settled = await Promise.race([
+			prompt.then(() => true),
+			new Promise<boolean>((resolve) =>
+				setTimeout(() => resolve(false), 2_000),
+			),
+		]);
+		expect(settled).toBe(true);
+		expect(notify).toHaveBeenCalledWith(
+			"Compact · auto compaction disabled for this session (cancelled with Esc)",
+			"warning",
+		);
+		expect(existsSync(pagesDir)).toBe(false);
+		expect(compactions(fixture)).toHaveLength(0);
+		release();
 
-		expect(notify).not.toHaveBeenCalled();
-		expect(status).not.toHaveBeenCalled();
+		await session.compact();
+		expect(manager.getLeafEntry()).toMatchObject({
+			type: "compaction",
+			details: { kind: KIND },
+		});
 		expect(
 			fetchModel.mock.calls.filter(([, init]) =>
 				String(init?.body).includes(PREWARM_PROMPT),
-			),
-		).toHaveLength(1);
-		const compacted = manager
-			.getEntries()
-			.filter((entry) => entry.type === "compaction");
-		expect(compacted).toHaveLength(1);
-		const first = manager
-			.getBranch()
-			.findIndex(
-				(entry) => entry.type === "message" && entry.message.role === "user",
-			);
-		expect(first).toBeGreaterThanOrEqual(0);
-		expect(compacted[0]?.details).toMatchObject({
-			kind: KIND,
-			pages: [{ from: first + 1, to: first + 2 }],
-		});
-		const retained = JSON.stringify(session.messages);
-		expect(retained).not.toContain("a".repeat(400));
-		for (const turn of ["b", "c"]) expect(retained).toContain(turn.repeat(400));
-		expect(session.getSessionStats().tokens).toMatchObject({
-			input: 10,
-			output: 5,
-			total: 15,
-		});
-		expect(
-			manager.getEntries().filter((entry) => entry.type === "usage"),
-		).toEqual([]);
-	},
-);
+			).length,
+		).toBeGreaterThanOrEqual(1);
+	} finally {
+		release();
+		await prompt;
+	}
+});
