@@ -147,6 +147,18 @@ describe("subagent tool", () => {
 		});
 	});
 
+	it("rejects spawn without objective before touching the service", async () => {
+		const spawn = vi.fn();
+		const result = await tool(stubService({ spawn })).execute("call", {
+			action: "spawn",
+			id: "alpha",
+		});
+
+		expect(spawn).not.toHaveBeenCalled();
+		expect(result.isError).toBe(true);
+		expect(result.content[0]?.text).toContain("invalid_params");
+	});
+
 	it("passes the inspect id through", async () => {
 		const inspect = vi.fn(() => []);
 		await tool(stubService({ inspect })).execute("call", {

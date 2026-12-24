@@ -33,6 +33,25 @@ export interface SubagentToolDeps {
 	inHerdr: boolean;
 }
 
+function missingParameter(params: SubagentParameters): string | undefined {
+	switch (params.action) {
+		case "spawn":
+			if (!params.id) return "spawn requires id";
+			if (!params.objective) return "spawn requires objective";
+			return;
+		case "steer":
+			if (!params.id) return "steer requires id";
+			if (!params.message) return "steer requires message";
+			return;
+		case "stop":
+			if (!params.id) return "stop requires id";
+			return;
+		case "inspect":
+			return;
+	}
+	return;
+}
+
 export function createSubagentTool({
 	config,
 	service,
@@ -52,6 +71,10 @@ export function createSubagentTool({
 					"not_in_herdr",
 					"run pi inside a herdr pane; there is no fallback",
 				);
+			}
+			const missing = missingParameter(params);
+			if (missing !== undefined) {
+				return failed("invalid_params", missing);
 			}
 			const { spawnFace, steerFace, stopFace, ToolError, viewFace } =
 				await import("../run/index.ts");

@@ -7,19 +7,15 @@ interface Property {
 	description?: string;
 }
 
-interface Variant {
-	properties: Record<string, Property>;
-}
-
-const variants = (parameters as unknown as { oneOf: Variant[] }).oneOf;
+const properties = (
+	parameters as unknown as { properties: Record<string, Property> }
+).properties;
 
 function described(): string[] {
 	const names: string[] = [];
-	for (const variant of variants) {
-		for (const [name, field] of Object.entries(variant.properties)) {
-			if (field.description !== undefined) {
-				names.push(name);
-			}
+	for (const [name, field] of Object.entries(properties)) {
+		if (field.description !== undefined) {
+			names.push(name);
 		}
 	}
 	return names;
@@ -27,6 +23,7 @@ function described(): string[] {
 
 describe("tool schema", () => {
 	it("exposes the action and its inputs as top-level properties", () => {
+		expect(parameters).not.toHaveProperty("oneOf");
 		expect(parameters).toMatchObject({
 			properties: {
 				action: { enum: ["spawn", "steer", "inspect", "stop"] },
@@ -49,6 +46,7 @@ describe("tool schema", () => {
 
 	it("describes only the fields whose name is not enough", () => {
 		expect(described().sort()).toEqual([
+			"action",
 			"context",
 			"message",
 			"model",
@@ -62,25 +60,23 @@ describe("tool schema", () => {
 	});
 
 	it("spells out the traps that cost a wrong spawn", () => {
-		const all = Object.assign(
-			{},
-			...variants.map((variant) => variant.properties),
-		) as Record<string, Property>;
-		expect(all.tools?.description).toBe(
+		expect(properties.tools?.description).toBe(
 			"Replaces default tool set; keep codemode if present.",
 		);
-		expect(all.worktree?.description).toBe(
+		expect(properties.worktree?.description).toBe(
 			"Create a separate Git worktree. Omit to run in cwd.",
 		);
-		expect(all.skills?.description).toBe("Extra skill paths.");
-		expect(all.message?.description).toBe("Interrupts a running child first.");
-		expect(all.model?.description).toBe(
+		expect(properties.skills?.description).toBe("Extra skill paths.");
+		expect(properties.message?.description).toBe(
+			"Interrupts a running child first.",
+		);
+		expect(properties.model?.description).toBe(
 			"Omit unless the user named a model; the child then uses the default from pi settings.",
 		);
-		expect(all.thinking?.description).toBe(
+		expect(properties.thinking?.description).toBe(
 			"Omit unless the user asked for a level; the child then uses the default from pi settings.",
 		);
-		expect(all.removeWorktree?.description).toBe(
+		expect(properties.removeWorktree?.description).toBe(
 			"Default false. Removal may discard unmerged changes.",
 		);
 	});
