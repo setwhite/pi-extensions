@@ -24,7 +24,9 @@ export function snapshotArgs(
 		maxElements,
 		textChars,
 		query: step.value || undefined,
-		...(overview && step.op === "read" && !step.value && { overview: true }),
+		...(overview &&
+			step.op === "read" &&
+			(step.value ? { rows: true } : { rows: true, overview: true })),
 		limit: Math.min(
 			step.limit ?? textChars,
 			textChars,
@@ -47,6 +49,7 @@ const states = [
 	"filled",
 ] as const;
 function row(el: SnapshotElement, showContext: boolean) {
+	const context = el.row ?? (showContext ? el.context : undefined);
 	const role =
 		el.type === "password" || el.type === "file" ? el.type : el.role || el.tag;
 	const label = [...new Set([el.name, el.text].filter(Boolean))]
@@ -59,9 +62,7 @@ function row(el: SnapshotElement, showContext: boolean) {
 		...states.filter((k) => el[k]),
 		el.frame,
 		el.href && clip(el.href, 180),
-		showContext &&
-			el.context &&
-			`| ${clip(el.context.replace(/\s+/g, " "), 60)}`,
+		context && `| ${clip(context.replace(/\s+/g, " "), 60)}`,
 	]
 		.filter(Boolean)
 		.join(" ");
@@ -100,21 +101,25 @@ export function delta(change: Snapshot["changes"]) {
 		.join("\n");
 }
 
+// A preview has little room: results first, long link menus last.
+function weight({ role }: SnapshotElement) {
+	return role === "status" || role === "alert" ? 0 : role === "link" ? 2 : 1;
+}
+
 export function render(
 	snapshot: Snapshot,
 	output: Output,
-	{ preview = false, overview = false } = {},
+	{
+		preview = false,
+		overview = false,
+		step,
+	}: { preview?: boolean; overview?: boolean; step?: Observation } = {},
 ) {
 	if (!snapshot?.mode) throw new BridgeError("page_error", "missing snapshot");
 	if (snapshot.changes) return delta(snapshot.changes);
 	const elements = snapshot.elements ?? [];
-	// Put form controls before long menus in the navigation preview.
 	const lines = controls(
-		preview
-			? elements.toSorted(
-					(a, b) => Number(a.role === "link") - Number(b.role === "link"),
-				)
-			: elements,
+		preview ? elements.toSorted((a, b) => weight(a) - weight(b)) : elements,
 		Math.min(output.refsChars, preview ? 900 : 3600),
 	);
 	const body = snapshot.text || snapshot.summary;
@@ -123,10 +128,18 @@ export function render(
 		lines.push(body);
 	}
 	if (snapshot.nextOffset !== undefined)
-		lines.push(`[next offset=${snapshot.nextOffset}]`);
+		lines.push(
+			`[next: ${JSON.stringify([
+				"text",
+				step?.value ?? "",
+				snapshot.nextOffset,
+				...(step?.op === "text" && step.limit ? [step.limit] : []),
+			])}]`,
+		);
 	else if (snapshot.truncated)
 		lines.push(
-			overview && body
+			// Repeated rows come with their own hint, which also yields the controls.
+			overview && body && !snapshot.hints?.some((h) => h.includes(" in rows;"))
 				? '[truncated; filter with ["text",["term1","term2"]]]'
 				: "[truncated]",
 		);
@@ -138,7 +151,7 @@ export function json(value: unknown, limit: number) {
 	return truncated ? `${text}\n[truncated]` : text;
 }
 
-type ReadControls = (query?: string) => Promise<Snapshot>;
+type ReadControls = (query?: string, rows?: boolean) => Promise<Snapshot>;
 function normalized(s?: string) {
 	return (s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 }
@@ -171,11 +184,11 @@ export async function resolve(
 	const [only] = hits;
 	if (!incomplete && hits.length === 1 && only?.ref) return { ref: only.ref };
 	if (!incomplete && !hits.length && optional) return undefined;
-	const candidates = hits.length
-		? hits
-		: elements.length
-			? elements
-			: ((await read()).elements ?? []);
+	let candidates = hits.length ? hits : elements;
+	// The caller may have named the row instead of the control in it.
+	if (!candidates.length)
+		candidates = (await read(needle, true)).elements ?? [];
+	if (!candidates.length) candidates = (await read()).elements ?? [];
 	const reason = incomplete
 		? "incomplete"
 		: hits.length
@@ -186,6 +199,8 @@ export async function resolve(
 		[
 			`${reason}: ${clip(at, 100)}; use @ref`,
 			...controls(candidates.slice(0, 6), 600),
+			...(result.hints?.filter((h) => h.includes("behind the open dialog")) ??
+				[]),
 		].join("\n"),
 	);
 }

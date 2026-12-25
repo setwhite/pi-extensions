@@ -11,16 +11,58 @@ import type { SessionTarget } from "../exec/common.ts";
 import { expectResponse, interact } from "./interaction.ts";
 import { observations } from "./observe.ts";
 import { clip, delta, json, observation } from "./page.ts";
-import { BATCH_MS, plan, type Step, WAIT_USAGE } from "./steps.ts";
+import { BATCH_MS, plan, type Step, usage, WAIT_USAGE } from "./steps.ts";
 import { tabLine, tabs } from "./tabs.ts";
+
+/** Survives calls. Set while a gesture may have taken effect without a reply. */
+export interface Outcome {
+	unconfirmed?: string;
+}
 
 export interface Session {
 	bridge: Pick<Bridge, "start" | "waitForFirstPoll" | "send">;
 	config: ResolvedConfig;
 	sessionKey: string;
 	target: SessionTarget;
+	outcome: Outcome;
 	signal?: AbortSignal;
 }
+
+// Replaying one of these can submit twice.
+const gestures: ReadonlySet<Step["op"]> = new Set([
+	"click",
+	"type",
+	"key",
+	"drag",
+	"upload",
+]);
+const gestureActions: ReadonlySet<ActionName> = new Set([
+	"page.click",
+	"page.type",
+	"page.key",
+	"page.drag",
+	"page.upload",
+]);
+const evidence: ReadonlySet<Step["op"]> = new Set([
+	"read",
+	"text",
+	"changes",
+	"inspect",
+	"shot",
+	"network",
+	"console",
+	"request",
+]);
+const pageChanging: ReadonlySet<Step["op"]> = new Set([
+	...gestures,
+	"open",
+	"go",
+	"use",
+	"hover",
+	"scroll",
+	"eval",
+	"cdp",
+]);
 
 function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 	const {
@@ -35,11 +77,21 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 	): Promise<T> {
 		if (signal.aborted)
 			throw new BridgeError("aborted", `stopped before ${action}`);
-		return (await bridge.send(
-			action,
-			{ ...params, sessionKey },
-			{ timeoutMs, signal },
-		)) as T;
+		try {
+			return (await bridge.send(
+				action,
+				{ ...params, sessionKey },
+				{ timeoutMs, signal },
+			)) as T;
+		} catch (error) {
+			if (
+				gestureActions.has(action) &&
+				error instanceof BridgeError &&
+				error.details.error.execution === "unknown"
+			)
+				session.outcome.unconfirmed = action.slice("page.".length);
+			throw error;
+		}
 	}
 	return {
 		session,
@@ -56,6 +108,16 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 }
 export type Batch = ReturnType<typeof createBatch>;
 
+// waitFor.js reports its own timeout this way. Other timeouts mean that the
+// browser did not answer, so the page cannot be read either.
+function unmetWait(step: Step | undefined, error: BridgeError) {
+	return (
+		step?.op === "wait" &&
+		error.details.error.class === "timeout" &&
+		error.message.startsWith("waiting for ")
+	);
+}
+
 function output(
 	lines: string[],
 	completed: number,
@@ -65,14 +127,15 @@ function output(
 	step?: Step,
 ) {
 	const info = error && { ...error.details.error };
-	if (
-		info?.class === "timeout" &&
-		info.execution !== "not_executed" &&
-		step?.op === "wait" &&
-		step.kind === "text" &&
-		step.value.startsWith("text:")
-	)
-		info.hint = [info.hint, WAIT_USAGE].filter(Boolean).join(" ");
+	if (info && unmetWait(step, error))
+		info.hint =
+			step?.op === "wait" &&
+			step.kind === "text" &&
+			step.value.startsWith("text:")
+				? `Condition not met. ${WAIT_USAGE}`
+				: "Condition not met. Earlier steps stand; do not repeat them.";
+	else if (info?.class === "bad_args" && step)
+		info.hint = `use ${usage(step.op)}`;
 	const failure: string[] = [];
 	if (info) {
 		const hint =
@@ -118,6 +181,7 @@ async function execute(
 	step: Step,
 	next: Step | undefined,
 	waitForAction: boolean,
+	showPage: boolean,
 ) {
 	const {
 		session: { config },
@@ -136,7 +200,7 @@ async function execute(
 		case "read":
 		case "text":
 		case "changes":
-			add(await batch.observe(step));
+			add(await batch.observe(step, { showPage }));
 			break;
 		case "inspect": {
 			const { element } = await send<Snapshot>("page.inspect", {
@@ -181,17 +245,20 @@ async function execute(
 			break;
 		case "network":
 		case "console": {
-			const logs = await send<{ records: unknown[]; note?: string }>(
-				step.op === "network" ? "page.network.list" : "page.console.list",
-				{
-					...(step.op === "network" && {
-						query: step.value || undefined,
-						since: step.since ? "action" : undefined,
-						...(waitForAction && { waitForAction }),
-					}),
-				},
-			);
-			add(logsText(step.op, logs.records, logs.note, 4000));
+			const logs = await send<{
+				records: unknown[];
+				recent?: unknown[];
+				note?: string;
+			}>(step.op === "network" ? "page.network.list" : "page.console.list", {
+				...(step.op === "network" && {
+					query: step.value || undefined,
+					since: step.since ? "action" : undefined,
+					...(waitForAction && { waitForAction }),
+				}),
+			});
+			// A guessed URL filter often misses. The latest requests settle it.
+			if (logs.recent) add("(no match); latest requests:");
+			add(logsText(step.op, logs.recent ?? logs.records, logs.note, 4000));
 			break;
 		}
 		case "shot": {
@@ -223,13 +290,14 @@ async function execute(
 }
 
 export async function runBrowser(session: Session, input: unknown) {
-	const { bridge, config, target } = session;
+	const { bridge, config, target, outcome } = session;
 	const lines: string[] = [];
 	let completed = 0;
 	let skipped = 0;
 	let phase = "";
 	let step: Step | undefined;
 	let waitForNetwork = false;
+	let acted = false;
 	const budget = AbortSignal.timeout(BATCH_MS);
 	const signal = session.signal
 		? AbortSignal.any([session.signal, budget])
@@ -238,6 +306,13 @@ export async function runBrowser(session: Session, input: unknown) {
 	const { add } = batch;
 	try {
 		const steps = plan(input, config.tools);
+		const blocked = steps.findIndex(({ op }) => gestures.has(op));
+		if (outcome.unconfirmed && config.tools.chrome_see.enabled && blocked >= 0)
+			throw new BridgeError(
+				"bad_args",
+				`step ${blocked + 1}: the last ${outcome.unconfirmed} may have taken effect. Send ["read"] or another check in its own call first. No steps ran.`,
+				"not_executed",
+			);
 		if (signal.aborted) throw new BridgeError("aborted", "cancelled");
 		await bridge.start();
 		if (!(await bridge.waitForFirstPoll()).connected)
@@ -246,7 +321,14 @@ export async function runBrowser(session: Session, input: unknown) {
 			step = steps[i];
 			if (!step) throw new Error("missing step");
 			const next = steps[i + 1];
-			const feedback = await execute(batch, step, next, waitForNetwork);
+			const feedback = await execute(
+				batch,
+				step,
+				next,
+				waitForNetwork,
+				acted && !next,
+			);
+			if (evidence.has(step.op)) outcome.unconfirmed = undefined;
 			waitForNetwork =
 				next?.op === "network" &&
 				feedback !== "skipped" &&
@@ -258,6 +340,7 @@ export async function runBrowser(session: Session, input: unknown) {
 				continue;
 			}
 			completed++;
+			acted ||= pageChanging.has(step.op);
 			if (
 				!next &&
 				config.tools.chrome_see.enabled &&
@@ -266,7 +349,7 @@ export async function runBrowser(session: Session, input: unknown) {
 					(step.op === "open" && step.value))
 			) {
 				phase = "navigation preview ";
-				add(await batch.observe({ op: "read", value: "" }, undefined, true));
+				add(await batch.observe({ op: "read", value: "" }, { preview: true }));
 			}
 			if (!feedback) continue;
 			if (feedback.adopted !== undefined) target.set(feedback.adopted);
@@ -274,12 +357,15 @@ export async function runBrowser(session: Session, input: unknown) {
 			add(feedback.note);
 			const replacement = step.op === "type" && step.replace && !step.key;
 			if (replacement) {
-				const state =
-					feedback.fieldChanged === undefined
-						? "replacement sent; value not verified"
-						: feedback.fieldChanged
-							? "field changed"
-							: "field unchanged";
+				const state = feedback.fieldMatches
+					? "value set as given"
+					: feedback.fieldMatches === false
+						? "field holds a different value than given"
+						: feedback.fieldChanged === undefined
+							? "replacement sent; value not verified"
+							: feedback.fieldChanged
+								? "field changed"
+								: "field unchanged";
 				add(`step ${i + 1}: ${state}`);
 			}
 			// Report an inline observation failure against the read, never the successful input.
@@ -309,15 +395,17 @@ export async function runBrowser(session: Session, input: unknown) {
 				}
 			} else if (observation(next) && feedback.snapshot) {
 				add(
-					await batch.observe(
-						next,
-						feedback.snapshot,
-						false,
-						feedback.textChanged === false,
-					),
+					await batch.observe(next, {
+						inline: feedback.snapshot,
+						waitForText: feedback.textChanged === false,
+						showPage: i + 2 === steps.length,
+					}),
 				);
 				i++;
 				completed++;
+			} else if (next?.op === "tabs") {
+				// Discovery already waited, so this can include the late result.
+				if (feedback.changed?.lines?.length) add(delta(feedback.changed));
 			} else if (!next) {
 				const change = feedback.changed;
 				if (
@@ -340,6 +428,19 @@ export async function runBrowser(session: Session, input: unknown) {
 						"page_error",
 						error instanceof Error ? error.message : String(error),
 					);
+		if (
+			unmetWait(step, failure) &&
+			!signal.aborted &&
+			config.tools.chrome_see.enabled
+		) {
+			try {
+				add(await batch.pageNow());
+			} catch (cause) {
+				add(
+					`page unavailable: ${cause instanceof Error ? cause.message : String(cause)}`,
+				);
+			}
+		}
 		return output(lines, completed, skipped, failure, phase, step);
 	}
 }

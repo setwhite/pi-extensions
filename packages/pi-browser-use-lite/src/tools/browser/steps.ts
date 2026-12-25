@@ -102,6 +102,9 @@ export const BATCH_MS = 120_000;
 export const WAIT_USAGE =
 	'["wait","Results",5000] checks the current target tab for Results (optional timeout in ms, not sleep). Use plain text, css:selector or js:expression. text: is literal.';
 
+const FILTER_USAGE =
+	'filter is a string or nonempty list of nonblank strings; use "" to omit the filter';
+
 function invalid(message: string): never {
 	throw new BridgeError("bad_args", message);
 }
@@ -114,7 +117,7 @@ function nonblank(x: unknown): x is string {
 
 // Pi validates shape, but callers can also invoke the runner directly. Check the
 // entire plan before opening a tab, even if the bad argument is on the last step.
-function check(key: keyof Fields, x: unknown) {
+function check(op: Verb, key: keyof Fields, x: unknown) {
 	const schema = fields[key];
 	if ("anyOf" in schema) {
 		if (
@@ -122,9 +125,7 @@ function check(key: keyof Fields, x: unknown) {
 			(Array.isArray(x) && x.length > 0 && x.every(nonblank))
 		)
 			return;
-		invalid(
-			`invalid ${key}: pass a string or nonempty list of nonblank strings; use "" to omit the filter`,
-		);
+		invalid(`invalid ${key}: use ${usage(op)}; ${FILTER_USAGE}`);
 	} else
 		switch (schema.type) {
 			case "string":
@@ -160,14 +161,15 @@ function check(key: keyof Fields, x: unknown) {
 				if (typeof x === "boolean") return;
 				break;
 		}
-	if (key === "wait") invalid(`invalid wait: ${WAIT_USAGE}`);
-	invalid(`invalid ${key}`);
+	invalid(`invalid ${key}: use ${usage(op)}`);
 }
 
 export function locator(value: string) {
 	if (value.startsWith("@")) {
-		if (!nonblank(value.slice(1))) invalid("empty ref");
-		return { ref: value.slice(1) };
+		// Models paste the whole listed line. Refs never contain spaces.
+		const [ref] = value.slice(1).split(/\s/, 1);
+		if (!ref) invalid("empty ref");
+		return { ref };
 	}
 	if (value.startsWith("css:")) {
 		if (!nonblank(value.slice(4))) invalid("empty selector");
@@ -196,6 +198,47 @@ const defaults: Partial<Record<Verb, string | boolean>> = {
 	shot: "view",
 };
 
+const valueNames: Partial<Record<Verb, string>> = {
+	open: "url",
+	go: "url",
+	use: "tab",
+	close: "tab",
+	click: "target",
+	hover: "target",
+	drag: "target",
+	inspect: "target",
+	type: "text",
+	scroll: "dy",
+	upload: "paths",
+	eval: "js",
+	read: "filter",
+	text: "filter",
+	network: "filter",
+	request: "id",
+	shot: '"view"|"full"',
+	cdp: "method",
+};
+
+// type takes the target first; its value is the second argument.
+function positions(op: Verb): (keyof Fields)[] {
+	const [, ...options] = commands[op];
+	return op === "type" ? ["at", "type", ...options.slice(1)] : [op, ...options];
+}
+
+// One call shape per verb, derived from the same table that decodes it.
+export function usage(op: Verb) {
+	if (op === "wait") return WAIT_USAGE;
+	const fallback = defaults[op];
+	const required = op === "type" || op === "drag" ? 2 : 1;
+	const args = positions(op).flatMap((key, index) => {
+		if (key === op && typeof fallback === "boolean") return [];
+		const name =
+			key === op ? (valueNames[op] ?? key) : key === "at" ? "target" : key;
+		return index < required && fallback === undefined ? name : `${name}?`;
+	});
+	return `[${[`"${op}"`, ...args].join(",")}]`;
+}
+
 // Decode only the declared positions. Never spread caller objects into a step.
 function parse(input: unknown, settings: Settings) {
 	if (
@@ -205,7 +248,7 @@ function parse(input: unknown, settings: Settings) {
 	)
 		invalid("expected [verb,...args]");
 	const op = input[0] as Verb;
-	const [group, ...options] = commands[op];
+	const [group] = commands[op];
 	if (!settings[group].enabled) invalid(`${op} is disabled`);
 	const args = input.slice(1);
 	if (
@@ -219,20 +262,20 @@ function parse(input: unknown, settings: Settings) {
 		if (typeof args[2] === "boolean") args.splice(2, 0, "");
 		else if (args[2] === null && typeof args[3] === "boolean") args[2] = "";
 	}
+	// A lone boolean is the since flag.
+	if (op === "network" && typeof args[0] === "boolean") args.unshift("");
 	const fallback = defaults[op];
 	if (typeof fallback === "boolean") args.unshift(fallback);
 	else if (!args.length && fallback !== undefined) args.push(fallback);
-	// type takes the target first; its value is the second argument.
-	const keys: (keyof Fields)[] =
-		op === "type" ? ["at", "type", ...options.slice(1)] : [op, ...options];
+	const keys = positions(op);
 	if (args.length > keys.length || args.length < (op === "type" ? 2 : 1))
-		invalid(`expected ${op} (${keys.join(", ")})`);
+		invalid(`expected ${usage(op)}`);
 	const decoded: Record<string, unknown> = { op };
 	for (const [i, key] of keys.entries()) {
 		if (i >= args.length) break;
 		const value = args[i];
 		if (op === "type" && key === "key" && value === "") continue;
-		check(key, value);
+		check(op, key, value);
 		decoded[key === op ? "value" : key] = value;
 	}
 	const step = decoded as RawStep;
@@ -250,7 +293,7 @@ function parse(input: unknown, settings: Settings) {
 				invalid("expected HTTP(S) URL");
 			break;
 		case "drag":
-			if (!step.to) invalid("drag needs to");
+			if (!step.to) invalid(`expected ${usage(op)}`);
 			locator(step.to);
 			locator(step.value);
 			break;

@@ -7,6 +7,7 @@ import type { Step } from "./steps.ts";
 interface Feedback {
 	textChanged?: boolean;
 	fieldChanged?: boolean;
+	fieldMatches?: boolean;
 	adopted?: number;
 	opened?: TabInfo[];
 	note?: string;

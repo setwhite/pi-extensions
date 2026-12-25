@@ -92,18 +92,24 @@ const PRINTABLE = {
  * @returns {Promise<{ key: string, modifiers: number }>}
  */
 export async function press({ tabId, key, ...target } = {}) {
+	const { modifiers, info } = requireKey(key);
+	if (hasTarget(target)) await click({ tabId, ...target });
+	else await assertVisible(tabId);
+	const shortcut = (modifiers & (ALT | CTRL | META)) !== 0;
+	await dispatchChord(tabId, info, {
+		type: shortcut ? "rawKeyDown" : "keyDown",
+		modifiers,
+		text: shortcut ? "" : info.text,
+	});
+	return { key: info.key, modifiers };
+}
+
+/** 解析键名，认不出就抛 `bad_args`。先输入后按键的动作要在输入前调它，否则报参数错时文字已经进了页面。 */
+export function requireKey(key) {
 	const chord = parseChord(key);
 	const info = keyInfo(chord.key);
 	if (!info) throw new Error(`bad_args: unknown key: ${chord.key}`);
-	if (hasTarget(target)) await click({ tabId, ...target });
-	else await assertVisible(tabId);
-	const shortcut = (chord.modifiers & (ALT | CTRL | META)) !== 0;
-	await dispatchChord(tabId, info, {
-		type: shortcut ? "rawKeyDown" : "keyDown",
-		modifiers: chord.modifiers,
-		text: shortcut ? "" : info.text,
-	});
-	return { key: info.key, modifiers: chord.modifiers };
+	return { modifiers: chord.modifiers, info };
 }
 
 /**

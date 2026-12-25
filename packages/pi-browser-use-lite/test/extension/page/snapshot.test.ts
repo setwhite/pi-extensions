@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
+
 import { afterEach, expect, it, vi } from "vitest";
 import { nth } from "../../helpers/nth.ts";
 import { harness, textOf } from "../../tools/exec/harness.ts";
@@ -1056,4 +1057,151 @@ it("跨域 iframe 计入 blockedFrames 并给出提示", async () => {
 	);
 
 	expect(result.hints).toEqual([expect.stringMatching(/1.*cross-origin/)]);
+});
+
+const tableRow = (id: string, customer: string) =>
+	el("tr", {}, [
+		el("td", {}, [id]),
+		el("td", {}, [customer]),
+		el("td", {}, [
+			el("a", { attrs: { href: "/edit" } }, ["编辑"]),
+			el("button", {}, ["删除"]),
+		]),
+	]);
+
+async function readPage(
+	body: ReturnType<typeof el>,
+	params: { query?: string; rows?: boolean; overview?: boolean },
+) {
+	mountPage(body);
+	stubChrome({ executeScript: runInPage });
+	const { snapshotPage } = await loadSnapshot();
+	return (await snapshotPage({
+		tabId: 1,
+		maxElements: 80,
+		textChars: 4000,
+		...params,
+	})) as {
+		elements: { name: string; row?: string }[];
+		hints?: string[];
+		summary?: string;
+	};
+}
+
+it("rows 按行内任意列命中控件，不带 rows 时不命中", async () => {
+	const body = el("body", {}, [
+		el("table", {}, [tableRow("PX-1", "张三"), tableRow("PX-2", "李四")]),
+	]);
+	const found = await readPage(body, { query: "李四", rows: true });
+	expect(found.elements.map(({ name, row }) => [name, row])).toEqual([
+		["编辑", "PX-2 李四 编辑 删除"],
+		["删除", "PX-2 李四 编辑 删除"],
+	]);
+	const plain = await readPage(body, { query: "李四" });
+	expect(plain.elements).toEqual([]);
+});
+
+it("rows 命中过多行时只留名称命中的控件", async () => {
+	const body = el("body", {}, [
+		el(
+			"table",
+			{},
+			Array.from({ length: 11 }, (_, i) => tableRow(`PX-${i}`, "张三")),
+		),
+	]);
+	const byRow = await readPage(body, { query: "张三", rows: true });
+	expect(byRow.elements).toEqual([]);
+	const byName = await readPage(body, { query: "编辑", rows: true });
+	expect(byName.elements.map((e) => [e.name, e.row])).toEqual(
+		Array(3).fill(["编辑", undefined]),
+	);
+	expect(byName.hints?.[0]).toContain('+8 more link "编辑" in rows');
+});
+
+it("模态框打开时不列背景控件，正文节选取自模态框", async () => {
+	const main = el("main", {}, [el("button", {}, ["保存"]), "背景正文"]);
+	const dialog = el("dialog", {}, [
+		el("p", {}, ["确认删除？"]),
+		el("button", {}, ["保存"]),
+	]);
+	dialog.matches = (selector: string) => selector === ":modal";
+	const found = await readPage(el("body", {}, [main, dialog]), {
+		overview: true,
+	});
+	expect(found.elements.map((e) => e.name)).toEqual(["保存"]);
+	expect(found.hints).toContain("1 controls behind the open dialog not listed");
+	expect(found.summary).toContain("确认删除？");
+	expect(found.summary).not.toContain("背景正文");
+});
+
+it("aria-modal 之外只排除有隐藏标记的控件，视口外的不猜", async () => {
+	const body = el("body", {}, [
+		el("main", { attrs: { "aria-hidden": "true" } }, [
+			el("button", {}, ["背景"]),
+		]),
+		el("div", { attrs: { role: "dialog", "aria-modal": "true" } }, [
+			el("button", {}, ["确定"]),
+		]),
+		el("button", { rect: { x: 0, y: 5000, width: 10, height: 10 } }, ["页脚"]),
+	]);
+	const found = await readPage(body, { overview: true });
+	const names = found.elements.map((e) => e.name);
+	expect(names).toContain("确定");
+	expect(names).toContain("页脚");
+	expect(names).not.toContain("背景");
+});
+
+it("折叠各行的同名控件后再截断，表格后面的控件和选中项都还在", async () => {
+	const rows = Array.from({ length: 100 }, (_, i) =>
+		el("tr", {}, [
+			el("td", {}, [`SO-${i}`]),
+			el("td", {}, [
+				el("input", {
+					checked: i === 50,
+					attrs: { type: "checkbox", "aria-label": "选择" },
+				}),
+				el("button", {}, ["登记"]),
+			]),
+		]),
+	);
+	const body = el("body", {}, [
+		el("table", {}, rows),
+		el("button", {}, ["下一页"]),
+	]);
+	const found = await readPage(body, { overview: true, rows: true });
+	const names = found.elements.map((e) => e.name);
+	expect(names.filter((n) => n === "登记")).toHaveLength(3);
+	expect(names.filter((n) => n === "选择")).toHaveLength(4);
+	expect(names).toContain("下一页");
+	expect(found.hints).toHaveLength(2);
+	// 按名称定位不带读取标志，必须看到全部同名项才能判歧义。
+	const locate = await readPage(body, { query: "登记" });
+	expect(locate.elements.length).toBeGreaterThan(3);
+});
+
+it("替换后在页内核对字段值，只回布尔，密码不核对", async () => {
+	const input = el("input", { value: "", attrs: { type: "text" } });
+	const secret = el("input", { value: "", attrs: { type: "password" } });
+	const { page } = loadSnapshotPage({ body: el("body", {}, [input, secret]) });
+	const collect = page.collect as (options: object) => {
+		elements: { ref: string }[];
+		fieldMatches?: boolean;
+	};
+	const refs = collect({}).elements.map((e) => e.ref);
+	input.value = "Lin Q";
+	secret.value = "hunter2";
+	const options = { fieldRef: refs[0], fieldText: "Lin Q" };
+	const reply = collect(options);
+	expect(reply.fieldMatches).toBe(true);
+	expect(JSON.stringify(reply)).not.toContain("Lin Q");
+	const again = collect({}).elements.map((e) => e.ref);
+	expect(again[0]).toBe(refs[0]);
+	input.value = "LIN Q";
+	expect(collect({ fieldRef: again[0], fieldText: "Lin Q" }).fieldMatches).toBe(
+		false,
+	);
+	expect(
+		collect({ fieldRef: refs[1], fieldText: "hunter2" }).fieldMatches,
+	).toBeUndefined();
+	expect(collect({}).elements[0]?.ref).not.toBe(refs[0]);
 });

@@ -118,6 +118,7 @@ vi.mock(extensionUrl("input/pointer.js"), () => ({
 
 vi.mock(extensionUrl("input/keyboard.js"), () => ({
 	press: vi.fn(async () => ({ key: "Enter" })),
+	requireKey: vi.fn(),
 	type: vi.fn(async () => ({ length: 5, mode: "keys" })),
 	fill: vi.fn(async () => ({ filled: ["#q"] })),
 }));
@@ -934,4 +935,20 @@ it("后置变更量失败不掩盖动作成功", async () => {
 	await expect(
 		dispatch("page.click", { sessionKey: "s1", ref: "e1" }),
 	).resolves.toMatchObject({ x: 1, y: 2, snapshotError: "page_error: boom" });
+});
+
+it("page.type 的键名认不出时，在定位和输入之前就报错", async () => {
+	stubChrome();
+	const { requireKey, type } = await moduleOf("input/keyboard.js");
+	const { elementAt } = await moduleOf("page/snapshot.js");
+	type?.mockClear();
+	elementAt?.mockClear();
+	requireKey?.mockImplementationOnce(() => {
+		throw new Error("bad_args: unknown key: Entr");
+	});
+	await expect(
+		dispatch("page.type", { ref: "e1", text: "abc", key: "Entr" }),
+	).rejects.toThrow("bad_args: unknown key: Entr");
+	expect(elementAt).not.toHaveBeenCalled();
+	expect(type).not.toHaveBeenCalled();
 });

@@ -15,7 +15,7 @@ import {
 	startCapture,
 } from "./capture.js";
 import { sendCommand } from "./input/debugger.js";
-import { fill, press, type as typeText } from "./input/keyboard.js";
+import { fill, press, requireKey, type as typeText } from "./input/keyboard.js";
 import { click, drag, hover, scroll } from "./input/pointer.js";
 import { upload } from "./input/upload.js";
 import { evaluatePage } from "./page/evaluate.js";
@@ -184,6 +184,7 @@ export const routes = new Map([
 		} = {}) => {
 			if (legacyPress !== undefined)
 				throw new Error("bad_args: page.type uses key, not press");
+			if (key !== undefined) requireKey(key);
 			const located =
 				target.ref !== undefined ||
 				target.selector !== undefined ||
@@ -336,10 +337,12 @@ export async function dispatch(action, params = {}) {
 			const options = params.snapshot ?? { mode: "changes" };
 			const payload = await collectPage(
 				tabId,
-				fieldRef ? { ...options, fieldRef } : options,
+				fieldRef ? { ...options, fieldRef, fieldText: params.text } : options,
 			);
 			if (fieldRef && typeof payload.fieldChanged === "boolean")
 				reply.fieldChanged = payload.fieldChanged;
+			if (fieldRef && typeof payload.fieldMatches === "boolean")
+				reply.fieldMatches = payload.fieldMatches;
 			if (params.trackText && typeof baseline.bodyText === "string")
 				reply.textChanged = baseline.bodyText !== payload.bodyText;
 			reply.changed = await changesSince(tabId, baseline, payload);
@@ -393,8 +396,10 @@ async function followOpened(tabId, before, params, reply) {
 		}
 	}
 	if (!found.opened.length) {
-		if (found.unconfirmed || params.waitForOpened === true)
-			reply.note = "no confirmed child tab; target unchanged";
+		if (found.unconfirmed)
+			reply.note = "a new tab appeared from elsewhere; target unchanged";
+		else if (params.waitForOpened === true)
+			reply.note = "no new tab within 1s; target unchanged";
 		return;
 	}
 	reply.opened = found.opened;

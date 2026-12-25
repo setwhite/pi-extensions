@@ -1,12 +1,11 @@
-// pnpm --dir packages/pi-browser-use-lite exec node test/browser/edge.mjs
-// Compare the opt-in chrome_* baseline with the default browser tool.
-// Pipe stdout to tokens.py for o200k_base counts. Only local, disposable pages.
-import { spawn } from "node:child_process";
+// pnpm --dir packages/pi-browser-use-lite exec node test/browser/compare.mjs
+// Compare the opt-in chrome_* baseline with the default browser tool, no model.
+// Joins the running Vivaldi through the bridge of an open Pi session. It never
+// starts a browser. Only local, disposable pages in windows of its own.
+// Pipe stdout to tokens.py for o200k_base counts.
 import { once } from "node:events";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Bridge } from "../../src/bridge/index.ts";
 import { HOST_VERSION, loadConfig } from "../../src/config/index.ts";
 import { createTargetHolder } from "../../src/extension/target.ts";
@@ -15,9 +14,11 @@ import { runBrowser } from "../../src/tools/browser/run.ts";
 import { createExecutors } from "../../src/tools/exec/index.ts";
 import { buildSurface } from "../../src/tools/index.ts";
 
-const temp = await mkdtemp(join(tmpdir(), "browser-ab-"));
-const bridge = new Bridge({ port: 0, hostVersion: HOST_VERSION });
-const config = loadConfig(temp);
+const config = loadConfig(getAgentDir());
+const bridge = new Bridge({
+	port: config.bridge.port,
+	hostVersion: HOST_VERSION,
+});
 const site = createServer((req, res) => {
 	res.writeHead(200, {
 		"Content-Type": "text/html; charset=utf-8",
@@ -40,7 +41,6 @@ const site = createServer((req, res) => {
 			: ""
  }`);
 });
-let child;
 const report = {};
 function surface(tools) {
 	return JSON.stringify(
@@ -60,42 +60,15 @@ try {
 	site.listen(0, "127.0.0.1");
 	await once(site, "listening");
 	const url = `http://127.0.0.1:${site.address().port}/`;
-	const extension = join(temp, "extension");
-	await cp(new URL("../../browser-extension/", import.meta.url), extension, {
-		recursive: true,
-	});
-	const file = join(extension, "background", "transport.js");
-	const original = await readFile(file, "utf8");
-	const isolated = original.replace(
-		"DEFAULT_PORT = 17_318;",
-		`DEFAULT_PORT = ${new URL(bridge.status().url).port};`,
-	);
-	if (isolated === original) throw new Error("cannot isolate port");
-	await writeFile(file, isolated);
-	child = spawn(
-		process.env.BROWSER_BIN ??
-			"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-		[
-			"--headless=new",
-			"--no-first-run",
-			"--disable-background-networking",
-			"--disable-sync",
-			"--no-default-browser-check",
-			"--disable-component-update",
-			`--user-data-dir=${join(temp, "profile")}`,
-			`--disable-extensions-except=${extension}`,
-			`--load-extension=${extension}`,
-			"about:blank",
-		],
-		{ stdio: ["ignore", "ignore", "pipe"] },
-	);
-	let stderr = "";
-	child.stderr.on("data", (data) => {
-		stderr = (stderr + data).slice(-1000);
-	});
-	await once(child, "spawn");
-	if (!(await bridge.waitForFirstPoll(12000)).connected)
-		throw new Error(`No companion poll: ${stderr}`);
+	const state = await bridge.describe();
+	if (
+		state.mode !== "client" ||
+		!state.connected ||
+		state.extensionVersion !== HOST_VERSION
+	)
+		throw new Error(
+			"Need an open Pi session connected to Vivaldi with the matching extension. Run /chrome status first.",
+		);
 	const tab = (params) => ["chrome_tab", params];
 	const act = (params) => ["chrome_act", params];
 	const batch = (...steps) => act({ action: "batch", steps });
@@ -213,13 +186,14 @@ try {
 			expectError = false,
 		] of tasks) {
 			for (const version of pass % 2 ? ["new", "old"] : ["old", "new"]) {
-				const sessionKey = `test-${version}-${pass}-${task}`;
+				const sessionKey = `compare-${process.pid}-${version}-${pass}-${task}`;
 				const call = (steps) => ["browser", { steps }];
 				const calls = version === "old" ? [...baseline] : [call(steps)];
 				const commands = [];
 				const deps = {
 					config,
 					target: createTargetHolder(),
+					outcome: {},
 					bridge: {
 						start: () => bridge.start(),
 						waitForFirstPoll: (ms) => bridge.waitForFirstPoll(ms),
@@ -328,17 +302,6 @@ try {
 	}
 	console.log(JSON.stringify(report));
 } finally {
-	if (child?.pid && child.exitCode === null) {
-		const done = once(child, "exit");
-		child.kill();
-		await done;
-	}
 	site.close();
 	await bridge.stop();
-	await rm(temp, {
-		recursive: true,
-		force: true,
-		maxRetries: 10,
-		retryDelay: 250,
-	});
 }

@@ -41,6 +41,10 @@
 		submit: "button",
 	};
 	const TEXT_LIMIT = 120;
+	/** 更长的行多半是整块布局容器，命中它说明不了是哪个控件。 */
+	const ROW_TEXT_LIMIT = 600;
+	/** 过滤词命中的行超过这个数，就不足以区分记录。 */
+	const MAX_ROW_HITS = 10;
 
 	/** 压缩空白。 */
 	function normalize(value) {
@@ -313,17 +317,40 @@
 		}
 	}
 
+	function closestRow(element) {
+		for (let row = element.parentElement; row; row = row.parentElement) {
+			if (/^(TR|LI)$/i.test(row.tagName) || row.getAttribute("role") === "row")
+				return row;
+		}
+	}
+
 	// 虚拟列表会复用整行。优先取行键或首列，不让同一行的倒计时等状态污染标识。
 	function rowKey(element) {
-		for (let row = element.parentElement; row; row = row.parentElement) {
-			if (!/^(TR|LI)$/i.test(row.tagName) && row.getAttribute("role") !== "row")
-				continue;
-			return (
-				row.getAttribute("data-id") ??
+		const row = closestRow(element);
+		return (
+			row &&
+			(row.getAttribute("data-id") ??
 				row.getAttribute("data-row-key") ??
-				(row.id || normalize(staticText(row.cells?.[0] ?? row)))
-			);
+				(row.id || normalize(staticText(row.cells?.[0] ?? row))))
+		);
+	}
+
+	/** 控件名不含过滤词、但所在行含有时，附上行文字。没有行结构就看按钮旁的文字。 */
+	function matchRow(element, entry, rows) {
+		const row = closestRow(element);
+		let text = row && rows.texts.get(row);
+		if (row && text === undefined) {
+			const parts = [];
+			readText(row, parts, false);
+			text = parts.join(" ");
+			rows.texts.set(row, text);
 		}
+		if (!text || text.length > ROW_TEXT_LIMIT) text = entry.context;
+		if (!text || text === entry.name || text === entry.text) return;
+		const lower = text.toLowerCase();
+		if (!rows.needles.some((needle) => lower.includes(needle))) return;
+		rows.hits.add(row ?? element.parentElement);
+		entry.row = compact(text, TEXT_LIMIT);
 	}
 
 	// A row label is context, not part of the accessible name. Prefer the
@@ -393,6 +420,13 @@
 		};
 		const initial = read();
 		return () => initial === read();
+	}
+
+	/** 只回布尔。编辑器会把换行拆成段落，所以压缩空白后再比。 */
+	function holdsText(element, text) {
+		return isEditable(element)
+			? normalize(element.textContent) === normalize(text)
+			: element.value === text;
 	}
 
 	function sameTarget(entry) {
@@ -555,6 +589,9 @@
 			if (SKIP_TAGS.has(tag)) continue;
 			if (!isVisible(child)) continue;
 			if (isFrameTag(tag)) visitFrame(child, doc, depth, ctx, frames);
+			const native = tag === "dialog" && child.matches?.(":modal") === true;
+			if (native || child.getAttribute("aria-modal") === "true")
+				ctx.modals.push({ element: child, native });
 			if (!ctx.light && isHeading(child))
 				ctx.headings.push({
 					level: headingLevel(child),
@@ -568,8 +605,12 @@
 					ctx.observe,
 					ctx.hrefs,
 				);
-				if (tag !== "output" || entry.text || entry.name)
+				if (tag !== "output" || entry.text || entry.name) {
+					if (ctx.rows) matchRow(child, entry, ctx.rows);
+					if (ctx.markRows && closestRow(child)) entry.inRow = true;
 					ctx.elements.push(entry);
+					ctx.nodes.push({ element: child, record });
+				}
 			}
 			if (isEditable(child)) continue;
 			if (child.shadowRoot)
@@ -614,6 +655,13 @@
 		}
 	}
 
+	function joinLines(parts) {
+		return parts
+			.join(" ")
+			.replace(/ *\n[ \n]*/g, "\n")
+			.trim();
+	}
+
 	function findMain(node) {
 		for (const child of node.children ?? []) {
 			if (child.nodeType !== 1) continue;
@@ -650,6 +698,39 @@
 			processDocument(frame.doc, depth + 1, frame.record, ctx, parts);
 	}
 
+	/**
+	 * 控件是否被模态框挡住。原生 :modal 之外的内容必定不可操作。
+	 * aria-modal 只是声明，下拉层等常挂在框外，所以还要有隐藏标记或命中测试作证。
+	 */
+	function isBehind({ element, record }, modals) {
+		const docs = new Set();
+		let hidden = false;
+		let node = element;
+		let current = record;
+		while (node && current) {
+			docs.add(current.doc);
+			for (; node; node = node.parentElement ?? node.getRootNode?.().host) {
+				if (modals.some((modal) => modal.element === node)) return false;
+				hidden ||=
+					node.getAttribute("aria-hidden") === "true" ||
+					node.hasAttribute("inert");
+			}
+			node = current.frameElement;
+			current = state().docs.get(current.parentDoc);
+		}
+		const covering = modals.filter((modal) =>
+			docs.has(modal.element.ownerDocument),
+		);
+		if (covering.length === 0) return false;
+		if (hidden || covering.some((modal) => modal.native)) return true;
+		if (!inViewport(element, record)) return false;
+		const rect = rectInTop(element, record);
+		return !isHit(element, record, {
+			x: rect.x + rect.width / 2,
+			y: rect.y + rect.height / 2,
+		});
+	}
+
 	function collect(options = {}) {
 		const light = options?.light === true;
 		const wantsText = !light || options.text === true;
@@ -663,6 +744,14 @@
 			main: options.main === true,
 			observe: options.observe ?? !light,
 			hrefs: options.hrefs === true,
+			nodes: [],
+			modals: [],
+			markRows: options.markRows === true,
+			rows: options.rows && {
+				needles: options.rows,
+				texts: new Map(),
+				hits: new Set(),
+			},
 		};
 		const parts = wantsText ? [] : null;
 		const topRecord = docRecord(document);
@@ -674,18 +763,33 @@
 			sameTarget(entry) &&
 			!isPassword(entry.element) &&
 			!/password/i.test(entry.element.autocomplete ?? "")
-		)
+		) {
 			payload.fieldChanged = !entry.unchanged();
+			if (typeof options.fieldText === "string")
+				payload.fieldMatches = holdsText(entry.element, options.fieldText);
+			// 值就是刚填的，不算别人改过。换引用会在下次点击时误报成增删。
+			if (payload.fieldMatches) entry.unchanged = draftGuard(entry.element);
+		}
 		processDocument(document, 0, topRecord, headers, parts);
+		if (headers.rows?.hits.size > MAX_ROW_HITS)
+			for (const element of headers.elements) delete element.row;
+		if (headers.modals.length > 0) {
+			let behind = 0;
+			for (const [index, node] of headers.nodes.entries()) {
+				if (!isBehind(node, headers.modals)) continue;
+				headers.elements[index].behind = true;
+				behind++;
+			}
+			if (behind > 0 && options.lines) {
+				const modalParts = [];
+				readText(headers.modals.at(-1).element, modalParts, true);
+				payload.modalText = joinLines(modalParts);
+			}
+		}
 		if (!light) payload.headings = headers.headings;
 		payload.elements = headers.elements;
 		if (wantsText)
-			payload.bodyText = options.lines
-				? parts
-						.join(" ")
-						.replace(/ *\n[ \n]*/g, "\n")
-						.trim()
-				: parts.join(" ");
+			payload.bodyText = options.lines ? joinLines(parts) : parts.join(" ");
 		payload.blockedFrames = headers.blockedFrames;
 		return payload;
 	}
@@ -758,25 +862,28 @@
 		return locate(target).element;
 	}
 
-	// 鼠标移动本身可能弹出遮罩。按下前逐层核对实际命中，不能只检查矩形。
-	function checkHit(element, record, point) {
+	/** 逐层核对这个点实际命中的元素，不能只检查矩形。 */
+	function isHit(element, record, point) {
 		const offset = offsetOfRecord(record);
 		let expected = element;
 		while (expected) {
 			const root = expected.getRootNode?.() ?? record.doc;
 			const hit = root.elementFromPoint(point.x - offset.x, point.y - offset.y);
-			if (hit !== expected && !expected.contains?.(hit))
-				throw new Error("target moved or covered; take a new snapshot");
+			if (hit !== expected && !expected.contains?.(hit)) return false;
 			expected = root.host;
 		}
-		if (record.frameElement)
-			checkHit(record.frameElement, state().docs.get(record.parentDoc), point);
+		return (
+			!record.frameElement ||
+			isHit(record.frameElement, state().docs.get(record.parentDoc), point)
+		);
 	}
 
 	/** 深查一个元素。ref 优先于 selector；`scroll` 让指针动作先把元素带进视口。 */
 	function inspect({ ref, selector, scroll, point, replacing } = {}) {
 		const { element, record, unchanged } = locate({ ref, selector });
-		if (point) checkHit(element, record, point);
+		// 鼠标移动本身可能弹出遮罩，按下前再核对一次。
+		if (point && !isHit(element, record, point))
+			throw new Error("target moved or covered; take a new snapshot");
 		if (replacing) {
 			const root = element.getRootNode?.() ?? record.doc;
 			if (root.activeElement !== element || unchanged?.() === false)

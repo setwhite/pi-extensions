@@ -14,7 +14,7 @@ export function browserTool(tools: ResolvedConfig["tools"]) {
 			"go URL, click/hover target optional?, type target text key? replace? (true instead of key replaces without submitting), key chord target?, drag from to, scroll dy target?, upload paths[] target?, eval JS expression. Target: exact label, @ref, css:selector or xy:x,y.",
 		act.enabled && WAIT_USAGE,
 		see.enabled &&
-			'["read"] controls + excerpt; ["read","label"] matching controls/links and lines. ["text"] body; text filter? offset? limit? for content. changes, inspect target, console, network filter? sinceAction?, request id. ["network","api",true] lists matching URLs since the last action. For pending, reread network without repeating the action. Filter: substring or array of nonblank strings (any). Omit unused args; no {}.',
+			'["read"] controls + excerpt; ["read","label"] matching lines and controls/links, also those in a matching table/list row. ["text"] body; text filter? offset? limit? for content. changes, inspect target, console, network filter? sinceAction?, request id. ["network","api",true] lists matching URLs since the last action. For pending, reread network without repeating the action. Filter: substring or array of nonblank strings (any). Omit unused args; no {}.',
 		see.enabled &&
 			tab.enabled &&
 			'For lookup, filter first: [["open",URL],["text",["term1","term2"]]].',

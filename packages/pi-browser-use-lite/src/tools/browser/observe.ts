@@ -3,6 +3,7 @@ import type { ResolvedConfig } from "../../config/index.ts";
 import type { Snapshot } from "../../format/index.ts";
 import { BridgeError } from "../../protocol/index.ts";
 import {
+	clip,
 	delta,
 	exactLabel,
 	type Observation,
@@ -41,18 +42,25 @@ export function observations(
 	limits: ResolvedConfig["output"],
 	signal: AbortSignal,
 ) {
+	// Name the page: a miss is often a read of the wrong tab.
+	async function pageNow() {
+		const snapshot = await fetch(
+			snapshotArgs({ op: "read", value: "" }, limits),
+		);
+		return [
+			`page now: ${clip(snapshot.title ?? "", 80)} ${clip(snapshot.url ?? "", 160)}`,
+			render(snapshot, limits, { preview: true, overview: true }),
+		].join("\n");
+	}
 	return {
+		pageNow,
 		locate(at?: string, optional = false) {
 			return resolve(
 				at,
-				async (query = "") => {
-					const args = snapshotArgs(
-						{ op: "read", value: query },
-						limits,
-						false,
-					);
+				async (query = "", rows = false) => {
+					const args = snapshotArgs({ op: "read", value: query }, limits, rows);
 					const first = await fetch(args);
-					return query && !optional
+					return query && !optional && !rows
 						? settle(
 								first,
 								() => fetch(args),
@@ -73,8 +81,8 @@ export function observations(
 			full: boolean,
 		) {
 			const initial = delta(changed);
-			const immediate =
-				changed && (changed.added || changed.removed || changed.updated);
+			// Removal alone is not a response: a dialog closes before its result.
+			const immediate = changed && (changed.added || changed.updated);
 			if (
 				!changed ||
 				(immediate &&
@@ -101,9 +109,18 @@ export function observations(
 		},
 		async observe(
 			step: Observation,
-			inline?: Snapshot,
-			preview = false,
-			waitForText = false,
+			{
+				inline,
+				preview = false,
+				waitForText = false,
+				showPage = false,
+			}: {
+				inline?: Snapshot;
+				preview?: boolean;
+				waitForText?: boolean;
+				/** On a miss, show what is there instead of costing another turn. */
+				showPage?: boolean;
+			} = {},
 		) {
 			const args = snapshotArgs(step, limits);
 			let result = inline ?? (await fetch(args));
@@ -139,12 +156,17 @@ export function observations(
 								!h.startsWith("no element matched query") &&
 								h !== "no matching text",
 						) ?? [];
-					return ["(no match)", ...hints].join("\n");
+					return [
+						"(no match)",
+						...hints,
+						...(showPage ? [await pageNow()] : []),
+					].join("\n");
 				}
 			}
 			return render(result, limits, {
 				preview,
-				overview: "overview" in args && args.overview,
+				overview: "overview" in args && args.overview === true,
+				step,
 			});
 		},
 	};

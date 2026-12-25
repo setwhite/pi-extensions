@@ -11,6 +11,8 @@ export const tasks = [
 	"extract",
 	"debug",
 	"newtab",
+	"row",
+	"dialog",
 ] as const;
 export type Task = (typeof tasks)[number];
 
@@ -93,6 +95,38 @@ function challenge(task: Task) {
 				answer: `409|${code}`,
 				response: code,
 				delay: 120,
+			};
+		case "row": {
+			const first = randomInt(1000, 9000);
+			const names = [..."赵钱孙李周吴郑王冯陈"].flatMap((family) =>
+				["子涵", "若溪", "明远", "佳宁", "思齐"].map((given) => family + given),
+			);
+			const order = (i: number) => `SO-${first + i}`;
+			return {
+				goal: "为客户「王佳宁」的订单点击一次「登记到店」，不要操作其他订单。只回复登记号。",
+				page: `<table><tr><th>单号</th><th>客户</th><th>操作</th></tr>${names
+					.map(
+						(name, i) =>
+							`<tr><td>${order(i)}</td><td>${name}</td><td><button onclick="if(event.isTrusted)send('${order(i)}')">登记到店</button></td></tr>`,
+					)
+					.join("")}</table>`,
+				events: [order(names.indexOf("王佳宁"))],
+				answer: code,
+				response: `登记号：${code}`,
+				delay: 200,
+			};
+		}
+		case "dialog":
+			return {
+				goal: "点击「归档项目」，在弹出的对话框里点击一次「确认」。只回复归档编号。",
+				page: `<p>待审批事项</p><button onclick="if(event.isTrusted)send('approve')">确认</button>
+ <button onclick="setTimeout(()=>box.showModal(),150)">归档项目</button>
+ <dialog id="box"><p>归档后不可编辑，是否继续？</p><button onclick="box.close()">取消</button>
+ <button onclick="if(event.isTrusted){box.close();send('archive')}">确认</button></dialog>`,
+				events: ["archive"],
+				answer: code,
+				response: `归档编号：${code}`,
+				delay: 200,
 			};
 		case "newtab":
 			return {

@@ -276,6 +276,8 @@ export interface SnapshotElement {
 	text?: string;
 	href?: string;
 	context?: string;
+	/** 过滤词命中控件所在行时，该行的文字。 */
+	row?: string;
 	type?: string;
 	frame?: string;
 	checked?: boolean;

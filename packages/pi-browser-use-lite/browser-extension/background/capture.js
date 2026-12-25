@@ -140,11 +140,14 @@ export function markAction(tabId) {
 	if (buffer) buffer.sinceAction = new WeakSet();
 }
 
+/** 过滤词没命中时附带的最近请求数。 */
+const MAX_RECENT = 5;
+
 /**
  * 读网络请求摘要，最早的在前。列表不带请求体、响应体与请求头，详情保留原记录。
  * @param {number} tabId 标签 id
  * @param {{ clear?: boolean, query?: string | string[], since?: "action", waitForAction?: boolean }} [options] `waitForAction` 只短暂观察本次动作发起的请求
- * @returns {Promise<{ records: object[], note?: string }>} 请求与说明
+ * @returns {Promise<{ records: object[], recent?: object[], note?: string }>} 请求与说明；`recent` 只在过滤词没命中时给出最近几条
  */
 export async function listNetwork(
 	tabId,
@@ -198,7 +201,19 @@ export async function listNetwork(
 			await save(tabId, buffer);
 		}
 	}
-	return withNote(records, buffer);
+	const result = withNote(records, buffer);
+	if (records.length === 0 && needles.length > 0) {
+		const recent = buffer.network
+			.filter(
+				(r) =>
+					(!since || action.has(r)) &&
+					!String(r.url ?? "").startsWith(extension),
+			)
+			.slice(-MAX_RECENT);
+		if (recent.length > 0)
+			result.recent = recent.map((r) => networkSummary(r, inFlight(r)));
+	}
+	return result;
 }
 
 /** 列表只给摘要字段；请求体、响应体与请求头留在单条详情里。 */

@@ -18,7 +18,7 @@ Pi opens its own window without requesting focus. `use` activates a tab without 
 
 ## One call, several steps
 
-Starting in 0.14, the tool is still named `browser`, but each step is an array: `[verb, ...args]`. Update saved prompts and scripts. Object steps are no longer accepted.
+Each step is an array, `[verb, ...args]`. Steps run in order:
 
 ```js
 browser({ steps: [
@@ -27,12 +27,19 @@ browser({ steps: [
 ] })
 ```
 
-- `open` creates a tab; `go` navigates the current target. With reading enabled, a final navigation previews controls and a short text excerpt.
-- Use `["read"]` for controls, `["read","Price"]` for matching controls and lines, or `["text",["Price","Stock"]]` for body lines matching either term. Omit the filter for full text, not `{}`.
-- `["type","Search","pi","Enter",true]` replaces the field and submits. For a delayed result, append `["wait","Results",5000]` then a read. This waits up to 5 seconds on the current target tab only. Use plain text without a `text:` prefix.
-- Expect a new tab? Use `[["click","View report"],["tabs"]]`. A click or Enter immediately followed by `tabs` briefly waits for a new tab. Only a unique, confirmed child becomes the target. Check `*` before reading. `[active]` only marks the active tab in its window. If the new tab is missing, check `tabs` again rather than clicking twice.
-- To debug a submission, try `[["click","Sync"],["network","api",true],["console"]]`. This briefly waits for requests started after the click with `api` in the URL. If a request is still `pending`, reread the logs rather than submitting again. Extension resources are hidden by default.
-- Click by exact label, `@ref` or `css:selector`. Ambiguous labels return candidates. Validation errors run no steps. Runtime failures stop the batch without undoing completed actions. Check progress before retrying.
+| Goal | Steps |
+|---|---|
+| List controls, or find them by name or row text | `["read"]`, `["read","Jane Doe"]` |
+| Search body text | `["text",["Price","Stock"]]` |
+| Replace, submit, wait for the result | `["type","Search","pi","Enter",true]`, `["wait","Results",5000]` |
+| Click and follow a new tab | `["click","View report"]`, `["tabs"]` |
+| Click, then check requests and errors | `["click","Sync"]`, `["network","api",true]`, `["console"]` |
+
+- Target a control by exact label, `@ref` or `css:selector`. Ambiguous labels return candidates.
+- Invalid arguments run no steps and show the correct form. A runtime failure stops the batch without undoing completed actions.
+- If a submission has an unknown outcome, the page must be read before any further input, to prevent a double submit.
+
+See the [step reference](docs/specs/0001-tool-surface.md) for all steps, arguments and limits.
 
 ## Configuration
 
@@ -98,11 +105,10 @@ Test commands and prerequisites are maintained in the [repository README](../../
 
 ### Manual tests
 
-Run from this package in a source checkout. Reload the unpacked companion in Vivaldi first. Keep only one browser polling. Do not use the temporary test windows during a run.
+Both suites join a running Vivaldi. They never start a browser and do not run in CI. Reload the companion first, keep one Pi session open and check `/chrome status`. Leave the temporary windows alone during a run.
 
-- `pnpm test:smoke` runs seven scripted browser checks without a model.
-- `pnpm test:e2e` uses **real model quota**. Keep a Pi session with a connected, idle bridge open (`/chrome status`). Model selection and credentials follow the [live test setup](../../README.md#live-tests). Each task starts a fresh SDK session, runs `/chrome on`, gives the model a local URL and goal, then checks the answer and server events. No personal window is attached. The model receives the local test task and tool output.
-- Select tasks with `pnpm test:e2e search newtab`. With no arguments all six run sequentially: search, duplicate, form, extract, debug, newtab. Each allows 90 seconds of model/tool work, 9 model responses and 8 calls. Reports: `.tmp/browser-e2e-*/` at the repository root. Neither live suite runs in CI or `pnpm check`.
+- `pnpm test:smoke`: seven scripted checks, no model.
+- `pnpm test:e2e`: uses **real model quota**, see [live tests](../../README.md#live-tests) for model setup. It checks both the answer and server events. Run selected tasks with `pnpm test:e2e row form`. Task names are in [site.ts](test/e2e/site.ts). Each allows 90 seconds of model/tool work, 9 model responses and 8 calls. Reports go to `.tmp/browser-e2e-*/` at the repository root.
 
 ## Credits
 

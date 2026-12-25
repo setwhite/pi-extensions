@@ -1,4 +1,4 @@
-"""Read edge.mjs JSON on stdin. Requires an existing tiktoken environment."""
+"""Read compare.mjs JSON on stdin. Requires an existing tiktoken environment."""
 import json
 import sys
 from statistics import mean

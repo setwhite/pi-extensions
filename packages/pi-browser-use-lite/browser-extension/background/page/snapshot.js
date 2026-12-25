@@ -11,6 +11,9 @@ const SNAPSHOT_FILE = "page/snapshot.js";
 const SUMMARY_LIMIT = 500;
 /** 正文硬上限，配置的 textChars 再大也不超过它。 */
 const FULL_LIMIT = 30_000;
+/** 各行里同名控件超过这个数就折叠，只留前几个做样本。 */
+const MAX_REPEATS = 8;
+const REPEAT_SAMPLES = 3;
 /** `changes` 的字符与条目上限。 */
 const CHANGES_CHARS = 600;
 const CHANGES_MAX = 20;
@@ -33,6 +36,7 @@ globalThis.chrome?.tabs?.onRemoved?.addListener((tabId) => {
  * @param {string} [params.ref] 深查的元素 ref
  * @param {string} [params.selector] 深查的 CSS 选择器，同时给 ref 时以 ref 为准
  * @param {boolean} [params.overview] 在无过滤 refs 旁附正文节选
+ * @param {boolean} [params.rows] refs 按行理解页面：过滤词也匹配控件所在行，各行重复的同名控件折叠
  * @param {number} params.maxElements 元素上限
  * @param {number} params.textChars `text` 模式的正文上限
  * @returns {Promise<object>} 按模式裁剪过的快照
@@ -42,6 +46,7 @@ export async function snapshotPage({
 	mode = "refs",
 	query,
 	overview,
+	rows,
 	offset,
 	limit,
 	ref,
@@ -65,7 +70,7 @@ export async function snapshotPage({
 			element: target.element,
 		};
 	}
-	const payload = await collectPage(tabId, { mode, query, overview });
+	const payload = await collectPage(tabId, { mode, query, overview, rows });
 	return await snapshotFromPayload(tabId, payload, {
 		mode,
 		query,
@@ -120,12 +125,12 @@ export async function snapshotFromPayload(
 /**
  * 采一次完整 payload。供请求复用与外部调用。
  * @param {number} tabId 标签 id
- * @param {{ mode?: string, query?: string | string[], overview?: boolean }} options 采集选项
+ * @param {{ mode?: string, query?: string | string[], overview?: boolean, rows?: boolean }} options 采集选项
  * @returns {Promise<object>} 页面采集结果
  */
 export async function collectPage(
 	tabId,
-	{ mode = "refs", query, overview, fieldRef } = {},
+	{ mode = "refs", query, overview, rows, fieldRef, fieldText } = {},
 ) {
 	requireOptionalQuery(query, "query");
 	const needles = queryNeedles(query);
@@ -133,11 +138,17 @@ export async function collectPage(
 	const light = mode === "changes" || (mode === "refs" && hasQuery);
 	return await runPage(tabId, "collect", {
 		...(light && { light }),
-		...(fieldRef && { fieldRef }),
+		...(fieldRef && { fieldRef, fieldText }),
+		...(mode === "refs" && rows === true && { markRows: true }),
 		...(mode === "refs" && overview === true && { lines: true }),
 		...(light && mode === "refs" && { observe: true }),
 		...(mode === "refs" &&
-			hasQuery && { text: true, lines: true, hrefs: true }),
+			hasQuery && {
+				text: true,
+				lines: true,
+				hrefs: true,
+				...(rows === true && { rows: needles }),
+			}),
 		...(mode === "text" && {
 			observe: false,
 			lines: hasQuery,
@@ -240,8 +251,13 @@ function format(
 		return snapshot;
 	}
 	const all = Array.isArray(payload.elements) ? payload.elements : [];
-	const ranked = rank(all, query);
-	const elements = ranked.slice(0, maxElements);
+	const ranked = rank(
+		all.filter((element) => !element.behind),
+		query,
+	);
+	// 先折叠再截断，否则一张长表会把它后面的控件全挤掉。
+	const { kept, repeats } = collapseRepeats(ranked);
+	const elements = kept.slice(0, maxElements);
 	if (mode === "refs" && needles.length > 0) {
 		const matched = String(payload.bodyText ?? "")
 			.split("\n")
@@ -252,7 +268,8 @@ function format(
 		const matchedText = matched.join("\n");
 		const cap = Math.min(limit, textChars, FULL_LIMIT);
 		const text = matchedText.slice(0, cap);
-		const hints = hintsFor(payload, ranked, elements, {
+		const hints = hintsFor(payload, kept, elements, {
+			repeats,
 			query,
 			needles,
 			maxElements,
@@ -269,7 +286,8 @@ function format(
 		} else withOptionalHints(snapshot, hints);
 		return snapshot;
 	}
-	const hints = hintsFor(payload, ranked, elements, {
+	const hints = hintsFor(payload, kept, elements, {
+		repeats,
 		query,
 		needles,
 		maxElements,
@@ -294,7 +312,8 @@ function format(
 function overviewText(payload, elements, cap) {
 	const labels = new Set(elements.flatMap((el) => [el.name, el.text]));
 	let summary = "";
-	for (const line of (payload.bodyText ?? "").split("\n")) {
+	const body = payload.modalText || (payload.bodyText ?? "");
+	for (const line of body.split("\n")) {
 		if (!line || labels.has(line)) continue;
 		summary += (summary ? "\n" : "") + line;
 		if (summary.length > cap)
@@ -304,6 +323,34 @@ function overviewText(payload, elements, cap) {
 			};
 	}
 	return summary ? { summary } : {};
+}
+
+/**
+ * 折叠各行里重复的同名控件。它们可以用行文字过滤找回，逐个列出只占上下文。
+ * 按行命中的和处于选中、展开状态的照留。没有采集 `inRow` 时不折叠。
+ */
+function collapseRepeats(elements) {
+	const keyOf = (el) =>
+		el.inRow && !el.row && !el.checked && !el.selected && !el.expanded
+			? JSON.stringify([el.role || el.tag, el.name || el.text])
+			: undefined;
+	const groups = new Map();
+	for (const element of elements) {
+		const key = keyOf(element);
+		if (key) groups.set(key, (groups.get(key) ?? 0) + 1);
+	}
+	const seen = new Map();
+	const kept = elements.filter((element) => {
+		const key = keyOf(element);
+		if (!key || groups.get(key) <= MAX_REPEATS) return true;
+		seen.set(key, (seen.get(key) ?? 0) + 1);
+		return seen.get(key) <= REPEAT_SAMPLES;
+	});
+	const repeats = [...seen].map(([key, count]) => {
+		const [role, name] = JSON.parse(key);
+		return `+${count - REPEAT_SAMPLES} more ${role} ${JSON.stringify(name)} in rows; find one with ["read","text in its row"]`;
+	});
+	return { kept, repeats };
 }
 
 /** query 命中行只留命中附近，避免一整段连写正文把结果撑大。 */
@@ -343,10 +390,15 @@ function hintsFor(
 	payload,
 	ranked,
 	elements,
-	{ query, needles = queryNeedles(query), maxElements, hasText },
+	{ repeats = [], query, needles = queryNeedles(query), maxElements, hasText },
 ) {
-	const hints = [];
-	const total = Array.isArray(payload.elements) ? payload.elements.length : 0;
+	const hints = [...repeats];
+	const all = Array.isArray(payload.elements) ? payload.elements : [];
+	const total = all.length;
+	const behind = rank(
+		all.filter((element) => element.behind),
+		query,
+	).length;
 	if (needles.length > 0 && elements.length === 0 && !hasText)
 		hints.push(`no element matched query "${queryText(query).slice(0, 60)}"`);
 	else if (total === 0) hints.push("no interactive elements found");
@@ -354,6 +406,8 @@ function hintsFor(
 		hints.push(
 			`${ranked.length - elements.length} more elements omitted; narrow with query or raise maxElements (${maxElements})`,
 		);
+	if (behind > 0)
+		hints.push(`${behind} controls behind the open dialog not listed`);
 	hints.push(...blockedFrameHints(payload));
 	return hints;
 }
@@ -375,7 +429,7 @@ function withHeadings(payload, body) {
 }
 
 /**
- * 按 `query` 的子串给元素打分。数组表示命中任一关键词；精确名称优先。
+ * 按 `query` 的子串给元素打分。数组表示命中任一关键词；精确名称优先，只命中所在行的排最后。
  * @returns {object[]} 排好序的元素
  */
 function rank(elements, query) {
@@ -398,7 +452,7 @@ function scoreOf(element, needles) {
 	const haystack =
 		`${name} ${text} ${element.tag} ${element.role ?? ""} ${element.type ?? ""}`.toLowerCase();
 	const hits = needles.filter((needle) => haystack.includes(needle));
-	if (hits.length === 0) return 0;
+	if (hits.length === 0) return element.row ? 0.5 : 0;
 	let score = 0;
 	for (const needle of hits) {
 		if (name === needle) score += 10;

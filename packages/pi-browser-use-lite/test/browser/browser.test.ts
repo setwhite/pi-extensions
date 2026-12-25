@@ -17,6 +17,7 @@ function setup(...responses: unknown[]) {
 	const session: Session = {
 		config: buildConfig({}, ".", []),
 		target: createTargetHolder(),
+		outcome: {},
 		sessionKey: "test",
 		bridge: {
 			async start() {
@@ -107,7 +108,11 @@ test("blank open skips preview and supports paged text in one call", async () =>
 	assert.match(first.content[0]?.text ?? "", /@r1 button Save/);
 	const result = await h.run(open, ["text", ["price", "stock"], 3, 5]);
 	assert.equal(result.isError, false);
-	assert.match(result.content[0]?.text ?? "", /stock\n\[next offset=8\]/);
+	assert.ok(
+		result.content[0]?.text.includes(
+			'stock\n[next: ["text",["price","stock"],8,5]]',
+		),
+	);
 	assert.equal(h.calls.length, 5);
 	assert.equal(h.calls.at(-1)?.args.offset, 3);
 	assert.equal(h.calls.at(-1)?.args.limit, 5);
@@ -353,16 +358,180 @@ test("a literal text: timeout explains the target without retrying or losing exe
 		"waiting for text text:编号 timed out after 5000ms",
 		"unknown",
 	);
-	const h = setup(timeout);
+	const h = setup(timeout, { ...refs, title: "Parent", url });
 	const r = await h.run(["wait", "text:编号", 5000], ["tabs"], ["read"]);
 	assert.equal(r.details.completed, 0);
-	assert.equal(h.calls.length, 1);
+	assert.deepEqual(
+		h.calls.map((c) => c.action),
+		["page.waitFor", "page.snapshot"],
+	);
 	assert.equal(r.details.error?.execution, "unknown");
-	assert.match(r.details.error.hint, /Outcome unknown/);
+	assert.match(r.details.error.hint, /Condition not met/);
+	assert.match(
+		r.content[0]?.text ?? "",
+		/page now: Parent https:\/\/example.org\n@r1 button Save/,
+	);
 	assert.match(r.content[0]?.text ?? "", /text:.*literal/);
 	assert.match(r.content[0]?.text ?? "", /current target/);
 	const plain = await setup(timeout).run(["wait", "编号"]);
 	assert.doesNotMatch(plain.details.error?.hint ?? "", /literal/);
+});
+
+test("an unconfirmed gesture blocks further input until a separate read", async () => {
+	const h = setup(new BridgeError("timeout", "lost", "unknown"), refs, {});
+	await h.run(click);
+	for (const steps of [[click], [["read"], click], [["go", url], click]]) {
+		const r = await h.run(...steps);
+		assert.equal(r.details.error?.execution, "not_executed");
+		assert.match(r.content[0]?.text ?? "", /last click may have taken effect/);
+	}
+	assert.equal(h.calls.length, 1);
+	assert.equal((await h.run(["read"])).isError, false);
+	assert.equal((await h.run(click)).isError, false);
+	assert.equal(h.calls.length, 3);
+});
+
+test("a rejected gesture or an unmet wait does not block the next input", async () => {
+	for (const error of [
+		new BridgeError("page_error", "ref r1 is stale"),
+		new BridgeError("aborted", "cancelled", "not_executed"),
+	]) {
+		const h = setup(error, {});
+		await h.run(click);
+		assert.equal((await h.run(click)).isError, false);
+	}
+	const lost = new BridgeError("timeout", "no result within 1ms", "unknown");
+	const h = setup(lost, {});
+	const r = await h.run(["wait", "x"]);
+	assert.match(r.details.error?.hint ?? "", /Outcome unknown/);
+	assert.equal(h.calls.length, 1);
+	assert.equal((await h.run(click)).isError, false);
+});
+
+test("a filtered miss after an action shows the page once, results first", async () => {
+	vi.useFakeTimers();
+	try {
+		const miss = { mode: "refs", elements: [] };
+		const status = { ref: "s1", role: "status", name: "Draft 813" };
+		const page = { ...refs, title: "Form", url, elements: [ref, status] };
+		const h = setup({ snapshot: miss }, ...Array(4).fill(miss), page);
+		const pending = h.run(click, ["read", "Success"]);
+		await vi.runAllTimersAsync();
+		assert.equal(
+			(await pending).content[0]?.text,
+			"(no match)\npage now: Form https://example.org\n@s1 status Draft 813\n@r1 button Save",
+		);
+		assert.equal(h.calls.filter((c) => c.action === "page.click").length, 1);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("click followed by tabs keeps the result when no tab opened", async () => {
+	const changed = {
+		added: 1,
+		removed: 0,
+		updated: 0,
+		lines: ["+ s1 status Draft 813"],
+	};
+	const h = setup({ changed, note: "no new tab" }, { tabs: [] });
+	const r = await h.run(click, ["tabs"]);
+	assert.equal(
+		r.content[0]?.text,
+		"no new tab\n+ @s1 status Draft 813\nno tabs",
+	);
+});
+
+test("a missed network filter shows the latest requests; a lone boolean means since", async () => {
+	const record = {
+		id: "7.1",
+		method: "POST",
+		url: "https://a/sync",
+		status: 409,
+	};
+	const h = setup({ records: [], recent: [record] }, { records: [record] });
+	const miss = await h.run(["network", "api", true]);
+	assert.match(
+		miss.content[0]?.text ?? "",
+		/^\(no match\); latest requests:\n7\.1 409 POST/,
+	);
+	assert.equal((await h.run(["network", true])).isError, false);
+	assert.equal(h.calls[1]?.args.since, "action");
+	assert.equal(h.calls[1]?.args.query, undefined);
+});
+
+test("a pasted control line still resolves to its ref", async () => {
+	const h = setup({});
+	await h.run(["click", "@r1 button Save | North"], ["tabs"]);
+	assert.equal(h.calls[0]?.args.ref, "r1");
+	assert.equal((await setup().run(["click", "@ r1"])).isError, true);
+});
+
+test("a target that names a row offers the controls in that row", async () => {
+	vi.useFakeTimers();
+	try {
+		const none = { mode: "refs", elements: [] };
+		const row = { ...refs, elements: [{ ...ref, row: "SO-9 Ann Save" }] };
+		const h = setup(...Array(5).fill(none), row);
+		const pending = h.run(["click", "SO-9"]);
+		await vi.runAllTimersAsync();
+		const r = await pending;
+		assert.match(
+			r.content[0]?.text ?? "",
+			/not found: SO-9; use @ref\n@r1 button Save \| SO-9 Ann Save/,
+		);
+		assert.equal(h.calls.at(-1)?.args.rows, true);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("closing a dialog is not the result; wait for what follows", async () => {
+	const gone = { added: 0, updated: 0, removed: 3, lines: ["- r9 dialog"] };
+	const status = { ref: "s1", role: "status", name: "Archived 97" };
+	const h = setup(
+		{ changed: gone, snapshot: refs },
+		{ ...refs, elements: [ref, status] },
+	);
+	const r = await h.run(["click", "@r9"], ["read"]);
+	assert.match(r.content[0]?.text ?? "", /@s1 status Archived 97/);
+});
+
+test("replacement reports a verified value without echoing it", async () => {
+	const h = setup({ fieldMatches: true }, { fieldMatches: false });
+	const r = await h.run(
+		["type", "@a", "private1", true],
+		["type", "@b", "private2", true],
+	);
+	assert.equal(
+		r.content[0]?.text,
+		"step 1: value set as given\nstep 2: field holds a different value than given",
+	);
+});
+
+test("argument errors show the call shape, also when the browser rejects them", async () => {
+	const h = setup(new BridgeError("bad_args", "unknown key: replace"));
+	for (const [step, shape] of [
+		[["text", { limit: 200 }], '["text",filter?,offset?,limit?]'],
+		[["type", "Name"], '["type",target,text,key?,replace?,perChar?]'],
+		[["drag", "@r1"], '["drag",target,to]'],
+		[["tabs", false], '["tabs"]'],
+		[["scroll", "down"], '["scroll",dy,target?,dx?]'],
+	] as const) {
+		const r = await h.run(step);
+		assert.ok(r.content[0]?.text.includes(shape), shape);
+	}
+	assert.equal(h.starts(), 0);
+	const r = await h.run(["type", "@r1", "x", "replace"]);
+	assert.match(r.details.error?.hint ?? "", /key\?,replace\?/);
+});
+
+test("a row match shows its row even for a single control", async () => {
+	const edit = { ref: "r7", role: "link", name: "Edit", row: "PX-077 Ann" };
+	const h = setup({ mode: "refs", elements: [edit] });
+	const r = await h.run(["read", "Ann"]);
+	assert.equal(r.content[0]?.text, "@r7 link Edit | PX-077 Ann");
+	assert.equal(h.calls[0]?.args.rows, true);
 });
 
 test("click → network → console sees a delayed 409 and trace without replay", async () => {
@@ -570,7 +739,9 @@ test("preview only final navigation, preserve redirects and respect disabled rea
 	const preview = await h.run(["open", url]);
 	assert.equal(preview.content[0]?.text, "4 First\n@r1 button Save");
 	const page = await h.run(["go", url], ["text", ["one", "two"], 10, 10]);
-	assert.match(page.content[0]?.text ?? "", /one\n\[next offset=20\]/);
+	assert.ok(
+		page.content[0]?.text.includes('one\n[next: ["text",["one","two"],20,10]]'),
+	);
 	assert.equal(h.calls[3]?.args.offset, 10);
 	assert.equal(h.calls[3]?.args.limit, 10);
 	h.session.config.tools.chrome_see.enabled = false;

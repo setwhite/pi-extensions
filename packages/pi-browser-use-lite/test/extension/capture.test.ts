@@ -402,6 +402,12 @@ it("网络列表按 URL 子串过滤，query 与 clear 同时只清命中项", a
 			(record) => record.id,
 		),
 	).toEqual(["r1", "r3"]);
+	expect(
+		(await capture.listNetwork(7, { query: "nope" })) as { recent?: unknown[] },
+	).toHaveProperty("recent");
+	expect(await capture.listNetwork(7, { query: "api" })).not.toHaveProperty(
+		"recent",
+	);
 	expect(await capture.listNetwork(7, { query: "nope" })).toMatchObject({
 		records: [],
 	});
