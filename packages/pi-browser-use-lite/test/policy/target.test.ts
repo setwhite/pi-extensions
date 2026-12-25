@@ -452,7 +452,7 @@ it("质量: chrome_tab new 走 createTarget，新标签成为 target 并被清�
 	expect(open.has(created.id)).toBe(false);
 });
 
-it("tab.new 等加载超时时，新标签仍已记入台账并可清理", async () => {
+it("tab.new 等加载超时不算失败：标记 loading，标签已记入台账并可清理", async () => {
 	vi.useFakeTimers();
 	try {
 		const stub = stubTabsChrome();
@@ -463,7 +463,10 @@ it("tab.new 等加载超时时，新标签仍已记入台账并可清理", async
 			url: "https://slow/",
 			timeoutMs: 100,
 		});
-		const assertion = expect(creating).rejects.toThrow("timeout");
+		const assertion = expect(creating).resolves.toMatchObject({
+			url: "https://slow/",
+			loading: true,
+		});
 		await vi.advanceTimersByTimeAsync(0);
 		await vi.advanceTimersByTimeAsync(100);
 		await assertion;

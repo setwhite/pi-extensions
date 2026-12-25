@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 /** vi.mock 会被提到 import 之前，所以这里自己算 URL，不能引用导入的绑定。 */
@@ -73,9 +74,22 @@ it("AC2: text 等正文含 value", async () => {
 
 	await run(waitFor({ tabId: 7, kind: "text", value: "Done" }), 0);
 
-	expect(evaluate.mock.calls[0]?.[1]).toBe(
-		'document.body !== null && document.body.innerText.includes("Done")',
+	// 在真页面里 innerText 不含 shadow root，所以两处都要能找到。
+	const probe = String(evaluate.mock.calls[0]?.[1]);
+	const text = (innerText: string) => ({ tagName: "P", innerText });
+	const host = (...children: unknown[]) => ({
+		shadowRoot: { children, querySelectorAll: () => [] },
+	});
+	const hit = (innerText: string, ...hosts: unknown[]) =>
+		runInNewContext(probe, {
+			document: { body: { innerText }, querySelectorAll: () => hosts },
+		});
+	expect(hit("All Done")).toBe(true);
+	expect(hit("Loading", {}, host(text("Done 3")))).toBe(true);
+	expect(hit("Loading", host({ tagName: "STYLE", innerText: ".Done{}" }))).toBe(
+		false,
 	);
+	expect(runInNewContext(probe, { document: { body: null } })).toBe(false);
 });
 
 it("AC5: 间隔写死 250 毫秒，命中在第 4 次探测", async () => {

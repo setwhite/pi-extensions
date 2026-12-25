@@ -3,15 +3,30 @@
  * 缓冲区在后台而不是页面里，所以同一标签再导航一次也不会丢。
  */
 
-import { attach, detachTab, sendCommand } from "./input/debugger.js";
+import {
+	attach,
+	attachmentOf,
+	detachTab,
+	sendCommand,
+} from "./input/debugger.js";
 import { isTabControlled, trackedTabIds } from "./target.js";
 
 const KEY_PREFIX = "capture.logs.";
 const CONSOLE_LIMIT = 500;
 const NETWORK_LIMIT = 1_000;
 const BODY_LIMIT = 200_000;
-/** tabId → { console, network, starts, capturing, offReason, saveError } */
+/** tabId → { console, network, starts, attachment, offReason, saveError } */
 const buffers = new Map();
+/** 决定页面内容的请求类型。图片、媒体和埋点不影响可读内容。 */
+const CONTENT_TYPES = new Set(["Document", "Script", "XHR", "Fetch"]);
+/** 挂得更久的多半是长轮询，不再当作页面还在加载。 */
+const LOADING_MAX_MS = 3_000;
+/** 响应头到了以后等正文的上限。页面不读正文时，浏览器永远不报完成。 */
+const BODY_MAX_MS = 500;
+/** 动作后这段时间内打开的子页，视为动作打开的。 */
+const CHILD_TAB_MS = 5_000;
+/** tabId → requestId → 发起时刻。只供判断页面是否安静，不落盘。 */
+const loading = new Map();
 /** 正在从存储里读的缓冲区。两个调用同时到时共用同一次读，不各建一份。 */
 const pending = new Map();
 /** tabId → { busy, again }：同一标签同时只写一次，写的过程中来的事件合并成一次补写。 */
@@ -28,6 +43,17 @@ function subscribe() {
 	debuggerApi.onEvent.addListener(onEvent);
 	debuggerApi.onDetach.addListener(onDetach);
 	globalThis.chrome?.tabs?.onRemoved?.addListener(onTabRemoved);
+	globalThis.chrome?.tabs?.onCreated?.addListener(onTabCreated);
+}
+
+/**
+ * 动作打开的子页一出现就开抓。等到它成为 target 再抓，首批接口请求已经发出，
+ * 看不到它们就会把空外壳当成加载完的页面。用户自己开的标签不碰。
+ */
+function onTabCreated({ id, openerTabId }) {
+	const actedAt = buffers.get(openerTabId)?.actedAt;
+	if (actedAt !== undefined && Date.now() - actedAt < CHILD_TAB_MS)
+		void startCapture(id);
 }
 
 /**
@@ -43,13 +69,14 @@ export async function startCapture(tabId) {
 	buffer.saveError = undefined;
 	try {
 		await attach(tabId);
-		if (buffer.capturing !== true) {
+		const attachment = attachmentOf(tabId);
+		if (buffer.attachment !== attachment) {
 			await sendCommand(tabId, "Runtime.enable");
 			await sendCommand(tabId, "Network.enable");
-			buffer.capturing = true;
+			buffer.attachment = attachment;
 		}
 	} catch (error) {
-		buffer.capturing = false;
+		buffer.attachment = undefined;
 		buffer.offReason = `capture is off for this tab: ${messageOf(error)}`;
 	}
 	await save(tabId, buffer);
@@ -134,10 +161,41 @@ export async function listConsole(tabId, { clear = false } = {}) {
 	return withNote(records, buffer);
 }
 
+/** 有没有还在途、且可能改变页面内容的请求。 @param {number} tabId 标签 id */
+export function isLoading(tabId) {
+	const now = Date.now();
+	for (const startedAt of loading.get(tabId)?.values() ?? [])
+		if (now - startedAt < LOADING_MAX_MS) return true;
+	return false;
+}
+
+/** 与日志缓冲区分开记：缓冲区要等存储读完，这里必须在事件到达时立刻更新。 */
+function trackLoading(tabId, method, { requestId, type, request }) {
+	if (method === "Network.requestWillBeSent") {
+		if (
+			!CONTENT_TYPES.has(type) ||
+			String(request?.url).startsWith("chrome-extension://")
+		)
+			return;
+		if (!loading.has(tabId)) loading.set(tabId, new Map());
+		loading.get(tabId).set(requestId, Date.now());
+	} else if (method === "Network.responseReceived") {
+		const requests = loading.get(tabId);
+		if (requests?.has(requestId))
+			requests.set(requestId, Date.now() - LOADING_MAX_MS + BODY_MAX_MS);
+	} else if (
+		method === "Network.loadingFinished" ||
+		method === "Network.loadingFailed"
+	)
+		loading.get(tabId)?.delete(requestId);
+}
+
 // 只标记本次动作开始后观察到的请求。完成时间不改变归属，重定向继承首跳。
 export function markAction(tabId) {
 	const buffer = buffers.get(tabId);
-	if (buffer) buffer.sinceAction = new WeakSet();
+	if (!buffer) return;
+	buffer.sinceAction = new WeakSet();
+	buffer.actedAt = Date.now();
 }
 
 /** 过滤词没命中时附带的最近请求数。 */
@@ -275,6 +333,7 @@ function onEvent(source, method, params = {}) {
 async function handleEvent(source, method, params) {
 	const tabId = source?.tabId;
 	if (!Number.isInteger(tabId)) return;
+	trackLoading(tabId, method, params);
 	const buffer = await bufferOf(tabId);
 	if (buffer.offReason !== undefined) return;
 	if (method === "Runtime.consoleAPICalled") pushConsole(buffer, params);
@@ -289,6 +348,7 @@ async function handleEvent(source, method, params) {
 
 /** 标签关掉后它的缓冲区与存储键都不会再被读到。 */
 function onTabRemoved(tabId) {
+	loading.delete(tabId);
 	buffers.delete(tabId);
 	pending.delete(tabId);
 	saves.delete(tabId);
@@ -296,9 +356,10 @@ function onTabRemoved(tabId) {
 }
 
 function onDetach(source, reason) {
+	loading.delete(source?.tabId);
 	const buffer = buffers.get(source?.tabId);
 	if (buffer === undefined) return;
-	buffer.capturing = false;
+	buffer.attachment = undefined;
 	buffer.offReason = `capture is off for this tab: ${reason}`;
 }
 
@@ -389,7 +450,7 @@ async function bufferOf(tabId) {
 				starts: new Map(Object.entries(saved.starts ?? {})),
 				// attach 不跨 service worker 存活。恢复出来一律当没开域，
 				// 否则 startCapture 会跳过 Runtime.enable，抓取静默停摆。
-				capturing: false,
+				attachment: undefined,
 				offReason: saved.offReason,
 				saveError: undefined,
 			};

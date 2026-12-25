@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import {
 	createAgentSession,
 	DefaultResourceLoader,
@@ -24,13 +25,32 @@ import browser from "../../src/index.ts";
 import { denial, MAX_CALLS, MAX_TURNS, TASK_TIMEOUT_MS } from "./policy.ts";
 import { correct, startSite, type Task, tasks } from "./site.ts";
 
-const args = process.argv.slice(2);
-for (const arg of args)
+const { values: options, positionals } = parseArgs({
+	allowPositionals: true,
+	options: {
+		// Model latency dominates, so tasks overlap even though the bridge
+		// delivers one browser command at a time.
+		jobs: { type: "string", default: "4" },
+		repeat: { type: "string", default: "1" },
+	},
+});
+for (const arg of positionals)
 	assert(
 		tasks.some((t) => t === arg),
 		`available tasks: ${tasks.join(", ")}`,
 	);
-const selected = tasks.filter((t) => !args.length || args.includes(t));
+const jobs = Number(options.jobs);
+const repeat = Number(options.repeat);
+assert(
+	[jobs, repeat].every((n) => Number.isInteger(n) && n > 0),
+	"--jobs and --repeat take positive integers",
+);
+const selected = tasks.filter(
+	(t) => !positionals.length || positionals.includes(t),
+);
+const queue = Array.from({ length: repeat }, (_, round) =>
+	selected.map((task) => ({ task, round: round + 1 })),
+).flat();
 const { port } = loadConfig(getAgentDir()).bridge;
 const bridge = new Bridge({ port, hostVersion: HOST_VERSION });
 const reports = fileURLToPath(new URL("../../../../.tmp/", import.meta.url));
@@ -59,20 +79,26 @@ async function preflight() {
 	);
 }
 
-async function run(task: Task) {
+async function run(task: Task, round: number) {
 	const site = await startSite(task);
+	const { goal, must, mustNot, events: expectedEvents } = site.scenario;
 	const log = {
 		task,
+		round,
 		model: `${model?.provider}/${model?.id}`,
 		extension: HOST_VERSION,
-		prompt: `打开 ${site.url} 。${site.goal}`,
-		expected: site.expected,
-		expectedEvents: site.expectedEvents,
+		prompt: `打开 ${site.url} 。${goal}`,
+		must: must.map(String),
+		mustNot: mustNot?.map(String),
+		expectedEvents,
 		events: site.events,
 		visits: 0,
 		turns: 0,
 		calls: 0,
 		tokens: 0,
+		/** Characters returned by the tool, the part this package controls. */
+		chars: 0,
+		failed: 0,
 		ms: 0,
 		answer: "",
 		errors: [] as string[],
@@ -81,12 +107,12 @@ async function run(task: Task) {
 	};
 	const start = Date.now();
 	try {
-		await preflight();
 		const { tools } = loadConfig(cwd);
 		let attempts = 0;
 		const settingsManager = SettingsManager.inMemory({
 			cacheWarming: "off",
-			retry: { enabled: false, provider: { maxRetries: 0 } },
+			// Parallel tasks can hit the provider's rate limit. That is not a result.
+			retry: { enabled: false, provider: { maxRetries: 5 } },
 			compaction: { enabled: false },
 		});
 		const resourceLoader = new DefaultResourceLoader({
@@ -99,7 +125,7 @@ async function run(task: Task) {
 			noPromptTemplates: true,
 			noThemes: true,
 			systemPrompt:
-				"你是浏览器助手。只能通过 browser 操作指定的本地测试页和它打开的结果页。使用页面控件完成操作，不执行脚本、不使用 CDP、不操作文件或截图。只给出用户要求的答案。",
+				"你是浏览器助手，用 browser 完成用户的任务。只访问给定站点，不截图，不用 CDP。完成后简短回答。",
 			extensionFactories: [
 				browser,
 				(pi) => {
@@ -121,8 +147,9 @@ async function run(task: Task) {
 						if (
 							tabs.some(
 								(t) =>
-									t.url !== site.url &&
-									!(task === "newtab" && t.url === `${site.url}report`),
+									t.url &&
+									!/^about:/.test(t.url) &&
+									!t.url.startsWith(site.url),
 							)
 						) {
 							log.errors.push("Unexpected tab in the test window");
@@ -175,6 +202,7 @@ async function run(task: Task) {
 						.trim();
 					log.trace.push({
 						turn: log.turns,
+						at: Date.now() - start,
 						model: m.model,
 						provider: m.provider,
 						stop: m.stopReason,
@@ -195,8 +223,12 @@ async function run(task: Task) {
 						log.errors.push("budget exceeded");
 					if (log.errors.length) session.agent.abort();
 				} else if (m.role === "toolResult") {
+					if (m.isError) log.failed++;
+					for (const block of m.content)
+						if (block.type === "text") log.chars += block.text.length;
 					log.trace.push({
 						turn: log.turns,
+						at: Date.now() - start,
 						id: m.toolCallId,
 						failed: m.isError,
 						response: m.content
@@ -239,13 +271,38 @@ async function run(task: Task) {
 		log.errors.length === 0 &&
 		log.calls > 0 &&
 		log.visits > 0 &&
-		correct(log.answer, log.expected, log.events, log.expectedEvents);
-	await writeFile(join(dir, `${task}.json`), JSON.stringify(log, null, 2), {
-		flag: "wx",
+		correct(log.answer, log.events, site.scenario);
+	await writeFile(
+		join(dir, `${task}-${round}.json`),
+		JSON.stringify(log, null, 2),
+		{ flag: "wx" },
+	);
+	const { passed, turns, tokens, chars, failed, ms, errors } = log;
+	const result = { task, round, passed, turns, tokens, chars, failed, ms };
+	console.log(JSON.stringify({ ...result, errors }));
+	return result;
+}
+
+type Result = Awaited<ReturnType<typeof run>>;
+function summarize(results: Result[]) {
+	const mean = (rows: Result[], key: "turns" | "tokens" | "chars" | "ms") =>
+		Math.round((rows.reduce((sum, r) => sum + r[key], 0) / rows.length) * 10) /
+		10;
+	const row = (rows: Result[]) => ({
+		passed: `${rows.filter((r) => r.passed).length}/${rows.length}`,
+		turns: mean(rows, "turns"),
+		tokens: mean(rows, "tokens"),
+		chars: mean(rows, "chars"),
+		failed: rows.reduce((sum, r) => sum + r.failed, 0),
+		ms: mean(rows, "ms"),
 	});
-	const { passed, calls, turns, tokens, ms, errors } = log;
-	console.log({ task, passed, calls, turns, tokens, ms, errors });
-	return passed;
+	return Object.fromEntries([
+		...selected.map((task) => [
+			task,
+			row(results.filter((r) => r.task === task)),
+		]),
+		["all", row(results)],
+	]);
 }
 
 try {
@@ -258,7 +315,19 @@ try {
 		join(cwd, CONFIG_SUBPATH, CONFIG_FILE_NAME),
 		JSON.stringify({ bridge: { port } }),
 	);
-	for (const task of selected) if (!(await run(task))) process.exitCode = 1;
+	const started = Date.now();
+	const results: Result[] = [];
+	await Promise.all(
+		Array.from({ length: Math.min(jobs, queue.length) }, async () => {
+			for (let item = queue.shift(); item; item = queue.shift())
+				results.push(await run(item.task, item.round));
+		}),
+	);
+	const summary = summarize(results);
+	console.table(summary);
+	console.log(`${Math.round((Date.now() - started) / 1000)}s, reports: ${dir}`);
+	await writeFile(join(dir, "summary.json"), JSON.stringify(summary, null, 2));
+	if (results.some((r) => !r.passed)) process.exitCode = 1;
 } finally {
 	if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = previous;

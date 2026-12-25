@@ -153,6 +153,20 @@ export function el(
 		(node as unknown as { rect: Rect }).rect;
 	(node as Record<string, unknown>).checkVisibility = () =>
 		(node as unknown as { visible: boolean }).visible;
+	// 只认标签和 `[attr=value]` 的并列，够页面脚本用。
+	(node as Record<string, unknown>).closest = (selector: string) => {
+		const matches = (candidate: FakeElement) =>
+			selector.split(",").some((part) => {
+				const attr = /^\[([\w-]+)=(\w+)\]$/.exec(part);
+				return attr
+					? candidate.getAttribute(attr[1] ?? "") === attr[2]
+					: candidate.tagName.toLowerCase() === part;
+			});
+		let candidate: FakeElement | null = node;
+		while (candidate && !matches(candidate))
+			candidate = candidate.parentElement;
+		return candidate;
+	};
 	Object.defineProperty(node, "textContent", {
 		get: () => node.childNodes.map((child) => child.textContent).join(""),
 	});

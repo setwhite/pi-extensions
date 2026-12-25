@@ -20,6 +20,7 @@ import { click, drag, hover, scroll } from "./input/pointer.js";
 import { upload } from "./input/upload.js";
 import { evaluatePage } from "./page/evaluate.js";
 import { screenshotPage } from "./page/screenshot.js";
+import { settle } from "./page/settle.js";
 import {
 	changesSince,
 	collectPage,
@@ -70,6 +71,9 @@ const TAB_ACTIONS = new Set([
  */
 const PAGE_GONE =
 	/Execution context was destroyed|Cannot access contents of|No tab with id|Target closed|Frame .* was removed|was closed|Detached|not attached/i;
+
+/** 新页面的安静期。外壳先出、脚本随后才发请求，所以比动作后更长。 */
+const ARRIVAL_QUIET_MS = 400;
 
 /** 可能顺带开新标签的动作：点链接、回车提交都可能走 `target=_blank`，这时目标标签的 URL 不变。 */
 const OPENING_ACTIONS = new Set([
@@ -144,7 +148,14 @@ export const routes = new Map([
 	],
 	[
 		"page.snapshot",
-		({ sessionKey: _sessionKey, ...params } = {}) => snapshotPage(params),
+		async ({ sessionKey: _sessionKey, settleMs, ...params } = {}) => {
+			if (settleMs)
+				await settle(params.tabId, {
+					timeoutMs: settleMs,
+					quietMs: ARRIVAL_QUIET_MS,
+				});
+			return await snapshotPage(params);
+		},
 	],
 	[
 		"page.inspect",
@@ -304,7 +315,8 @@ export async function dispatch(action, params = {}) {
 			markAction(tabId);
 		return await route(withTab);
 	}
-	const baseline = await markBaseline(tabId, params.trackText === true);
+	const { trackText, diffText } = params;
+	const baseline = await markBaseline(tabId, { trackText, diffText });
 	const before = OPENING_ACTIONS.has(action)
 		? await windowBaseline(tabId)
 		: undefined;
@@ -312,6 +324,13 @@ export async function dispatch(action, params = {}) {
 	const result = await route(withTab);
 	// 到这里动作已经生效。观察失败单独报告，不能让调用方重做一次点击。
 	const reply = { ...result };
+	// 先等响应落地，再查新标签和变更。接口还没回时，读到的只是旧内容。
+	if (params.settleMs)
+		await settle(tabId, {
+			timeoutMs: params.settleMs,
+			// 懒加载由滚动触发，常隔一两拍才发请求。
+			...(action === "page.scroll" && { quietMs: ARRIVAL_QUIET_MS }),
+		});
 	if (before) {
 		try {
 			await followOpened(tabId, before, params, reply);
@@ -331,18 +350,19 @@ export async function dispatch(action, params = {}) {
 			}
 		} else {
 			const fieldRef =
-				action === "page.type" && params.replace && !params.key
-					? params.ref
-					: undefined;
+				action === "page.type" && !params.key ? params.ref : undefined;
 			const options = params.snapshot ?? { mode: "changes" };
-			const payload = await collectPage(
-				tabId,
-				fieldRef ? { ...options, fieldRef, fieldText: params.text } : options,
-			);
+			const payload = await collectPage(tabId, {
+				...options,
+				...(diffText && { diffText }),
+				...(fieldRef && { fieldRef, fieldText: params.text }),
+			});
 			if (fieldRef && typeof payload.fieldChanged === "boolean")
 				reply.fieldChanged = payload.fieldChanged;
 			if (fieldRef && typeof payload.fieldMatches === "boolean")
 				reply.fieldMatches = payload.fieldMatches;
+			if (baseline?.url && payload?.url && baseline.url !== payload.url)
+				reply.navigated = true;
 			if (params.trackText && typeof baseline.bodyText === "string")
 				reply.textChanged = baseline.bodyText !== payload.bodyText;
 			reply.changed = await changesSince(tabId, baseline, payload);
@@ -429,6 +449,15 @@ async function followOpened(tabId, before, params, reply) {
 			openerTabId: tabId,
 		});
 		reply.adopted = next.id;
+		if (params.settleMs) {
+			await startCapture(next.id);
+			await settle(next.id, {
+				timeoutMs: params.settleMs,
+				quietMs: ARRIVAL_QUIET_MS,
+			});
+			const { title, url } = await chrome.tabs.get(next.id);
+			Object.assign(reply.opened[0], { title, url });
+		}
 	} catch (error) {
 		reply.note = `target not switched: ${messageOf(error)}`;
 	}

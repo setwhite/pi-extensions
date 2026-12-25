@@ -40,6 +40,29 @@
 		reset: "button",
 		submit: "button",
 	};
+	/**
+	 * 只表示版面结构的角色。它们没有可做的操作，名称又会取到整块正文。
+	 * 自己能聚焦且文字短的仍列出：邮件列表的行就是这样点的。
+	 */
+	const STRUCTURE_ROLES = new Set(
+		"main banner contentinfo navigation region complementary list listitem group presentation none generic article feed table rowgroup row cell gridcell columnheader rowheader document application form search toolbar tablist tabpanel menubar menu listbox tree grid figure img separator directory".split(
+			" ",
+		),
+	);
+	const NAV_ROLES = new Set([
+		"banner",
+		"navigation",
+		"contentinfo",
+		"complementary",
+	]);
+	const NAV_NAME =
+		/(^|[-_ ])(nav|navbar|navigation|header|footer|sidebar|topbar)([-_ ]|$)/i;
+	const CONTENT_AREA =
+		"main,article,section,dialog,[role=main],[role=article],[role=dialog],[aria-modal=true]";
+	/** 去掉导航后正文少于这个数，说明判断失准，改用整页正文。 */
+	const MIN_CONTENT_CHARS = 40;
+	/** 标在引用前。页面正文里的 `@name` 不带它，宿主不会误认。 */
+	const REF_MARK = "\u2063@";
 	const TEXT_LIMIT = 120;
 	/** 更长的行多半是整块布局容器，命中它说明不了是哪个控件。 */
 	const ROW_TEXT_LIMIT = 600;
@@ -165,9 +188,42 @@
 	}
 
 	function isInteractive(element) {
-		if (roleOf(element)) return true;
+		const role = roleOf(element);
+		if (role && !STRUCTURE_ROLES.has(role)) return true;
 		const tabindex = element.getAttribute("tabindex");
-		return tabindex !== null && tabindex !== "-1";
+		if (tabindex === null || tabindex === "-1") return false;
+		return normalize(staticText(element)).length <= TEXT_LIMIT;
+	}
+
+	/** 卡片上常有不占位置的空链接，只带一个标签。它点不到，可点的是旁边的标题链接。 */
+	function isEmptyBox(element) {
+		if (roleOf(element) !== "link" || normalize(staticText(element)))
+			return false;
+		const { width, height } = element.getBoundingClientRect();
+		return width === 0 || height === 0;
+	}
+
+	/**
+	 * 站点的页眉、导航、侧栏和页脚。标签和角色直接认；很多站点只有类名，
+	 * 所以类名命中时还要求链接多、文字少，且不含标题和正文。
+	 */
+	function isNavArea(element) {
+		const tag = element.tagName.toLowerCase();
+		if (tag === "nav" || tag === "aside") return true;
+		if (NAV_ROLES.has(element.getAttribute("role"))) return true;
+		const named =
+			tag === "header" ||
+			tag === "footer" ||
+			NAV_NAME.test(
+				`${element.id ?? ""} ${element.getAttribute("class") ?? ""}`,
+			);
+		if (!named || element.closest?.(CONTENT_AREA)) return false;
+		if (tag === "header" || tag === "footer") return true;
+		return (
+			element.querySelectorAll?.("a[href]").length >= 5 &&
+			!element.querySelector(`h1,${CONTENT_AREA}`) &&
+			element.textContent.length < 2000
+		);
 	}
 
 	function isEditable(element) {
@@ -294,8 +350,35 @@
 		return !frame || inViewport(frame, state().docs.get(record.parentDoc));
 	}
 
+	/** 在窗口范围内，点击位置仍可能被内部滚动列表裁掉。 */
+	function isScrolledOut(element) {
+		const rect = element.getBoundingClientRect();
+		const x = rect.x + rect.width / 2;
+		const y = rect.y + rect.height / 2;
+		const up = (node) => node.parentElement ?? node.getRootNode?.().host;
+		for (let node = up(element); node; node = up(node)) {
+			if (/^(body|html)$/i.test(node.tagName)) return false;
+			if (
+				!(
+					node.scrollHeight > node.clientHeight ||
+					node.scrollWidth > node.clientWidth
+				)
+			)
+				continue;
+			const box = node.getBoundingClientRect();
+			if (
+				x < box.x ||
+				y < box.y ||
+				x > box.x + box.width ||
+				y > box.y + box.height
+			)
+				return true;
+		}
+		return false;
+	}
+
 	function bringIntoView(element, record) {
-		if (inViewport(element, record)) return;
+		if (inViewport(element, record) && !isScrolledOut(element)) return;
 		element.scrollIntoView({
 			block: "center",
 			inline: "center",
@@ -324,6 +407,14 @@
 		}
 	}
 
+	/** 列表里的一条记录。卡片没有行键，所以不参与 {@link rowKey}。 */
+	function closestRecord(element) {
+		return (
+			closestRow(element) ??
+			element.parentElement?.closest?.("article,[role=article],[role=listitem]")
+		);
+	}
+
 	// 虚拟列表会复用整行。优先取行键或首列，不让同一行的倒计时等状态污染标识。
 	function rowKey(element) {
 		const row = closestRow(element);
@@ -337,11 +428,11 @@
 
 	/** 控件名不含过滤词、但所在行含有时，附上行文字。没有行结构就看按钮旁的文字。 */
 	function matchRow(element, entry, rows) {
-		const row = closestRow(element);
+		const row = closestRecord(element);
 		let text = row && rows.texts.get(row);
 		if (row && text === undefined) {
 			const parts = [];
-			readText(row, parts, false);
+			readText(row, parts);
 			text = parts.join(" ");
 			rows.texts.set(row, text);
 		}
@@ -538,11 +629,14 @@
 		// Status output can contain hidden markup and form fields. Use the
 		// same visible-text rules as body extraction, never the field value.
 		const parts = [];
-		if (tag === "output" && !isField(element)) readText(element, parts, false);
-		const text = compact(
-			tag === "output" ? parts.join(" ") : staticText(element),
-			TEXT_LIMIT,
-		);
+		if (tag === "output" && !isField(element)) readText(element, parts);
+		// 对话框的正文就是它的内容，另有读取途径，不当名称重复一遍。
+		const text = /^(alert)?dialog$/.test(role)
+			? ""
+			: compact(
+					tag === "output" ? parts.join(" ") : staticText(element),
+					TEXT_LIMIT,
+				);
 		const out = {
 			ref: refFor(element, record, observe),
 			tag,
@@ -582,12 +676,13 @@
 	 * 关闭的 shadow root 读出来是 null，静默跳过。
 	 * 同源 iframe 先记下，当前文档走完再按文档顺序进子文档，保证顶层优先。
 	 */
-	function walkChildren(root, doc, depth, record, ctx, frames) {
+	function walkChildren(root, doc, depth, record, ctx, frames, inNav = false) {
 		for (const child of root.children ?? []) {
 			if (child.nodeType !== 1) continue;
 			const tag = child.tagName.toLowerCase();
 			if (SKIP_TAGS.has(tag)) continue;
 			if (!isVisible(child)) continue;
+			const nav = ctx.markRows && (inNav || isNavArea(child));
 			if (isFrameTag(tag)) visitFrame(child, doc, depth, ctx, frames);
 			const native = tag === "dialog" && child.matches?.(":modal") === true;
 			if (native || child.getAttribute("aria-modal") === "true")
@@ -597,7 +692,7 @@
 					level: headingLevel(child),
 					text: compact(staticText(child), TEXT_LIMIT),
 				});
-			if (isInteractive(child)) {
+			if (isInteractive(child) && !isEmptyBox(child)) {
 				const entry = readElement(
 					child,
 					record,
@@ -607,19 +702,29 @@
 				);
 				if (tag !== "output" || entry.text || entry.name) {
 					if (ctx.rows) matchRow(child, entry, ctx.rows);
-					if (ctx.markRows && closestRow(child)) entry.inRow = true;
+					if (ctx.markRows && closestRecord(child)) entry.inRow = true;
+					if (nav) entry.nav = true;
 					ctx.elements.push(entry);
 					ctx.nodes.push({ element: child, record });
 				}
 			}
 			if (isEditable(child)) continue;
 			if (child.shadowRoot)
-				walkChildren(child.shadowRoot, doc, depth, record, ctx, frames);
-			walkChildren(child, doc, depth, record, ctx, frames);
+				walkChildren(child.shadowRoot, doc, depth, record, ctx, frames, nav);
+			walkChildren(child, doc, depth, record, ctx, frames, nav);
 		}
 	}
 
-	function readText(element, parts, lines, main) {
+	/**
+	 * 收集可见正文。
+	 * @param {object} [options]
+	 * @param {boolean} [options.lines] 块级元素各占一行
+	 * @param {Element} [options.main] 只读它，外加各处的状态和警告
+	 * @param {boolean} [options.content] 跳过站点导航区
+	 * @param {object} [options.outline] 文档记录。给了就标出标题级别和标题链接的引用
+	 */
+	function readText(element, parts, options = {}) {
+		const { lines, main, content, outline } = options;
 		// children 只有元素。文本节点只在 childNodes 里。
 		for (const child of element.childNodes ?? []) {
 			if (child.nodeType === 3) {
@@ -635,31 +740,45 @@
 			if (!isVisible(child)) continue;
 			// 表单控件与可编辑正文不把输入内容并进页面正文。
 			if (isField(child)) continue;
+			if (content && isNavArea(child)) continue;
 			// 保存结果可能在 main 外的 output 或实时状态区。
 			if (
 				main &&
 				child !== main &&
 				!["status", "alert"].includes(roleOf(child))
 			) {
-				if (child.shadowRoot) readText(child.shadowRoot, parts, lines, main);
-				readText(child, parts, lines, main);
+				if (child.shadowRoot) readText(child.shadowRoot, parts, options);
+				readText(child, parts, options);
 				continue;
 			}
+			const inner = main ? { ...options, main: undefined } : options;
+			const heading = outline && isHeading(child);
 			const block =
-				lines &&
-				/^(p|div|li|section|article|h[1-6]|tr|br|pre|blockquote)$/.test(tag);
+				heading ||
+				(lines &&
+					/^(p|div|li|section|article|h[1-6]|tr|br|pre|blockquote)$/.test(tag));
 			if (block) parts.push("\n");
-			if (child.shadowRoot) readText(child.shadowRoot, parts, lines);
-			readText(child, parts, lines);
+			if (heading) parts.push("#".repeat(Math.min(headingLevel(child), 6)));
+			if (child.shadowRoot) readText(child.shadowRoot, parts, inner);
+			readText(child, parts, inner);
+			if (heading) {
+				const link =
+					child.closest?.("a[href]") ?? child.querySelector?.("a[href]");
+				if (link) parts.push(REF_MARK + refFor(link, outline));
+			}
 			if (block) parts.push("\n");
 		}
 	}
 
 	function joinLines(parts) {
-		return parts
-			.join(" ")
-			.replace(/ *\n[ \n]*/g, "\n")
-			.trim();
+		return (
+			parts
+				.join(" ")
+				.replace(/ *\n[ \n]*/g, "\n")
+				// 骨架屏里的空标题。
+				.replace(/^#+$\n?/gm, "")
+				.trim()
+		);
 	}
 
 	function findMain(node) {
@@ -685,12 +804,20 @@
 		if (root !== null && !isEditable(root)) {
 			if (parts) {
 				if (ctx.lines) parts.push("\n");
-				readText(
-					doc.body,
-					parts,
-					ctx.lines,
-					root === doc.body ? undefined : root,
-				);
+				const read = (content) => {
+					const own = [];
+					readText(doc.body, own, {
+						lines: ctx.lines,
+						main: root === doc.body ? undefined : root,
+						outline: ctx.outline ? record : undefined,
+						content,
+					});
+					return own;
+				};
+				let own = read(ctx.content);
+				if (ctx.content && own.join("").length < MIN_CONTENT_CHARS)
+					own = read(false);
+				for (const part of own) parts.push(part);
 			}
 			walkChildren(root, doc, depth, record, ctx, frames);
 		}
@@ -742,6 +869,8 @@
 			light,
 			lines: options.lines,
 			main: options.main === true,
+			content: options.content === true,
+			outline: options.outline === true,
 			observe: options.observe ?? !light,
 			hrefs: options.hrefs === true,
 			nodes: [],
@@ -782,7 +911,7 @@
 			}
 			if (behind > 0 && options.lines) {
 				const modalParts = [];
-				readText(headers.modals.at(-1).element, modalParts, true);
+				readText(headers.modals.at(-1).element, modalParts, { lines: true });
 				payload.modalText = joinLines(modalParts);
 			}
 		}

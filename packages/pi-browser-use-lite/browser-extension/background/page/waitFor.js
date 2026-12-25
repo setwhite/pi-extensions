@@ -1,6 +1,7 @@
 /** 等待：在后台按固定间隔探测页面，命中就返回等了多久。 */
 
 import { evaluate } from "../input/debugger.js";
+import { settle } from "./settle.js";
 
 const INTERVAL_MS = 250;
 
@@ -14,20 +15,39 @@ const PROBES = new Map([
 	[
 		"text",
 		(value) =>
-			`document.body !== null && document.body.innerText.includes(${JSON.stringify(value)})`,
+			`document.body !== null && (document.body.innerText.includes(${JSON.stringify(value)}) || (${shadowIncludes})(document, ${JSON.stringify(value)}))`,
 	],
 ]);
+
+/** innerText 不含 shadow root，评论区之类的组件整块看不到。自包含，按源码送进页面。 */
+function shadowIncludes(root, value) {
+	for (const host of root.querySelectorAll("*")) {
+		const shadow = host.shadowRoot;
+		if (!shadow) continue;
+		for (const child of shadow.children)
+			if (
+				!/^(style|script|template)$/i.test(child.tagName) &&
+				// biome-ignore lint/performance/useDomNodeTextContent: 隐藏的文字不算出现
+				(child.innerText ?? child.textContent).includes(value)
+			)
+				return true;
+		if (shadowIncludes(shadow, value)) return true;
+	}
+	return false;
+}
 
 /**
  * 等到 `kind` 对应的条件成立。
  * @param {object} params
  * @param {number} params.tabId 标签 id
- * @param {string} params.kind 等待对象：`selector`、`expression` 或 `text`
+ * @param {string} params.kind 等待对象：`selector`、`expression`、`text`，或等页面安静的 `idle`
  * @param {string} params.value 选择器、表达式或正文片段
  * @param {number} [params.timeoutMs] 等多久后放弃，默认 15 秒
  * @returns {Promise<{ waitedMs: number }>} 实际等了多久
  */
 export async function waitFor({ tabId, kind, value, timeoutMs } = {}) {
+	if (kind === "idle")
+		return await settle(tabId, { timeoutMs: timeoutMs ?? DEFAULT_TIMEOUT_MS });
 	const probe = PROBES.get(kind);
 	if (probe === undefined)
 		throw new Error(

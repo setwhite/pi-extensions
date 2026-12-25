@@ -191,14 +191,19 @@ async function scrollVisible(tabId, { deltaX, deltaY, steps, ref, selector }) {
 	if (!isFiniteNumber(start.pointX) || !isFiniteNumber(start.pointY))
 		throw new Error("page_error: could not find a plain wheel target");
 	for (let step = 0; step < steps; step++) {
-		await sendCommand(tabId, "Input.dispatchMouseEvent", {
-			type: "mouseWheel",
-			x: start.pointX,
-			y: start.pointY,
-			deltaX: deltaX / steps,
-			deltaY: deltaY / steps,
-			pointerType: "mouse",
-		});
+		// 窗口刚被盖住时不再出帧，滚轮事件不会应答。放弃它，余量由下面的 scrollTo 补。
+		const answered = await within(
+			WHEEL_ANSWER_MS,
+			sendCommand(tabId, "Input.dispatchMouseEvent", {
+				type: "mouseWheel",
+				x: start.pointX,
+				y: start.pointY,
+				deltaX: deltaX / steps,
+				deltaY: deltaY / steps,
+				pointerType: "mouse",
+			}),
+		);
+		if (!answered) break;
 	}
 	const settled = await pageScroll(tabId, {
 		op: "read",
@@ -223,6 +228,25 @@ async function scrollVisible(tabId, { deltaX, deltaY, steps, ref, selector }) {
 		deltaY: cleanDelta(final.y - start.y),
 		steps,
 	};
+}
+
+/** 单次滚轮事件等应答的上限。 */
+const WHEEL_ANSWER_MS = 1_000;
+
+/** 在时限内完成返回 true。迟到的失败不再有人处理，吞掉。 */
+async function within(ms, work) {
+	let timer;
+	try {
+		return await Promise.race([
+			work.then(() => true),
+			new Promise((resolve) => {
+				timer = setTimeout(() => resolve(false), ms);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+		work.catch(() => {});
+	}
 }
 
 function requireOptionalLocator(ref, selector) {
@@ -409,9 +433,10 @@ async function scrollPage(args) {
 		const point = aim ? findPoint(target) : null;
 		if (settle) {
 			if (typeof requestAnimationFrame === "function")
-				await new Promise((resolve) =>
-					requestAnimationFrame(() => requestAnimationFrame(resolve)),
-				);
+				await new Promise((resolve) => {
+					requestAnimationFrame(() => requestAnimationFrame(resolve));
+					setTimeout(resolve, 500);
+				});
 			else await new Promise((resolve) => setTimeout(resolve, 0));
 			metrics = measure(target);
 		}

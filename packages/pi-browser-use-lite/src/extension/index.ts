@@ -11,6 +11,7 @@ import {
 import { HOST_VERSION, loadConfig } from "../config/index.ts";
 import { createSessionPolicy } from "../policy/index.ts";
 import { browserTool } from "../tools/browser/compact.ts";
+import { createRefs } from "../tools/browser/refs.ts";
 import { type Outcome, runBrowser } from "../tools/browser/run.ts";
 import { createExecutors } from "../tools/exec/index.ts";
 import { buildSurface } from "../tools/index.ts";
@@ -35,6 +36,7 @@ export function createExtension(
 	// 本会话的自动化 target：navigate 与 tab.new 成功后写，/chrome status 读。
 	const target = createTargetHolder();
 	const outcome: Outcome = {};
+	const refs = createRefs();
 	const chrome = createChromeCommand({
 		policy,
 		bridge,
@@ -76,6 +78,7 @@ export function createExtension(
 						config,
 						target,
 						outcome,
+						refs,
 						sessionKey,
 						signal: signal
 							? AbortSignal.any([signal, access.signal])

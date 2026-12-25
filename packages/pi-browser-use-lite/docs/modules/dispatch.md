@@ -12,3 +12,5 @@
 - `tab.list` 同一次返回 `tabs` 与当前 `targetId`，由宿主统一渲染 target 标记。
 - `window.candidates` / `window.attach` 只供 `/chrome` 命令；attach 清理新接管窗口的旧日志，换窗口时先释放旧窗口日志与调试器。cleanup 释放接管窗口时也摘日志与调试器，结果只回 `closed`。
 - 改页面、导航、求值与悬停动作前标记动作时刻，供 `since: action` 网络过滤。
+- 传了 `settleMs` 时，动作后先等页面安静，再查新标签、算变更、附快照。`page.snapshot` 也接受它，供导航后的首次读取。
+- 传了 `diffText` 时，变更另附新增的正文行。「加载更多」只列新按钮没有用。

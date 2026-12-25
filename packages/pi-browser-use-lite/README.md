@@ -108,7 +108,7 @@ Test commands and prerequisites are maintained in the [repository README](../../
 Both suites join a running Vivaldi. They never start a browser and do not run in CI. Reload the companion first, keep one Pi session open and check `/chrome status`. Leave the temporary windows alone during a run.
 
 - `pnpm test:smoke`: seven scripted checks, no model.
-- `pnpm test:e2e`: uses **real model quota**, see [live tests](../../README.md#live-tests) for model setup. It checks both the answer and server events. Run selected tasks with `pnpm test:e2e row form`. Task names are in [site.ts](test/e2e/site.ts). Each allows 90 seconds of model/tool work, 9 model responses and 8 calls. Reports go to `.tmp/browser-e2e-*/` at the repository root.
+- `pnpm test:e2e`: uses **real model quota**, see [live tests](../../README.md#live-tests) for model setup. It checks both the answer and server events. Tasks replay real requests (find my article, read a video's comments, find a coupon in the mail) on local replicas of heavy sites; names are in [site.ts](test/e2e/site.ts). Run selected ones with `pnpm test:e2e mail order`. Four run at once; change that with `--jobs`, and use `--repeat 3` to compare versions. Each allows 180 seconds of model/tool work, 19 model responses and 18 calls. Reports and `summary.json` go to `.tmp/browser-e2e-*/` at the repository root. From inside an agent, run it in the background and poll: a call that blocks for over five minutes can expire the prompt cache.
 
 ## Credits
 

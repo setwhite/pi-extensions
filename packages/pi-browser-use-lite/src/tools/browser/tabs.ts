@@ -45,11 +45,13 @@ export async function tabs(batch: Batch, step: TabStep) {
 	const tabList = () =>
 		send<{ tabs: TabInfo[]; targetId?: number }>("tab.list");
 
-	const showTab = (tab: TabInfo) => {
+	const showTab = (tab: TabInfo & { loading?: boolean }) => {
 		target.set(tab.id);
+		if (step.op !== "open" || step.value) batch.arrive();
 		const redundant =
 			(step.op === "open" || step.op === "go") && tab.url === step.value;
 		add(tabLine(redundant ? { ...tab, url: undefined } : tab));
+		if (tab.loading) add("still loading; showing what is there");
 	};
 
 	switch (step.op) {

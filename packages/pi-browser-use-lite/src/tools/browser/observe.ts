@@ -7,6 +7,7 @@ import {
 	delta,
 	exactLabel,
 	type Observation,
+	PREVIEW_TEXT_CHARS,
 	render,
 	resolve,
 	snapshotArgs,
@@ -45,7 +46,7 @@ export function observations(
 	// Name the page: a miss is often a read of the wrong tab.
 	async function pageNow() {
 		const snapshot = await fetch(
-			snapshotArgs({ op: "read", value: "" }, limits),
+			snapshotArgs({ op: "read", value: "" }, limits, PREVIEW_TEXT_CHARS),
 		);
 		return [
 			`page now: ${clip(snapshot.title ?? "", 80)} ${clip(snapshot.url ?? "", 160)}`,
@@ -58,7 +59,11 @@ export function observations(
 			return resolve(
 				at,
 				async (query = "", rows = false) => {
-					const args = snapshotArgs({ op: "read", value: query }, limits, rows);
+					const args = snapshotArgs(
+						{ op: "read", value: query },
+						limits,
+						rows ? undefined : 0,
+					);
 					const first = await fetch(args);
 					return query && !optional && !rows
 						? settle(
@@ -93,7 +98,11 @@ export function observations(
 			)
 				return full ? render(first, limits, { overview: true }) : initial;
 			const before = new Set(first.elements?.map((el) => el.ref));
-			const args = snapshotArgs({ op: "read", value: "" }, limits, full);
+			const args = snapshotArgs(
+				{ op: "read", value: "" },
+				limits,
+				full ? undefined : 0,
+			);
 			const current = await settle(
 				first,
 				() => fetch(args),
@@ -122,7 +131,11 @@ export function observations(
 				showPage?: boolean;
 			} = {},
 		) {
-			const args = snapshotArgs(step, limits);
+			const args = snapshotArgs(
+				step,
+				limits,
+				preview ? PREVIEW_TEXT_CHARS : undefined,
+			);
 			let result = inline ?? (await fetch(args));
 			if (
 				waitForText &&
@@ -165,7 +178,7 @@ export function observations(
 			}
 			return render(result, limits, {
 				preview,
-				overview: "overview" in args && args.overview === true,
+				overview: "overview" in args && !!args.overview,
 				step,
 			});
 		},

@@ -11,7 +11,8 @@ import type { SessionTarget } from "../exec/common.ts";
 import { expectResponse, interact } from "./interaction.ts";
 import { observations } from "./observe.ts";
 import { clip, delta, json, observation } from "./page.ts";
-import { BATCH_MS, plan, type Step, usage, WAIT_USAGE } from "./steps.ts";
+import type { Refs } from "./refs.ts";
+import { BATCH_MS, plan, type Step, usage } from "./steps.ts";
 import { tabLine, tabs } from "./tabs.ts";
 
 /** Survives calls. Set while a gesture may have taken effect without a reply. */
@@ -25,6 +26,7 @@ export interface Session {
 	sessionKey: string;
 	target: SessionTarget;
 	outcome: Outcome;
+	refs: Refs;
 	signal?: AbortSignal;
 }
 
@@ -53,6 +55,12 @@ const evidence: ReadonlySet<Step["op"]> = new Set([
 	"console",
 	"request",
 ]);
+/** Steps that only look. They stay useful after an unmet wait. */
+const looking: ReadonlySet<Step["op"]> = new Set([...evidence, "tabs"]);
+/** The browser returns as soon as the page is quiet; these are upper bounds. */
+const ARRIVAL_SETTLE_MS = 4000;
+/** One bridge serves every session. Long waits yield to the others. */
+const WAIT_SLICE_MS = 2000;
 const pageChanging: ReadonlySet<Step["op"]> = new Set([
 	...gestures,
 	"open",
@@ -68,8 +76,10 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 	const {
 		bridge,
 		sessionKey,
+		refs,
 		config: { output: limits },
 	} = session;
+	let arrived = false;
 	async function send<T>(
 		action: ActionName,
 		params: Record<string, unknown> = {},
@@ -78,11 +88,13 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 		if (signal.aborted)
 			throw new BridgeError("aborted", `stopped before ${action}`);
 		try {
-			return (await bridge.send(
-				action,
-				{ ...params, sessionKey },
-				{ timeoutMs, signal },
-			)) as T;
+			return refs.shorten(
+				(await bridge.send(
+					action,
+					{ ...refs.expand(params), sessionKey },
+					{ timeoutMs, signal },
+				)) as T,
+			);
 		} catch (error) {
 			if (
 				gestureActions.has(action) &&
@@ -96,8 +108,19 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 	return {
 		session,
 		send,
+		/** The target shows a new page. Let its content load before reading. */
+		arrive() {
+			arrived = true;
+		},
+		get arrived() {
+			return arrived;
+		},
 		...observations(
-			(args) => send<Snapshot>("page.snapshot", args),
+			(args) => {
+				const settle = arrived && { settleMs: ARRIVAL_SETTLE_MS };
+				arrived = false;
+				return send<Snapshot>("page.snapshot", { ...args, ...settle });
+			},
 			limits,
 			signal,
 		),
@@ -107,6 +130,9 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 	};
 }
 export type Batch = ReturnType<typeof createBatch>;
+
+// A guessed selector or an old ref. The current controls settle it.
+const LOST_TARGET = /matched no element|is stale; take a new snapshot/;
 
 // waitFor.js reports its own timeout this way. Other timeouts mean that the
 // browser did not answer, so the page cannot be read either.
@@ -132,7 +158,7 @@ function output(
 			step?.op === "wait" &&
 			step.kind === "text" &&
 			step.value.startsWith("text:")
-				? `Condition not met. ${WAIT_USAGE}`
+				? "Condition not met. The page text must contain it literally; drop the text: prefix."
 				: "Condition not met. Earlier steps stand; do not repeat them.";
 	else if (info?.class === "bad_args" && step)
 		info.hint = `use ${usage(step.op)}`;
@@ -176,6 +202,54 @@ function output(
 	};
 }
 
+const MAX_FAILED_BODIES = 2;
+/** The reason for a failed request is in its body. Save the follow-up call. */
+async function failedBodies({ send, add, session }: Batch, records: unknown[]) {
+	const failed = (records as { id: string; status?: number }[]).filter(
+		({ status }) => status !== undefined && status >= 400,
+	);
+	for (const { id } of failed.slice(-MAX_FAILED_BODIES)) {
+		try {
+			const { responseBody } = await send<{ responseBody?: string }>(
+				"page.network.get",
+				{ requestId: id },
+			);
+			if (responseBody?.trim()) add(`${id} body: ${clip(responseBody, 600)}`);
+		} catch (error) {
+			// The list itself succeeded. Say what is missing and keep it.
+			if (session.signal?.aborted || !(error instanceof BridgeError))
+				throw error;
+			add(`${id} body unavailable: ${clip(error.message, 120)}`);
+		}
+	}
+}
+
+async function waitFor({ send }: Batch, step: Extract<Step, { op: "wait" }>) {
+	const { kind, value } = step;
+	const limit = step.timeout ?? 15000;
+	if (kind === "idle") {
+		await send("page.waitFor", { kind, value, timeoutMs: limit });
+		return;
+	}
+	for (let left = limit; ; ) {
+		const timeoutMs = Math.min(left, WAIT_SLICE_MS);
+		try {
+			await send("page.waitFor", { kind, value, timeoutMs }, timeoutMs + 2000);
+			return;
+		} catch (error) {
+			if (!(error instanceof BridgeError) || !unmetWait(step, error))
+				throw error;
+			left -= timeoutMs;
+			if (left <= 0)
+				throw new BridgeError(
+					"timeout",
+					`waiting for ${kind} ${value} timed out after ${limit}ms`,
+					error.details.error.execution,
+				);
+		}
+	}
+}
+
 async function execute(
 	batch: Batch,
 	step: Step,
@@ -211,9 +285,7 @@ async function execute(
 		}
 
 		case "wait": {
-			const { kind, value } = step;
-			const timeoutMs = step.timeout ?? 15000;
-			await send("page.waitFor", { kind, value, timeoutMs }, timeoutMs + 2000);
+			await waitFor(batch, step);
 			break;
 		}
 		case "eval": {
@@ -223,7 +295,11 @@ async function execute(
 				{ js: step.value, timeoutMs },
 				timeoutMs + 2000,
 			);
-			add(json(result.value, limits.evalChars));
+			add(
+				typeof result.value === "string"
+					? clip(result.value, Math.min(limits.evalChars, 6000))
+					: json(result.value, limits.evalChars),
+			);
 			add(result.note);
 			break;
 		}
@@ -258,7 +334,9 @@ async function execute(
 			});
 			// A guessed URL filter often misses. The latest requests settle it.
 			if (logs.recent) add("(no match); latest requests:");
-			add(logsText(step.op, logs.recent ?? logs.records, logs.note, 4000));
+			const records = logs.recent ?? logs.records;
+			add(logsText(step.op, records, logs.note, 4000));
+			if (step.op === "network") await failedBodies(batch, records);
 			break;
 		}
 		case "shot": {
@@ -321,13 +399,29 @@ export async function runBrowser(session: Session, input: unknown) {
 			step = steps[i];
 			if (!step) throw new Error("missing step");
 			const next = steps[i + 1];
-			const feedback = await execute(
-				batch,
-				step,
-				next,
-				waitForNetwork,
-				acted && !next,
-			);
+			let feedback: Awaited<ReturnType<typeof execute>>;
+			try {
+				feedback = await execute(
+					batch,
+					step,
+					next,
+					waitForNetwork,
+					acted && !next,
+				);
+			} catch (error) {
+				// The caller asked to look next. Do that instead of costing a turn.
+				if (
+					!(error instanceof BridgeError) ||
+					!unmetWait(step, error) ||
+					!next ||
+					signal.aborted ||
+					!steps.slice(i + 1).every(({ op }) => looking.has(op))
+				)
+					throw error;
+				skipped++;
+				add(`step ${i + 1} not met: ${clip(error.message, 200)}`);
+				continue;
+			}
 			if (evidence.has(step.op)) outcome.unconfirmed = undefined;
 			waitForNetwork =
 				next?.op === "network" &&
@@ -351,11 +445,23 @@ export async function runBrowser(session: Session, input: unknown) {
 				phase = "navigation preview ";
 				add(await batch.observe({ op: "read", value: "" }, { preview: true }));
 			}
+			// A bare wait or tab list says little. Show what it was for.
+			if (
+				!next &&
+				config.tools.chrome_see.enabled &&
+				(step.op === "wait" || (step.op === "tabs" && batch.arrived))
+			)
+				add(await batch.pageNow());
 			if (!feedback) continue;
-			if (feedback.adopted !== undefined) target.set(feedback.adopted);
+			if (feedback.adopted !== undefined) {
+				target.set(feedback.adopted);
+				if (!feedback.snapshot) batch.arrive();
+			}
 			for (const tab of feedback.opened ?? []) add(`opened ${tabLine(tab)}`);
 			add(feedback.note);
 			const replacement = step.op === "type" && step.replace && !step.key;
+			if (step.op === "type" && !step.replace && feedback.fieldMatches)
+				add(`step ${i + 1}: value set as given`);
 			if (replacement) {
 				const state = feedback.fieldMatches
 					? "value set as given"
@@ -382,12 +488,14 @@ export async function runBrowser(session: Session, input: unknown) {
 			) {
 				if (!next) phase = "action feedback ";
 				add(
-					await batch.afterAction(
-						feedback.snapshot,
-						feedback.changed,
-						step.op !== "click",
-						!!next,
-					),
+					!next && feedback.navigated
+						? await batch.pageNow()
+						: await batch.afterAction(
+								feedback.snapshot,
+								feedback.changed,
+								step.op !== "click",
+								!!next,
+							),
 				);
 				if (next) {
 					i++;
@@ -406,6 +514,13 @@ export async function runBrowser(session: Session, input: unknown) {
 			} else if (next?.op === "tabs") {
 				// Discovery already waited, so this can include the late result.
 				if (feedback.changed?.lines?.length) add(delta(feedback.changed));
+			} else if (
+				!next &&
+				feedback.adopted !== undefined &&
+				config.tools.chrome_see.enabled
+			) {
+				phase = "action feedback ";
+				add(await batch.pageNow());
 			} else if (!next) {
 				const change = feedback.changed;
 				if (
@@ -429,7 +544,7 @@ export async function runBrowser(session: Session, input: unknown) {
 						error instanceof Error ? error.message : String(error),
 					);
 		if (
-			unmetWait(step, failure) &&
+			(unmetWait(step, failure) || LOST_TARGET.test(failure.message)) &&
 			!signal.aborted &&
 			config.tools.chrome_see.enabled
 		) {

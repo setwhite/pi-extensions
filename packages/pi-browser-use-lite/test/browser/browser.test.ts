@@ -4,6 +4,7 @@ import { buildConfig } from "../../src/config/validate.ts";
 import { createTargetHolder } from "../../src/extension/target.ts";
 import { type ActionName, BridgeError } from "../../src/protocol/index.ts";
 import { browserTool } from "../../src/tools/browser/compact.ts";
+import { createRefs } from "../../src/tools/browser/refs.ts";
 import { runBrowser, type Session } from "../../src/tools/browser/run.ts";
 import {
 	extensionUrl,
@@ -18,6 +19,7 @@ function setup(...responses: unknown[]) {
 		config: buildConfig({}, ".", []),
 		target: createTargetHolder(),
 		outcome: {},
+		refs: createRefs(),
 		sessionKey: "test",
 		bridge: {
 			async start() {
@@ -106,16 +108,16 @@ test("blank open skips preview and supports paged text in one call", async () =>
 	);
 	const first = await h.run(open, ["read"]);
 	assert.match(first.content[0]?.text ?? "", /@r1 button Save/);
-	const result = await h.run(open, ["text", ["price", "stock"], 3, 5]);
+	const result = await h.run(open, ["text", ["price", "stock"], 3, 600]);
 	assert.equal(result.isError, false);
 	assert.ok(
 		result.content[0]?.text.includes(
-			'stock\n[next: ["text",["price","stock"],8,5]]',
+			'stock\n[next: ["text",["price","stock"],8,600]]',
 		),
 	);
 	assert.equal(h.calls.length, 5);
 	assert.equal(h.calls.at(-1)?.args.offset, 3);
-	assert.equal(h.calls.at(-1)?.args.limit, 5);
+	assert.equal(h.calls.at(-1)?.args.limit, 600);
 });
 
 test("type+key uses the unique label, follows adoption, fuses read and leaves no typed text in output", async () => {
@@ -191,12 +193,18 @@ test("only click or Enter followed by tabs requests delayed tab discovery", asyn
 		["key", "Enter"],
 		["type", "@r1", "x", "Enter"],
 	]) {
-		const h = setup({ adopted: 8 }, { tabs: [tab, { id: 8 }], targetId: 8 });
+		const h = setup(
+			{ adopted: 8 },
+			{ tabs: [tab, { id: 8 }], targetId: 8 },
+			{ ...refs, title: "Child", url },
+		);
 		const result = await h.run(action, ["tabs"]);
 		assert.equal(result.details.completed, 2);
+		// A list alone does not say what the new page shows.
+		assert.match(result.content[0]?.text ?? "", /page now: Child .*\n@r1/);
 		assert.equal(h.calls[0]?.args.waitForOpened, true);
 		assert.equal(h.session.target.get(), 8);
-		assert.equal(h.calls.length, 2);
+		assert.equal(h.calls.length, 3);
 	}
 	const h = setup({}, {}, {}, { tabs: [] });
 	await h.run(click, ["key", "Enter"], ["type", "@r1", "x"], ["tabs"]);
@@ -236,7 +244,7 @@ test("click → tabs → text reads the delayed child's number, not the same lab
 		);
 		stub.tabs.query.mockImplementation(async () => tabs);
 		const pending = h.run(["click", "xy:10,20"], ["tabs"], ["text", "编号"]);
-		await vi.advanceTimersByTimeAsync(1000);
+		await vi.advanceTimersByTimeAsync(3000);
 		const r = await pending;
 		const message = r.content[0]?.text ?? "";
 		assert.equal(r.details.completed, 3, message);
@@ -288,7 +296,7 @@ test("output budget prioritizes error and last evidence, not earlier reads", asy
 	assert.equal(r.details.truncated, true);
 	assert.ok(text.length <= 8000);
 	assert.match(text, /^step 4 page_error: oops/);
-	assert.match(text, /"evidence"$/);
+	assert.match(text, /\nevidence$/);
 });
 
 test("a cancelled session cannot start a batch", async () => {
@@ -322,31 +330,74 @@ test("explicit refs, selectors and coordinates avoid lookup; changed refs are ac
 	assert.equal(r.content[0]?.text, "+ @r5 button Go");
 });
 
-test("wait explains the condition before any I/O; numbers are not delays", async () => {
+test("wait explains the condition before any I/O", async () => {
 	const h = setup();
 	const example = '["wait","Results",5000]';
 	assert.ok(browserTool(h.session.config.tools).description.includes(example));
-	for (const value of [2000, "", "css: ", "js:"]) {
+	for (const value of [0, -1, "", "css: ", "js:"]) {
 		const r = await h.run(open, ["wait", value]);
 		assert.equal(r.details.error?.execution, "not_executed");
 		const message = r.content[0]?.text ?? "";
 		assert.ok(message.includes(example));
-		assert.match(message, /not sleep/);
+		assert.match(message, /not a fixed sleep/);
+		assert.doesNotMatch(message, /\.\./);
 	}
 	assert.equal(h.starts(), 0);
 });
 
+test("a numeric wait bounds page settling and ends with a preview", async () => {
+	const h = setup({ waitedMs: 300 }, refs);
+	const r = await h.run(["wait", 3000]);
+	assert.partialDeepStrictEqual(h.calls[0]?.args, {
+		kind: "idle",
+		timeoutMs: 3000,
+	});
+	assert.match(r.content[0]?.text ?? "", /@r1 button Save/);
+	const quoted = setup({}, refs);
+	await quoted.run(["wait", "3000"]);
+	assert.equal(quoted.calls[0]?.args.kind, "idle");
+	const long = setup({}, refs);
+	await long.run(["wait", 90_000]);
+	assert.equal(long.calls[0]?.args.timeoutMs, 10_000);
+});
+
+test("a long wait yields the shared bridge and still honors its own limit", async () => {
+	const miss = new BridgeError("timeout", "waiting for text x timed out");
+	const h = setup(miss, miss, {}, refs);
+	assert.equal((await h.run(["wait", "x", 5000])).isError, false);
+	assert.deepEqual(
+		h.calls.slice(0, 3).map((c) => c.args.timeoutMs),
+		[2000, 2000, 1000],
+	);
+	const never = setup(miss, miss, miss, refs);
+	const r = await never.run(["wait", "x", 5000]);
+	assert.match(r.content[0]?.text ?? "", /text x timed out after 5000ms/);
+});
+
+test("an unmet wait still runs the reads that follow, never an input", async () => {
+	const miss = new BridgeError("timeout", "waiting for text x timed out");
+	const h = setup(miss, { mode: "text", text: "stock 19" });
+	const r = await h.run(["wait", "x", 1000], ["text", "stock"]);
+	assert.equal(r.isError, false);
+	assert.equal(r.details.skipped, 1);
+	assert.match(r.content[0]?.text ?? "", /step 1 not met: .*\nstock 19/);
+	const blocked = setup(miss, refs);
+	const stopped = await blocked.run(["wait", "x", 1000], ["read"], click);
+	assert.equal(stopped.isError, true);
+	assert.ok(blocked.calls.every((c) => c.action !== "page.click"));
+});
+
 test("wait preserves literal prefixes and digits, even when they resemble code", async () => {
-	const h = setup({}, {}, {});
-	const values = ["2000", "text:编号", "text:js:true"];
-	const r = await h.run(...values.map((value) => ["wait", value, 5000]));
+	const h = setup({}, {}, {}, refs);
+	const values = ["2025", "text:编号", "text:js:true"];
+	const r = await h.run(...values.map((value) => ["wait", value, "1500"]));
 	assert.equal(r.details.completed, values.length);
 	assert.deepEqual(
-		h.calls.map((c) => c.args),
+		h.calls.slice(0, 3).map((c) => c.args),
 		values.map((value) => ({
 			kind: "text",
 			value,
-			timeoutMs: 5000,
+			timeoutMs: 1500,
 			sessionKey: "test",
 		})),
 	);
@@ -359,7 +410,7 @@ test("a literal text: timeout explains the target without retrying or losing exe
 		"unknown",
 	);
 	const h = setup(timeout, { ...refs, title: "Parent", url });
-	const r = await h.run(["wait", "text:编号", 5000], ["tabs"], ["read"]);
+	const r = await h.run(["wait", "text:编号", 2000], ["tabs"], click);
 	assert.equal(r.details.completed, 0);
 	assert.deepEqual(
 		h.calls.map((c) => c.action),
@@ -371,10 +422,9 @@ test("a literal text: timeout explains the target without retrying or losing exe
 		r.content[0]?.text ?? "",
 		/page now: Parent https:\/\/example.org\n@r1 button Save/,
 	);
-	assert.match(r.content[0]?.text ?? "", /text:.*literal/);
-	assert.match(r.content[0]?.text ?? "", /current target/);
-	const plain = await setup(timeout).run(["wait", "编号"]);
-	assert.doesNotMatch(plain.details.error?.hint ?? "", /literal/);
+	assert.match(r.content[0]?.text ?? "", /drop the text: prefix/);
+	const plain = await setup(timeout).run(["wait", "编号", 2000]);
+	assert.doesNotMatch(plain.details.error?.hint ?? "", /prefix/);
 });
 
 test("an unconfirmed gesture blocks further input until a separate read", async () => {
@@ -449,15 +499,86 @@ test("a missed network filter shows the latest requests; a lone boolean means si
 		url: "https://a/sync",
 		status: 409,
 	};
-	const h = setup({ records: [], recent: [record] }, { records: [record] });
+	const h = setup(
+		{ records: [], recent: [record] },
+		{},
+		{ records: [record] },
+		{},
+	);
 	const miss = await h.run(["network", "api", true]);
 	assert.match(
 		miss.content[0]?.text ?? "",
 		/^\(no match\); latest requests:\n7\.1 409 POST/,
 	);
 	assert.equal((await h.run(["network", true])).isError, false);
-	assert.equal(h.calls[1]?.args.since, "action");
-	assert.equal(h.calls[1]?.args.query, undefined);
+	assert.equal(h.calls[2]?.args.since, "action");
+	assert.equal(h.calls[2]?.args.query, undefined);
+});
+
+test("reading the body by script becomes a text read, other scripts still run", async () => {
+	const h = setup({ mode: "text", text: "评论" }, { value: "x" });
+	const r = await h.run(
+		["eval", "document.body.innerText.slice(0, 3000)"],
+		["eval", "document.body.innerText.length"],
+	);
+	assert.deepEqual(
+		h.calls.map((c) => c.action),
+		["page.snapshot", "page.evaluate"],
+	);
+	assert.match(r.content[0]?.text ?? "", /^评论/);
+});
+
+test("a final scroll waits for lazy content and reports it", async () => {
+	const h = setup({
+		changed: { added: 0, removed: 0, updated: 0, text: "第一条评论" },
+	});
+	const r = await h.run(["scroll", 3000]);
+	assert.equal(h.calls[0]?.args.diffText, true);
+	assert.ok(Number(h.calls[0]?.args.settleMs) > 0);
+	assert.match(r.content[0]?.text ?? "", /\[new text\]\n第一条评论/);
+});
+
+test("a failed request brings its body; an unreadable body does not fail the list", async () => {
+	const records = [
+		{ id: "7.1", status: 200, method: "GET", url: "/ok" },
+		{ id: "7.2", status: 500, method: "GET", url: "/api/workspaces" },
+	];
+	const h = setup({ records }, { responseBody: '{"code":"WS_1"}' });
+	const r = await h.run(["network", "api"]);
+	assert.match(r.content[0]?.text ?? "", /7\.2 body: {"code":"WS_1"}$/);
+	assert.deepEqual(
+		h.calls.map((c) => c.args.requestId),
+		[undefined, "7.2"],
+	);
+	const lost = setup({ records }, new BridgeError("page_error", "gone"));
+	const listed = await lost.run(["network"]);
+	assert.equal(listed.isError, false);
+	assert.match(listed.content[0]?.text ?? "", /500 GET .*\n7\.2 body unavail/);
+});
+
+test("a final click reports new text; one that navigates shows the new page", async () => {
+	const h = setup({
+		snapshot: refs,
+		changed: {
+			added: 1,
+			removed: 0,
+			updated: 0,
+			lines: ["+ s1 alert Saved"],
+			text: "late_0\nwent with Lantern",
+		},
+	});
+	const r = await h.run(click);
+	assert.equal(
+		r.content[0]?.text,
+		"+ @s1 alert Saved\n[new text]\nlate_0\nwent with Lantern",
+	);
+	assert.equal(h.calls[0]?.args.diffText, true);
+	const moved = setup(
+		{ navigated: true, snapshot: refs, changed: { added: 9 } },
+		{ ...refs, title: "Results", url },
+	);
+	const shown = await moved.run(click);
+	assert.match(shown.content[0]?.text ?? "", /^page now: Results/);
 });
 
 test("a pasted control line still resolves to its ref", async () => {
@@ -510,7 +631,7 @@ test("replacement reports a verified value without echoing it", async () => {
 });
 
 test("argument errors show the call shape, also when the browser rejects them", async () => {
-	const h = setup(new BridgeError("bad_args", "unknown key: replace"));
+	const h = setup(new BridgeError("bad_args", "unknown key: Retrun"));
 	for (const [step, shape] of [
 		[["text", { limit: 200 }], '["text",filter?,offset?,limit?]'],
 		[["type", "Name"], '["type",target,text,key?,replace?,perChar?]'],
@@ -522,7 +643,7 @@ test("argument errors show the call shape, also when the browser rejects them", 
 		assert.ok(r.content[0]?.text.includes(shape), shape);
 	}
 	assert.equal(h.starts(), 0);
-	const r = await h.run(["type", "@r1", "x", "replace"]);
+	const r = await h.run(["type", "@r1", "x", "Retrun"]);
 	assert.match(r.details.error?.hint ?? "", /key\?,replace\?/);
 });
 
@@ -578,7 +699,7 @@ test("click → network → console sees a delayed 409 and trace without replay"
 			},
 		});
 		const pending = h.run(["click", "xy:10,20"], ["network"], ["console"]);
-		await vi.advanceTimersByTimeAsync(200);
+		await vi.advanceTimersByTimeAsync(1000);
 		assert.equal(vi.getTimerCount(), 0);
 		const result = await pending;
 		assert.equal(result.details.completed, 3);
@@ -684,7 +805,7 @@ test("validate every tuple and permission before I/O", async () => {
 test("a malformed filter rejects the whole batch and explains how to retry", async () => {
 	const h = setup();
 	for (const op of ["read", "text", "network"]) {
-		for (const filter of [{}, [""], [], ["ok", " "], null]) {
+		for (const filter of [{}, [""], [], ["ok", " "], 7]) {
 			const r = await h.run(["open", url], [op, filter]);
 			assert.equal(r.details.completed, 0);
 			assert.equal(r.details.error?.execution, "not_executed");
@@ -717,10 +838,12 @@ test("a text excerpt is separate from controls and never causes a second fetch",
 		/@h heading Schedule\n\[text\]\nRoom A 12:30/,
 	);
 	assert.match(preview.content[0]?.text ?? "", /\["text",/);
-	assert.equal(h.calls[1]?.args.overview, true);
 	const inline = await h.run(["scroll", 300], ["read"]);
+	// A preview nobody asked for carries less text than an explicit read.
+	const asked = h.calls[2]?.args.snapshot as { overview: number };
+	const offered = Number(h.calls[1]?.args.overview);
+	assert.ok(offered > 0 && offered < asked.overview);
 	assert.match(inline.content[0]?.text ?? "", /\[text\]\nRoom A/);
-	assert.partialDeepStrictEqual(h.calls[2]?.args.snapshot, { overview: true });
 	await h.run(["read", "Save"]);
 	await h.run(["text"]);
 	assert.equal(h.calls[3]?.args.overview, undefined);
@@ -743,7 +866,8 @@ test("preview only final navigation, preserve redirects and respect disabled rea
 		page.content[0]?.text.includes('one\n[next: ["text",["one","two"],20,10]]'),
 	);
 	assert.equal(h.calls[3]?.args.offset, 10);
-	assert.equal(h.calls[3]?.args.limit, 10);
+	// A limit of a few characters is a misread unit, not a real page size.
+	assert.equal(h.calls[3]?.args.limit, 500);
 	h.session.config.tools.chrome_see.enabled = false;
 	const r = await h.run(["go", url]);
 	assert.match(r.content[0]?.text ?? "", /https:\/\/other.example/);
@@ -866,7 +990,7 @@ test("a delayed status is evidence, not a reason to resubmit", async () => {
 	assert.equal(click.content[0]?.text, "@s2 status Saved 771");
 	const type = await h.run(["type", "@r1", "abc", "Enter"], ["read"]);
 	assert.equal(type.details.completed, 2);
-	assert.equal(type.content[0]?.text, "@r1 button Save\n@s2 status Saved 771");
+	assert.equal(type.content[0]?.text, "@s2 status Saved 771\n@r1 button Save");
 	assert.deepEqual(
 		h.calls.map((c) => c.action),
 		["page.click", "page.snapshot", "page.type", "page.snapshot"],
@@ -911,14 +1035,25 @@ test("tab IDs and replacement without a submit key", async () => {
 	assert.equal(h.calls[2]?.args.key, undefined);
 });
 
-test("null skips only the optional submit key before a replacement flag", async () => {
+test("null and numeric strings are read as intended, never in a required position", async () => {
+	const paged = setup({ mode: "text", text: "x" }, { mode: "text", text: "x" });
+	await paged.run(["text", null, 100, "800"], ["text", null, null, 900]);
+	assert.partialDeepStrictEqual(paged.calls[0]?.args, {
+		offset: 100,
+		limit: 800,
+	});
+	assert.equal(paged.calls[0]?.args.query, undefined);
+	assert.equal(paged.calls[1]?.args.limit, 900);
+	const named = setup({}, {});
+	await named.run(["type", "@r1", "new", "replace"], ["hover", "css:a", null]);
+	assert.equal(named.calls[0]?.args.replace, true);
+	assert.equal(named.calls[0]?.args.key, undefined);
 	const h = setup({}, {});
 	for (const last of [
-		["type", "@r1", "new", null],
 		["type", "@r1", null, "Enter"],
-		["type", "@r1", "new", "Enter", null],
-		["type", "@r1", "new", null, true, null],
+		["type", null, "new"],
 		["key", null],
+		["click", null],
 	]) {
 		const result = await h.run(["click", "@r2"], last);
 		assert.equal(result.details.error?.class, "bad_args");

@@ -93,6 +93,38 @@ it("动作后的请求按开始顺序，慢响应与旧请求重定向不跨界�
 	);
 });
 
+it("动作打开的子页一出现就开抓，用户自己开的标签不碰", async () => {
+	const { stub, capture } = await setup(7);
+	const attached = () =>
+		stub.debugger.attach.mock.calls.map(
+			([target]) => (target as { tabId: number }).tabId,
+		);
+	await capture.startCapture(7);
+	stub.emitTabCreated({ id: 8, openerTabId: 7 });
+	await vi.waitFor(() => expect(attached()).toEqual([7]));
+	capture.markAction(7);
+	stub.emitTabCreated({ id: 9 });
+	stub.emitTabCreated({ id: 10, openerTabId: 7 });
+	await vi.waitFor(() => expect(attached()).toEqual([7, 10]));
+});
+
+it("别的命令超时摘掉全部调试器后，重新挂上时要重新开域，否则请求静默丢失", async () => {
+	const { stub, capture } = await setup(7);
+	await capture.startCapture(7);
+	const { releaseAll } = (await import(extensionUrl("input/debugger.js"))) as {
+		releaseAll: () => Promise<void>;
+	};
+	await releaseAll();
+	await capture.startCapture(7);
+	await capture.startCapture(7);
+	expect(stub.calls.map((call) => call.method)).toEqual([
+		"Runtime.enable",
+		"Network.enable",
+		"Runtime.enable",
+		"Network.enable",
+	]);
+});
+
 it("AC2: 导航一提交就挂上调试器并开两个域，随后的 console 被记到", async () => {
 	const { stub, capture } = await setup(7);
 

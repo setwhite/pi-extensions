@@ -260,7 +260,7 @@ export interface Snapshot {
 	headings?: { level: number; text: string }[];
 	elements?: SnapshotElement[];
 	hints?: string[];
-	changes?: Changed & { lines?: string[]; note?: string };
+	changes?: Changed & { lines?: string[]; note?: string; text?: string };
 	text?: string;
 	truncated?: boolean;
 	nextOffset?: number;
@@ -278,6 +278,8 @@ export interface SnapshotElement {
 	context?: string;
 	/** 过滤词命中控件所在行时，该行的文字。 */
 	row?: string;
+	/** 位于页眉、导航、侧栏或页脚。 */
+	nav?: boolean;
 	type?: string;
 	frame?: string;
 	checked?: boolean;

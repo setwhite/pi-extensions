@@ -27,7 +27,7 @@ interface SnapshotModule {
 	snapshotPage: (params: {
 		tabId: number;
 		mode?: string;
-		overview?: boolean;
+		overview?: number;
 		query?: string | string[];
 		offset?: number;
 		limit?: number;
@@ -803,7 +803,7 @@ it("query 只返回命中元素，无命中时给短提示", async () => {
 	expect(missed.hints).toEqual(['no element matched query "missing"']);
 });
 
-it("overview 在已有控件旁提供有界正文，不重复标题、泄漏输入或改变普通 refs", async () => {
+it("overview 在已有控件旁提供有界正文，标题留作上下文，不泄漏输入或改变普通 refs", async () => {
 	stubChrome({ executeScript: runInPage });
 	mountPage(
 		el("body", {}, [
@@ -820,15 +820,14 @@ it("overview 在已有控件旁提供有界正文，不重复标题、泄漏输�
 	const options = { tabId: 402, maxElements: 80, textChars: 4000 };
 	const normal = await snapshotPage(options);
 	expect(normal.summary).toBeUndefined();
-	const preview = await snapshotPage({ ...options, overview: true });
+	const preview = await snapshotPage({ ...options, overview: 300 });
 	expect(preview.elements).toEqual(normal.elements);
-	expect(preview.summary).toMatch(/^Room A 12:30/);
-	expect(preview.summary).not.toMatch(/Schedule|private|hidden/);
-	expect(String(preview.summary).length).toBeLessThanOrEqual(240);
+	expect(preview.summary).toBe("# Schedule\nRoom A 12:30");
+	expect(preview.summary).not.toMatch(/private|hidden/);
 	expect(preview.truncated).toBe(true);
 	const filtered = await snapshotPage({
 		...options,
-		overview: true,
+		overview: 300,
 		query: "Schedule",
 	});
 	expect(filtered.summary).toBeUndefined();
@@ -1071,7 +1070,7 @@ const tableRow = (id: string, customer: string) =>
 
 async function readPage(
 	body: ReturnType<typeof el>,
-	params: { query?: string; rows?: boolean; overview?: boolean },
+	params: { query?: string; rows?: boolean; overview?: number },
 ) {
 	mountPage(body);
 	stubChrome({ executeScript: runInPage });
@@ -1126,7 +1125,7 @@ it("模态框打开时不列背景控件，正文节选取自模态框", async (
 	]);
 	dialog.matches = (selector: string) => selector === ":modal";
 	const found = await readPage(el("body", {}, [main, dialog]), {
-		overview: true,
+		overview: 300,
 	});
 	expect(found.elements.map((e) => e.name)).toEqual(["保存"]);
 	expect(found.hints).toContain("1 controls behind the open dialog not listed");
@@ -1144,7 +1143,7 @@ it("aria-modal 之外只排除有隐藏标记的控件，视口外的不猜", as
 		]),
 		el("button", { rect: { x: 0, y: 5000, width: 10, height: 10 } }, ["页脚"]),
 	]);
-	const found = await readPage(body, { overview: true });
+	const found = await readPage(body, { overview: 300 });
 	const names = found.elements.map((e) => e.name);
 	expect(names).toContain("确定");
 	expect(names).toContain("页脚");
@@ -1168,7 +1167,7 @@ it("折叠各行的同名控件后再截断，表格后面的控件和选中项�
 		el("table", {}, rows),
 		el("button", {}, ["下一页"]),
 	]);
-	const found = await readPage(body, { overview: true, rows: true });
+	const found = await readPage(body, { overview: 300, rows: true });
 	const names = found.elements.map((e) => e.name);
 	expect(names.filter((n) => n === "登记")).toHaveLength(3);
 	expect(names.filter((n) => n === "选择")).toHaveLength(4);

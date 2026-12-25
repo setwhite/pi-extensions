@@ -3,8 +3,9 @@
  * 只碰 chrome.debugger；不激活标签，不做 DOM 假事件回退（DEC-0007）。
  */
 
-/** 已挂上的标签。attach 每次都要走一次 API，缓存省掉往返。 */
-const attachedTabs = new Set();
+/** 已挂上的标签 → 本次挂载的序号。attach 每次都要走一次 API，缓存省掉往返。 */
+const attachedTabs = new Map();
+let attachments = 0;
 
 /** 已经订过的那份 chrome.debugger。指到它就是为了每个 worker 只订一次。 */
 let subscribedTo;
@@ -36,6 +37,16 @@ export function isAttached(tabId) {
 }
 
 /**
+ * 当前这次挂载的序号，没挂着是 undefined。
+ * CDP 域跟着挂载走：序号变了，之前开的域就都没了。
+ * @param {number} tabId 标签 id
+ * @returns {number | undefined} 序号
+ */
+export function attachmentOf(tabId) {
+	return attachedTabs.get(tabId);
+}
+
+/**
  * 我们主动摘过几次调试器。摘下之后残留的 CDP 调用会报 Detached，
  * 那不是会话丢了，别自愈重挂——那会把已经放弃的命令重新跑起来。
  */
@@ -47,7 +58,7 @@ let released = 0;
  */
 export async function releaseAll() {
 	released += 1;
-	const tabs = [...attachedTabs];
+	const tabs = [...attachedTabs.keys()];
 	attachedTabs.clear();
 	for (const tabId of tabs) {
 		try {
@@ -103,7 +114,7 @@ export async function attach(tabId) {
 			throw new Error(`cdp_unavailable: ${errorMessage(retry)}`);
 		}
 	}
-	attachedTabs.add(tabId);
+	attachedTabs.set(tabId, ++attachments);
 }
 
 /** attach 前先摘掉这个标签上的残留会话：扩展重载后 Chrome 偶尔留着半死的 target。 */
@@ -160,6 +171,7 @@ export async function evaluate(tabId, expression, options = {}) {
 		returnByValue: true,
 		userGesture: options.userGesture === true,
 		awaitPromise: options.awaitPromise === true,
+		...(options.replMode === true && { replMode: true }),
 		...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs }),
 	});
 	if (response?.exceptionDetails)

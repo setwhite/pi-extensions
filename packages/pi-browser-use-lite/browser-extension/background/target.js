@@ -15,10 +15,10 @@ import {
 	closeTab,
 	forgetSessionWindow,
 	newTab,
+	openedTab,
 	readAttachedWindow,
 	sessionWindowId,
 	WINDOW_KEY_PREFIX,
-	waitForTabLoad,
 } from "./tabs.js";
 
 export const TARGET_KEY_PREFIX = "target.tabId.";
@@ -46,7 +46,7 @@ export async function createTarget({ sessionKey, url, timeoutMs } = {}) {
 	const owned = await readOwned(sessionKey);
 	await writeRecord(OWNED_KEY_PREFIX + sessionKey, [...owned, created.id]);
 	if (timeoutMs === undefined) return created;
-	return await waitForTabLoad(created.id, timeoutMs);
+	return await openedTab(created.id, timeoutMs);
 }
 
 /**

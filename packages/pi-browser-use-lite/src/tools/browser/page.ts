@@ -12,23 +12,31 @@ export type Observation = Extract<Step, { op: "read" | "text" | "changes" }>;
 export function observation(step?: Step): step is Observation {
 	return step?.op === "read" || step?.op === "text" || step?.op === "changes";
 }
+/** Body text next to the controls of an unfiltered read. */
+const READ_TEXT_CHARS = 1800;
+/** The same for a preview nobody asked for. */
+export const PREVIEW_TEXT_CHARS = 800;
+const MIN_TEXT_CHARS = 500;
+
 export function snapshotArgs(
 	step: Observation,
 	output: Output,
-	overview = true,
+	overview: number = READ_TEXT_CHARS,
 ) {
 	const { maxElements, textChars } = output;
 	if (step.op === "changes") return { mode: "changes", maxElements, textChars };
 	return {
 		mode: step.op === "read" ? "refs" : "text",
+		...(step.op === "text" && { outline: true }),
 		maxElements,
 		textChars,
 		query: step.value || undefined,
 		...(overview &&
 			step.op === "read" &&
-			(step.value ? { rows: true } : { rows: true, overview: true })),
+			(step.value ? { rows: true, outline: true } : { rows: true, overview })),
 		limit: Math.min(
-			step.limit ?? textChars,
+			// Models often mean lines. A few characters would only cost a turn.
+			Math.max(step.limit ?? textChars, MIN_TEXT_CHARS),
 			textChars,
 			step.op === "read" ? 3600 : 6000,
 		),
@@ -48,42 +56,109 @@ const states = [
 	"expanded",
 	"filled",
 ] as const;
-function row(el: SnapshotElement, showContext: boolean) {
-	const context = el.row ?? (showContext ? el.context : undefined);
+function labelOf(el: SnapshotElement) {
+	// An aria-label often repeats the visible text. Keep the longer one.
+	const [name = "", text = ""] = [el.name, el.text].map((s) =>
+		(s ?? "").replace(/\s+/g, " ").trim(),
+	);
+	if (name.includes(text)) return name;
+	return text.includes(name) ? text : `${name} ${text}`;
+}
+
+const TRACKING =
+	/^(spm\w*|utm_\w+|from|from_\w+|source|share_\w+|vd_source|seid|ref_src|si|trackid)$/i;
+/** Without tracking parameters. Absolute, so it can be quoted as an answer. */
+export function shortLink(href: string) {
+	if (!URL.canParse(href)) return href;
+	const link = new URL(href);
+	const kept = link.search
+		.slice(1)
+		.split("&")
+		.filter((pair) => pair && !TRACKING.test(pair.split("=", 1)[0] ?? ""));
+	link.search = kept.join("&");
+	return link.href;
+}
+
+function row(el: SnapshotElement, context?: string, links = false) {
 	const role =
 		el.type === "password" || el.type === "file" ? el.type : el.role || el.tag;
-	const label = [...new Set([el.name, el.text].filter(Boolean))]
-		.join(" ")
-		.replace(/\s+/g, " ");
 	return [
 		`@${el.ref}`,
 		role,
-		clip(label, 120),
+		clip(labelOf(el), 120),
 		...states.filter((k) => el[k]),
 		el.frame,
-		el.href && clip(el.href, 180),
-		context && `| ${clip(context.replace(/\s+/g, " "), 60)}`,
+		links && el.href && clip(shortLink(el.href), 180),
+		context && `| ${clip(context.replace(/\s+/g, " "), 120)}`,
 	]
 		.filter(Boolean)
 		.join(" ");
 }
-function controls(elements: SnapshotElement[], budget: number) {
+
+const isNotice = (el: SnapshotElement) =>
+	el.role === "status" || el.role === "alert";
+const isLink = (el: SnapshotElement) => el.role === "link";
+const isHeading = (el: SnapshotElement) => el.role === "heading";
+
+/**
+ * Drop lines that add nothing: icon links without a name, a heading that only
+ * wraps its link, and a second link with the same name and address.
+ */
+function tidy(elements: SnapshotElement[]) {
+	const seen = new Set<string>();
+	return elements.filter((el, i) => {
+		const label = labelOf(el);
+		if (!label) return !(isLink(el) || (el.nav && el.role === "button"));
+		if (
+			isHeading(el) &&
+			elements
+				.slice(Math.max(0, i - 2), i + 3)
+				.some((near) => isLink(near) && labelOf(near) === label)
+		)
+			return false;
+		if (!isLink(el) || !el.href) return true;
+		const key = `${label}\n${el.href}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
+function controls(elements: SnapshotElement[], budget: number, links = false) {
 	const lines: string[] = [];
 	let remaining = budget;
 	const counts = new Map<string, number>();
 	const key = (el: SnapshotElement) => normalized(el.name || el.text);
 	for (const el of elements)
 		counts.set(key(el), (counts.get(key(el)) ?? 0) + 1);
-	for (const item of elements) {
-		const line = row(item, (counts.get(key(item)) ?? 0) > 1);
-		if (line.length + 1 > remaining) {
-			lines.push(`+${elements.length - lines.length} more; narrow read`);
+	let group: string | undefined;
+	for (const [i, item] of elements.entries()) {
+		// Name a matched row once, above its controls. A lone control carries it.
+		const shared =
+			item.row && (item.row === group || item.row === elements[i + 1]?.row);
+		const context =
+			item.row ?? ((counts.get(key(item)) ?? 0) > 1 ? item.context : undefined);
+		const line = row(item, shared ? undefined : context, links);
+		const head = shared && item.row !== group ? `[${item.row}]` : undefined;
+		const cost = line.length + 1 + (head ? head.length + 1 : 0);
+		if (cost > remaining) {
+			lines.push(`+${elements.length - i} more; narrow read`);
 			break;
 		}
+		if (head) lines.push(head);
+		group = item.row;
 		lines.push(line);
-		remaining -= line.length + 1;
+		remaining -= cost;
 	}
 	return lines;
+}
+
+/** Site navigation by name only. A name is already a valid click target. */
+function navigation(elements: SnapshotElement[], limit: number) {
+	const names = [...new Set(elements.map(labelOf))];
+	return names.length
+		? [clip(`nav links (click by name): ${names.join(" · ")}`, limit)]
+		: [];
 }
 
 export function delta(change: Snapshot["changes"]) {
@@ -96,14 +171,22 @@ export function delta(change: Snapshot["changes"]) {
 		!change.lines?.length && !change.note
 			? `+${change.added} -${change.removed} ~${change.updated}`
 			: "",
+		change.text && `[new text]\n${change.text}`,
 	]
 		.filter(Boolean)
 		.join("\n");
 }
 
+const isTitle = (line: string) => /^#+ /.test(line);
+/** "### Name @12" names the same thing as the link "Name". */
+const titleOf = (line: string) =>
+	isTitle(line) ? line.replace(/^#+ /, "").replace(/ @\w+$/, "") : line;
+/** The browser cuts row labels at this length. */
+const clipRow = (line: string) => line.slice(0, 120);
+
 // A preview has little room: results first, long link menus last.
-function weight({ role }: SnapshotElement) {
-	return role === "status" || role === "alert" ? 0 : role === "link" ? 2 : 1;
+function weight(el: SnapshotElement) {
+	return isNotice(el) ? 0 : isLink(el) ? 2 : 1;
 }
 
 export function render(
@@ -117,12 +200,42 @@ export function render(
 ) {
 	if (!snapshot?.mode) throw new BridgeError("page_error", "missing snapshot");
 	if (snapshot.changes) return delta(snapshot.changes);
-	const elements = snapshot.elements ?? [];
-	const lines = controls(
-		preview ? elements.toSorted((a, b) => weight(a) - weight(b)) : elements,
-		Math.min(output.refsChars, preview ? 900 : 3600),
+	const filtered = step?.op === "read" && !!step.value;
+	const elements = tidy(snapshot.elements ?? []);
+	const menu = filtered ? [] : elements.filter((el) => el.nav && isLink(el));
+	let body = snapshot.text || snapshot.summary;
+	// The text below already lists these titles with their refs and their data.
+	const titles = new Set(
+		overview && body
+			? body.split("\n").filter(isTitle).map(titleOf).map(normalized)
+			: [],
 	);
-	const body = snapshot.text || snapshot.summary;
+	// Results first: a saved notice below thirty controls goes unread.
+	const shown = elements
+		.filter(
+			(el) =>
+				!menu.includes(el) &&
+				!((isLink(el) || isHeading(el)) && titles.has(normalized(labelOf(el)))),
+		)
+		.toSorted((a, b) => Number(isNotice(b)) - Number(isNotice(a)));
+	const lines = controls(
+		preview ? shown.toSorted((a, b) => weight(a) - weight(b)) : shown,
+		Math.min(output.refsChars, preview ? 1100 : 3600),
+		filtered,
+	);
+	lines.push(...navigation(menu, preview ? 200 : 400));
+	// Matching lines often repeat the controls and rows just listed.
+	if (filtered && body) {
+		const known = new Set(
+			elements.flatMap((el) =>
+				[el.name, el.text, el.row, labelOf(el)].map(normalized),
+			),
+		);
+		body = body
+			.split("\n")
+			.filter((line) => !known.has(normalized(clipRow(titleOf(line)))))
+			.join("\n");
+	}
 	if (body) {
 		if (overview) lines.push("[text]");
 		lines.push(body);
@@ -163,6 +276,35 @@ export function exactLabel(element: SnapshotElement, needle: string) {
 	);
 }
 
+/** "Articles 28" or "Like (12)": the page appended a counter to the label. */
+function countedLabel(element: SnapshotElement, needle: string) {
+	const label = normalized(element.name || element.text);
+	return (
+		label.startsWith(needle) &&
+		/^[\s(（·:]*\d[\d.,]*\s*[万亿km+]*[)）]?$/i.test(label.slice(needle.length))
+	);
+}
+
+/** The start of a long label, such as a mail row without its date. */
+function cutLabel(element: SnapshotElement, needle: string) {
+	return (
+		needle.length >= MIN_CUT_CHARS &&
+		normalized(element.name || element.text).startsWith(needle)
+	);
+}
+/** Short words like "Save" and "Pay later" must stay exact. */
+const MIN_CUT_CHARS = 12;
+
+/** One target can show up as a heading, its link and an image link. */
+function distinct(hits: SnapshotElement[]) {
+	const active = hits.filter((el) => !isHeading(el));
+	const [first] = active;
+	if (!first) return hits;
+	return first.href && active.every((el) => el.href === first.href)
+		? [first]
+		: active;
+}
+
 // Never cache label matches across actions. Even the same page can replace
 // controls or open a new tab. Only the companion may issue a usable ref.
 export async function resolve(
@@ -177,7 +319,14 @@ export async function resolve(
 	const result = await read(needle);
 	const elements = (result.elements ?? []).filter((el) => el.tag !== "output");
 	// A substring like "Pay" in "Pay later" must not win a race with a late control.
-	const hits = elements.filter((el) => exactLabel(el, needle));
+	const exact = elements.filter((el) => exactLabel(el, needle));
+	const hits = distinct(
+		exact.length
+			? exact
+			: elements.filter(
+					(el) => countedLabel(el, needle) || cutLabel(el, needle),
+				),
+	);
 	const incomplete = result.hints?.some((h) =>
 		h.includes("more elements omitted"),
 	);
@@ -188,7 +337,11 @@ export async function resolve(
 	// The caller may have named the row instead of the control in it.
 	if (!candidates.length)
 		candidates = (await read(needle, true)).elements ?? [];
-	if (!candidates.length) candidates = (await read()).elements ?? [];
+	// Site navigation comes first in the page but is rarely what was meant.
+	if (!candidates.length)
+		candidates = tidy((await read()).elements ?? []).toSorted(
+			(a, b) => Number(!!a.nav) - Number(!!b.nav) || weight(a) - weight(b),
+		);
 	const reason = incomplete
 		? "incomplete"
 		: hits.length

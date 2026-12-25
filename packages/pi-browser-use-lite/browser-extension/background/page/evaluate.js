@@ -53,7 +53,8 @@ export async function evaluatePage({ tabId, js, timeoutMs } = {}) {
 }
 
 /**
- * 先按表达式求值；页面报 SyntaxError 时改按语句体求值。
+ * 先按表达式求值；页面报 SyntaxError 时改按语句求值。
+ * 语句里没有 `return` 就取最后一句的值，与控制台一致。
  * @returns {Promise<unknown>} 页面给的值
  */
 async function run(tabId, js, timeoutMs) {
@@ -64,7 +65,13 @@ async function run(tabId, js, timeoutMs) {
 		});
 	} catch (error) {
 		if (!/SyntaxError/.test(errorMessage(error))) throw error;
-		return evaluate(tabId, wrap(js, true), { awaitPromise: true, timeoutMs });
+		if (/\breturn\b/.test(js))
+			return evaluate(tabId, wrap(js, true), { awaitPromise: true, timeoutMs });
+		return evaluate(tabId, js, {
+			awaitPromise: true,
+			replMode: true,
+			timeoutMs,
+		});
 	}
 }
 

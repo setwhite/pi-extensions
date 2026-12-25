@@ -99,8 +99,13 @@ type RawStep = {
 export type Step = ReturnType<typeof parse>;
 export const MAX_STEPS = 50;
 export const BATCH_MS = 120_000;
+/** Longest wait for a page to settle. Endless animations must not eat the batch. */
+export const IDLE_MS = 10_000;
 export const WAIT_USAGE =
-	'["wait","Results",5000] checks the current target tab for Results (optional timeout in ms, not sleep). Use plain text, css:selector or js:expression. text: is literal.';
+	'["wait","Results",5000] waits up to 5 s for that text on the target tab; also css:selector, js:expression. ["wait",3000] waits up to 3 s for the page to settle, not a fixed sleep.';
+
+const BODY_TEXT =
+	/^\s*document\.(body|documentElement)\.(innerText|textContent)(\.(slice|substring)\(0,\s*\d+\))?\s*;?\s*$/;
 
 const FILTER_USAGE =
 	'filter is a string or nonempty list of nonblank strings; use "" to omit the filter';
@@ -251,6 +256,30 @@ function parse(input: unknown, settings: Settings) {
 	const [group] = commands[op];
 	if (!settings[group].enabled) invalid(`${op} is disabled`);
 	const args = input.slice(1);
+	// Models use inspect without a target to look at the page.
+	if (op === "inspect" && !args.length) return parse(["read"], settings);
+	// Reading the body by script misses shadow DOM. text returns all of it.
+	if (
+		op === "eval" &&
+		settings.chrome_see.enabled &&
+		args.length === 1 &&
+		BODY_TEXT.test(String(args[0]))
+	)
+		return parse(["text"], settings);
+	// A bare number bounds a wait for the page itself. "3000" means the same,
+	// other digits in quotes stay text.
+	if (op === "wait" && args.length === 1 && /^\d{1,3}00$/.test(String(args[0])))
+		args[0] = Number(args[0]);
+	if (op === "wait" && typeof args[0] === "number") {
+		if (args.length > 1) invalid(`expected ${usage(op)}`);
+		check(op, "timeout", args[0]);
+		return {
+			op,
+			kind: "idle",
+			value: "page",
+			timeout: Math.min(args[0], IDLE_MS),
+		} as const;
+	}
 	if (
 		(op === "use" || op === "close") &&
 		Number.isSafeInteger(args[0]) &&
@@ -259,8 +288,8 @@ function parse(input: unknown, settings: Settings) {
 		args[0] = String(args[0]);
 	// A boolean after the text requests replacement without a submit key.
 	if (op === "type") {
+		if (/^replace(:true)?$/.test(String(args[2]))) args[2] = true;
 		if (typeof args[2] === "boolean") args.splice(2, 0, "");
-		else if (args[2] === null && typeof args[3] === "boolean") args[2] = "";
 	}
 	// A lone boolean is the since flag.
 	if (op === "network" && typeof args[0] === "boolean") args.unshift("");
@@ -273,8 +302,20 @@ function parse(input: unknown, settings: Settings) {
 	const decoded: Record<string, unknown> = { op };
 	for (const [i, key] of keys.entries()) {
 		if (i >= args.length) break;
-		const value = args[i];
+		let value = args[i];
+		// null means "not given" in any optional position.
+		if (value === null && (key !== op || typeof fallback === "string")) {
+			if (key !== op && !(op === "type" && key === "at")) continue;
+			if (key === op) value = fallback;
+		}
 		if (op === "type" && key === "key" && value === "") continue;
+		if (
+			typeof value === "string" &&
+			/^\d+$/.test(value) &&
+			"type" in fields[key] &&
+			fields[key].type === "integer"
+		)
+			value = Number(value);
 		check(op, key, value);
 		decoded[key === op ? "value" : key] = value;
 	}
@@ -332,7 +373,7 @@ export function plan(input: unknown, settings: Settings): Step[] {
 	function reject(message: string): never {
 		throw new BridgeError(
 			"bad_args",
-			`${message}. No steps ran; fix and resend the whole batch.`,
+			`${message.replace(/\.$/, "")}. No steps ran; fix and resend the whole batch.`,
 			"not_executed",
 		);
 	}

@@ -124,6 +124,23 @@ it("点击前检查 iframe 内外命中，外层遮罩也拒绝", () => {
 	expect(check).toThrow("covered");
 });
 
+it("在窗口内但被内部滚动列表裁掉的行，点击前先滚出来", () => {
+	const row = (name: string, y: number) =>
+		el("button", { rect: { x: 0, y, width: 100, height: 20 } }, [name]);
+	const [seen, below] = [row("Seen", 40), row("Below", 460)];
+	const list = el("div", { rect: { x: 0, y: 0, width: 200, height: 420 } }, [
+		seen,
+		below,
+	]);
+	Object.assign(list, { scrollHeight: 900, clientHeight: 420 });
+	const { collect, page } = loadSnapshotPage({ body: el("body", {}, [list]) });
+	const { elements } = collect();
+	for (const name of ["Seen", "Below"])
+		page.inspect({ ref: byName(elements, name).ref, scroll: true });
+	expect(seen.scrollCalls).toBe(0);
+	expect(below.scrollCalls).toBe(1);
+});
+
 function stripRect(element: SnapshotElement) {
 	const copy = { ...element };
 	delete copy.rect;
@@ -540,10 +557,11 @@ it("标题、祖先控件和关联标签不能带出内部编辑区和 textarea 
 		{ attrs: { contenteditable: "true", id: "editor" } },
 		["secret-heading"],
 	);
-	const wrapper = el("section", { attrs: { role: "group", id: "wrapper" } }, [
-		"Public",
-		editor,
-	]);
+	const wrapper = el(
+		"section",
+		{ attrs: { role: "group", id: "wrapper", tabindex: "0" } },
+		["Public", editor],
+	);
 	const label = el("label", {}, [
 		"Message",
 		el("textarea", {}, ["secret-message"]),

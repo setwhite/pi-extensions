@@ -99,7 +99,8 @@ export async function navigateTab({ tabId, url, initScript, timeoutMs } = {}) {
 	} catch (error) {
 		// 更新失败时没人再等加载，取消等待，别让超时变成未处理的 rejection。
 		load.cancel();
-		throw error;
+		if (!isLoadTimeout(error)) throw error;
+		return await loadingTab(tabId);
 	} finally {
 		if (identifier !== undefined) await removeInitScript(tabId, identifier);
 	}
@@ -151,6 +152,28 @@ export async function waitForTabLoad(tabId, timeoutMs) {
 		load.cancel();
 		throw error;
 	}
+}
+
+/** 页面慢，不等于打不开。正文多半已经在了，标记 `loading` 交给调用方读。 */
+export async function openedTab(tabId, timeoutMs) {
+	try {
+		return await waitForTabLoad(tabId, timeoutMs);
+	} catch (error) {
+		if (!isLoadTimeout(error)) throw error;
+		return await loadingTab(tabId);
+	}
+}
+
+/** 连地址都没提交时没有内容可读，仍按超时报错。 */
+async function loadingTab(tabId) {
+	const tab = await chrome.tabs.get(tabId);
+	if (!/^https?:/.test(tab.url ?? ""))
+		throw new Error(`timeout: tab ${tabId} did not start loading`);
+	return { ...formatTab(tab), loading: true };
+}
+
+function isLoadTimeout(error) {
+	return /^timeout: tab .* did not finish loading/.test(error?.message ?? "");
 }
 
 /** 等标签加载完成。监听先挂上再导航，避免错过 complete。cancel 可重复调用。 */

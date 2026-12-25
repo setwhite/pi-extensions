@@ -17,6 +17,16 @@ const REPEAT_SAMPLES = 3;
 /** `changes` 的字符与条目上限。 */
 const CHANGES_CHARS = 600;
 const CHANGES_MAX = 20;
+/** 采集正文的一组选项：分行、标出标题、去掉站点导航。 */
+const CONTENT = { lines: true, outline: true, content: true };
+/** 动作后新增正文的上限。 */
+const NEW_TEXT_CHARS = 1500;
+/** 变更列表里，同名新增只留这么多个；有新增时，移除也只举这么多例。 */
+const CHANGE_SAMPLES = 3;
+/** 过滤正文时单行的上限。更长的段落只留命中附近。 */
+const MATCH_LINE_CHARS = 400;
+/** 命中行不超过这个长度时，按标签处理，附上下一行。 */
+const LABEL_LINE_CHARS = 40;
 /** 参与变更比较的状态位；值不参与，也不输出。 */
 const STATE_KEYS = ["checked", "disabled", "selected", "expanded", "filled"];
 /** 基线在 storage.session 里的键前缀，后面接标签 id。 */
@@ -35,7 +45,8 @@ globalThis.chrome?.tabs?.onRemoved?.addListener((tabId) => {
  * @param {string | string[]} [params.query] 不分大小写子串查找，数组命中任一关键词
  * @param {string} [params.ref] 深查的元素 ref
  * @param {string} [params.selector] 深查的 CSS 选择器，同时给 ref 时以 ref 为准
- * @param {boolean} [params.overview] 在无过滤 refs 旁附正文节选
+ * @param {number} [params.overview] 在无过滤 refs 旁附这么多字符的正文
+ * @param {boolean} [params.outline] `text` 按行给出，标题带级别和链接引用，不含站点导航；过滤时附所在标题
  * @param {boolean} [params.rows] refs 按行理解页面：过滤词也匹配控件所在行，各行重复的同名控件折叠
  * @param {number} params.maxElements 元素上限
  * @param {number} params.textChars `text` 模式的正文上限
@@ -46,6 +57,7 @@ export async function snapshotPage({
 	mode = "refs",
 	query,
 	overview,
+	outline,
 	rows,
 	offset,
 	limit,
@@ -70,11 +82,18 @@ export async function snapshotPage({
 			element: target.element,
 		};
 	}
-	const payload = await collectPage(tabId, { mode, query, overview, rows });
+	const payload = await collectPage(tabId, {
+		mode,
+		query,
+		overview,
+		outline,
+		rows,
+	});
 	return await snapshotFromPayload(tabId, payload, {
 		mode,
 		query,
 		overview,
+		outline,
 		offset,
 		limit,
 		maxElements,
@@ -86,7 +105,7 @@ export async function snapshotPage({
  * 用已经采到的 payload 生成快照并推进读取基线。动作后的快照复用它，少采一次。
  * @param {number} tabId 标签 id
  * @param {object} payload 页面采集结果
- * @param {{ mode?: string, query?: string | string[], overview?: boolean, offset?: number, limit?: number, maxElements: number, textChars: number }} options 模式与上限
+ * @param {{ mode?: string, query?: string | string[], overview?: number, offset?: number, limit?: number, maxElements: number, textChars: number }} options 模式与上限
  * @returns {Promise<object>} 按模式裁剪过的快照
  */
 export async function snapshotFromPayload(
@@ -96,6 +115,7 @@ export async function snapshotFromPayload(
 		mode = "refs",
 		query,
 		overview,
+		outline,
 		offset = 0,
 		limit,
 		maxElements,
@@ -113,6 +133,7 @@ export async function snapshotFromPayload(
 			mode,
 			query,
 			overview,
+			outline,
 			offset,
 			limit,
 			maxElements,
@@ -125,12 +146,21 @@ export async function snapshotFromPayload(
 /**
  * 采一次完整 payload。供请求复用与外部调用。
  * @param {number} tabId 标签 id
- * @param {{ mode?: string, query?: string | string[], overview?: boolean, rows?: boolean }} options 采集选项
+ * @param {{ mode?: string, query?: string | string[], overview?: number, outline?: boolean, rows?: boolean, diffText?: boolean }} options 采集选项
  * @returns {Promise<object>} 页面采集结果
  */
 export async function collectPage(
 	tabId,
-	{ mode = "refs", query, overview, rows, fieldRef, fieldText } = {},
+	{
+		mode = "refs",
+		query,
+		overview,
+		outline,
+		rows,
+		fieldRef,
+		fieldText,
+		diffText,
+	} = {},
 ) {
 	requireOptionalQuery(query, "query");
 	const needles = queryNeedles(query);
@@ -140,19 +170,23 @@ export async function collectPage(
 		...(light && { light }),
 		...(fieldRef && { fieldRef, fieldText }),
 		...(mode === "refs" && rows === true && { markRows: true }),
-		...(mode === "refs" && overview === true && { lines: true }),
+		...(mode === "refs" && overview > 0 && { ...CONTENT, hrefs: true }),
+		...(diffText && { text: true, ...CONTENT }),
 		...(light && mode === "refs" && { observe: true }),
 		...(mode === "refs" &&
 			hasQuery && {
 				text: true,
 				lines: true,
+				...(outline === true && { outline: true }),
 				hrefs: true,
 				...(rows === true && { rows: needles }),
 			}),
 		...(mode === "text" && {
 			observe: false,
-			lines: hasQuery,
-			main: !hasQuery,
+			lines: hasQuery || outline === true,
+			// 标出导航后不必再限定 main：邮件列表这类内容常在它外面。
+			main: !hasQuery && outline !== true,
+			...(outline === true && { outline: true, content: !hasQuery }),
 		}),
 	});
 }
@@ -185,12 +219,17 @@ export async function elementAt(
  * 拍一次基线。改元素的动作前调它，`changesSince` 从这里开始比。
  * @param {number} tabId 标签 id
  */
-export async function markBaseline(tabId, trackText = false) {
+export async function markBaseline(tabId, { trackText, diffText } = {}) {
 	const payload = await runPage(tabId, "collect", {
 		light: true,
 		...(trackText && { text: true, main: true }),
+		...(diffText && { text: true, ...CONTENT }),
 	});
-	return { rows: rowsOf(payload), bodyText: payload.bodyText };
+	return {
+		rows: rowsOf(payload),
+		bodyText: payload.bodyText,
+		url: payload.url,
+	};
 }
 
 /**
@@ -204,7 +243,37 @@ export async function markBaseline(tabId, trackText = false) {
 export async function changesSince(tabId, baseline, payload) {
 	const current = payload ?? (await runPage(tabId, "collect", { light: true }));
 	const { lines, ...counts } = summarizeChanges(baseline.rows, rowsOf(current));
-	return lines.length > 0 ? { ...counts, lines } : counts;
+	const text = newText(baseline.bodyText, current.bodyText);
+	return {
+		...counts,
+		...(lines.length > 0 && { lines }),
+		...(text && { text }),
+	};
+}
+
+/** 动作后多出来的正文行。「加载更多」只列新按钮没有用，要给出新内容本身。 */
+function newText(before, after) {
+	if (typeof before !== "string" || typeof after !== "string") return "";
+	const left = new Map();
+	for (const line of before.split("\n"))
+		left.set(line, (left.get(line) ?? 0) + 1);
+	const fresh = after.split("\n").filter((line) => {
+		const count = left.get(line) ?? 0;
+		if (count > 0) left.set(line, count - 1);
+		return count === 0;
+	});
+	return clipLines(fresh, NEW_TEXT_CHARS).text;
+}
+
+/** 按整行截断。至少留一行的开头。 */
+function clipLines(lines, cap) {
+	const text = lines.join("\n");
+	if (text.length <= cap) return { text, truncated: false };
+	const end = text.lastIndexOf("\n", cap);
+	return {
+		text: text.slice(0, end > 0 ? end : cap).replace(/[\uD800-\uDBFF]$/, ""),
+		truncated: true,
+	};
 }
 
 /** 按模式裁剪采集结果。空字段不出现，refs 不重复 fields/headings/changes。 */
@@ -214,6 +283,7 @@ function format(
 		mode,
 		query,
 		overview,
+		outline,
 		offset,
 		maxElements,
 		textChars,
@@ -227,18 +297,20 @@ function format(
 	if (mode === "text") {
 		const body = String(payload.bodyText ?? "");
 		const filtered =
-			needles.length > 0
+			needles.length === 0
 				? body
-						.split("\n")
-						.filter((line) => matchNeedle(line, needles) !== undefined)
-						.join("\n")
-				: body;
+				: outline
+					? matchesInContext(body.split("\n"), needles)
+					: body
+							.split("\n")
+							.filter((line) => matchNeedle(line, needles) !== undefined)
+							.join("\n");
 		const end = offset + Math.min(limit, textChars, FULL_LIMIT);
 		const chunk = filtered.slice(offset, end);
 		const snapshot = {
 			...head,
 			text:
-				!offset && needles.length === 0 && limit === textChars
+				!outline && !offset && needles.length === 0 && limit === textChars
 					? withHeadings(payload, chunk)
 					: chunk,
 			truncated: filtered.length > end,
@@ -256,16 +328,20 @@ function format(
 		query,
 	);
 	// 先折叠再截断，否则一张长表会把它后面的控件全挤掉。
-	const { kept, repeats } = collapseRepeats(ranked);
+	const { kept, repeats } = collapseRepeats(
+		overview ? navLast(ranked) : ranked,
+	);
 	const elements = kept.slice(0, maxElements);
 	if (mode === "refs" && needles.length > 0) {
-		const matched = String(payload.bodyText ?? "")
-			.split("\n")
-			.flatMap((line) => {
-				const needle = matchNeedle(line, needles);
-				return needle === undefined ? [] : [excerptAround(line, needle)];
-			});
-		const matchedText = matched.join("\n");
+		const lines = String(payload.bodyText ?? "").split("\n");
+		const matchedText = outline
+			? matchesInContext(lines, needles)
+			: lines
+					.flatMap((line) => {
+						const needle = matchNeedle(line, needles);
+						return needle === undefined ? [] : [excerptAround(line, needle)];
+					})
+					.join("\n");
 		const cap = Math.min(limit, textChars, FULL_LIMIT);
 		const text = matchedText.slice(0, cap);
 		const hints = hintsFor(payload, kept, elements, {
@@ -292,12 +368,8 @@ function format(
 		needles,
 		maxElements,
 	});
-	if (overview === true) {
-		const excerpt = overviewText(
-			payload,
-			elements,
-			Math.min(limit, textChars, 240),
-		);
+	if (overview > 0) {
+		const excerpt = overviewText(payload, Math.min(limit, textChars, overview));
 		return withOptionalHints({ ...head, elements, ...excerpt }, hints);
 	}
 	if (elements.length > 0)
@@ -308,21 +380,27 @@ function format(
 	return withOptionalHints(snapshot, hints);
 }
 
-// 正文已由同一次采集排除隐藏内容和输入值。跳过控件列表已有的行。
-function overviewText(payload, elements, cap) {
-	const labels = new Set(elements.flatMap((el) => [el.name, el.text]));
-	let summary = "";
+/**
+ * 控件旁的正文。标题留着：列表里的数据要跟着标题才看得懂。
+ * 只由控件名拼成的行（工具条、按钮组）已经在控件清单里，跳过。
+ */
+function overviewText(payload, cap) {
+	const words = new Set();
+	for (const { name, text, role } of payload.elements)
+		if (role !== "heading")
+			for (const label of [name, text])
+				for (const word of String(label ?? "").split(" ")) words.add(word);
 	const body = payload.modalText || (payload.bodyText ?? "");
-	for (const line of body.split("\n")) {
-		if (!line || labels.has(line)) continue;
-		summary += (summary ? "\n" : "") + line;
-		if (summary.length > cap)
-			return {
-				summary: summary.slice(0, cap).replace(/[\uD800-\uDBFF]$/, ""),
-				truncated: true,
-			};
-	}
-	return summary ? { summary } : {};
+	const lines = body
+		.split("\n")
+		.filter(
+			(line) =>
+				line &&
+				(/^#+ /.test(line) ||
+					!line.split(" ").every((word) => words.has(word))),
+		);
+	const { text, truncated } = clipLines(lines, cap);
+	return text ? { summary: text, ...(truncated && { truncated }) } : {};
 }
 
 /**
@@ -353,9 +431,41 @@ function collapseRepeats(elements) {
 	return { kept, repeats };
 }
 
+/** 站点导航的链接排到最后，截断时先丢它们。搜索框和按钮留在原位。 */
+function navLast(elements) {
+	const isNavLink = (el) => el.nav && el.role === "link";
+	return [
+		...elements.filter((el) => !isNavLink(el)),
+		...elements.filter(isNavLink),
+	];
+}
+
+/**
+ * 命中行连同它所在的标题。命中的短行多半只是标签，值在下一行，一并给出。
+ */
+function matchesInContext(lines, needles) {
+	const shown = new Set();
+	const out = [];
+	const show = (index, needle = "") => {
+		const line = lines[index];
+		if (line === undefined || shown.has(index)) return;
+		shown.add(index);
+		out.push(excerptAround(line, needle, MATCH_LINE_CHARS));
+	};
+	let heading = -1;
+	for (const [index, line] of lines.entries()) {
+		if (/^#+ /.test(line)) heading = index;
+		const needle = matchNeedle(line, needles);
+		if (needle === undefined) continue;
+		show(heading);
+		show(index, needle);
+		if (line.length <= LABEL_LINE_CHARS) show(index + 1);
+	}
+	return out.join("\n");
+}
+
 /** query 命中行只留命中附近，避免一整段连写正文把结果撑大。 */
-function excerptAround(line, needle) {
-	const limit = 180;
+function excerptAround(line, needle, limit = 180) {
 	if (line.length <= limit) return line;
 	const at = Math.max(0, line.toLowerCase().indexOf(needle));
 	const after = Math.max(0, limit - Math.min(at, 60) - needle.length);
@@ -565,22 +675,48 @@ function rowsOf(payload) {
 
 function summarizeChanges(previous, current) {
 	const before = new Map(previous);
-	const lines = [];
-	let added = 0;
-	let updated = 0;
+	const added = [];
+	const updated = [];
 	for (const [ref, label] of current) {
-		if (!before.has(ref)) {
-			added++;
-			lines.push(`+ ${ref} ${label}`);
-		} else if (before.get(ref) !== label) {
-			updated++;
-			lines.push(`~ ${ref} ${label}`);
-		}
+		if (!before.has(ref)) added.push({ ref, label });
+		else if (before.get(ref) !== label) updated.push({ ref, label });
 		before.delete(ref);
 	}
-	for (const [ref, label] of before) lines.push(`- ${ref} ${label}`);
-	const counts = { added, removed: before.size, updated };
+	const counts = {
+		added: added.length,
+		removed: before.size,
+		updated: updated.length,
+	};
+	// 重绘会换掉一批引用而内容不变。互相抵消后，剩下的才是用户看得到的变化。
+	const gone = new Map();
+	for (const [ref, label] of before)
+		gone.set(label, [...(gone.get(label) ?? []), ref]);
+	const fresh = added.filter(({ label }) => !gone.get(label)?.shift());
+	const redrawn = added.length - fresh.length;
+	const removed = [...gone].flatMap(([label, refs]) =>
+		refs.map((ref) => ({ ref, label })),
+	);
+	const urgent = ({ label }) => (/^(status|alert)\b/.test(label) ? 0 : 1);
+	const lines = [
+		...collapseSame(fresh)
+			.sort((a, b) => urgent(a) - urgent(b))
+			.map(({ ref, label }) => `+ ${ref} ${label}`),
+		...updated.map(({ ref, label }) => `~ ${ref} ${label}`),
+		...removed
+			.slice(0, fresh.length || redrawn ? CHANGE_SAMPLES : undefined)
+			.map(({ ref, label }) => `- ${ref} ${label}`),
+	];
+	if (redrawn > 0) lines.push(`${redrawn} redrawn; read again for their refs`);
 	return { ...counts, lines: limitLines(lines, changedHeader(counts)) };
+}
+
+/** 新增一串同名控件时只留前几个。 */
+function collapseSame(items) {
+	const seen = new Map();
+	return items.filter(({ label }) => {
+		seen.set(label, (seen.get(label) ?? 0) + 1);
+		return seen.get(label) <= CHANGE_SAMPLES;
+	});
 }
 
 function changedHeader({ added, removed, updated }) {

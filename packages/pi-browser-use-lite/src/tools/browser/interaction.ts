@@ -9,6 +9,8 @@ interface Feedback {
 	fieldChanged?: boolean;
 	fieldMatches?: boolean;
 	adopted?: number;
+	/** The same tab now shows another address. */
+	navigated?: boolean;
 	opened?: TabInfo[];
 	note?: string;
 	changed?: Snapshot["changes"];
@@ -20,6 +22,9 @@ type InputStep = Extract<
 	Step,
 	{ op: "click" | "hover" | "type" | "key" | "drag" | "scroll" | "upload" }
 >;
+
+/** Upper bound. The browser stops waiting once requests and DOM are quiet. */
+const ACTION_SETTLE_MS = 2500;
 
 export function expectResponse(step: Step) {
 	return (
@@ -49,7 +54,7 @@ export async function interact(
 	const snapshot = observation(next)
 		? snapshotArgs(next, limits)
 		: !next && config.tools.chrome_see.enabled && expectResponse(step)
-			? snapshotArgs({ op: "read", value: "" }, limits, false)
+			? snapshotArgs({ op: "read", value: "" }, limits, 0)
 			: undefined;
 	const gesture = {
 		openedTimeoutMs: load,
@@ -57,10 +62,13 @@ export async function interact(
 			!next.value &&
 			!next.offset &&
 			expectResponse(step) && { trackText: true }),
+		...(!next && snapshot && { diffText: true }),
 		...(next?.op === "tabs" && expectResponse(step) && { waitForOpened: true }),
+		...((snapshot || expectResponse(step)) && { settleMs: ACTION_SETTLE_MS }),
 		snapshot,
 	};
-	const timeout = Math.max(load + 2000, DEFAULT_COMMAND_TIMEOUT_MS);
+	const timeout =
+		Math.max(load + 2000, DEFAULT_COMMAND_TIMEOUT_MS) + 2 * ACTION_SETTLE_MS;
 
 	switch (step.op) {
 		case "click":
@@ -96,6 +104,7 @@ export async function interact(
 				from: await locate(step.value),
 				to: await locate(step.to),
 				steps: motion.dragSteps,
+				...(snapshot && { settleMs: ACTION_SETTLE_MS }),
 				snapshot,
 			});
 		case "scroll":
@@ -104,6 +113,9 @@ export async function interact(
 				dy: step.value,
 				dx: step.dx,
 				steps: motion.scrollSteps,
+				// Scrolling is how lazy sections load. Report what appeared.
+				...(!next && config.tools.chrome_see.enabled && { diffText: true }),
+				settleMs: ACTION_SETTLE_MS,
 				snapshot,
 			});
 		case "upload":
