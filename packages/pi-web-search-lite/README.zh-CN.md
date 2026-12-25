@@ -212,6 +212,10 @@ key 也可以走环境变量（`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块边界、依赖方向、安全限制与测试边界 |
 | [CHANGELOG.md](CHANGELOG.md)         | 发布记录                               |
 
+## 开发
+
+测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
+
 ## 致谢
 
 | 项目                                                                                                               | 借用内容                   |

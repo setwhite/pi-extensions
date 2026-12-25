@@ -140,10 +140,15 @@ Ask Test runner · CI provider
 
 ## 文档
 
-- [架构](docs/ARCHITECTURE.md)：模块、不变量与维护约束。
-- [CHANGELOG](CHANGELOG.md)：发布记录。
-- 开发检查与测试命令统一见[仓库根 README](../../README.md)。
+| 文档 | 内容 |
+|---|---|
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、不变量与维护约束 |
+| [CHANGELOG](CHANGELOG.md) | 发布记录 |
 
-## 许可证与署名
+## 开发
 
-MIT，见 [LICENSE](LICENSE)。作者：setwhite。
+测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

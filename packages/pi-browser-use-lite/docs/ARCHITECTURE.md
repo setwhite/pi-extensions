@@ -19,7 +19,7 @@
 |---|---|
 | `src/index.ts` | 只默认导出 `piBrowserUseLite`，转调 `createExtension`。不读配置、不注册工具 |
 | [`extension`](modules/extension.md) | 注册 `browser` 与 `/chrome`，管理授权、会话和桥。兼容入口单独加载 |
-| [`config`](modules/config.md) | 定位、加载、校验、clamp 配置文件。只依赖 `node:`，不碰网络与浏览器 |
+| `config` | 定位、加载、校验、clamp 配置文件。只依赖 `node:`，不碰网络与浏览器 |
 | [`protocol`](modules/protocol.md) | 桥的命令与结果信封类型、动作名表、错误类别与 hint、超时常量。动作名与错误 hint 的唯一来源，无依赖 |
 | [`bridge`](modules/bridge.md) | 本地 HTTP 桥：`/next` 长轮询、`/result`、`/command` 转发、`/status`、在途命令表、扩展版本闸。端口上先到者当 server，其余当 client 转发，owner 消失时抢端口升为 server。只依赖 `protocol/`，不认识工具语义 |
 | [`policy`](modules/policy.md) | 策略插点：授权。自动化 target 归属在扩展侧 `background/target.js`。依赖 `config/`，不做 IO |

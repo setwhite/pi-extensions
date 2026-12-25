@@ -3,6 +3,7 @@ import { plan } from "../../src/tools/browser/steps.ts";
 
 export const MAX_CALLS = 8;
 export const MAX_TURNS = 9;
+export const TASK_TIMEOUT_MS = 90_000;
 
 // Use the production parser. A prohibited step anywhere blocks the whole batch.
 export function denial(

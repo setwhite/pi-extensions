@@ -2,7 +2,9 @@
 
 简体中文 | [English](README.md)
 
-按需安装扩展。Pi 的 Git 安装只读仓库根目录，不能指定子包。请从 npm 安装发布版。
+Pi 的扩展与 CLI。按需安装。Pi 的 Git 安装只读仓库根目录，不能指定子包，请从 npm 安装发布版。
+
+## 安装
 
 ```sh
 pi install npm:pi-todo-lite
@@ -10,6 +12,8 @@ pi list
 ```
 
 重启 Pi，让它把接下来三件事列入待办。安装其他扩展时，把 `pi-todo-lite` 换成表中的包名。
+
+## 扩展
 
 | 扩展 | 用途 | 使用条件 |
 |---|---|---|
@@ -30,18 +34,17 @@ pi list
 pnpm install --frozen-lockfile
 pnpm -C packages/pi-todo-lite check  # 单包检查
 pnpm check                           # 全仓 lint、依赖图、文档、类型和测试
-git config core.hooksPath .githooks  # 可选：提交前跑静态检查
 ```
 
 模块边界和文档维护见[仓库约定](docs/ARCHITECTURE.md)。各包 README 说明用法与配置。
 
-### 真实测试
+### 真实模型测试
 
-`pnpm test:e2e` 串行运行压缩、提问、待办、网页搜索和 herdr 测试。测试会向真实服务商发送测试提示和工具输出，消耗额度。`pnpm check` 和 [CI](.github/workflows/ci.yml) 都不运行这些测试。
+真实 E2E 通过 Pi 调用真实模型。`pnpm test:e2e` 串行运行**压缩、提问、待办、网页搜索和 herdr** 五组测试；每组都会向真实服务商发送测试提示和工具输出，消耗额度。`pnpm check` 和 [CI](.github/workflows/ci.yml) 都不运行这些测试。
 
-- 先登录 Pi 并选择默认模型。可用 `PI_E2E_MODEL=provider/model` 临时指定模型。
-- 网页搜索还需要配置搜索服务并连接外网。herdr 需要能运行 `herdr`、`pi`，且 Pi 的 `auth.json` 中有对应服务商的凭据。缺少前置条件会报错。
-- 只测一个包可运行 `pnpm -C packages/pi-todo-lite test:e2e`。[浏览器测试](packages/pi-browser-use-lite/README.zh-CN.md#手动测试)需要连接浏览器，单独运行。
+- 先登录 Pi 并选择默认模型。可用 `PI_E2E_MODEL=provider/model` 临时指定模型。缺少凭据会报错。
+- 网页搜索还需要配置搜索服务并连接外网。herdr 需要安装 `herdr` 和 `pi`，且 Pi 的 `auth.json` 中有选定服务商的凭据。
+- 只测一个包可运行 `pnpm -C packages/pi-todo-lite test:e2e`。[浏览器 E2E](packages/pi-browser-use-lite/README.zh-CN.md#手动测试)是单独的真实测试，不在 `pnpm test:e2e` 内，手动测试说明见该包 README。
 - `pnpm -C packages/pi-web-search-lite test:integration` 不用模型，直接检查网络和搜索服务。缺少密钥的服务会跳过。
 
 ## 发布

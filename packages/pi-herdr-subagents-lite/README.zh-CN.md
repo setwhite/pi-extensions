@@ -186,7 +186,7 @@ User packages:
 
 ## 开发
 
-测试命令、前置条件与仓库检查统一见根 [README.zh-CN](../../README.zh-CN.md)（英文：[README](../../README.md)）。
+测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
 
 ## 致谢
 

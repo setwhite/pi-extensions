@@ -36,25 +36,72 @@ browser({ steps: [
 
 ## 配置
 
-可选文件：`<agent-dir>/pi-browser-use-lite/config.json`。修改后执行 `/reload`。示例列出默认的授权与能力开关；把 `chrome_cdp.enabled` 设为 `false` 可禁用原始 CDP 调用。
+一个全局文件：`<agent-dir>/pi-browser-use-lite/config.json`。`<agent-dir>` 默认是 `~/.pi/agent`，跟随 `PI_CODING_AGENT_DIR`。没有项目级配置。文件缺失时全用默认值。修改后执行 `/reload` 或重启 pi。
+
+未知键或类型错误会在启动时报错，并一次列出所有问题字段。数值越界按字段范围截断，不报错；`screenshot.format` 填了未知值回退为 `png`。至少要保留一组工具启用。截图默认落在 `<agent-dir>/pi-browser-use-lite/screenshots`，可用 `screenshot.dir` 改。下面的 `//` 注释只是解释，真实文件必须是严格 JSON。
 
 ```jsonc
 {
-  "policy": { "authorizeOnStart": false, "closeOwnTabsOnExit": true },
-  "tools": { "chrome_cdp": { "enabled": true } }
+  // 配套浏览器扩展轮询的本地桥端口，截断到 1–65535。
+  "bridge": { "port": 17318 },
+  "policy": {
+    "authorizeOnStart": false,                  // true = 每次会话启动即授权
+    "closeOwnTabsOnExit": true                  // 会话退出时关闭 Pi 打开的标签页
+  },
+  "input": {
+    "dragSteps": 10,                            // 拖拽插值步数，截断到 1–100
+    "scrollSteps": 5                            // 每次滚动的步数，截断到 1–100
+  },
+  "timing": {
+    "navigateTimeoutMs": 15000                  // 导航超时毫秒数，截断到 1000–120000
+  },
+  "output": {
+    "maxElements": 80,                          // 每次 read 列出的控件数，截断到 1–1000
+    "refsChars": 8000,                          // read 输出字符预算，截断到 500–32000
+    "textChars": 4000,                          // 正文输出字符预算，截断到 1000–200000
+    "evalChars": 4000                           // eval 输出字符预算，截断到 200–32000
+  },
+  "screenshot": {
+    "format": "png",                            // png / jpeg
+    "keepNewest": 20                            // 目录里保留的文件数，截断到 1–1000
+  },
+  // 能力组，各开关默认都为 true：
+  //   chrome_tab: open tabs use close
+  //   chrome_act: go click hover drag type key scroll upload wait eval
+  //   chrome_see: read text changes inspect console network request
+  //   chrome_vision: shot
+  //   chrome_cdp: cdp
+  "tools": {
+    "chrome_tab": { "enabled": true },
+    "chrome_act": { "enabled": true },
+    "chrome_see": { "enabled": true },
+    "chrome_vision": { "enabled": true },
+    "chrome_cdp": { "enabled": true }           // 设为 false 禁用原始 CDP
+  }
 }
 ```
 
-从 0.13 起，`tools.*.enabled` 控制各组步骤，对应关系见[配置模块](docs/modules/config.md)。旧版 `chrome_*` 调用、工具改名和 `guidance` 仅在兼容入口 `src/extension/legacy.ts` 生效。需要时用它替代默认入口，不要同时加载。
+从 0.13 起，`tools.*.enabled` 按示例里的分组控制步骤。`tools.<id>.name` 和 `guidance` 仍会校验，但只有兼容入口使用。旧版 `chrome_*` 调用、工具改名和 `guidance` 仅在兼容入口 `src/extension/legacy.ts` 生效。需要时用它替代默认入口，不要同时加载。
 
-[步骤速查](docs/specs/0001-tool-surface.md) · [架构](docs/ARCHITECTURE.md)
+## 文档
 
-## 手动测试
+| 文档 | 内容 |
+|---|---|
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、不变量与测试 seam |
+| [GLOSSARY](docs/GLOSSARY.md) | 一个概念一个名字 |
+| [步骤速查](docs/specs/0001-tool-surface.md) | 步骤、参数与限制 |
+| [CHANGELOG](CHANGELOG.md) | 发布记录 |
+
+## 开发
+
+测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
+
+### 手动测试
 
 在源码仓库的本包目录运行。先在 Vivaldi 重新加载已解压的配套扩展。只保留一个浏览器轮询。测试期间不要操作临时测试窗口。
 
 - `pnpm test:smoke` 跑 7 项固定步骤，不调用模型。
-- `pnpm test:e2e` **消耗真实模型额度**。保持一个 Pi 会话运行，用 `/chrome status` 确认桥已连接且空闲。先在 Pi 配好 `opencode-go/deepseek-v4.1-flash`。每项新建独立的 Pi SDK 会话，执行 `/chrome on`，让模型根据本地网址和任务目标自主操作。测试同时核对最终答案和服务端事件。不接管个人窗口。模型供应商会收到本地测试任务与工具返回。
+- `pnpm test:e2e` **消耗真实模型额度**。保持一个 Pi 会话运行，用 `/chrome status` 确认桥已连接且空闲。模型与凭据沿用[真实模型测试](../../README.zh-CN.md#真实模型测试)的配置。每项新建独立的 Pi SDK 会话，执行 `/chrome on`，让模型根据本地网址和任务目标自主操作。测试同时核对最终答案和服务端事件。不接管个人窗口。模型供应商会收到本地测试任务与工具返回。
 - 用 `pnpm test:e2e search newtab` 选择任务。默认依次跑 search、duplicate、form、extract、debug、newtab。每项模型和工具执行限时 90 秒，最多 9 次模型响应、8 次工具调用。逐轮报告在仓库根目录的 `.tmp/browser-e2e-*/`。两组实测都不进 CI 或 `pnpm check`。
 
 ## 致谢

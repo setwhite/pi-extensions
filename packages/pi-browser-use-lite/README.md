@@ -36,26 +36,73 @@ browser({ steps: [
 
 ## Configuration
 
-Optional: `<agent-dir>/pi-browser-use-lite/config.json`. Run `/reload` after changes. The example shows the default policy and capability fields; set `chrome_cdp.enabled` to `false` to remove raw CDP.
+One global file: `<agent-dir>/pi-browser-use-lite/config.json`. `<agent-dir>` defaults to `~/.pi/agent` and follows `PI_CODING_AGENT_DIR`. There is no project config. A missing file means all defaults. Run `/reload` or restart pi after editing.
+
+An unknown key or a wrong type fails at startup and names every bad field. Numbers clamp to their range instead of failing; an unknown `screenshot.format` falls back to `png`. Keep at least one tool group enabled. Screenshot files go to `<agent-dir>/pi-browser-use-lite/screenshots` unless `screenshot.dir` is set. The `//` comments only explain, so a real file must be strict JSON.
 
 ```jsonc
 {
-  "policy": { "authorizeOnStart": false, "closeOwnTabsOnExit": true },
-  "tools": { "chrome_cdp": { "enabled": true } }
+  // Port of the local bridge the companion extension polls. Clamped to 1–65535.
+  "bridge": { "port": 17318 },
+  "policy": {
+    "authorizeOnStart": false,                  // true = authorize at every session start
+    "closeOwnTabsOnExit": true                  // close tabs Pi opened when the session ends
+  },
+  "input": {
+    "dragSteps": 10,                            // drag interpolation steps, clamped to 1–100
+    "scrollSteps": 5                            // wheel steps per scroll, clamped to 1–100
+  },
+  "timing": {
+    "navigateTimeoutMs": 15000                  // navigation timeout in ms, clamped to 1000–120000
+  },
+  "output": {
+    "maxElements": 80,                          // controls listed per read, clamped to 1–1000
+    "refsChars": 8000,                          // read budget in chars, clamped to 500–32000
+    "textChars": 4000,                          // text budget in chars, clamped to 1000–200000
+    "evalChars": 4000                           // eval budget in chars, clamped to 200–32000
+  },
+  "screenshot": {
+    "format": "png",                            // png / jpeg
+    "keepNewest": 20                            // files kept in dir, clamped to 1–1000
+  },
+  // Capability groups. Each switch defaults to true:
+  //   chrome_tab: open tabs use close
+  //   chrome_act: go click hover drag type key scroll upload wait eval
+  //   chrome_see: read text changes inspect console network request
+  //   chrome_vision: shot
+  //   chrome_cdp: cdp
+  "tools": {
+    "chrome_tab": { "enabled": true },
+    "chrome_act": { "enabled": true },
+    "chrome_see": { "enabled": true },
+    "chrome_vision": { "enabled": true },
+    "chrome_cdp": { "enabled": true }           // false removes raw CDP
+  }
 }
 ```
 
-Since 0.13, `tools.*.enabled` controls capability groups, mapped to steps in [config](docs/modules/config.md). Old `chrome_*` calls, tool renaming and `guidance` require loading `src/extension/legacy.ts` **instead of** the default entry.
+Since 0.13, `tools.*.enabled` controls capability groups as listed in the example. `tools.<id>.name` and `guidance` are still validated, but only the legacy entry uses them. Old `chrome_*` calls, tool renaming and `guidance` require loading `src/extension/legacy.ts` **instead of** the default entry.
 
-[Step reference](docs/specs/0001-tool-surface.md) · [Architecture](docs/ARCHITECTURE.md)
+## Docs
 
-## Manual tests
+| Document | Content |
+|---|---|
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, invariants and test seams |
+| [GLOSSARY](docs/GLOSSARY.md) | One name per concept |
+| [Step reference](docs/specs/0001-tool-surface.md) | Steps, arguments and limits |
+| [CHANGELOG](CHANGELOG.md) | Release notes |
+
+## Development
+
+Test commands and prerequisites are maintained in the [repository README](../../README.md#development).
+
+### Manual tests
 
 Run from this package in a source checkout. Reload the unpacked companion in Vivaldi first. Keep only one browser polling. Do not use the temporary test windows during a run.
 
 - `pnpm test:smoke` runs seven scripted browser checks without a model.
-- `pnpm test:e2e` uses **real model quota**. Keep a Pi session with a connected, idle bridge open (`/chrome status`). Configure `opencode-go/deepseek-v4.1-flash` in Pi. Each task starts a fresh SDK session, runs `/chrome on`, gives the model a local URL and goal, then checks the answer and server events. No personal window is attached. The model receives the local test task and tool output.
-- Select tasks with `pnpm test:e2e search newtab`. With no arguments all six run sequentially: search, duplicate, form, extract, debug, newtab. Each allows 90 seconds of model/tool work, nine model responses and eight calls. Reports: `.tmp/browser-e2e-*/` at the repository root. Neither live suite runs in CI or `pnpm check`.
+- `pnpm test:e2e` uses **real model quota**. Keep a Pi session with a connected, idle bridge open (`/chrome status`). Model selection and credentials follow the [live test setup](../../README.md#live-tests). Each task starts a fresh SDK session, runs `/chrome on`, gives the model a local URL and goal, then checks the answer and server events. No personal window is attached. The model receives the local test task and tool output.
+- Select tasks with `pnpm test:e2e search newtab`. With no arguments all six run sequentially: search, duplicate, form, extract, debug, newtab. Each allows 90 seconds of model/tool work, 9 model responses and 8 calls. Reports: `.tmp/browser-e2e-*/` at the repository root. Neither live suite runs in CI or `pnpm check`.
 
 ## Credits
 

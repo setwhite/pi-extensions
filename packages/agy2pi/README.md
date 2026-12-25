@@ -238,6 +238,7 @@ Every invocation reads the file once at startup, so no reload is involved: the n
 |---|---|
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, dependency direction, invariants and module exports |
 | [GLOSSARY.md](docs/GLOSSARY.md) | One name per concept |
+| [CHANGELOG](CHANGELOG.md) | Release notes |
 | [modules/cli.md](docs/modules/cli.md) | What code cannot tell |
 | [Rule](plugins/agy2pi-subagents/rules/AGENTS.md) | What AGY is told about dispatching |
 | [Skill](plugins/agy2pi-subagents/skills/agy2pi/SKILL.md) | The command reference AGY reads |

@@ -2,8 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-async function openSession(sdk, cwd, { extensions, tools }) {
-	// Use the user's model and auth, never their project, history, prompts or plugins.
+// Shared by all live suites: PI_E2E_MODEL wins, otherwise the user's Pi default.
+export async function resolveLiveModel(sdk, cwd) {
 	const defaults = sdk.SettingsManager.create(cwd, sdk.getAgentDir());
 	const selected =
 		process.env.PI_E2E_MODEL ??
@@ -22,6 +22,12 @@ async function openSession(sdk, cwd, { extensions, tools }) {
 			`Unavailable model: ${selected}. Set PI_E2E_MODEL=provider/model and sign in with pi auth login.`,
 		);
 	}
+	return { model, modelRuntime };
+}
+
+async function openSession(sdk, cwd, { extensions, tools }) {
+	// Use the user's model and auth, never their project, history, prompts or plugins.
+	const { model, modelRuntime } = await resolveLiveModel(sdk, cwd);
 	const settingsManager = sdk.SettingsManager.inMemory({
 		cacheWarming: "off",
 		compaction: { enabled: false },

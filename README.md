@@ -2,7 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Install only the extensions you need. Use npm for published versions: Pi's Git installer reads the repository root, not individual packages.
+Extensions and a CLI for Pi. Install only what you need. Use npm for published versions: Pi's Git installer reads the repository root, not individual packages.
+
+## Install
 
 ```sh
 pi install npm:pi-todo-lite
@@ -10,6 +12,8 @@ pi list
 ```
 
 Restart Pi and ask it to put your next three tasks on the list. To try another extension, replace `pi-todo-lite` with its package name.
+
+## Extensions
 
 | Extension | Use it for | Requirements |
 |---|---|---|
@@ -30,18 +34,17 @@ Use Node.js ≥ 22.19 and the pnpm version in [package.json](package.json).
 pnpm install --frozen-lockfile
 pnpm -C packages/pi-todo-lite check  # one package
 pnpm check                           # lint, imports, docs, types and tests
-git config core.hooksPath .githooks  # optional: static checks before commit
 ```
 
 See [repository conventions](docs/ARCHITECTURE.md) for module boundaries and documentation. Each package keeps its own usage and configuration in its README.
 
 ### Live tests
 
-`pnpm test:e2e` runs **compact, ask, todo, web search and herdr** sequentially. It sends test prompts and tool output to real providers and consumes quota. Neither `pnpm check` nor [CI](.github/workflows/ci.yml) runs it.
+Live E2E suites drive a real model through Pi. `pnpm test:e2e` runs the **compact, ask, todo, web search and herdr** suites sequentially; each sends test prompts and tool output to real providers and consumes quota. Neither `pnpm check` nor [CI](.github/workflows/ci.yml) runs them.
 
-- Sign in to Pi and select a default model. Override it with `PI_E2E_MODEL=provider/model`.
-- Web search also needs a configured search provider and internet access. Herdr needs `herdr`, `pi` and the selected provider in Pi's `auth.json`. Missing prerequisites fail the suite.
-- Run a single suite with `pnpm -C packages/pi-todo-lite test:e2e`. [Browser tests](packages/pi-browser-use-lite/README.md#manual-tests) run separately against a connected browser.
+- Sign in to Pi and select a default model. Override it with `PI_E2E_MODEL=provider/model`. Missing credentials fail the suite.
+- Web search also needs a configured search provider and internet access. Herdr needs `herdr` and `pi` installed. The selected provider must be in Pi's `auth.json`.
+- Run one suite with `pnpm -C packages/pi-todo-lite test:e2e`. [Browser E2E](packages/pi-browser-use-lite/README.md#manual-tests) is a separate live suite, not part of `pnpm test:e2e`. Its manual tests are documented in the package README.
 - `pnpm -C packages/pi-web-search-lite test:integration` checks the network and providers directly, without a model. Providers without keys are skipped.
 
 ## Release

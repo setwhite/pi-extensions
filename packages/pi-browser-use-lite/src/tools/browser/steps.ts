@@ -47,7 +47,7 @@ const fields = {
 
 // Each row declares a verb, its permission and its only legal modifiers.
 // "key" is a verb on its own, or part of a single type-and-submit gesture.
-const commands = {
+export const commands = {
 	open: ["chrome_tab"],
 	tabs: ["chrome_tab"],
 	use: ["chrome_tab"],

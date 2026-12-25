@@ -12,6 +12,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { resolveLiveModel } from "../../../../scripts/live-pi.mjs";
 import { Bridge } from "../../src/bridge/index.ts";
 import {
 	CONFIG_FILE_NAME,
@@ -20,7 +21,7 @@ import {
 	loadConfig,
 } from "../../src/config/index.ts";
 import browser from "../../src/index.ts";
-import { denial, MAX_CALLS, MAX_TURNS } from "./policy.ts";
+import { denial, MAX_CALLS, MAX_TURNS, TASK_TIMEOUT_MS } from "./policy.ts";
 import { correct, startSite, type Task, tasks } from "./site.ts";
 
 const args = process.argv.slice(2);
@@ -30,9 +31,6 @@ for (const arg of args)
 		`available tasks: ${tasks.join(", ")}`,
 	);
 const selected = tasks.filter((t) => !args.length || args.includes(t));
-const modelRuntime = await ModelRuntime.create();
-const model = modelRuntime.getModel("opencode-go", "deepseek-v4.1-flash");
-if (!model) throw Error("Missing opencode-go/deepseek-v4.1-flash");
 const { port } = loadConfig(getAgentDir()).bridge;
 const bridge = new Bridge({ port, hostVersion: HOST_VERSION });
 const reports = fileURLToPath(new URL("../../../../.tmp/", import.meta.url));
@@ -41,6 +39,11 @@ const dir = await mkdtemp(join(reports, "browser-e2e-"));
 console.log("Reports:", dir);
 const cwd = await mkdtemp(join(tmpdir(), "pi-browser-e2e-"));
 const previous = process.env.PI_CODING_AGENT_DIR;
+// Resolve before isolating PI_CODING_AGENT_DIR so Pi defaults come from the user.
+const { model, modelRuntime } = await resolveLiveModel(
+	{ SettingsManager, ModelRuntime, getAgentDir },
+	cwd,
+);
 
 async function preflight() {
 	const state = await bridge.describe();
@@ -205,9 +208,9 @@ async function run(task: Task) {
 				}
 			});
 			const timer = setTimeout(() => {
-				log.errors.push("90s timeout");
+				log.errors.push("task timeout");
 				session.agent.abort();
-			}, 90000);
+			}, TASK_TIMEOUT_MS);
 			try {
 				await session.prompt(log.prompt);
 			} finally {

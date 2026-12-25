@@ -186,7 +186,7 @@ Strict JSON, read once at load. An unknown key, a wrong type or an out-of-range 
 
 ## Development
 
-Test commands, prerequisites and repository checks are maintained in the root [README](../../README.md) (Chinese: [README.zh-CN](../../README.zh-CN.md)).
+Test commands and prerequisites are maintained in the [repository README](../../README.md#development).
 
 ## Credits
 

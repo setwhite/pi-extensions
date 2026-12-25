@@ -212,6 +212,10 @@ Development and test commands, preconditions and manual live suites are document
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Module boundaries, dependency direction, security limits and test seams |
 | [CHANGELOG.md](CHANGELOG.md)         | Release notes                                                           |
 
+## Development
+
+Test commands and prerequisites are maintained in the [repository README](../../README.md#development).
+
 ## Credits
 
 | Project                                                                                                            | Borrowed                                            |

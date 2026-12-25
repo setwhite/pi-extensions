@@ -140,10 +140,15 @@ An error names the absolute path and one `path: reason` line per fault. These th
 
 ## Docs
 
-- [Architecture](docs/ARCHITECTURE.md): modules, invariants and maintenance constraints.
-- [CHANGELOG](CHANGELOG.md): release notes.
-- Development checks and test commands are maintained in the [repository README](../../README.md).
+| Document | Content |
+|---|---|
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, invariants and maintenance constraints |
+| [CHANGELOG](CHANGELOG.md) | Release notes |
 
-## License and author
+## Development
 
-MIT, see [LICENSE](LICENSE). Author: setwhite.
+Test commands and prerequisites are maintained in the [repository README](../../README.md#development).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

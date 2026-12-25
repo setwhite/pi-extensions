@@ -9,6 +9,7 @@ coverage/
 # 日志与临时文件
 *.log
 tmp/
+.tmp/
 
 # pi 会话导出
 pi-session-*.html

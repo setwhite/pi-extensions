@@ -2,7 +2,7 @@
  * README 和变更日志检查相对链接。架构、模块等维护文档还检查路径和重复段落。
  * audit / research / todos / decisions 只记录历史。
  *
- * 规则改了先改本文件，再改文档；CI 与 pre-commit 跑同一支。
+ * 规则改了先改本文件，再改文档；CI 与本脚本跑同一支。
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";

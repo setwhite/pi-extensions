@@ -46,4 +46,8 @@ jobs:
       - run: pnpm check:imports
       - run: pnpm check:docs
       - run: pnpm typecheck
+      # 单包内默认按文件并行；2 核 Windows runner 上 worker 抢 CPU 会把 5 秒默认超时的用例饿死。
+      # 逐包串行 + 限制每包 worker 数，避免并行负载把测试拖过超时。
       - run: pnpm -r --no-bail --workspace-concurrency=1 test
+        env:
+          VITEST_MAX_WORKERS: 2

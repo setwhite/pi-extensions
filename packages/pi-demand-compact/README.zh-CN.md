@@ -98,7 +98,10 @@ Compact · 2 pages ready
 
 ## 文档
 
-维护者设计说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+| 文档 | 内容 |
+|---|---|
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、不变量与维护约束 |
+| [CHANGELOG](CHANGELOG.md) | 发布记录 |
 
 ## 开发
 
@@ -106,4 +109,4 @@ Compact · 2 pages ready
 
 ## 许可证
 
-MIT License，Copyright (c) 2026 setwhite。见 [LICENSE](LICENSE)。
+MIT，见 [LICENSE](LICENSE)。

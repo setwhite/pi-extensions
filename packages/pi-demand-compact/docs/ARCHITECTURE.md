@@ -50,5 +50,5 @@
 
 ## 测试与文档
 
-- 测试按源模块放在 `test/`，跨模块事件边界在 `test/boundary/`，宿主集成在 `test/integration/`，真实模型场景在 `test/e2e/`。测试只经 `createWiring`、`PrewarmController`、`pages/` 导出与真实临时目录；不 mock 模块内部，不伪造宿主事件。
+- 测试按源模块放在 `test/`，跨模块事件边界在 `test/boundary/`，宿主集成在 `test/host/`，真实模型场景在 `test/e2e/`。测试只经 `createWiring`、`PrewarmController`、`pages/` 导出与真实临时目录；不 mock 模块内部，不伪造宿主事件。
 - 测试命令与前置条件统一见[仓库根 README](../../../README.md#development)。用户文档见包内 [README](../README.md) 与 [README.zh-CN.md](../README.zh-CN.md)。

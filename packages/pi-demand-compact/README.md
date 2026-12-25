@@ -98,12 +98,15 @@ Validation is strict JSON: unknown keys, wrong types or out-of-range values fail
 
 ## Docs
 
-Maintainer design notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+| Document | Content |
+|---|---|
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Modules, invariants and maintenance constraints |
+| [CHANGELOG](CHANGELOG.md) | Release notes |
 
 ## Development
 
-Test commands and prerequisites are maintained in the [repository root README](../../README.md#development).
+Test commands and prerequisites are maintained in the [repository README](../../README.md#development).
 
 ## License
 
-MIT License, Copyright (c) 2026 setwhite. See [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
