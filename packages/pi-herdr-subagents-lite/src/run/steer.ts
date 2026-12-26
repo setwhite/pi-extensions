@@ -78,6 +78,7 @@ export async function steer(
 		}
 		return { id, status: record.status };
 	};
+	let unconfirmed: ToolError | undefined;
 	try {
 		// 回答之后子侧的 turn_end 必须能写回 turn_end：先撤掉待答标记。
 		await clearChildQuestions(record.runDir);
@@ -88,7 +89,12 @@ export async function steer(
 		if (stale()) {
 			return await abandon();
 		}
-		await promptWhenReady(state, targetOf(record), message, stale);
+		unconfirmed = await promptWhenReady(
+			state,
+			targetOf(record),
+			message,
+			stale,
+		);
 		if (stale()) {
 			return await abandon();
 		}
@@ -103,5 +109,6 @@ export async function steer(
 	const owned = await persist(state, record);
 	if (stale()) return { id, status: record.status };
 	if (owned) watch(state, record);
+	if (unconfirmed) throw unconfirmed;
 	return { id, status: "running" };
 }

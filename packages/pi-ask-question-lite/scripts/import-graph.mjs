@@ -1,10 +1,3 @@
-/** docs/ARCHITECTURE.md「依赖方向」与「放置规则」的机读版。 */
-
-export const root = "src";
-export const moduleStyle = "dir";
-export const requireListed = true;
-export const title = "import 图违反 docs/ARCHITECTURE.md「模块」一节：";
-
 export const edges = {
 	".": ["extension", "preview"],
 	component: ["config", "preview", "schema", "state", "view"],
@@ -30,8 +23,8 @@ export const singleImport = [
 	{ specifier: /^node:/, only: ["src/config/"] },
 	// 本地类型边：只借形状，不借实现。
 	{
-		specifier: /^\.\.\/schema\/index\.ts$/,
+		specifier: /^src\/schema\/index\.ts$/,
 		typeOnlyIn: ["src/component/", "src/state/", "src/view/"],
 	},
-	{ specifier: /^\.\.\/state\/index\.ts$/, typeOnlyIn: ["src/view/"] },
+	{ specifier: /^src\/state\/index\.ts$/, typeOnlyIn: ["src/view/"] },
 ];

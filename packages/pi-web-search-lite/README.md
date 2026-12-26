@@ -88,16 +88,21 @@ The model calls both tools directly; there is no command.
 | `query`       | string  | yes      | Search text; trimmed, must not be empty.                                                                  |
 | `max_results` | integer | no       | Result count, clamped to `1..search.maxResultsLimit`. Defaults to `search.defaultMaxResults`, which is 5. |
 
-`web_fetch({ url, raw? })`
+`web_fetch({ url, match?, raw? })`
 
-| Parameter | Type    | Required | Description                                                                                                                                             |
-| --------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `url`     | string  | yes      | http(s) URL without embedded credentials; private and loopback addresses are rejected.                                                                  |
-| `raw`     | boolean | no       | Present only when `fetch.allowRaw: true`. `true` returns the raw response body, skipping handlers and the extractor chain; only `context.*` caps apply. |
+| Parameter | Type     | Required | Description                                                                                                                                             |
+| --------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`     | string   | yes      | http(s) URL without embedded credentials; private and loopback addresses are rejected.                                                                  |
+| `match`   | string[] | no       | 1–8 nonblank, case-sensitive literal strings of up to 256 UTF-16 units each. Cannot be combined with `raw: true`.                                       |
+| `raw`     | boolean  | no       | Present only when `fetch.allowRaw: true`. `true` returns the raw response body, skipping handlers and the extractor chain; only `context.*` caps apply. |
 
-`web_search` returns one block per hit with index, title, URL and optional snippet. A search with no usable hits prints `No results returned.`
+`web_search` returns one block per hit with index, title, URL and optional snippet. On overflow, whole links take priority, skipping those that do not fit. Titles and snippets share the remaining space. A search with no usable hits prints `No results returned.`
 
 `web_fetch` returns the title, `Source:`, optional `Rewritten from:`, `Extracted by:` with the handler or extractor that won, any skip note, then the body. A truncated body is marked; with `spillToFile` the full-text path comes with it.
+
+For a known term, try `web_fetch({ url, match: ["requirements", "npm CLI"] })`. Up to four occurrences per term are selected, favoring headings, first and last mentions. Tight budgets favor covering different terms before expanding context. Partial misses are reported by 1-based term number. Excerpts are not exhaustive. Selection is local: readers never receive the terms and a miss does not trigger fallback.
+
+Otherwise, fetch the page normally. For very long Markdown documents, a saved copy and enough room for the heading list let the tool show the opening and a line-numbered outline. Use `read` with `offset` and `limit` on that file instead of fetching again. Line numbers start at 1 in the saved copy.
 
 Failures throw. The message names the field, the HTTP status, the timeout source or the underlying network cause.
 

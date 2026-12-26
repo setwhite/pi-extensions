@@ -10,17 +10,26 @@ import {
 import { type GhExecutor, runPageHandlers } from "../handlers/index.ts";
 import { createHttpClient, type HttpClient } from "../http/index.ts";
 import { assertPublicUrl } from "../ssrf/index.ts";
+import {
+	MAX_TERM_LENGTH,
+	MAX_TERMS,
+	matchTerms,
+	passages,
+} from "./passages.ts";
 import { renderFetchCall, renderFetchResult } from "./render.ts";
 import {
 	type AgentToolResult,
 	buildToolResult,
 	finalizeContent,
+	type InlineLimits,
 	type ToolDefinition,
 } from "./result.ts";
+import { outline } from "./sections.ts";
 
 export interface FetchParams {
 	url: string;
 	raw?: boolean;
+	match?: string[];
 }
 
 export interface FetchOverrides {
@@ -40,7 +49,7 @@ export interface FetchDetails {
 	mode: "extract" | "raw";
 	/** 提取正文的字符数（截断前）。 */
 	chars: number;
-	/** 模型实际收到的 content 字符数（截断后，含头部与截断提示）；与 `chars` 不等时说明已截断。 */
+	/** 模型实际收到的字符数，含头部、选段与截断提示。 */
 	visibleChars: number;
 	truncated: boolean;
 	fullOutputPath?: string;
@@ -58,6 +67,7 @@ export async function executeFetch(
 	sessionId?: string,
 ): Promise<AgentToolResult<FetchDetails>> {
 	const target = assertPublicUrl(params.url);
+	const terms = matchTerms(params.match, params.raw);
 	const http =
 		overrides.http ??
 		createHttpClient({
@@ -154,21 +164,43 @@ export async function executeFetch(
 		};
 	}
 
-	const notes = [...handlerSkips];
 	const header = [
 		`# ${page.title}`,
 		`Source: ${page.url}`,
 		...(rewrittenFrom ? [`Rewritten from: ${rewrittenFrom}`] : []),
 		`Extracted by: ${page.source === "github" ? "GitHub handler" : `extractor ${page.source}`}`,
-		...(notes.length > 0 ? ["", ...notes.map((line) => `> ${line}`)] : []),
+		...(handlerSkips.length > 0
+			? ["", ...handlerSkips.map((line) => `> ${line}`)]
+			: []),
 	].join("\n");
 
-	const envelope = await finalizeContent(`${header}\n\n${page.content}`, {
+	const original = page.fullContent ?? page.content;
+	const withHeader = (body: string) => `${header}\n\n${body}`;
+	const pageBudget =
+		page.source === "github"
+			? config.handlers.github.maxChars
+			: maxCharsPerPage;
+	const prefix = withHeader("");
+	const lineOffset = prefix.split("\n").length - 1;
+	const bodyLimits = (limits: InlineLimits) => ({
+		maxBytes: limits.maxBytes - Buffer.byteLength(prefix),
+		maxLines: limits.maxLines - lineOffset,
+	});
+	const envelope = await finalizeContent(withHeader(page.content), {
 		...config.context,
 		fullText:
-			page.fullContent === undefined
-				? undefined
-				: `${header}\n\n${page.fullContent}`,
+			page.fullContent === undefined ? undefined : withHeader(page.fullContent),
+		selection: terms
+			? (limits) =>
+					withHeader(
+						passages(original, terms, pageBudget, limits && bodyLimits(limits)),
+					)
+			: undefined,
+		onOverflow: (limits, saved) => {
+			if (!saved) return;
+			const view = outline(original, lineOffset, bodyLimits(limits));
+			if (view && view.length <= pageBudget) return withHeader(view);
+		},
 		spillRoot: config.spillRoot,
 		sessionId,
 		fileStem: "web-fetch",
@@ -178,7 +210,7 @@ export async function executeFetch(
 		title: page.title,
 		source: page.source,
 		mode: "extract",
-		chars: (page.fullContent ?? page.content).length,
+		chars: original.length,
 		visibleChars: envelope.content.length,
 		truncated: page.truncated || envelope.truncated,
 		handlerSkips,
@@ -194,6 +226,14 @@ export function createFetchTool(
 	overrides: FetchOverrides = {},
 ): ToolDefinition<TSchema, FetchDetails> {
 	const properties: Record<string, TSchema> = {
+		match: Type.Optional(
+			Type.Array(Type.String({ minLength: 1, maxLength: MAX_TERM_LENGTH }), {
+				minItems: 1,
+				maxItems: MAX_TERMS,
+				description:
+					"For specific facts, pass case-sensitive literals. Returns selected passages, not exhaustive results. Incompatible with raw.",
+			}),
+		),
 		url: Type.String({
 			description: "HTTP(S) only. Reject private and loopback addresses.",
 		}),

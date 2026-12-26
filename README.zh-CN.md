@@ -48,6 +48,7 @@ pnpm check                           # 全仓 lint、依赖图、文档、类型
 - 先登录 Pi 并选择默认模型。可用 `PI_E2E_MODEL=provider/model` 临时指定模型。缺少凭据会报错。
 - 网页搜索还需要配置搜索服务并连接外网。herdr 需要安装 `herdr` 和 `pi`，且 Pi 的 `auth.json` 中有选定服务商的凭据。
 - 单包示例：`pnpm -C packages/pi-todo-lite test:e2e`。浏览器单独运行，见 [Vivaldi 手动测试](packages/pi-browser-use-lite/README.zh-CN.md#手动测试)。
+- Compact 决策对照：先用 `pnpm -C packages/pi-demand-compact exec vitest run test/boundary/decision.test.ts` 离线检查合成记录。另行设置 `PI_E2E_DECISION=ondemand` 或 `inline` 后运行 `pnpm -C packages/pi-demand-compact test:e2e decision`。每组 4 个独立会话，使用相同的只读记录。仅 `inline` 在提问时附上记录。比较决策、读取次数与用量，不评估模型生成摘要的质量。
 - Compact 的续写测试会运行模型生成的脚本。使用支持 `--allow-net` 的 Node，在隔离环境运行。设置 `PI_E2E_CACHE=1` 并执行 `pnpm -C packages/pi-demand-compact test:e2e cache`，单独对比预热前后的缓存读数。
 - `pnpm -C packages/pi-web-search-lite test:integration` 不用模型，直接检查网络和搜索服务。缺少密钥的服务会跳过。
 

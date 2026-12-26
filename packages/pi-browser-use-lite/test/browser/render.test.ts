@@ -81,6 +81,45 @@ describe("渲染去噪", () => {
 		expect(out).toBe("@1 textbox\n@2 button");
 	});
 
+	it("多条筛选结果中，控件和正文同名时不拆掉编号与证据的关联", () => {
+		const body = "### Order A @1\nRejected 412\n\n### Order B @2\nQueued 735";
+		const out = render(
+			view(
+				[link("1", "Order A", `${page}/1`), link("2", "Order B", `${page}/2`)],
+				body,
+			),
+			output,
+			filtered,
+		);
+		expect(out).toContain(body);
+	});
+
+	it("控件行只显示前 120 字时，正文里的金额不能被去重", () => {
+		const row = "a".repeat(120);
+		const out = render(
+			view(
+				[{ ref: "r", role: "button", name: "Review", row }],
+				`${row} total $95`,
+			),
+			output,
+			filtered,
+		);
+		expect(out).toContain("total $95");
+	});
+
+	it("被预算截掉的控件不能再用来删除正文证据", () => {
+		const controls = Array.from({ length: 20 }, (_, n) =>
+			link(String(n), `Item ${n}`, `${page}/${n}`),
+		);
+		const out = render(
+			view(controls, "Item 19"),
+			{ ...output, refsChars: 500 },
+			filtered,
+		);
+		expect(out).toContain("more; narrow read");
+		expect(out).toContain("Item 19");
+	});
+
 	it("过滤结果按行分组，行文字只写一次，并给出短链接", () => {
 		const row = "SO-9 王佳宁 待发货 编辑 打印";
 		const out = render(

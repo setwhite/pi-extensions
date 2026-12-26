@@ -85,7 +85,7 @@ One tool, named `subagent` by default (`toolName` renames it). Every call takes 
 | `message` | string | steer | yes | Text sent after interrupting the running turn. |
 | `removeWorktree` | boolean | stop | no | `true` removes the worktree, then closes the pane. Default `false`. |
 
-Error codes: `invalid_id`, `duplicate_id`, `unknown_id`, `max_concurrent`, `not_ready`, `cancelled`, `spawn_failed`, `steer_failed`, `not_in_herdr`.
+Error codes: `invalid_id`, `duplicate_id`, `unknown_id`, `max_concurrent`, `not_ready`, `cancelled`, `spawn_failed`, `submission_unconfirmed`, `steer_failed`, `not_in_herdr`.
 
 It talks to the herdr local socket, not CLI subprocesses. Startup readiness checks `agent.get` every 100ms until `interactive_ready`, capped at 30s. There is zero UI rendering and no per-turn context snapshot; only settlements are injected, so the main session prefix cache stays intact.
 
@@ -105,6 +105,7 @@ Safety boundaries:
 
 ## Recovery and troubleshooting
 
+- `submission_unconfirmed` means the prompt may have arrived without an acknowledgment. The pane and worktree are kept under observation. Check `inspect` before retrying.
 - Reloading or resuming a parent session replays pending notifications, not runs. Messages marked `historical` are for reference only. A previous `needs_input` is not a live question. Do not use `steer` or `stop` on the old id: it may now refer to a different run. Use `inspect` for current runs; if work is unfinished, check any remaining pane, output and worktree before starting a new run. Results not yet staged in the outbox are not recovered automatically.
 - A child pane or agent that disappears mid-run settles as `failed` with the herdr error, such as `agent_not_found` or `agent_not_running`. Worktrees are kept. The stale pane handle is discarded, so a later `steer` reopens the pane on the same session; start a new run if you do not want to continue.
 - A `stalled` notice is not a failure: it reports the current status and silence window, leaves state unchanged, and warns once per window. Use `inspect`, `steer` or `stop` as needed.

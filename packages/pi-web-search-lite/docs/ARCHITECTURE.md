@@ -30,7 +30,9 @@
 ## 3. 结果、上下文与持久化
 
 - 三道上限作用对象不同：`fetch.maxCharsPerPage` 管单个提取器返回的正文（保留截断前全文供 spill），`handlers.github.maxChars` 管 `gh` 渲染后的 markdown，`context.maxInlineChars` / `context.maxInlineLines` 管最终发给模型的信封；上下文上限不会超过宿主默认值。正文截断不拆开 UTF-16 代理对。
-- 所有工具结果经 `finalizeContent` 截断。`context.spillToFile` 为真时全文写到 `<agent-dir>/pi-web-search-lite/spill/<session id>/`，同会话同毫秒重名靠序号避让；路径同时回填给 `read`。启动时只清理超过 7 天未改动的会话目录，清理失败只警告。写盘失败不抛错，正文照常返回并附一行说明。`spillToFile` 为假时不落盘也不清理旧目录。
+- `web_search` 超限时先为完整链接预留空间，再分配标题与摘要。`web_fetch` 的 `match` 在提取器或 `gh` 返回的全文中查找，不触发网络请求。原文或选段超限时保存的是全文，不是片段。
+- 已知关键词时优先覆盖不同词，再分配剩余空间。选段按原文顺序合并。未知关键词时，只有已成功落盘、超过两屏、至少识别出三个 Markdown 标题且目录能完整放下，才用开头与目录替换截断正文。行号计入来源头，跳过围栏内的伪标题。目录不是全文索引，不能据此断言某事不存在。
+- `finalizeContent` 统一判断原文和展示内容是否超限。主动筛选不算截断。上游已截断、原文或展示内容超限时，若 `context.spillToFile` 为真，全文写到 `<agent-dir>/pi-web-search-lite/spill/<session id>/`，同会话同毫秒重名靠序号避让；路径同时回填给 `read`。启动时只清理超过 7 天未改动的会话目录，清理失败只警告。写盘失败不抛错，正文照常返回并附一行说明。`spillToFile` 为假时不落盘也不清理旧目录。
 - 配置与 spill 都跟随 pi 解析后的 agent 目录（`PI_CODING_AGENT_DIR` 优先于 `~/.pi/agent`）；显式传入配置文件只改读取路径，不移动 spill 根。
 
 ## 4. 配置与入口约束

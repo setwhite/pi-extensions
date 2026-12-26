@@ -87,7 +87,7 @@ describe("working memory", () => {
 			1024,
 		);
 		const memory = result.memory ?? "";
-		const recent = memory.split("\n\n模型摘要")[0] ?? "";
+		const recent = memory.split("\n\n### Model notes\n模型摘要")[0] ?? "";
 		const prefix = recent
 			.slice(recent.indexOf("### User request"))
 			.split("\n")[1]

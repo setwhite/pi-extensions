@@ -719,6 +719,7 @@
 	 * 收集可见正文。
 	 * @param {object} [options]
 	 * @param {boolean} [options.lines] 块级元素各占一行
+	 * @param {boolean} [options.grouped] 保留记录边界，不用页面文字充当分隔符
 	 * @param {Element} [options.main] 只读它，外加各处的状态和警告
 	 * @param {boolean} [options.content] 跳过站点导航区
 	 * @param {object} [options.outline] 文档记录。给了就标出标题级别和标题链接的引用
@@ -753,20 +754,26 @@
 			}
 			const inner = main ? { ...options, main: undefined } : options;
 			const heading = outline && isHeading(child);
+			const record =
+				options.grouped &&
+				(/^(li|tr|article|section)$/.test(tag) ||
+					/^(listitem|row|article)$/.test(roleOf(child)));
 			const block =
 				heading ||
 				(lines &&
 					/^(p|div|li|section|article|h[1-6]|tr|br|pre|blockquote)$/.test(tag));
-			if (block) parts.push("\n");
-			if (heading) parts.push("#".repeat(Math.min(headingLevel(child), 6)));
-			if (child.shadowRoot) readText(child.shadowRoot, parts, inner);
-			readText(child, parts, inner);
+			const target = record ? [] : parts;
+			if (record) parts.push(target);
+			if (block) target.push("\n");
+			if (heading) target.push("#".repeat(Math.min(headingLevel(child), 6)));
+			if (child.shadowRoot) readText(child.shadowRoot, target, inner);
+			readText(child, target, inner);
 			if (heading) {
 				const link =
 					child.closest?.("a[href]") ?? child.querySelector?.("a[href]");
-				if (link) parts.push(REF_MARK + refFor(link, outline));
+				if (link) target.push(REF_MARK + refFor(link, outline));
 			}
-			if (block) parts.push("\n");
+			if (block) target.push("\n");
 		}
 	}
 
@@ -779,6 +786,23 @@
 				.replace(/^#+$\n?/gm, "")
 				.trim()
 		);
+	}
+
+	// 记录里的子记录单独成段，父记录两侧的文字也不能隔着它拼接。
+	function textBlocks(parts, blocks, record = false) {
+		let start = 0;
+		function flush(end) {
+			if (end <= start) return;
+			const text = joinLines(parts.slice(start, end));
+			if (text) blocks.push({ text, record });
+		}
+		for (const [index, part] of parts.entries()) {
+			if (!Array.isArray(part)) continue;
+			flush(index);
+			textBlocks(part, blocks, true);
+			start = index + 1;
+		}
+		flush(parts.length);
 	}
 
 	function findMain(node) {
@@ -803,19 +827,29 @@
 		const frames = [];
 		if (root !== null && !isEditable(root)) {
 			if (parts) {
-				if (ctx.lines) parts.push("\n");
+				if (ctx.lines && !ctx.grouped) parts.push("\n");
 				const read = (content) => {
 					const own = [];
 					readText(doc.body, own, {
 						lines: ctx.lines,
+						grouped: ctx.grouped,
 						main: root === doc.body ? undefined : root,
 						outline: ctx.outline ? record : undefined,
 						content,
 					});
-					return own;
+					if (!ctx.grouped) return own;
+					const blocks = [];
+					textBlocks(own, blocks);
+					return blocks;
 				};
 				let own = read(ctx.content);
-				if (ctx.content && own.join("").length < MIN_CONTENT_CHARS)
+				if (
+					ctx.content &&
+					own.reduce(
+						(size, item) => size + (ctx.grouped ? item.text : item).length,
+						0,
+					) < MIN_CONTENT_CHARS
+				)
 					own = read(false);
 				for (const part of own) parts.push(part);
 			}
@@ -868,6 +902,7 @@
 			blockedFrames: 0,
 			light,
 			lines: options.lines,
+			grouped: !!options.grouped,
 			main: options.main === true,
 			content: options.content === true,
 			outline: options.outline === true,
@@ -917,7 +952,12 @@
 		}
 		if (!light) payload.headings = headers.headings;
 		payload.elements = headers.elements;
-		if (wantsText)
+		if (parts && headers.grouped) {
+			// 单段内的空白行已经由 joinLines 合并。全文和筛选以同一种空行标记边界。
+			payload.bodyText = parts.map((block) => block.text).join("\n\n");
+			if (options.grouped === "filter")
+				payload.records = parts.map((block) => block.record);
+		} else if (wantsText)
 			payload.bodyText = options.lines ? joinLines(parts) : parts.join(" ");
 		payload.blockedFrames = headers.blockedFrames;
 		return payload;

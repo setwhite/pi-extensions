@@ -441,6 +441,143 @@ test("an unconfirmed gesture blocks further input until a separate read", async 
 	assert.equal(h.calls.length, 3);
 });
 
+test("failed verification is not a failed input; check before another gesture", async () => {
+	for (const failure of [
+		[{ snapshotError: "lost document" }],
+		[{}, new BridgeError("page_error", "lost document")],
+		[
+			{ changed: { added: 0, removed: 0, updated: 0 }, snapshot: refs },
+			new BridgeError("page_error", "lost document"),
+		],
+	]) {
+		const h = setup(
+			...failure,
+			new BridgeError("page_error", "still gone"),
+			refs,
+			{},
+		);
+		const result = await h.run(click, ["read"], click);
+		assert.equal(result.details.completed, 1);
+		assert.match(
+			result.content[0]?.text ?? "",
+			/step 2 page_error: lost document/,
+		);
+		assert.match(result.content[0]?.text ?? "", /click ran.*check/i);
+		assert.equal((await h.run(click)).details.error?.execution, "not_executed");
+		assert.equal((await h.run(["read"])).isError, true);
+		assert.equal(
+			(await h.run(["read"], click)).details.error?.execution,
+			"not_executed",
+		);
+		assert.equal(h.calls.filter((c) => c.action === "page.click").length, 1);
+		assert.equal((await h.run(["read"])).isError, false);
+		assert.equal((await h.run(click)).isError, false);
+	}
+});
+
+test("a failed automatic snapshot reports the sent click and prevents blind replay", async () => {
+	const h = setup({ snapshotError: "dialog gone" }, refs, {});
+	const result = await h.run(click);
+	assert.equal(result.details.completed, 1);
+	assert.match(result.content[0]?.text ?? "", /click ran.*check/i);
+	assert.equal((await h.run(click)).details.error?.execution, "not_executed");
+	assert.equal(h.calls.length, 1);
+	assert.equal((await h.run(["read"])).isError, false);
+	assert.equal((await h.run(click)).isError, false);
+});
+
+test("a check lost to the batch output limit cannot release a pending input", async () => {
+	const h = setup(
+		new BridgeError("timeout", "lost", "unknown"),
+		refs,
+		{ value: "a".repeat(5900) },
+		{ value: "b".repeat(5900) },
+		refs,
+		{},
+	);
+	await h.run(click);
+	const r = await h.run(["read"], ["eval", "a"], ["eval", "b"]);
+	assert.equal(r.details.truncated, true);
+	assert.doesNotMatch(r.content[0]?.text ?? "", /Save/);
+	assert.equal((await h.run(click)).details.error?.execution, "not_executed");
+	assert.equal((await h.run(["read"])).isError, false);
+	assert.equal((await h.run(click)).isError, false);
+});
+
+test("a submitted action whose verification is displaced requires a separate check", async () => {
+	for (const action of [[{ snapshot: refs }], [{}, refs]]) {
+		const h = setup(
+			...action,
+			{ value: "a".repeat(5900) },
+			{ value: "b".repeat(5900) },
+			refs,
+			{},
+		);
+		const r = await h.run(click, ["read"], ["eval", "a"], ["eval", "b"]);
+		assert.equal(r.details.truncated, true);
+		assert.doesNotMatch(r.content[0]?.text ?? "", /Save/);
+		assert.match(r.content[0]?.text ?? "", /check.*separate/i);
+		assert.equal((await h.run(click)).details.error?.execution, "not_executed");
+		assert.equal((await h.run(["read"])).isError, false);
+		assert.equal((await h.run(click)).isError, false);
+	}
+});
+
+test("a complete final check still counts when older output is dropped", async () => {
+	const h = setup(
+		new BridgeError("timeout", "lost", "unknown"),
+		{ value: "a".repeat(5900) },
+		{ value: "b".repeat(5900) },
+		refs,
+		{},
+	);
+	await h.run(click);
+	const result = await h.run(["eval", "a"], ["eval", "b"], ["read"]);
+	assert.equal(result.details.truncated, true);
+	assert.match(result.content[0]?.text ?? "", /Save/);
+	assert.equal((await h.run(click)).isError, false);
+});
+
+test("a later failed query does not undo an already visible check", async () => {
+	const h = setup(
+		{ snapshot: refs },
+		new BridgeError("page_error", "later error"),
+		{},
+	);
+	const result = await h.run(click, ["read"], ["network"]);
+	assert.equal(result.details.completed, 2);
+	assert.match(result.content[0]?.text ?? "", /Save/);
+	assert.equal((await h.run(click)).isError, false);
+});
+
+test("a missed recovery filter shows the actual page instead of echoing the guess", async () => {
+	vi.useFakeTimers();
+	try {
+		const miss = { mode: "refs", tabId: 4, elements: [] };
+		const page = {
+			...refs,
+			tabId: 4,
+			elements: [{ ref: "s1", role: "alert", name: "Conflict 409" }],
+		};
+		const h = setup(
+			new BridgeError("timeout", "lost", "unknown"),
+			...Array(5).fill(miss),
+			page,
+			{},
+		);
+		await h.run(click);
+		const pending = h.run(["read", "Success"]);
+		await vi.runAllTimersAsync();
+		const text = (await pending).content[0]?.text ?? "";
+		assert.match(text, /Conflict 409/);
+		assert.doesNotMatch(text, /Success/);
+		assert.equal(h.calls.filter((c) => c.action === "page.click").length, 1);
+		assert.equal((await h.run(click)).isError, false);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 test("a rejected gesture or an unmet wait does not block the next input", async () => {
 	for (const error of [
 		new BridgeError("page_error", "ref r1 is stale"),
@@ -456,6 +593,49 @@ test("a rejected gesture or an unmet wait does not block the next input", async 
 	assert.match(r.details.error?.hint ?? "", /Outcome unknown/);
 	assert.equal(h.calls.length, 1);
 	assert.equal((await h.run(click)).isError, false);
+});
+
+test("a matching old label cannot hide a new rejection outside the filter", async () => {
+	const old = { ref: "a", role: "button", name: "Success history" };
+	const notice = { ref: "s2", role: "alert", name: "Rejected: 409" };
+	const changed = {
+		added: 2,
+		removed: 1,
+		updated: 0,
+		lines: [
+			'+ s2 alert "Rejected: 409"',
+			'+ r9 link "Other"',
+			'- s1 status "Saved 17"',
+		],
+	};
+	const h = setup(
+		{ changed, snapshot: { ...refs, elements: [old] } },
+		{ changed, snapshot: { ...refs, elements: [notice] } },
+	);
+	const first = await h.run(click, ["read", "Success"]);
+	const text = first.content[0]?.text ?? "";
+	assert.match(text, /Rejected: 409/);
+	assert.match(text, /Success history/);
+	assert.doesNotMatch(text, /Other|Saved 17/);
+	const second = await h.run(click, ["read", "Rejected"]);
+	assert.equal(second.content[0]?.text, "@s2 alert Rejected: 409");
+	assert.equal(h.calls.length, 2);
+});
+
+test("snapshot failure keeps the earlier change even if the read was filtered", async () => {
+	const changed = {
+		added: 1,
+		removed: 0,
+		updated: 0,
+		lines: ['+ s1 status "Queued 329"'],
+	};
+	for (const steps of [[click], [click, ["read", "Completed"]]]) {
+		const h = setup({ changed, snapshotError: "storage error" });
+		const r = await h.run(...steps);
+		assert.match(r.content[0]?.text ?? "", /Queued 329/);
+		assert.equal((await h.run(click)).details.error?.execution, "not_executed");
+		assert.equal(h.calls.length, 1);
+	}
 });
 
 test("a filtered miss after an action shows the page once, results first", async () => {
@@ -995,6 +1175,123 @@ test("a delayed status is evidence, not a reason to resubmit", async () => {
 		h.calls.map((c) => c.action),
 		["page.click", "page.snapshot", "page.type", "page.snapshot"],
 	);
+});
+
+test("later controls do not displace a receipt already seen after the click", async () => {
+	const h = setup(
+		{
+			snapshot: refs,
+			changed: {
+				added: 0,
+				removed: 0,
+				updated: 0,
+				text: "Rejected: duplicate order 42",
+			},
+		},
+		{ ...refs, elements: [ref, { ref: "b", role: "button", name: "Details" }] },
+	);
+	const result = await h.run(click);
+	const text = result.content[0]?.text ?? "";
+	assert.match(text, /Rejected: duplicate order 42/);
+	assert.match(text, /Details/);
+	assert.deepEqual(
+		h.calls.map((c) => c.action),
+		["page.click", "page.snapshot"],
+	);
+});
+
+test("a failed follow-up cannot erase earlier feedback or request another click", async () => {
+	const h = setup(
+		{
+			snapshot: refs,
+			changed: { added: 0, removed: 0, updated: 0, text: "Ticket 917 queued" },
+		},
+		new BridgeError("page_error", "page lost"),
+	);
+	const result = await h.run(click);
+	assert.equal(result.details.completed, 1);
+	assert.match(result.content[0]?.text ?? "", /Ticket 917 queued/);
+	assert.equal((await h.run(click)).details.error?.execution, "not_executed");
+	assert.equal(h.calls.length, 2);
+});
+
+test("a different tab cannot confirm the result of a navigation or adopted child", async () => {
+	for (const feedback of [
+		{ navigated: true, snapshot: { ...refs, tabId: 4 } },
+		{ adopted: 4 },
+	]) {
+		const h = setup(feedback, { ...refs, tabId: 8, title: "Paid" });
+		const r = await h.run(click);
+		assert.equal(r.details.completed, 1);
+		assert.match(r.content[0]?.text ?? "", /target changed/);
+		assert.doesNotMatch(r.content[0]?.text ?? "", /Paid/);
+		assert.equal((await h.run(click)).details.error?.execution, "not_executed");
+	}
+});
+
+test("a recovery miss still shows the page before an unrelated tab list", async () => {
+	vi.useFakeTimers();
+	try {
+		const miss = { mode: "refs", tabId: 4, elements: [] };
+		const page = {
+			...refs,
+			tabId: 4,
+			elements: [{ ref: "a", role: "alert", name: "Rejected 221" }],
+		};
+		const h = setup(
+			new BridgeError("timeout", "lost", "unknown"),
+			...Array(5).fill(miss),
+			page,
+			{ tabs: [tab] },
+		);
+		await h.run(click);
+		const pending = h.run(["read", "Success"], ["tabs"]);
+		await vi.runAllTimersAsync();
+		const r = await pending;
+		assert.equal(r.details.completed, 2);
+		assert.match(r.content[0]?.text ?? "", /Rejected 221/);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("the fallback preview cannot verify a different tab", async () => {
+	vi.useFakeTimers();
+	try {
+		const miss = { mode: "refs", tabId: 4, elements: [] };
+		const h = setup(
+			new BridgeError("timeout", "lost", "unknown"),
+			...Array(5).fill(miss),
+			{ ...refs, tabId: 8 },
+		);
+		await h.run(click);
+		const pending = h.run(["read", "Receipt"]);
+		await vi.runAllTimersAsync();
+		const r = await pending;
+		assert.equal(r.isError, true);
+		assert.match(r.content[0]?.text ?? "", /target changed/);
+		assert.equal((await h.run(click)).details.error?.execution, "not_executed");
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("no observed response is neither a failed action nor proof of success", async () => {
+	vi.useFakeTimers();
+	try {
+		const h = setup(
+			{ snapshot: refs, changed: { added: 0, removed: 0, updated: 0 } },
+			...Array(4).fill(refs),
+		);
+		const pending = h.run(click);
+		await vi.runAllTimersAsync();
+		const r = await pending;
+		assert.equal(r.details.completed, 1);
+		assert.match(r.content[0]?.text ?? "", /no visible response.*check/i);
+		assert.equal(h.calls.filter((c) => c.action === "page.click").length, 1);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 test("failed automatic feedback reports the completed gesture; disabled reads never poll", async () => {

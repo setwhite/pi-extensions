@@ -1,8 +1,13 @@
-import { pad, WORKING_STATE } from "../directory/text.ts";
+import { pad, WORKING_STATE } from "../directory/index.ts";
 import { estimateTokens } from "../pages/index.ts";
-import type { PrewarmJob } from "./types.ts";
+import type { DirectorySnapshot, PrewarmJob } from "./types.ts";
 
-const HEADER = `${WORKING_STATE} (start here; newer messages override this summary)`;
+const HEADER = `${WORKING_STATE} (newer user instructions override older ones and model notes)\n`;
+// 旧块会在后续每轮重复输入，仅保留最近一段短交接。
+const CARRY_TOKENS = 256;
+const NOTES = "### Model notes\n";
+type Memory = Pick<DirectorySnapshot, "memory" | "requests">;
+type Section = { index: number; text: string };
 const TRUNCATED = "[truncated; full request: ";
 
 type UserPart = {
@@ -84,35 +89,35 @@ function fitWithSuffix(text: string, suffix: string, budget: number): string {
 	return prefix ? `${prefix}${suffix}` : suffix.trimStart();
 }
 
+function heading(index: number) {
+	return `### User request t${index}\n`;
+}
+
 function requestSection(request: UserRequest, budget: number): string {
-	const heading = `### User request t${request.index}\n`;
 	const text = requestText(request);
 	const suffix = `\n\n${TRUNCATED}${requestPointers(request)}]`;
-	return heading + fitWithSuffix(text, suffix, budget);
+	return heading(request.index) + fitWithSuffix(text, suffix, budget);
 }
 
 function recentRequestMemory(
 	pages: readonly PrewarmJob["pages"][number][],
 	budget: number,
 	totalBudget: number,
-): string | undefined {
-	if (!budget || !totalBudget) return undefined;
+): Section[] {
+	if (!budget || !totalBudget) return [];
 	const requests = userRequests(pages);
-	if (!requests.length) return undefined;
-	const sections: string[] = [];
+	const sections: Section[] = [];
 	let used = 0;
 	for (const request of requests.toReversed()) {
-		const headingTokens = estimateTokens(
-			`### User request t${request.index}\n`,
-		);
+		const headingTokens = estimateTokens(heading(request.index));
 		const separatorTokens = sections.length ? 1 : 0;
 		const remaining = totalBudget - used - separatorTokens - headingTokens;
 		if (remaining <= 0) break;
 		const section = requestSection(request, Math.min(budget, remaining));
-		sections.unshift(section);
+		sections.unshift({ index: request.index, text: section });
 		used += separatorTokens + estimateTokens(section);
 	}
-	return sections.length ? sections.join("\n\n") : undefined;
+	return sections;
 }
 
 function fitModelMemory(
@@ -127,6 +132,62 @@ function fitModelMemory(
 	};
 }
 
+/** 只用本轮摘要和热区之外的余量，按新到旧继承连续的请求块；不重截旧请求。 */
+export function carryRequests(
+	current: Memory,
+	earlier: Iterable<Section>,
+	budget: number,
+	totalBudget: number,
+	room: number,
+): Memory | undefined {
+	if (!budget || !totalBudget || room <= 0) return;
+	if (current.memory && !current.memory.startsWith(HEADER)) return;
+	const ranges = current.requests ?? [];
+	const used = ranges.length
+		? estimateTokens(
+				current.memory?.slice(HEADER.length, ranges.at(-1)?.end) ?? "",
+			)
+		: 0;
+	let available = Math.min(
+		CARRY_TOKENS,
+		totalBudget - used,
+		room -
+			estimateTokens(!current.memory ? HEADER : ranges.length ? "" : NOTES),
+	);
+	const added: Section[] = [];
+	let before = ranges[0]?.index ?? Infinity;
+	for (const item of earlier) {
+		const title = heading(item.index);
+		const cost = estimateTokens(`${item.text}\n\n`);
+		if (
+			item.index >= before ||
+			!item.text.startsWith(title) ||
+			cost > available ||
+			estimateTokens(item.text.slice(title.length)) > budget
+		)
+			break;
+		added.push(item);
+		available -= cost;
+		before = item.index;
+	}
+	if (!added.length) return;
+	const prefix = compose(added.reverse());
+	if (!current.memory || !prefix.memory || !prefix.requests) return prefix;
+	// 只在开头插入旧块，已有原文、模型摘要和其中形似标题的内容均不重新解析。
+	const shift = prefix.memory.length + 2 - HEADER.length;
+	return {
+		memory: `${prefix.memory}\n\n${ranges.length ? "" : NOTES}${current.memory.slice(HEADER.length)}`,
+		requests: [
+			...prefix.requests,
+			...ranges.map(({ index, start, end }) => ({
+				index,
+				start: start + shift,
+				end: end + shift,
+			})),
+		],
+	};
+}
+
 /** 工作记忆：程序保留压缩范围内的用户请求原文，模型自由写其余摘要。 */
 export function workingMemory(
 	pages: readonly PrewarmJob["pages"][number][],
@@ -134,12 +195,22 @@ export function workingMemory(
 	recentBudget: number,
 	recentTotalBudget: number,
 	modelBudget: number,
-): { readonly memory?: string } {
+): Memory {
 	const recent = recentRequestMemory(pages, recentBudget, recentTotalBudget);
 	const model = fitModelMemory(modelText, modelBudget);
-	const parts = [recent, model.text].filter(
-		(part): part is string => part !== undefined,
-	);
-	if (!parts.length) return {};
-	return { memory: `${HEADER}\n${parts.join("\n\n")}` };
+	return compose(recent, model.text);
+}
+
+function compose(recent: readonly Section[], model?: string): Memory {
+	if (!recent.length && !model) return {};
+	let memory = HEADER;
+	const requests = [];
+	for (const { index, text } of recent) {
+		if (requests.length) memory += "\n\n";
+		const start = memory.length;
+		memory += text;
+		requests.push({ index, start, end: memory.length });
+	}
+	if (model) memory += (requests.length ? `\n\n${NOTES}` : "") + model;
+	return { memory, ...(requests.length && { requests }) };
 }

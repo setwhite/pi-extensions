@@ -168,6 +168,11 @@ export async function collectPage(
 	const light = mode === "changes" || (mode === "refs" && hasQuery);
 	return await runPage(tabId, "collect", {
 		...(light && { light }),
+		...(outline === true &&
+			!diffText &&
+			(hasQuery || mode === "text") && {
+				grouped: hasQuery ? "filter" : "text",
+			}),
 		...(fieldRef && { fieldRef, fieldText }),
 		...(mode === "refs" && rows === true && { markRows: true }),
 		...(mode === "refs" && overview > 0 && { ...CONTENT, hrefs: true }),
@@ -300,7 +305,7 @@ function format(
 			needles.length === 0
 				? body
 				: outline
-					? matchesInContext(body.split("\n"), needles)
+					? matchesInContext(payload, needles, textChars)
 					: body
 							.split("\n")
 							.filter((line) => matchNeedle(line, needles) !== undefined)
@@ -333,16 +338,16 @@ function format(
 	);
 	const elements = kept.slice(0, maxElements);
 	if (mode === "refs" && needles.length > 0) {
-		const lines = String(payload.bodyText ?? "").split("\n");
+		const cap = Math.min(limit, textChars, FULL_LIMIT);
 		const matchedText = outline
-			? matchesInContext(lines, needles)
-			: lines
+			? matchesInContext(payload, needles, cap)
+			: String(payload.bodyText ?? "")
+					.split("\n")
 					.flatMap((line) => {
 						const needle = matchNeedle(line, needles);
 						return needle === undefined ? [] : [excerptAround(line, needle)];
 					})
 					.join("\n");
-		const cap = Math.min(limit, textChars, FULL_LIMIT);
 		const text = matchedText.slice(0, cap);
 		const hints = hintsFor(payload, kept, elements, {
 			repeats,
@@ -369,7 +374,11 @@ function format(
 		maxElements,
 	});
 	if (overview > 0) {
-		const excerpt = overviewText(payload, Math.min(limit, textChars, overview));
+		const excerpt = overviewText(
+			payload,
+			Math.min(limit, textChars, overview),
+			kept.slice(maxElements),
+		);
 		return withOptionalHints({ ...head, elements, ...excerpt }, hints);
 	}
 	if (elements.length > 0)
@@ -384,7 +393,7 @@ function format(
  * 控件旁的正文。标题留着：列表里的数据要跟着标题才看得懂。
  * 只由控件名拼成的行（工具条、按钮组）已经在控件清单里，跳过。
  */
-function overviewText(payload, cap) {
+function overviewText(payload, cap, omitted) {
 	const words = new Set();
 	for (const { name, text, role } of payload.elements)
 		if (role !== "heading")
@@ -399,8 +408,27 @@ function overviewText(payload, cap) {
 				(/^#+ /.test(line) ||
 					!line.split(" ").every((word) => words.has(word))),
 		);
-	const { text, truncated } = clipLines(lines, cap);
-	return text ? { summary: text, ...(truncated && { truncated }) } : {};
+	// 被控件条数上限挡住的提示也被上面的正文去重滤掉了。各取末条，仍用原正文预算。
+	const notices = [];
+	for (const role of ["alert", "status"]) {
+		const notice = omitted.findLast(
+			(el) => el.role === role && (el.text || el.name),
+		);
+		if (notice) notices.push(`${role}: ${notice.text || notice.name}`);
+	}
+	// 分开裁剪，否则首段过长时只会剩下提示行。
+	const extra = clipLines(notices, lines.length ? Math.floor(cap / 2) : cap);
+	const rest = clipLines(
+		lines,
+		extra.text ? Math.max(0, cap - extra.text.length - 1) : cap,
+	);
+	const summary = [extra.text, rest.text].filter(Boolean).join("\n");
+	return summary
+		? {
+				summary,
+				...((extra.truncated || rest.truncated) && { truncated: true }),
+			}
+		: {};
 }
 
 /**
@@ -440,28 +468,42 @@ function navLast(elements) {
 	];
 }
 
-/**
- * 命中行连同它所在的标题。命中的短行多半只是标签，值在下一行，一并给出。
- */
-function matchesInContext(lines, needles) {
-	const shown = new Set();
-	const out = [];
-	const show = (index, needle = "") => {
-		const line = lines[index];
-		if (line === undefined || shown.has(index)) return;
-		shown.add(index);
-		out.push(excerptAround(line, needle, MATCH_LINE_CHARS));
-	};
-	let heading = -1;
-	for (const [index, line] of lines.entries()) {
-		if (/^#+ /.test(line)) heading = index;
-		const needle = matchNeedle(line, needles);
-		if (needle === undefined) continue;
-		show(heading);
-		show(index, needle);
-		if (line.length <= LABEL_LINE_CHARS) show(index + 1);
+/** 标题和记录都是边界。先选出命中行，再补上下文，以免把另一个命中裁成行首。 */
+function matchesInContext(payload, needles, budget) {
+	const blocks = String(payload.bodyText ?? "").split("\n\n");
+	const matches = [];
+	let extra = 0;
+	let size = 0;
+	for (const [blockIndex, block] of blocks.entries()) {
+		for (const section of block.split(/\n(?=#+ )/)) {
+			const lines = section.split("\n");
+			const hits = lines.map((line) => matchNeedle(line, needles));
+			if (!hits.some(Boolean)) continue;
+			const selected = lines
+				.flatMap((line, index) => {
+					const needle = hits[index];
+					const heading = index === 0 && /^#+ /.test(line);
+					const value =
+						hits[index - 1] && lines[index - 1].length <= LABEL_LINE_CHARS;
+					return needle || heading || value
+						? [excerptAround(line, needle ?? "", MATCH_LINE_CHARS)]
+						: [];
+				})
+				.join("\n");
+			const context =
+				payload.records?.[blockIndex] && section.length <= MATCH_LINE_CHARS
+					? section
+					: selected;
+			size += context.length + (matches.length ? 2 : 0);
+			matches.push({ selected, context });
+			extra += context.length - selected.length;
+		}
 	}
-	return out.join("\n");
+	// 多条记录同时命中时，不让补充的正文挤占后面的命中。
+	const expand = extra <= MATCH_LINE_CHARS && size <= budget;
+	return matches
+		.map(({ selected, context }) => (expand ? context : selected))
+		.join("\n\n");
 }
 
 /** query 命中行只留命中附近，避免一整段连写正文把结果撑大。 */

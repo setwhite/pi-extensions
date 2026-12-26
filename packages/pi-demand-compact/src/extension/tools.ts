@@ -11,7 +11,7 @@ import {
 	type PrewarmToolItem,
 	textBounds,
 } from "../prewarm/index.ts";
-import { firstLine, isRecord, slash } from "./text.ts";
+import { contentText, firstLine, isRecord, slash } from "./text.ts";
 import type { AgentMessage, ToolCallInput, ViewEntry } from "./types.ts";
 
 const TARGET_KEYS = [
@@ -290,6 +290,10 @@ export function renderColdEntryText(
 	hints?: Readonly<Record<string, string>>,
 ): { content: string; toolEvidence?: string } {
 	if (entry.kind === "toolResult") {
+		const receipt =
+			entry.toolCallId === undefined
+				? ""
+				: `call=${JSON.stringify(entry.toolCallId)} isError=${entry.isError ?? "unknown"}\n`;
 		const file = files.get(entry.id);
 		if (file) {
 			const about = outputAbout(
@@ -298,54 +302,35 @@ export function renderColdEntryText(
 				config.index.maxPointerChars,
 			);
 			return {
-				content: archivedLine(config.prompt.archived, about, file.path),
+				content:
+					receipt + archivedLine(config.prompt.archived, about, file.path),
 				toolEvidence: about,
 			};
 		}
-		return { content: entry.pageText };
+		return { content: receipt + entry.pageText };
 	}
 	if (
 		entry.kind === "assistant" &&
 		entry.assistantContent &&
-		entry.oversizedInputs?.length
+		entry.toolCallIds?.length
 	) {
 		const inputsById = new Map(
-			entry.oversizedInputs.map((input) => [input.id, input]),
+			entry.oversizedInputs?.map((input) => [input.id, input]),
 		);
-		const parts: string[] = [];
 		let toolEvidence: string | undefined;
-		for (const block of entry.assistantContent) {
-			if (!isRecord(block)) continue;
-			if (block.type === "thinking") {
-				if (!config.pages.stripThinking) {
-					const thinking =
-						typeof block.thinking === "string"
-							? block.thinking
-							: typeof block.text === "string"
-								? block.text
-								: "";
-					if (thinking) parts.push(thinking);
-				}
-				continue;
-			}
-			if (block.type === "text") {
-				if (typeof block.text === "string" && block.text !== "") {
-					parts.push(block.text);
-				}
-				continue;
-			}
-			if (block.type === "image") {
-				parts.push("[image]");
-				continue;
-			}
-			if (block.type === "toolCall") {
+		const content = contentText(
+			entry.assistantContent,
+			!config.pages.stripThinking,
+			(block) => {
 				const id = typeof block.id === "string" ? block.id : "";
 				const input = inputsById.get(id);
-				const file = files.get(toolInputKey(entry.id, id));
-				if (input && file && isRecord(block.arguments)) {
+				const key = toolInputKey(entry.id, id);
+				const file = files.get(key);
+				let args = block.arguments;
+				if (input && file && isRecord(args)) {
 					const about = inputAbout(
 						input,
-						hints?.[toolInputKey(entry.id, id)],
+						hints?.[key],
 						config.index.maxPointerChars,
 					);
 					toolEvidence ??= about;
@@ -354,20 +339,12 @@ export function renderColdEntryText(
 						about,
 						file.path,
 					);
-					const compactArgs = rewriteArguments(
-						block.arguments,
-						input.field,
-						pointer,
-					);
-					parts.push(`${String(block.name)} ${JSON.stringify(compactArgs)}`);
-				} else {
-					parts.push(
-						`${String(block.name)} ${JSON.stringify(block.arguments)}`,
-					);
+					args = rewriteArguments(args, input.field, pointer);
 				}
-			}
-		}
-		return { content: parts.join("\n"), toolEvidence };
+				return `call=${JSON.stringify(id)} ${String(block.name)} ${JSON.stringify(args)}`;
+			},
+		);
+		return { content, toolEvidence };
 	}
 	return { content: entry.pageText };
 }

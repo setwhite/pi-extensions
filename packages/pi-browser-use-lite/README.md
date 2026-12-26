@@ -41,9 +41,10 @@ browser({ steps: [
 | Click and follow a new tab | `["click","View report"]`, `["tabs"]` |
 | Click, then check requests and errors | `["click","Sync"]`, `["network","api",true]`, `["console"]` |
 
+- Blank lines separate text blocks. Filtering by ID can include context from the same short record. If the page has no clear grouping, don't assume the next line belongs to that ID.
 - Target a control by exact label, `@ref` or `css:selector`. Ambiguous labels return candidates.
 - Invalid arguments run no steps and show the correct form. A runtime failure stops the batch without undoing completed actions.
-- If a submission has an unknown outcome, the page must be read before any further input, to prevent a double submit.
+- If an input loses its reply, its immediate check fails, or the batch drops the check from its output, run `["read"]` or another check in a separate call before further input. A completed click does not prove the submission succeeded.
 
 See the [step reference](docs/specs/0001-tool-surface.md) for all steps, arguments and limits.
 

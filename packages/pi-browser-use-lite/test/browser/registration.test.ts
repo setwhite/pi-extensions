@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Bridge } from "../../src/bridge/index.ts";
 import browser from "../../src/index.ts";
+import { BridgeError } from "../../src/protocol/index.ts";
 import {
 	callTool,
 	cleanupConfig,
@@ -99,6 +100,32 @@ it("browser dispatches tuples through the authorized session", async () => {
 		{ sessionKey: "s1" },
 		expect.anything(),
 	);
+});
+
+it("旧会话迟到的读取不能放行新会话的输入", async () => {
+	useConfig({ policy: { authorizeOnStart: true } });
+	const app = fakeApi();
+	browser(app.api);
+	await app.startup();
+	const tool = nth(app.registered, 0);
+	const lost = new BridgeError("timeout", "lost", "unknown");
+	const submit = () => callTool(tool, { steps: [["click", "@r1"]] });
+	const send = vi
+		.mocked(Bridge.prototype.send)
+		.mockRejectedValueOnce(lost)
+		.mockImplementationOnce(async () => {
+			await app.startup("s1", "reload");
+			await submit();
+			return { mode: "text", text: "old session" };
+		})
+		.mockRejectedValueOnce(lost);
+	await submit();
+	const read = await callTool(tool, { steps: [["text"]] });
+	expect(read.details).toMatchObject({ completed: 1 });
+	expect((await submit()).details).toMatchObject({
+		error: { execution: "not_executed" },
+	});
+	expect(send).toHaveBeenCalledTimes(3);
 });
 
 it("阻止非当前会话调用", async () => {

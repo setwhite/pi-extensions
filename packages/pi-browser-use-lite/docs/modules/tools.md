@@ -7,4 +7,4 @@
 - `src/tools/browser/observe.ts` 只在同一标签页短暂重读，绝不重放输入动作。
 - [执行顺序与失败处理](exec.md) 解释何时合并动作和读取。
 
-`src/tools/index.ts` 和 `src/tools/exec/` 服务于兼容入口，也是浏览器对照测试的基线。
+`src/tools/index.ts` 是扩展的工具入口。`createBrowser` 保管短引用和待核实的动作。短引用随扩展实例递增，不因切换会话复用；待核实状态只属于当前会话。兼容工具由 `buildSurface` 和 `createExecutors` 提供。

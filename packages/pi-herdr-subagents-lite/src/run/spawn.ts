@@ -59,6 +59,8 @@ export async function spawn(
 	});
 	state.runs.set(record.id, record);
 	let prompted = false;
+	let unconfirmed: ToolError | undefined;
+	let spawned: Spawned;
 	// 每个 await 之后都复查：stop / closeChildren 可能正好落在建 pane、起 agent、投递这三步中间。
 	const stopped = (): boolean => record.status === "cancelled" || state.stopped;
 
@@ -93,7 +95,7 @@ export async function spawn(
 		if (stopped()) {
 			throw new SpawnStopped();
 		}
-		await promptWhenReady(
+		unconfirmed = await promptWhenReady(
 			state,
 			paneId,
 			promptText(input.objective, input.context),
@@ -106,7 +108,7 @@ export async function spawn(
 		const owned = await persist(state, record);
 		if (stopped()) throw new SpawnStopped();
 		if (owned) watch(state, record);
-		const spawned: Spawned = {
+		spawned = {
 			id: record.id,
 			runKey: record.runKey,
 			status: "running",
@@ -117,7 +119,6 @@ export async function spawn(
 		if (record.worktree !== undefined) {
 			spawned.worktree = record.worktree.path;
 		}
-		return spawned;
 	} catch (error) {
 		await rollback(state, record, prompted);
 		if (error instanceof SpawnStopped) {
@@ -126,6 +127,13 @@ export async function spawn(
 				`"${record.id}" was stopped before it started`,
 			);
 		}
+		if (unconfirmed)
+			throw new ToolError(
+				unconfirmed.code,
+				`${unconfirmed.message} Tracking failed: ${errorText(error)}`,
+			);
 		throw new ToolError("spawn_failed", errorText(error));
 	}
+	if (unconfirmed) throw unconfirmed;
+	return spawned;
 }

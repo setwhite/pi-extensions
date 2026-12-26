@@ -48,6 +48,7 @@ See [repository conventions](docs/ARCHITECTURE.md) for module boundaries and doc
 - Sign in to Pi and select a default model. Override it with `PI_E2E_MODEL=provider/model`. Missing credentials fail the suite.
 - Web search also needs a configured search provider and internet access. Herdr needs `herdr` and `pi` installed. The selected provider must be in Pi's `auth.json`.
 - Example: `pnpm -C packages/pi-todo-lite test:e2e`. Browser runs separately. See [Vivaldi manual tests](packages/pi-browser-use-lite/README.md#manual-tests).
+- Compact decision comparison: check the synthetic records offline with `pnpm -C packages/pi-demand-compact exec vitest run test/boundary/decision.test.ts`. For a live run, set `PI_E2E_DECISION=ondemand` or `inline` and run `pnpm -C packages/pi-demand-compact test:e2e decision`. Each arm runs four separate sessions with the same read-only records. Only `inline` includes the records in the prompt. Compare decisions, reads and usage, not model-generated summary quality.
 - Compact's continuation test runs generated code. Use an isolated environment with a Node version that supports `--allow-net`. To compare cache reads before and after prewarm, set `PI_E2E_CACHE=1` and run `pnpm -C packages/pi-demand-compact test:e2e cache`.
 - `pnpm -C packages/pi-web-search-lite test:integration` checks the network and providers directly, without a model. Providers without keys are skipped.
 

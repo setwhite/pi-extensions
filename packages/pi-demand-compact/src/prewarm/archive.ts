@@ -81,7 +81,7 @@ export async function buildArchive(job: PrewarmJob, text = "") {
 		: pages;
 	const finalEntries = finalPages.map(({ entry }) => entry);
 	const groups = groupsForPages(finalEntries, reply.hints, maxPointerChars);
-	const { memory } = workingMemory(
+	const memory = workingMemory(
 		finalPages,
 		reply.memory ?? "",
 		recentUserTokens,
@@ -108,7 +108,7 @@ export async function buildArchive(job: PrewarmJob, text = "") {
 		cutIndex: job.cutIndex,
 		directory: {
 			...directory,
-			memory,
+			...memory,
 			pages: [...job.previous.pages, ...finalEntries],
 			...(toolFiles.length > 0 ? { toolFiles } : {}),
 		},

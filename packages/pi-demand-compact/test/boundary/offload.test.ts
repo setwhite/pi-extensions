@@ -15,6 +15,29 @@ import {
 } from "./prewarm.ts";
 
 describe("tool archiving in cold pages", () => {
+	it("distinguishes identical tool outputs by call and error flag", async () => {
+		const { manager, host, configPath } = await setup({ hotZone: 200 });
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: ["first", "second"] },
+			{ kind: "tool", tokens: 250, toolCallId: "second", isError: true },
+			{ kind: "tool", tokens: 250, toolCallId: "first", isError: false },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		createWiring({
+			configPath,
+			prewarm: { stream: () => answer("p001 测试") },
+		})(host.api);
+		await finishPrewarm(host);
+		const { details } = await settleCompaction(host);
+		const { pages } = details as { pages: { path: string }[] };
+		const page = await readFile(pages[0]?.path ?? "", "utf8");
+		expect(page).toContain('call="first" bash {"command":"pnpm test"}');
+		expect(page).toContain('call="second" bash {"command":"pnpm test"}');
+		expect(page).toContain('call="second" isError=true');
+		expect(page).toContain('call="first" isError=false');
+	});
+
 	it("deduplicates identical cold outputs without consuming page numbers", async () => {
 		const { manager, host, configPath } = await setup({
 			hotZone: 200,
@@ -126,6 +149,8 @@ describe("tool archiving in cold pages", () => {
 			toolFiles?: string[];
 		};
 		const coldPage = await readFile(details.pages[0]?.path ?? "", "utf8");
+		expect(coldPage).toContain('call="w-1" write');
+		expect(coldPage).toContain('call="w-1" isError=false');
 		expect(coldPage).toContain("模块完整实现");
 		expect(coldPage).toContain("写入结果与字节数");
 		const hash = createHash("sha256")

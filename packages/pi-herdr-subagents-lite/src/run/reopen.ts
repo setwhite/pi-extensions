@@ -67,13 +67,20 @@ export async function reopenAndSubmit(
 		}
 		transition(record, "running");
 		if (message !== undefined) {
-			await promptWhenReady(state, targetOf(record), message, stale);
+			const unconfirmed = await promptWhenReady(
+				state,
+				targetOf(record),
+				message,
+				stale,
+			);
+			if (stale()) return;
+			if (unconfirmed) state.onProblem(`${record.id}: ${unconfirmed.message}`);
 		}
 		if (!(await persist(state, record))) {
 			return;
 		}
 	} catch (error) {
-		if (!stale())
-			await failRun(state, record, `${reason}: ${errorText(error)}`);
+		if (stale()) return;
+		await failRun(state, record, `${reason}: ${errorText(error)}`);
 	}
 }

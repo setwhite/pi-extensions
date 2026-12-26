@@ -1,7 +1,4 @@
-import {
-	PAGE_READ_MAX_BYTES,
-	PAGE_READ_MAX_LINES,
-} from "../config/defaults.ts";
+import { PAGE_READ_MAX_BYTES, PAGE_READ_MAX_LINES } from "../config/index.ts";
 import { pageHeader, renderTurn } from "./file.ts";
 import { CJK, userExcerpt } from "./text.ts";
 import type {

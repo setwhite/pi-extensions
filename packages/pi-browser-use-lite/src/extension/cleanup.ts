@@ -1,7 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Bridge } from "../bridge/index.ts";
 import type { ResolvedConfig } from "../config/index.ts";
-import type { SessionTarget } from "../tools/exec/index.ts";
+import type { SessionTarget } from "../tools/index.ts";
 import { extensionConnected, sessionKeyOf } from "./session.ts";
 
 /**

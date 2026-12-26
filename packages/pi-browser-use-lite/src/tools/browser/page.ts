@@ -49,6 +49,7 @@ export function clip(text: string, limit: number) {
 		? text
 		: `${text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
+const LABEL_CHARS = 120;
 const states = [
 	"checked",
 	"disabled",
@@ -85,11 +86,11 @@ function row(el: SnapshotElement, context?: string, links = false) {
 	return [
 		`@${el.ref}`,
 		role,
-		clip(labelOf(el), 120),
+		clip(labelOf(el), LABEL_CHARS),
 		...states.filter((k) => el[k]),
 		el.frame,
 		links && el.href && clip(shortLink(el.href), 180),
-		context && `| ${clip(context.replace(/\s+/g, " "), 120)}`,
+		context && `| ${clip(context.replace(/\s+/g, " "), LABEL_CHARS)}`,
 	]
 		.filter(Boolean)
 		.join(" ");
@@ -143,14 +144,14 @@ function controls(elements: SnapshotElement[], budget: number, links = false) {
 		const cost = line.length + 1 + (head ? head.length + 1 : 0);
 		if (cost > remaining) {
 			lines.push(`+${elements.length - i} more; narrow read`);
-			break;
+			return { lines, visible: elements.slice(0, i) };
 		}
 		if (head) lines.push(head);
 		group = item.row;
 		lines.push(line);
 		remaining -= cost;
 	}
-	return lines;
+	return { lines, visible: elements };
 }
 
 /** Site navigation by name only. A name is already a valid click target. */
@@ -159,6 +160,14 @@ function navigation(elements: SnapshotElement[], limit: number) {
 	return names.length
 		? [clip(`nav links (click by name): ${names.join(" · ")}`, limit)]
 		: [];
+}
+
+/** 只补充本次动作新增或更新、且未被筛选结果覆盖的通知，不把已移除的旧通知当回执。 */
+export function notices(change: Snapshot["changes"], shown?: Snapshot) {
+	return change?.lines?.filter((line) => {
+		const ref = /^[+~] (\S+) (?:status|alert) /.exec(line)?.[1];
+		return ref && !shown?.elements?.some((el) => el.ref === ref);
+	});
 }
 
 export function delta(change: Snapshot["changes"]) {
@@ -181,8 +190,6 @@ const isTitle = (line: string) => /^#+ /.test(line);
 /** "### Name @12" names the same thing as the link "Name". */
 const titleOf = (line: string) =>
 	isTitle(line) ? line.replace(/^#+ /, "").replace(/ @\w+$/, "") : line;
-/** The browser cuts row labels at this length. */
-const clipRow = (line: string) => line.slice(0, 120);
 
 // A preview has little room: results first, long link menus last.
 function weight(el: SnapshotElement) {
@@ -218,7 +225,7 @@ export function render(
 				!((isLink(el) || isHeading(el)) && titles.has(normalized(labelOf(el)))),
 		)
 		.toSorted((a, b) => Number(isNotice(b)) - Number(isNotice(a)));
-	const lines = controls(
+	const { lines, visible } = controls(
 		preview ? shown.toSorted((a, b) => weight(a) - weight(b)) : shown,
 		Math.min(output.refsChars, preview ? 1100 : 3600),
 		filtered,
@@ -227,14 +234,23 @@ export function render(
 	// Matching lines often repeat the controls and rows just listed.
 	if (filtered && body) {
 		const known = new Set(
-			elements.flatMap((el) =>
-				[el.name, el.text, el.row, labelOf(el)].map(normalized),
-			),
+			visible.flatMap((el) => {
+				const label = labelOf(el);
+				return (
+					label.length <= LABEL_CHARS
+						? [el.name, el.text, el.row, label]
+						: [el.row]
+				).map(normalized);
+			}),
 		);
-		body = body
-			.split("\n")
-			.filter((line) => !known.has(normalized(clipRow(titleOf(line)))))
-			.join("\n");
+		// 多条记录中，同名控件也可能是其余证据的唯一标识。不能只按前缀去重。
+		const novel = (line: string) => !known.has(normalized(titleOf(line)));
+		body = body.includes("\n\n")
+			? body
+					.split("\n\n")
+					.filter((block) => block.split("\n").some(novel))
+					.join("\n\n")
+			: body.split("\n").filter(novel).join("\n");
 	}
 	if (body) {
 		if (overview) lines.push("[text]");
@@ -351,7 +367,7 @@ export async function resolve(
 		"page_error",
 		[
 			`${reason}: ${clip(at, 100)}; use @ref`,
-			...controls(candidates.slice(0, 6), 600),
+			...controls(candidates.slice(0, 6), 600).lines,
 			...(result.hints?.filter((h) => h.includes("behind the open dialog")) ??
 				[]),
 		].join("\n"),

@@ -1,4 +1,4 @@
-import type { SessionTarget } from "../tools/exec/index.ts";
+import type { SessionTarget } from "../tools/index.ts";
 
 /** 会话 target 的持有者。执行器写，命令读。 */
 export function createTargetHolder(): SessionTarget {

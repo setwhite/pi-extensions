@@ -1,5 +1,5 @@
 import { HerdrError } from "../herdr/index.ts";
-import { errorText } from "./errors.ts";
+import { errorText, paneGone, ToolError } from "./errors.ts";
 import { startAgentWhenReady } from "./start.ts";
 import type { RunRecord, RunState } from "./state.ts";
 
@@ -82,6 +82,7 @@ async function awaitAgentReady(
 
 /**
  * 刚起的 agent 要等 herdr 把它认成这个 pane 的具名 agent；在那之前 prompt 回 agent_not_ready。
+ * 只有明确未投递才抛错。确认丢失时返回告警，调用方仍按已投递处理，不回滚、不重放。
  * aborted 在每次投递前复查：等就绪期间 run 可能已经被 stop / closeChildren 取消。
  */
 export async function promptWhenReady(
@@ -89,7 +90,7 @@ export async function promptWhenReady(
 	target: string,
 	message: string,
 	aborted?: () => boolean,
-): Promise<void> {
+): Promise<ToolError | undefined> {
 	const deadline = state.now() + READY_BUDGET_MS;
 	for (;;) {
 		await awaitAgentReady(state, target, deadline, aborted);
@@ -100,9 +101,18 @@ export async function promptWhenReady(
 			await state.client.prompt(target, message);
 			return;
 		} catch (error) {
-			if (!isStarting(error) || state.now() >= deadline) {
-				throw error;
+			if (!isStarting(error)) {
+				if (
+					error instanceof HerdrError &&
+					(paneGone(error) || error.code === "herdr_closed")
+				)
+					throw error;
+				return new ToolError(
+					"submission_unconfirmed",
+					`Prompt may have been delivered. Check the run before retrying. ${errorText(error)}`,
+				);
 			}
+			if (state.now() >= deadline) throw error;
 			await state.delay(READY_POLL_MS);
 		}
 	}

@@ -54,7 +54,32 @@ describe("interrupt fallback", () => {
 		service.shutdown();
 	});
 
-	it("reopens and resubmits when the queued message cannot be delivered in place", async () => {
+	it("never replays a queued prompt when its acknowledgement is lost", async () => {
+		const { service, fake, problems } = setupRun({
+			interruptGraceMs: 5000,
+			wrapClient: (client) => ({
+				...client,
+				async prompt(target, text) {
+					await client.prompt(target, text);
+					if (text === "continue") {
+						throw new HerdrError("herdr_disconnected", "reply lost");
+					}
+				},
+			}),
+		});
+		await service.spawn({ id: "alpha", objective: "x" });
+		await service.steer("alpha", "continue");
+		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(2));
+		fake.resolveWait("idle");
+		await vi.waitFor(() => expect(problems.length).toBeGreaterThan(0));
+		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
+		expect(fake.prompts).toHaveLength(2);
+		expect(fake.tabs).toHaveLength(1);
+		expect(fake.closedPanes).toEqual([]);
+		service.shutdown();
+	});
+
+	it("reopens and resubmits when the connection drops before the queued prompt", async () => {
 		const { service, fake, batches, problems } = setupRun({
 			interruptGraceMs: 5000,
 		});
@@ -63,8 +88,7 @@ describe("interrupt fallback", () => {
 		fake.setAgentStatus("working");
 		await service.steer("alpha", "continue here");
 		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(2));
-		fake.failNext(
-			"prompt",
+		vi.spyOn(fake.client, "getAgent").mockRejectedValueOnce(
 			new HerdrError("herdr_disconnected", "socket closed"),
 		);
 
@@ -118,6 +142,22 @@ describe("interrupt fallback", () => {
 			expect.stringContaining(spawned.sessionFile),
 		]);
 		expect(fake.prompts.at(-1)).toContain("one more thing");
+		service.shutdown();
+	});
+
+	it("keeps watching a resumed run when the steer reply is lost", async () => {
+		const { service, fake, batches } = setupRun();
+		const { runDir } = await service.spawn({ id: "alpha", objective: "x" });
+		await writeResult(runDir, { seq: 1, state: "turn_end", text: "first" });
+		fake.resolveWait("idle");
+		await vi.waitFor(() => expect(batches).toHaveLength(1));
+		fake.failNext("prompt", new HerdrError("herdr_timeout", "reply lost"));
+		await expect(service.steer("alpha", "continue")).rejects.toMatchObject({
+			code: "submission_unconfirmed",
+		});
+		await writeResult(runDir, { seq: 2, state: "turn_end", text: "second" });
+		fake.resolveWait("idle");
+		await vi.waitFor(() => expect(batches[1]?.[0]?.summary).toBe("second"));
 		service.shutdown();
 	});
 

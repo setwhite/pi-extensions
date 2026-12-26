@@ -295,6 +295,288 @@ describe("executeFetch：raw 与安全", () => {
 	});
 });
 
+describe("executeFetch: local passage selection", () => {
+	it("keeps the definition and late exception after repeated mentions", async () => {
+		const text = [
+			`see submit\n${"a".repeat(900)}\n`.repeat(6),
+			"### submit(job)\nRequires an explicit receipt.",
+			"b".repeat(1200),
+			"Exception: never submit a pending job twice.",
+		].join("\n");
+		const http = fakeHttp(() => ({ text, contentType: "text/markdown" }));
+		const result = await executeFetch(
+			makeConfig(),
+			{
+				url: "https://example.org/api",
+				match: ["submit", "EXPIRED"],
+			},
+			undefined,
+			{ http },
+		);
+		const visible = firstText(result);
+		expect(visible).toContain("Requires an explicit receipt.");
+		expect(visible).toContain("never submit a pending job twice");
+		expect(visible).toContain("No literal match: term 2");
+		expect(visible).toContain("partial");
+		expect(http.calls).toHaveLength(1);
+	});
+
+	it("reserves space for a distant second term before repeating the first", async () => {
+		const text = [
+			`normal 30 days\n${"a".repeat(990)}\n`.repeat(6),
+			"waiver 90 days",
+		].join("");
+		const http = fakeHttp(() => ({ text, contentType: "text/plain" }));
+		const result = await executeFetch(
+			makeConfig({ context: { maxInlineChars: 1000, spillToFile: false } }),
+			{ url: "https://example.org/notice", match: ["normal", "waiver"] },
+			undefined,
+			{ http },
+		);
+		expect(firstText(result)).toContain("normal 30 days");
+		expect(firstText(result)).toContain("waiver 90 days");
+	});
+	it("keeps one receipt per term when eight full windows cannot fit", async () => {
+		const match = Array.from({ length: 8 }, (_, i) => `job-${i}`);
+		const text = match
+			.map((term) => `${"宽".repeat(500)}\n${term}: accepted\n`)
+			.join("");
+		const http = fakeHttp(() => ({ text, contentType: "text/plain" }));
+		const result = await executeFetch(
+			makeConfig({ context: { maxInlineChars: 1000, spillToFile: false } }),
+			{ url: "https://example.org/batch", match },
+			undefined,
+			{ http },
+		);
+		const visible = firstText(result);
+		for (const term of match) expect(visible).toContain(`${term}: accepted`);
+		expect(
+			Buffer.byteLength(visible.split("Not written to a temp file")[0] ?? ""),
+		).toBeLessThanOrEqual(1002);
+	});
+
+	it("finds remote parts of one document before truncation and merges overlapping evidence", async () => {
+		const text = [
+			"preamble",
+			"x".repeat(60000),
+			"[api.v2] price 25.70 USD, release 2026-04-12",
+			"y".repeat(5000),
+			"migration step: beta",
+		].join("\n");
+		const http = fakeHttp(() => ({ text, contentType: "text/plain" }));
+		const result = await executeFetch(
+			makeConfig(),
+			{
+				url: "https://example.com/guide",
+				match: ["[api.v2]", "release", "migration"],
+			},
+			undefined,
+			{ http },
+		);
+		const path = result.details.fullOutputPath;
+		if (path) spilled.push(path);
+		expect(http.calls).toHaveLength(1);
+		const visible = firstText(result);
+		expect(visible).toContain("migration step: beta");
+		expect(visible.match(/price 25\.70 USD/g)).toHaveLength(1);
+		expect(visible).not.toContain("preamble");
+		expect(visible.length).toBeLessThan(3000);
+		expect(readFileSync(path ?? "", "utf8")).toContain(text);
+	});
+
+	it("spills the original if only the excerpt label pushes the view over budget", async () => {
+		const text = `leading evidence${"x".repeat(160)}needle${"z".repeat(400)}needle${"z".repeat(450)}`;
+		const http = fakeHttp(() => ({ text, contentType: "text/plain" }));
+		const url = "https://example.org/";
+		const plain = firstText(
+			await executeFetch(makeConfig(), { url }, undefined, { http }),
+		);
+		const result = await executeFetch(
+			makeConfig({ context: { maxInlineChars: Buffer.byteLength(plain) } }),
+			{ url, match: ["needle"] },
+			undefined,
+			{ http },
+		);
+		const path = result.details.fullOutputPath;
+		if (path) spilled.push(path);
+		expect(readFileSync(path ?? "", "utf8")).toBe(plain);
+	});
+
+	it("does not submit a missed query to another reader or return unrelated text", async () => {
+		const http = fakeHttp(() => ({
+			text: "nonmatch ".repeat(50),
+			contentType: "text/plain",
+		}));
+		const result = await executeFetch(
+			makeConfig(),
+			{ url: "https://example.com/guide", match: ["no such term"] },
+			undefined,
+			{ http },
+		);
+		expect(firstText(result)).toContain("No literal matches");
+		expect(firstText(result)).not.toContain("nonmatch");
+		expect(result.details.fullOutputPath).toBeUndefined();
+		expect(http.calls).toHaveLength(1);
+	});
+
+	it("preserves amount and Unicode boundaries and honors the page budget", async () => {
+		const text =
+			"x".repeat(500) +
+			"25" +
+			" ".repeat(159) +
+			"price" +
+			" ".repeat(449) +
+			"😀" +
+			"x".repeat(800) +
+			"other" +
+			"z".repeat(800);
+		const http = fakeHttp(() => ({ text, contentType: "text/plain" }));
+		const result = await executeFetch(
+			makeConfig({
+				fetch: { maxCharsPerPage: 1000 },
+				context: { spillToFile: false },
+			}),
+			{ url: "https://example.com/", match: ["price", "other"] },
+			undefined,
+			{ http },
+		);
+		const visible = firstText(result);
+		expect(visible).toContain("25");
+		expect(visible).toContain("😀");
+		expect(visible).not.toMatch(/[\uD800-\uDFFF]/u);
+		expect(visible.length).toBeLessThan(1250);
+	});
+
+	it("rejects empty selectors or raw + match before a request", async () => {
+		const http = fakeHttp(() => ({ text: "x" }));
+		for (const extra of [{ match: [" "] }, { raw: true, match: ["x"] }]) {
+			await expect(
+				executeFetch(
+					makeConfig({ fetch: { allowRaw: true } }),
+					{ url: "https://example.com/", ...extra },
+					undefined,
+					{ http },
+				),
+			).rejects.toThrow(/match/);
+		}
+		expect(http.calls).toEqual([]);
+	});
+});
+
+describe("executeFetch: saved document navigation", () => {
+	const url = "https://example.org/guide";
+	const text = [
+		"# Guide",
+		"Read this first.",
+		"## Setup",
+		"a".repeat(1500),
+		"```sh",
+		"## Not a section",
+		"```",
+		"## Limits",
+		"b".repeat(2000),
+		"### Exceptions",
+		"Retry only if rejected.",
+	].join("\r\n");
+	const page = () => fakeHttp(() => ({ text, contentType: "text/markdown" }));
+
+	it("points to exact saved lines without another request, excluding fenced examples", async () => {
+		const http = page();
+		const result = await executeFetch(
+			makeConfig({ context: { maxInlineChars: 1000 } }),
+			{ url },
+			undefined,
+			{ http },
+		);
+		const path = result.details.fullOutputPath;
+		if (path) spilled.push(path);
+		const view = firstText(result);
+		expect(view).toContain("Read this first.");
+		expect(view).toContain("offset");
+		expect(view).not.toContain("Not a section");
+		expect(view).not.toContain("Retry only if rejected.");
+		const line = Number(/^(\d+) \| ### Exceptions$/m.exec(view)?.[1]);
+		const saved = readFileSync(path ?? "", "utf8");
+		expect(saved.split(/\r?\n/).slice(line - 1, line + 1)).toEqual([
+			"### Exceptions",
+			"Retry only if rejected.",
+		]);
+		expect(http.calls).toHaveLength(1);
+	});
+
+	it("keeps the opening when a dense index would silently lose later sections", async () => {
+		const text = Array.from(
+			{ length: 200 },
+			(_, n) =>
+				`## Version ${n}\n### Changed\nRelease note ${n} for readers verifying a migration.`,
+		).join("\n");
+		const http = fakeHttp(() => ({ text, contentType: "text/markdown" }));
+		const result = await executeFetch(
+			makeConfig({ context: { maxInlineChars: 1000 } }),
+			{ url },
+			undefined,
+			{ http },
+		);
+		if (result.details.fullOutputPath)
+			spilled.push(result.details.fullOutputPath);
+		expect(firstText(result)).toContain("Release note 8");
+		expect(firstText(result)).not.toContain("line | title");
+	});
+
+	it("does not end the opening with a heading whose body is only in the saved file", async () => {
+		const text = [
+			"# Guide",
+			...Array.from({ length: 14 }, () => "welcome"),
+			"## Limits",
+			"Only for verified accounts.",
+			"a".repeat(5000),
+			"## Next",
+		].join("\n");
+		const http = fakeHttp(() => ({ text, contentType: "text/markdown" }));
+		const result = await executeFetch(
+			makeConfig({ context: { maxInlineChars: 1000 } }),
+			{ url },
+			undefined,
+			{ http },
+		);
+		if (result.details.fullOutputPath)
+			spilled.push(result.details.fullOutputPath);
+		expect(firstText(result)).toContain("| ## Limits");
+		expect(firstText(result)).not.toMatch(/^## Limits$/m);
+	});
+
+	it("keeps the opening if a file cannot be written", async () => {
+		const result = await executeFetch(
+			makeConfig({
+				spillRoot: import.meta.filename,
+				context: { maxInlineChars: 1000 },
+			}),
+			{ url },
+			undefined,
+			{ http: page() },
+		);
+		expect(firstText(result)).toContain("Full output not written");
+		expect(firstText(result)).toContain("Read this first.");
+		expect(firstText(result)).not.toContain("line | title");
+		expect(result.details.fullOutputPath).toBeUndefined();
+	});
+
+	it("never advertises a missing file, or replaces a complete page with an outline", async () => {
+		for (const maxInlineChars of [1000, 10000]) {
+			const result = await executeFetch(
+				makeConfig({ context: { maxInlineChars, spillToFile: false } }),
+				{ url },
+				undefined,
+				{ http: page() },
+			);
+			expect(firstText(result)).not.toContain("offset");
+			expect(firstText(result)).toContain("Read this first.");
+			if (maxInlineChars === 10000)
+				expect(firstText(result)).toContain("Retry only if rejected.");
+		}
+	});
+});
+
 describe("executeFetch：截断与失败", () => {
 	it("超 context 上限时截断并写临时文件", async () => {
 		const http = fakeHttp(() => ({

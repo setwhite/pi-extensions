@@ -3,9 +3,11 @@ import type {
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { SessionPolicy } from "../policy/index.ts";
-import type { Executors } from "../tools/exec/index.ts";
-import type { SurfaceTool } from "../tools/index.ts";
-import { errorResult } from "../tools/result.ts";
+import {
+	type Executors,
+	errorResult,
+	type SurfaceTool,
+} from "../tools/index.ts";
 import { sessionKeyOf } from "./session.ts";
 
 /**

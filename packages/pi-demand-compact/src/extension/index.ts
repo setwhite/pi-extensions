@@ -10,10 +10,10 @@ import { compact } from "./compact.ts";
 import { ownDetails } from "./details.ts";
 import { pagesDir } from "./paths.ts";
 import { resetPrewarm } from "./prewarm.ts";
-import { contentText, snapshot } from "./project.ts";
+import { snapshot } from "./project.ts";
 import { settle } from "./settle.ts";
 import { log, notifyProgress, pageCount } from "./status.ts";
-import { messageOf } from "./text.ts";
+import { contentText, messageOf } from "./text.ts";
 import type { State, WiringOptions } from "./types.ts";
 
 export function createWiring(

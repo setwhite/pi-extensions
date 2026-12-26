@@ -1,5 +1,5 @@
 import { readChildResult } from "../protocol/index.ts";
-import { errorText } from "./errors.ts";
+import { errorText, type ToolError } from "./errors.ts";
 import { promptWhenReady } from "./pane.ts";
 import { reopenAndSubmit } from "./reopen.ts";
 import {
@@ -103,11 +103,14 @@ export async function submitPending(
 	if (await superseded(state, record)) {
 		return;
 	}
+	let unconfirmed: ToolError | undefined;
 	try {
-		await promptWhenReady(state, targetOf(record), message, stale);
-		if (!stale() && !(await persist(state, record))) {
-			return;
-		}
+		unconfirmed = await promptWhenReady(
+			state,
+			targetOf(record),
+			message,
+			stale,
+		);
 	} catch (error) {
 		if (stale() || record.pendingSteer !== undefined) {
 			return; // stop 或新的 steer 抢先：交给对应的那条路径，别为旧消息重开 pane。
@@ -118,5 +121,9 @@ export async function submitPending(
 			message,
 			`steer prompt failed: ${errorText(error)}`,
 		);
+		return;
 	}
+	if (stale()) return;
+	if (unconfirmed) state.onProblem(`${record.id}: ${unconfirmed.message}`);
+	await persist(state, record);
 }

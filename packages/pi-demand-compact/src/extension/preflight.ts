@@ -1,7 +1,7 @@
 import { estimateTokens } from "../pages/index.ts";
-import { planCompaction } from "../plan/index.ts";
-import type { CompactionInput } from "../prewarm/index.ts";
-import { summaryOf } from "./details.ts";
+import { planCompaction, triggerThreshold } from "../plan/index.ts";
+import { type CompactionInput, carryRequests } from "../prewarm/index.ts";
+import { earlierRequests, summaryOf } from "./details.ts";
 import { type Snapshot, uncoveredEntries } from "./project.ts";
 
 /** 手动压缩只绕过水位线，保留与自动压缩相同的热区和冷页覆盖检查。 */
@@ -12,13 +12,14 @@ export function preflight(
 ) {
 	const { config, entries, contextWindow, history, fixedTokens } = snapshot;
 	const summary = summaryOf(snapshot.branch, artifact.directory);
+	const summaryTokens = estimateTokens(summary);
 	const result = planCompaction({
 		config,
 		entries,
 		contextWindow,
 		usageTokens: history,
 		fixedTokens,
-		summaryTokens: estimateTokens(summary),
+		summaryTokens,
 		manual,
 		cutIndex: artifact.cutIndex,
 	});
@@ -42,11 +43,29 @@ export function preflight(
 			message: "archive does not cover all cold messages",
 		} as const;
 	}
+	// 热区在预热后还会增长，只有提交时才知道能带多少旧请求。
+	const room =
+		triggerThreshold(config, contextWindow) -
+		fixedTokens -
+		plan.hotZoneTokens -
+		summaryTokens -
+		1;
+	const directory = artifact.directory;
+	const memory = carryRequests(
+		directory,
+		earlierRequests(snapshot.branch),
+		config.index.recentUserTokens,
+		config.index.recentUserTotalTokens,
+		room,
+	);
+	if (!memory)
+		return { kind: "ready" as const, snapshot, artifact, summary, plan };
+	const next = { ...directory, ...memory };
 	return {
 		kind: "ready" as const,
 		snapshot,
-		artifact,
-		summary,
+		artifact: { ...artifact, directory: next },
+		summary: summaryOf(snapshot.branch, next),
 		plan,
 	};
 }

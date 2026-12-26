@@ -1,17 +1,14 @@
-/**
- * 依赖方向闸的统一驱动。每个包在 scripts/import-graph.mjs 里只写表与开关。
- * 规则改了先改该包的 docs/ARCHITECTURE.md，再改表；两边不一致 CI 会红。
- */
+/** 每个包只声明跨模块依赖和特殊出口，源码布局和检查规则由仓库统一维护。 */
 
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const config = await import(
 	pathToFileURL(join(process.cwd(), "scripts", "import-graph.mjs")).href
 );
 
-const SOURCE = config.root ?? "src";
+const SOURCE = "src";
 const SKIP_DIRS = new Set(["node_modules", "test", "scripts", "docs", "assets"]);
 
 function walk(directory, files = []) {
@@ -19,59 +16,35 @@ function walk(directory, files = []) {
 		if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
 		const path = join(directory, entry.name);
 		if (entry.isDirectory()) {
-			if (config.flat) {
-				failures.push(`${posix(path)}/: ${SOURCE}/ 下不建目录（见 docs/ARCHITECTURE.md）`);
-				continue;
-			}
 			walk(path, files);
 		} else if (entry.name.endsWith(".ts")) {
-			files.push(posix(relative(".", path)));
+			files.push(relative(".", path).replaceAll("\\", "/"));
 		}
 	}
 	return files;
 }
 
-const posix = (path) => path.replaceAll("\\", "/");
-
 function moduleOf(path) {
-	if (config.moduleStyle === "file") return path.slice(path.lastIndexOf("/") + 1).replace(/\.ts$/, "");
-	const segments = path.split("/");
-	if (segments.length > 2) return segments[1];
-	// 顶层只有入口。其它顶层文件按自己的名字算模块，不继承入口的边，由 requireListed 报出。
-	return segments[1] === "index.ts" ? "." : segments[1].replace(/\.ts$/, "");
+	const [, name, child] = path.split("/");
+	if (child) return name;
+	return name === "index.ts" ? "." : name.replace(/\.ts$/, "");
 }
 
-/** 把相对导入按文件所在目录解析成包内 POSIX 路径，只用来判断归属模块。 */
-function resolveSpec(file, spec) {
-	const segments = [];
-	const base = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
-	for (const segment of `${base}/${spec}`.split("/")) {
-		if (segment === "" || segment === ".") continue;
-		if (segment === "..") segments.pop();
-		else segments.push(segment);
-	}
-	return segments.join("/");
-}
-
-/** 静态 import、`export ... from`、动态 import() 都算依赖；type-only 判定同 TS 语义。 */
+/** 静态 import、`export ... from`、动态 import() 都算依赖；typeOnlyIn 要求显式 import type 或 export type。 */
 function specifiers(source) {
 	const found = [];
 	for (const [, typeOnly, spec] of source.matchAll(
-		/^import\s+(type\s+)?(?:[\w*{}\s,$]+from\s+)?["']([^"']+)["']/gm,
+		/^\s*import\s+(type\s+)?(?:[\w*{}\s,$]+from\s+)?["']([^"']+)["']/gm,
 	)) {
 		found.push({ typeOnly: typeOnly !== undefined, spec });
 	}
-	if (config.exportFrom) {
-		for (const [, typeOnly, spec] of source.matchAll(
-			/^export\s+(type\s+)?(?:\*|\{[^}]*\})\s+from\s+["']([^"']+)["']/gm,
-		)) {
-			found.push({ typeOnly: typeOnly !== undefined, spec });
-		}
+	for (const [, typeOnly, spec] of source.matchAll(
+		/^\s*export\s+(type\s+)?(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s+["']([^"']+)["']/gm,
+	)) {
+		found.push({ typeOnly: typeOnly !== undefined, spec });
 	}
-	if (config.dynamicImport) {
-		for (const [, spec] of source.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)) {
-			found.push({ typeOnly: false, spec });
-		}
+	for (const [, spec] of source.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)) {
+		found.push({ typeOnly: false, spec });
 	}
 	return found;
 }
@@ -81,31 +54,44 @@ const files = walk(SOURCE).sort();
 
 for (const file of files) {
 	const from = moduleOf(file);
-	if (config.requireListed && !(from in config.edges)) {
-		failures.push(`${file}: 未登记的模块——新增文件要同时改 edges 与 docs/ARCHITECTURE.md`);
+	const matchesFile = (entry) => entry.endsWith("/") ? file.startsWith(entry) : file === entry;
+	if (!Object.hasOwn(config.edges, from)) {
+		failures.push(`${file}: 模块未在 scripts/import-graph.mjs 的 edges 登记`);
 		continue;
 	}
 	for (const { typeOnly, spec } of specifiers(readFileSync(file, "utf-8"))) {
+		// 类型限制也按目标文件判断，不能靠多写一层 ../ 绕过。
+		const local = spec.startsWith(".");
+		const target = local ? posix.join(posix.dirname(file), spec) : spec;
 		for (const rule of config.singleImport) {
-			if (!rule.specifier.test(spec)) continue;
+			if (!rule.specifier.test(target)) continue;
 			const allowed =
 				rule.only === undefined ||
-				rule.only.some((entry) => file === entry || file.startsWith(entry));
+				rule.only.some(matchesFile);
 			if (!allowed) {
 				failures.push(`${file}: ${spec} is only allowed in ${rule.only.join(", ")}`);
-			} else if (!typeOnly && rule.typeOnlyIn?.some((entry) => file.startsWith(entry))) {
+			} else if (!typeOnly && rule.typeOnlyIn?.some(matchesFile)) {
 				failures.push(`${file}: ${spec} must be import type`);
 			}
 		}
-		if (!spec.startsWith(".")) continue;
-		const to = moduleOf(resolveSpec(file, spec));
-		if (to === from || config.edges[from]?.includes(to)) continue;
-		failures.push(`${file}: depends on ${to}/ (not allowed from ${from}/)`);
+		if (!local) continue;
+		if (!target.startsWith(`${SOURCE}/`)) {
+			failures.push(`${file}: ${spec} leaves ${SOURCE}/`);
+			continue;
+		}
+		const to = moduleOf(target);
+		if (to === from) continue;
+		if (!config.edges[from].includes(to)) {
+			failures.push(`${file}: depends on ${to}/ (not allowed from ${from}/)`);
+			continue;
+		}
+		const entry = `${SOURCE}/${to}/index.ts`;
+		if (target !== entry) failures.push(`${file}: import ${spec} via ${entry}`);
 	}
 }
 
 if (failures.length > 0) {
-	console.error(config.title ?? "Import graph violates docs/ARCHITECTURE.md:");
+	console.error("Import graph violates scripts/import-graph.mjs:");
 	for (const failure of failures) console.error(`  ${failure}`);
 	process.exit(1);
 }

@@ -25,15 +25,14 @@ export function prewarmEntries(manager: SessionManager): string[] {
 export function answer(
 	text: string,
 	gate?: Promise<void>,
+	note = "模型摘要",
 ): ReturnType<PrewarmStream> {
 	return {
 		result: async () => {
 			if (gate) await gate;
 			return {
 				role: "assistant",
-				content: [
-					{ type: "text", text: `${text}\n## Working state\n模型摘要` },
-				],
+				content: [{ type: "text", text: `${text}\n## Working state\n${note}` }],
 				api: "anthropic-messages",
 				provider: "fake",
 				model: "model",

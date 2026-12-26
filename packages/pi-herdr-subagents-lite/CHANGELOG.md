@@ -2,6 +2,10 @@
 
 本文件记录用户可见变更；未发版的小节标「未发布」。更细的过程见 git log。破坏性变更标 **BREAKING**。0.5.2 及更早的变更见旧仓 `setwhite/pi-herdr-subagents-lite` 的 tag `v0.3.0`–`v0.5.2`。
 
+## 未发布
+
+- 修：投递确认丢失时不再回收 worktree 或重发消息。遇到 `submission_unconfirmed` 先用 `inspect` 核实。
+
 ## 0.16.5 — 2026-12-26
 
 - 修：pane 或 agent 明确报不存在时清掉旧 pane 句柄，后续 `steer` 按原 session 重开；断连等结果不确定时保留句柄。

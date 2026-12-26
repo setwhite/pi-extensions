@@ -45,6 +45,8 @@ export type DirectorySnapshot = {
 	readonly summary: string;
 	/** 与历史目录分开维护，压缩时只插入最新一份。 */
 	readonly memory?: string;
+	/** 用户原文在 memory 里的 UTF-16 区间，不靠解析 Markdown 区分来源。 */
+	readonly requests?: readonly { index: number; start: number; end: number }[];
 	readonly indexRef?: string;
 	/** 存活冷页和历史记录引用的独立工具相对路径（<owner16>/tools/<tool>/<hash8>.md），供 GC 零扫盘保护。 */
 	readonly toolFiles?: readonly string[];

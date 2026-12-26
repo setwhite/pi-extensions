@@ -16,6 +16,7 @@ export {
 } from "./render.ts";
 export {
 	isWorkingStateLine,
+	pad,
 	WORKING_STATE,
 } from "./text.ts";
 export type {

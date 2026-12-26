@@ -1,3 +1,4 @@
+import { readFileSync, rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderId } from "../../src/config/index.ts";
 import type {
@@ -35,6 +36,101 @@ afterEach(() => {
 });
 
 describe("executeSearch", () => {
+	it("protects complete links from earlier long titles and snippets", async () => {
+		const rows = Array.from({ length: 5 }, (_, i) => ({
+			title: i === 1 ? "长标题".repeat(500) : `Title ${i}`,
+			url: `https://example.org/${i}`,
+			snippet: i === 0 ? "🧪".repeat(500) : "short evidence",
+		}));
+		const { provider } = fakeProvider("tavily", rows);
+		const result = await executeSearch(
+			{
+				...config,
+				context: {
+					...config.context,
+					maxInlineChars: 1000,
+					spillToFile: false,
+				},
+			},
+			{ query: "q" },
+			undefined,
+			{ provider },
+		);
+		const text = firstText(result);
+		for (const row of rows) expect(text).toContain(row.url);
+		expect(text).toContain("short evidence");
+		expect(text).not.toMatch(/[\uD800-\uDFFF]/u);
+		expect(
+			Buffer.byteLength(text.split("\n\nNot written")[0] ?? ""),
+		).toBeLessThanOrEqual(1000);
+		expect(result.details.truncated).toBe(true);
+		expect(result.details.results).toEqual(rows);
+	});
+
+	it("keeps ranked links on line overflow and spills the unabridged results", async () => {
+		const rows = Array.from({ length: 20 }, (_, i) => ({
+			title: `Result ${i}`,
+			url: `https://example.org/doc/${i}/`,
+			snippet: `Evidence ${i}`,
+		}));
+		const { provider } = fakeProvider("tavily", rows);
+		const high = makeConfig({
+			apiKeys: { tavily: "fixture" },
+			search: { maxResultsLimit: 20 },
+		});
+		const params = { query: "q", max_results: 20 };
+		const full = await executeSearch(high, params, undefined, { provider });
+		const result = await executeSearch(
+			{ ...high, context: { ...high.context, maxInlineLines: 50 } },
+			params,
+			undefined,
+			{ provider },
+		);
+		const path = result.details.fullOutputPath;
+		if (!path) throw new Error("missing spill path");
+		try {
+			const text = firstText(result);
+			expect(result.details.truncated).toBe(true);
+			expect(text).toContain(path);
+			expect(
+				text.split("\n\nFull output")[0]?.split("\n").length,
+			).toBeLessThanOrEqual(50);
+			expect(text.match(/https:\/\/example\.org\/doc\/\d+\//g)).toEqual(
+				rows.map((r) => r.url),
+			);
+			expect(readFileSync(path, "utf8")).toBe(firstText(full));
+		} finally {
+			rmSync(path);
+		}
+	});
+
+	it("skips a URL that cannot fit rather than dropping the next citation", async () => {
+		const { provider } = fakeProvider("tavily", [
+			{
+				title: "big",
+				url: `https://example.com/big?${"x".repeat(1200)}`,
+				snippet: "",
+			},
+			...RESULTS,
+		]);
+		const result = await executeSearch(
+			{
+				...config,
+				context: {
+					...config.context,
+					maxInlineChars: 1000,
+					spillToFile: false,
+				},
+			},
+			{ query: "q" },
+			undefined,
+			{ provider },
+		);
+		expect(firstText(result)).not.toContain("https://example.com/big");
+		expect(firstText(result)).toContain("https://example.com/b");
+		expect(result.details.truncated).toBe(true);
+	});
+
 	it("filters unusable and duplicate sources before enforcing the result limit", async () => {
 		const first = {
 			title: "first",

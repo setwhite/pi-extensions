@@ -62,6 +62,7 @@ export type ViewEntry = PlanEntry & {
 	/** 进冷页用的干净正文（按配置剔除 thinking）。 */
 	readonly pageText: string;
 	readonly toolName?: string;
+	readonly isError?: boolean;
 	readonly command?: string;
 	readonly toolTarget?: string;
 	/** bashExecution 的执行元数据，供冷页保留退出与截断信息。 */

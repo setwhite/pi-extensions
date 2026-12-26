@@ -1,10 +1,22 @@
-/**
- * 工具面：5 个分派器式工具的默认定义，以及按配置裁剪出的最终工具面。
- * 工具名不在此处复制自 config：名字与开关由调用方传入，见 buildSurface。
- * 执行器在 exec/ 里按 id 分派；本模块只拥有对模型可见的文本与参数 schema。
- */
-
+/** 工具面入口。扩展负责授权与会话生命周期，执行状态由工具自己维护。 */
 import { type TSchema, Type } from "typebox";
+import {
+	type GuidanceFields,
+	TOOL_IDS,
+	type ToolId,
+	type ToolSettings,
+} from "../config/index.ts";
+import { browserTool } from "./browser/compact.ts";
+import { createRefs } from "./browser/refs.ts";
+import { type Outcome, runBrowser, type Session } from "./browser/run.ts";
+
+export {
+	createExecutors,
+	type Executors,
+	type SessionTarget,
+} from "./exec/index.ts";
+export { errorResult } from "./result.ts";
+
 import {
 	ACT_PARAMETERS,
 	observeSchema,
@@ -29,10 +41,25 @@ export interface ToolSpec {
 	promptGuidelines: string[];
 }
 
-/**
- * 5 个工具的默认定义。键是工具 id，顺序即注册顺序（SPEC-0001 的表序）。
- * id 在 config 与本文件各写一份是依赖方向的必然：config/ 是叶子，tools/ 不能 import 它。
- */
+/** 短引用在扩展实例内不复用；切换会话只清除待核实的动作。 */
+export function createBrowser(
+	deps: Pick<Session, "bridge" | "config" | "target">,
+) {
+	const refs = createRefs();
+	let outcome: Outcome = {};
+	return {
+		definition: browserTool(deps.config.tools),
+		startSession() {
+			// 旧会话迟到的观察结果不能解除新会话的保护。
+			outcome = {};
+		},
+		execute(params: unknown, sessionKey: string, signal: AbortSignal) {
+			return runBrowser({ ...deps, refs, outcome, sessionKey, signal }, params);
+		},
+	};
+}
+
+/** 兼容工具的定义和配置按同一组 id 校验，注册顺序由配置契约决定。 */
 export const TOOL_SPECS = {
 	chrome_act: {
 		label: "Chrome act",
@@ -103,23 +130,7 @@ export const TOOL_SPECS = {
 		}),
 		promptGuidelines: ["Prefer high-level tools."],
 	},
-} satisfies Record<string, ToolSpec>;
-
-/** 配置里的工具开关与名字，用来裁剪默认定义。 */
-export interface SurfaceSettings {
-	enabled: boolean;
-	name: string;
-}
-
-/**
- * `guidance.<id>` 的覆盖字段。`""` 与 `[]` 表示清空。
- * 规则只写句子：工具名由 `buildSurface` 加，改名后规则跟着改。
- */
-export interface GuidanceOverride {
-	description?: string;
-	promptSnippet?: string;
-	promptGuidelines?: string[];
-}
+} satisfies Record<ToolId, ToolSpec>;
 
 /** 一个注册用的工具定义，不含执行器。`id` 用来找执行器，不受改名影响。 */
 export interface SurfaceTool {
@@ -137,11 +148,12 @@ export interface SurfaceTool {
  * 关掉的工具不出现；覆盖逐字段生效，未覆盖的字段保留默认文案。
  */
 export function buildSurface(
-	settings: Record<string, SurfaceSettings>,
-	guidance: Record<string, GuidanceOverride | undefined>,
+	settings: Record<string, ToolSettings>,
+	guidance: Record<string, GuidanceFields | undefined>,
 ): SurfaceTool[] {
 	const surface: SurfaceTool[] = [];
-	for (const [id, spec] of Object.entries(TOOL_SPECS)) {
+	for (const id of TOOL_IDS) {
+		const spec = TOOL_SPECS[id];
 		const setting = settings[id];
 		if (setting === undefined) {
 			throw new Error(

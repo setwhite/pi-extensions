@@ -220,7 +220,12 @@ export async function setup(
 			waitMs?: number;
 		};
 		compaction?: Record<string, unknown>;
-		index?: { budgetTokens?: number; memoryTokens?: number };
+		index?: {
+			budgetTokens?: number;
+			memoryTokens?: number;
+			recentUserTokens?: number;
+			recentUserTotalTokens?: number;
+		};
 		watermark?: number;
 		tools?: Record<string, unknown>;
 		ui?: { notices?: boolean };

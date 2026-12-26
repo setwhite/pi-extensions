@@ -88,16 +88,21 @@ Extracted by: extractor firecrawl
 | `query`       | string  | 是   | 搜索词；先裁剪，不能为空。                                                               |
 | `max_results` | integer | 否   | 结果条数，夹在 `1..search.maxResultsLimit` 之间。默认 `search.defaultMaxResults`，即 5。 |
 
-`web_fetch({ url, raw? })`
+`web_fetch({ url, match?, raw? })`
 
-| 参数  | 类型    | 必填 | 说明                                                                                                            |
-| ----- | ------- | ---- | --------------------------------------------------------------------------------------------------------------- |
-| `url` | string  | 是   | http(s) 地址，不能内嵌凭据；私有地址与回环地址被拒。                                                            |
-| `raw` | boolean | 否   | 仅在 `fetch.allowRaw: true` 时出现。`true` 返回原始响应体，跳过 handler 与提取器链，只受 `context.*` 上限约束。 |
+| 参数    | 类型     | 必填 | 说明                                                                                                            |
+| ------- | -------- | ---- | --------------------------------------------------------------------------------------------------------------- |
+| `url`   | string   | 是   | http(s) 地址，不能内嵌凭据；私有地址与回环地址被拒。                                                            |
+| `match` | string[] | 否   | 在提取全文中按字面量定位，区分大小写。1–8 个非空词，每个最多 256 个 UTF-16 单元。不可与 `raw: true` 同用。      |
+| `raw`   | boolean  | 否   | 仅在 `fetch.allowRaw: true` 时出现。`true` 返回原始响应体，跳过 handler 与提取器链，只受 `context.*` 上限约束。 |
 
-`web_search` 每条命中一个块，带序号、标题、URL 与可选摘要。没有可用命中时打印 `No results returned.`
+`web_search` 每条命中一个块，带序号、标题、URL 与可选摘要。超限时优先保留完整链接，放不下的链接跳过，再分配标题与摘要的空间。没有可用命中时打印 `No results returned.`
 
 `web_fetch` 依次给出标题、`Source:`、可选的 `Rewritten from:`、`Extracted by:`（写明胜出的 handler 或提取器）、跳过说明，然后是正文。截断会标明；开着 `spillToFile` 时附上全文路径。
+
+已知关键词时，用 `web_fetch({ url, match: ["requirements", "npm CLI"] })`。每词最多选 4 处，优先考虑标题、首次和末次命中。预算紧时先给不同词留位置，再扩展上下文。部分词未命中时返回其序号，从 1 开始。片段并非全文。筛选只在本地进行，不外发匹配词，不因未命中换源。
+
+不知道关键词时，直接抓取。很长的 Markdown 文档如果已保存全文、标题目录也放得下，结果会给出开头和目录。用 `read` 的 `offset` 和 `limit` 读取所需段落。行号从 1 开始，指向本次保存的文件，不必重新抓取。
 
 失败即抛错。消息里带字段名、HTTP 状态、超时来源或底层网络原因。
 

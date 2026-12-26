@@ -10,12 +10,12 @@ import {
 import type { SessionTarget } from "../exec/common.ts";
 import { expectResponse, interact } from "./interaction.ts";
 import { observations } from "./observe.ts";
-import { clip, delta, json, observation } from "./page.ts";
+import { clip, delta, json, notices, observation } from "./page.ts";
 import type { Refs } from "./refs.ts";
 import { BATCH_MS, plan, type Step, usage } from "./steps.ts";
 import { tabLine, tabs } from "./tabs.ts";
 
-/** Survives calls. Set while a gesture may have taken effect without a reply. */
+/** 回执丢失或输入已发出但观察失败时保留，阻止直接重放。 */
 export interface Outcome {
 	unconfirmed?: string;
 }
@@ -101,7 +101,7 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 				error instanceof BridgeError &&
 				error.details.error.execution === "unknown"
 			)
-				session.outcome.unconfirmed = action.slice("page.".length);
+				session.outcome.unconfirmed = `the last ${action.slice("page.".length)} may have taken effect`;
 			throw error;
 		}
 	}
@@ -144,10 +144,18 @@ function unmetWait(step: Step | undefined, error: BridgeError) {
 	);
 }
 
+interface Check {
+	at: number;
+	outcome: Outcome;
+	/** 本批执行的输入。恢复上次调用时不再发出动作。 */
+	action?: string;
+}
+
 function output(
 	lines: string[],
 	completed: number,
 	skipped: number,
+	check: Check | undefined,
 	error?: BridgeError,
 	phase = "",
 	step?: Step,
@@ -190,9 +198,25 @@ function output(
 		blocks.unshift(clip(item, remaining));
 		remaining -= item.length + 1;
 	}
-	const truncated = blocks.length !== lines.length || remaining < -1;
+	// 检查实际进入返回内容后才能放行。被后续步骤挤掉的读取对模型不可见。
+	const firstVisible = lines.length - blocks.length;
+	const lostCheck = check && (check.at < firstVisible || remaining < -1);
+	if (check) {
+		if (lostCheck && check.action)
+			check.outcome.unconfirmed ??= `${check.action} ran; its result was omitted`;
+		else if (!lostCheck && !check.action) check.outcome.unconfirmed = undefined;
+	}
+	const truncated = firstVisible > 0 || remaining < -1;
 	const text =
-		[header, truncated ? "[output truncated]" : "", ...blocks]
+		[
+			header,
+			lostCheck
+				? "[truncated; check separately]"
+				: truncated
+					? "[output truncated]"
+					: "",
+			...blocks,
+		]
 			.filter(Boolean)
 			.join("\n") || "ok";
 	return {
@@ -376,19 +400,38 @@ export async function runBrowser(session: Session, input: unknown) {
 	let step: Step | undefined;
 	let waitForNetwork = false;
 	let acted = false;
+	// 紧接输入的读取还没完成，失败时只有这一步需要保护。
+	let inputToVerify: Step["op"] | undefined;
+	// 已完成的检查也可能在整批裁剪时丢失。
+	let lastCheck: Check | undefined;
 	const budget = AbortSignal.timeout(BATCH_MS);
 	const signal = session.signal
 		? AbortSignal.any([session.signal, budget])
 		: budget;
 	const batch = createBatch(session, signal, lines);
 	const { add } = batch;
+	function observed(at: number) {
+		if (
+			lines.length > at &&
+			(inputToVerify || lastCheck || outcome.unconfirmed)
+		)
+			lastCheck = { at, outcome, action: inputToVerify ?? lastCheck?.action };
+		inputToVerify = undefined;
+	}
+	function failedCheck() {
+		if (!inputToVerify || !config.tools.chrome_see.enabled) return;
+		outcome.unconfirmed = `${inputToVerify} ran; its result was not verified`;
+		add(
+			`${inputToVerify} ran; check the page before further input. Do not repeat the action.`,
+		);
+	}
 	try {
 		const steps = plan(input, config.tools);
 		const blocked = steps.findIndex(({ op }) => gestures.has(op));
 		if (outcome.unconfirmed && config.tools.chrome_see.enabled && blocked >= 0)
 			throw new BridgeError(
 				"bad_args",
-				`step ${blocked + 1}: the last ${outcome.unconfirmed} may have taken effect. Send ["read"] or another check in its own call first. No steps ran.`,
+				`step ${blocked + 1}: ${outcome.unconfirmed}. Send ["read"] or another check in its own call first. No steps ran.`,
 				"not_executed",
 			);
 		if (signal.aborted) throw new BridgeError("aborted", "cancelled");
@@ -399,6 +442,10 @@ export async function runBrowser(session: Session, input: unknown) {
 			step = steps[i];
 			if (!step) throw new Error("missing step");
 			const next = steps[i + 1];
+			// 只把紧接输入的观察失败归到该输入。后续独立步骤不能误触发保护。
+			const observing = evidence.has(step.op);
+			if (!observing) inputToVerify = undefined;
+			const before = lines.length;
 			let feedback: Awaited<ReturnType<typeof execute>>;
 			try {
 				feedback = await execute(
@@ -406,7 +453,7 @@ export async function runBrowser(session: Session, input: unknown) {
 					step,
 					next,
 					waitForNetwork,
-					acted && !next,
+					(acted && !next) || (!!outcome.unconfirmed && !lastCheck),
 				);
 			} catch (error) {
 				// The caller asked to look next. Do that instead of costing a turn.
@@ -422,7 +469,7 @@ export async function runBrowser(session: Session, input: unknown) {
 				add(`step ${i + 1} not met: ${clip(error.message, 200)}`);
 				continue;
 			}
-			if (evidence.has(step.op)) outcome.unconfirmed = undefined;
+			if (observing) observed(before);
 			waitForNetwork =
 				next?.op === "network" &&
 				feedback !== "skipped" &&
@@ -434,6 +481,10 @@ export async function runBrowser(session: Session, input: unknown) {
 				continue;
 			}
 			completed++;
+			if (gestures.has(step.op)) {
+				inputToVerify = step.op;
+				lastCheck = undefined;
+			}
 			acted ||= pageChanging.has(step.op);
 			if (
 				!next &&
@@ -475,10 +526,13 @@ export async function runBrowser(session: Session, input: unknown) {
 				add(`step ${i + 1}: ${state}`);
 			}
 			// Report an inline observation failure against the read, never the successful input.
+			const start = lines.length;
 			if (feedback.snapshotError) {
+				if (feedback.changed) add(delta(feedback.changed));
 				if (observation(next))
 					throw new BridgeError("page_error", feedback.snapshotError);
 				add(`diff unavailable: ${feedback.snapshotError}`);
+				if (!next) failedCheck();
 			} else if (
 				config.tools.chrome_see.enabled &&
 				expectResponse(step) &&
@@ -489,19 +543,26 @@ export async function runBrowser(session: Session, input: unknown) {
 				if (!next) phase = "action feedback ";
 				add(
 					!next && feedback.navigated
-						? await batch.pageNow()
+						? await batch.pageNow(feedback.snapshot.tabId)
 						: await batch.afterAction(
 								feedback.snapshot,
 								feedback.changed,
 								step.op !== "click",
 								!!next,
+								add,
 							),
 				);
 				if (next) {
+					observed(start);
 					i++;
 					completed++;
 				}
 			} else if (observation(next) && feedback.snapshot) {
+				if (next.op !== "changes" && next.value && expectResponse(step)) {
+					const lines = notices(feedback.changed, feedback.snapshot);
+					if (lines?.length && feedback.changed)
+						add(delta({ ...feedback.changed, lines, text: undefined }));
+				}
 				add(
 					await batch.observe(next, {
 						inline: feedback.snapshot,
@@ -509,6 +570,7 @@ export async function runBrowser(session: Session, input: unknown) {
 						showPage: i + 2 === steps.length,
 					}),
 				);
+				observed(start);
 				i++;
 				completed++;
 			} else if (next?.op === "tabs") {
@@ -520,7 +582,7 @@ export async function runBrowser(session: Session, input: unknown) {
 				config.tools.chrome_see.enabled
 			) {
 				phase = "action feedback ";
-				add(await batch.pageNow());
+				add(await batch.pageNow(feedback.adopted));
 			} else if (!next) {
 				const change = feedback.changed;
 				if (
@@ -533,7 +595,7 @@ export async function runBrowser(session: Session, input: unknown) {
 					add(delta(change));
 			}
 		}
-		return output(lines, completed, skipped);
+		return output(lines, completed, skipped, lastCheck);
 	} catch (error) {
 		const failure = budget.aborted
 			? new BridgeError("timeout", "batch deadline", "unknown")
@@ -556,6 +618,7 @@ export async function runBrowser(session: Session, input: unknown) {
 				);
 			}
 		}
-		return output(lines, completed, skipped, failure, phase, step);
+		failedCheck();
+		return output(lines, completed, skipped, lastCheck, failure, phase, step);
 	}
 }

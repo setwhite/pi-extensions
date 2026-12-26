@@ -6,6 +6,7 @@ import {
 	clip,
 	delta,
 	exactLabel,
+	notices,
 	type Observation,
 	PREVIEW_TEXT_CHARS,
 	render,
@@ -44,10 +45,12 @@ export function observations(
 	signal: AbortSignal,
 ) {
 	// Name the page: a miss is often a read of the wrong tab.
-	async function pageNow() {
+	async function pageNow(expectedTab?: number) {
 		const snapshot = await fetch(
 			snapshotArgs({ op: "read", value: "" }, limits, PREVIEW_TEXT_CHARS),
 		);
+		if (expectedTab !== undefined && snapshot.tabId !== expectedTab)
+			throw new BridgeError("page_error", "target changed while waiting");
 		return [
 			`page now: ${clip(snapshot.title ?? "", 80)} ${clip(snapshot.url ?? "", 160)}`,
 			render(snapshot, limits, { preview: true, overview: true }),
@@ -84,19 +87,15 @@ export function observations(
 			changed: Snapshot["changes"],
 			submit: boolean,
 			full: boolean,
+			add: (text: string) => void,
 		) {
 			const initial = delta(changed);
 			// Removal alone is not a response: a dialog closes before its result.
 			const immediate = changed && (changed.added || changed.updated);
-			if (
-				!changed ||
-				(immediate &&
-					(!submit ||
-						changed.lines?.some((line) =>
-							/^[+~] \S+ (status|alert) /.test(line),
-						)))
-			)
+			if (!changed || (immediate && (!submit || notices(changed)?.length)))
 				return full ? render(first, limits, { overview: true }) : initial;
+			// 先保留已观察到的回执，后续读取可能只看见新控件，也可能失败。
+			if (!full && changed.text) add(initial);
 			const before = new Set(first.elements?.map((el) => el.ref));
 			const args = snapshotArgs(
 				{ op: "read", value: "" },
@@ -111,10 +110,14 @@ export function observations(
 			);
 			if (full) return render(current, limits, { overview: true });
 			const fresh = current.elements?.filter((el) => !before.has(el.ref));
-			if (!fresh?.length) return initial;
-			return render({ mode: "refs", elements: fresh }, limits, {
-				preview: true,
-			});
+			if (fresh?.length)
+				return render({ mode: "refs", elements: fresh }, limits, {
+					preview: true,
+				});
+			if (changed.text) return "";
+			if (changed.added || changed.removed || changed.updated || changed.note)
+				return initial;
+			return "No visible response yet. Check before repeating the action.";
 		},
 		async observe(
 			step: Observation,
@@ -172,7 +175,7 @@ export function observations(
 					return [
 						"(no match)",
 						...hints,
-						...(showPage ? [await pageNow()] : []),
+						...(showPage ? [await pageNow(result.tabId)] : []),
 					].join("\n");
 				}
 			}

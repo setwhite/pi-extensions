@@ -85,7 +85,7 @@ User packages:
 | `message` | string | steer | 是 | 打断当前回合后送出的文本。 |
 | `removeWorktree` | boolean | stop | 否 | `true` 先删除 worktree 再关 pane。默认 `false`。 |
 
-错误码：`invalid_id`、`duplicate_id`、`unknown_id`、`max_concurrent`、`not_ready`、`cancelled`、`spawn_failed`、`steer_failed`、`not_in_herdr`。
+错误码：`invalid_id`、`duplicate_id`、`unknown_id`、`max_concurrent`、`not_ready`、`cancelled`、`spawn_failed`、`submission_unconfirmed`、`steer_failed`、`not_in_herdr`。
 
 它走 herdr 的本地 socket，不起 CLI 子进程。启动就绪每 100ms 查一次 `agent.get`，直到 `interactive_ready`，最多 30s。零 UI 渲染，也没有逐轮上下文快照；只有结算会注入，主会话的前缀缓存不受打扰。
 
@@ -106,6 +106,7 @@ User packages:
 ## 恢复与排错
 
 - 重载或恢复父会话时只补投待送达的通知，不接管旧任务。标有 `historical` 的消息只供参考，旧的 `needs_input` 不是活问题。不要用原 ID 调 `steer` 或 `stop`，它可能已经指向另一个任务。用 `inspect` 看当前 run；要继续未完成的工作，先检查留存的 pane、输出和 worktree，再决定是否新建任务。尚未写入发件箱的结果不会自动补投。
+- `submission_unconfirmed` 表示任务可能已送达，但未收到确认。保留 pane 和 worktree，继续观察。先用 `inspect` 核实，不要直接重派。
 - 子 pane 或 agent 运行中途消失时，run 以 `failed` 结算并带 herdr 错误码，例如 `agent_not_found` 或 `agent_not_running`。worktree 保留。准备好后新建 run。
 - `stalled` 提醒不是失败：它报告当前状态与静默时长，不改状态，每个窗口只提醒一次。按需用 `inspect`、`steer` 或 `stop`。
 - HTTP 429、限流、配额错误或回合被中止时，run 以 `failed` 结算并带 `errorKind`（`rate_limited`、`aborted` 或 `error`）。不会自动重试或切模型，pane 留着等人接管。

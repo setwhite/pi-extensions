@@ -8,7 +8,7 @@ import { type Config, DEFAULTS } from "../config/index.ts";
 import { estimateTokens } from "../pages/index.ts";
 import { historyTokens, type PlanEntry } from "../plan/index.ts";
 import { log } from "./status.ts";
-import { isRecord } from "./text.ts";
+import { contentText, isRecord } from "./text.ts";
 import { extractOversizedInputs, extractToolTarget } from "./tools.ts";
 import type { AgentMessage, State, ViewEntry } from "./types.ts";
 
@@ -201,7 +201,6 @@ export function project(
 		const result = projected.messages.find(
 			(message) => message.role === "toolResult",
 		);
-		const toolCallId = result?.toolCallId;
 		const assistantMessage =
 			kind === "assistant"
 				? projected.messages.find((message) => message.role === "assistant")
@@ -224,7 +223,9 @@ export function project(
 			kind,
 			tokens: estimateTokens(text),
 			...(toolCallIds.length === 0 ? {} : { toolCallIds }),
-			...(toolCallId === undefined ? {} : { toolCallId }),
+			...(result
+				? { toolCallId: result.toolCallId, isError: result.isError }
+				: {}),
 			...(edited.has(source.id) ? { offloaded: true } : {}),
 			...(toolName !== undefined && excludedTools.has(toolName)
 				? { toolExcluded: true }
@@ -373,30 +374,4 @@ function bashText(
 	}
 	if (message.fullOutputError) parts.push(message.fullOutputError);
 	return parts.join("\n");
-}
-
-export function contentText(content: unknown, includeThinking = true): string {
-	if (typeof content === "string") return content;
-	if (!Array.isArray(content)) return "";
-	return content
-		.map((block) => blockText(block, includeThinking))
-		.filter((part) => part !== "")
-		.join("\n");
-}
-
-function blockText(block: unknown, includeThinking: boolean): string {
-	if (!isRecord(block)) return "";
-	if (block.type === "text") {
-		return typeof block.text === "string" ? block.text : "";
-	}
-	if (block.type === "thinking") {
-		if (!includeThinking) return "";
-		if (typeof block.thinking === "string") return block.thinking;
-		return typeof block.text === "string" ? block.text : "";
-	}
-	if (block.type === "toolCall") {
-		return `${String(block.name)} ${JSON.stringify(block.arguments)}`;
-	}
-	if (block.type === "image") return "[image]";
-	return "";
 }

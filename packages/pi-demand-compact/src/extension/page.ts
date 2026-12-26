@@ -103,7 +103,14 @@ async function finalizePage(
 	return { page, file, entry: { ...planned.entry, path: file.path } };
 }
 
-/** 会话条目进页的唯一映射：工具结果用工具名，其余用条目种类。 */
+/** 工具名不能冒充会话角色。转义自身的前缀，避免两个工具写成同名。 */
+function pageRole(entry: ViewEntry): string {
+	if (entry.kind !== "toolResult") return entry.kind;
+	const name = entry.toolName ?? "tool";
+	return /^(?:user|assistant|other)$|^tool:/.test(name) ? `tool:${name}` : name;
+}
+
+/** 会话条目进页的唯一映射。 */
 function pageEntryOf(
 	entry: ViewEntry,
 	{ content, toolEvidence }: ReturnType<typeof renderColdEntryText>,
@@ -118,7 +125,7 @@ function pageEntryOf(
 			: undefined;
 	return {
 		index: entry.rawIndex + 1,
-		role: entry.kind === "toolResult" ? (entry.toolName ?? "tool") : entry.kind,
+		role: pageRole(entry),
 		content,
 		...(entry.kind === "assistant" || toolEvidence !== undefined
 			? { evidence: evidence ?? toolEvidence ?? "" }

@@ -2,8 +2,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { DirectoryGroup, PageRef } from "../directory/index.ts";
 import { pageNamesIn, toolRelPathsIn } from "../pages/index.ts";
 import type { DirectorySnapshot, PreviousDirectory } from "../prewarm/index.ts";
-import { contentText } from "./project.ts";
-import { isRecord } from "./text.ts";
+import { contentText, isRecord } from "./text.ts";
 import { KIND, VERSION } from "./types.ts";
 
 const LEGACY_DETAILS_KIND = "pi-download-more-ram";
@@ -126,6 +125,7 @@ export function detailsOf({
 	groups,
 	indexRef,
 	memory,
+	requests,
 	toolFiles,
 }: DirectorySnapshot) {
 	return {
@@ -135,8 +135,58 @@ export function detailsOf({
 		groups,
 		...(indexRef === undefined ? {} : { indexRef }),
 		...(memory ? { memory } : {}),
+		...(requests?.length ? { requests } : {}),
 		...(toolFiles?.length ? { toolFiles } : {}),
 	};
+}
+
+/** 仅取上次已展示的用户原文。遇到后续编辑就停在其后，避免复活被替换的旧约束。 */
+export function* earlierRequests(branch: readonly SessionEntry[]) {
+	const pos = branch.findLastIndex((entry) => entry.type === "compaction");
+	const latest = branch[pos];
+	if (latest?.type !== "compaction") return;
+	const details = ownDetails(latest.details);
+	const memory = details?.memory;
+	if (
+		typeof memory !== "string" ||
+		!Array.isArray(details?.requests) ||
+		!latest.summary.startsWith(
+			`${memory}\n\n`,
+			memoryOffset(branch, latest.summary),
+		)
+	)
+		return;
+	const edited = new Set<string>();
+	for (const entry of branch.slice(pos + 1))
+		if (entry.type === "context_edit") edited.add(entry.targetId);
+	let limit = memory.length;
+	for (const range of details.requests.toReversed()) {
+		if (!isRecord(range)) return;
+		const { index, start, end } = range;
+		if (
+			typeof index !== "number" ||
+			!Number.isSafeInteger(index) ||
+			index < 1 ||
+			index > pos ||
+			typeof start !== "number" ||
+			!Number.isSafeInteger(start) ||
+			start < 0 ||
+			typeof end !== "number" ||
+			!Number.isSafeInteger(end) ||
+			end <= start ||
+			end > limit
+		)
+			return;
+		const source = branch[index - 1];
+		if (
+			source?.type !== "message" ||
+			source.message.role !== "user" ||
+			edited.has(source.id)
+		)
+			return;
+		yield { index, text: memory.slice(start, end) };
+		limit = start;
+	}
 }
 
 function uniquePages(pages: readonly PageRef[]): PageRef[] {

@@ -8,7 +8,7 @@
 	},
 	"scripts": {
 		"lint": "pnpm -r --no-bail lint",
-		"check:imports": "pnpm -r --no-bail check:imports",
+		"check:imports": "node --test scripts/check-imports.test.mjs && pnpm -r --no-bail check:imports",
 		"check:docs": "node --test scripts/doc-contracts.test.mjs && node scripts/check-docs.mjs",
 		"docs:sync": "node scripts/check-docs.mjs --sync",
 		"changelog:trim": "node scripts/check-docs.mjs --trim",

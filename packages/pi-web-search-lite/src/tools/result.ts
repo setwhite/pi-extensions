@@ -19,6 +19,11 @@ export type {
 	ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
 
+export interface InlineLimits {
+	maxBytes: number;
+	maxLines: number;
+}
+
 export interface FinalizeOptions {
 	/** `config.context.maxInlineChars`；null = 宿主 DEFAULT_MAX_BYTES。超过宿主上限时按宿主上限截断。 */
 	maxInlineChars: number | null;
@@ -26,6 +31,10 @@ export interface FinalizeOptions {
 	spillToFile: boolean;
 	/** 正文已在上游截断时，只把原文用于 spill。 */
 	fullText?: string;
+	/** 主动筛选的片段不等于截断。仅片段或原文超限时落盘。 */
+	selection?: (limits?: InlineLimits) => string;
+	/** 原文放不下时，由业务决定优先展示什么，仍受同一上限约束。 */
+	onOverflow?: (limits: InlineLimits, saved: boolean) => string | undefined;
 	/** spill 根目录（`config.spillRoot`）；只在截断且 spillToFile 为真时用到。 */
 	spillRoot: string;
 	/** 会话标识：每个会话一个子目录。缺省归到 `unscoped`。 */
@@ -47,12 +56,20 @@ export async function finalizeContent(
 	text: string,
 	options: FinalizeOptions,
 ): Promise<FinalizeOutcome> {
-	const result = truncateHead(text, {
+	const limits = {
 		maxBytes: clampToHost(options.maxInlineChars, DEFAULT_MAX_BYTES),
 		maxLines: clampToHost(options.maxInlineLines, DEFAULT_MAX_LINES),
-	});
-	if (!result.truncated && options.fullText === undefined)
-		return { content: text, truncated: false, fullOutputPath: undefined };
+	};
+	const original = truncateHead(text, limits);
+	const overflow = original.truncated || options.fullText !== undefined;
+	const view = options.selection?.(overflow ? limits : undefined);
+	let result = view === undefined ? original : truncateHead(view, limits);
+	if (!overflow && !result.truncated)
+		return {
+			content: view ?? text,
+			truncated: false,
+			fullOutputPath: undefined,
+		};
 
 	let fullOutputPath: string | undefined;
 	let spillFailure: string | undefined;
@@ -63,6 +80,14 @@ export async function finalizeContent(
 			// 落盘失败不该连累这次抓取：正文还在，用一行说清楚没写成
 			spillFailure = error instanceof Error ? error.message : String(error);
 		}
+	}
+
+	if (view === undefined) {
+		const replacement = options.onOverflow?.(
+			limits,
+			fullOutputPath !== undefined,
+		);
+		if (replacement !== undefined) result = truncateHead(replacement, limits);
 	}
 
 	const notes = [

@@ -16,6 +16,7 @@ import {
 	type AgentToolResult,
 	buildToolResult,
 	finalizeContent,
+	type InlineLimits,
 	type ToolDefinition,
 } from "./result.ts";
 
@@ -71,6 +72,56 @@ function distinctSources(items: SearchResult[], limit: number): SearchResult[] {
 	return results;
 }
 
+/** 超限时先放完整链接，标题与摘要共用剩余字节。 */
+function fitCitations(
+	header: string,
+	results: SearchResult[],
+	{ maxBytes, maxLines }: InlineLimits,
+): string {
+	const prefix = `${header}\n[... output truncated: shortened or omitted results ...]`;
+	let room = maxBytes - Buffer.byteLength(prefix);
+	const rows: { link: string; item: SearchResult }[] = [];
+	for (const [index, item] of results.entries()) {
+		const link = `\n${index + 1}. ${item.url}`;
+		const cost = Buffer.byteLength(link);
+		if (cost > room || rows.length + 2 >= maxLines) continue;
+		rows.push({ link, item });
+		room -= cost;
+	}
+	let text = prefix;
+	for (const [i, { link, item }] of rows.entries()) {
+		text += link;
+		if (rows.length + i + 2 >= maxLines) continue;
+		const title = item.title === item.url ? "" : item.title;
+		const prose = [title, item.snippet].filter(Boolean).join(" — ");
+		if (!prose) continue;
+		const share = Math.floor(room / (rows.length - i));
+		const line = `\n   ${prose}`;
+		const excerpt = bytePrefix(line, share);
+		text += excerpt;
+		room -= Buffer.byteLength(excerpt);
+	}
+	return text;
+}
+
+function bytePrefix(line: string, budget: number): string {
+	if (Buffer.byteLength(line) <= budget) return line;
+	let end = 0;
+	let remaining = budget - Buffer.byteLength("…");
+	for (const ch of line) {
+		remaining -= Buffer.byteLength(ch);
+		if (remaining < 0) break;
+		end += ch.length;
+	}
+	// 不把金额、版本号或日期的前半段当成完整数值。
+	const numeric = /[\d.,:/%-]/;
+	if (numeric.test(line.charAt(end))) {
+		while (end > 0 && numeric.test(line.charAt(end - 1))) end--;
+	}
+	const excerpt = line.slice(0, end);
+	return excerpt.trim() ? `${excerpt}…` : "";
+}
+
 export async function executeSearch(
 	config: ResolvedConfig,
 	params: SearchParams,
@@ -111,8 +162,10 @@ export async function executeSearch(
 					)
 					.join("\n\n");
 
-	const envelope = await finalizeContent(`${header}\n\n${body}`, {
+	const fullText = `${header}\n\n${body}`;
+	const envelope = await finalizeContent(fullText, {
 		...config.context,
+		onOverflow: (limits) => fitCitations(header, results, limits),
 		spillRoot: config.spillRoot,
 		sessionId,
 		fileStem: "web-search",

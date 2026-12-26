@@ -10,12 +10,12 @@ import {
 } from "../commands/index.ts";
 import { HOST_VERSION, loadConfig } from "../config/index.ts";
 import { createSessionPolicy } from "../policy/index.ts";
-import { browserTool } from "../tools/browser/compact.ts";
-import { createRefs } from "../tools/browser/refs.ts";
-import { type Outcome, runBrowser } from "../tools/browser/run.ts";
-import { createExecutors } from "../tools/exec/index.ts";
-import { buildSurface } from "../tools/index.ts";
-import { errorResult } from "../tools/result.ts";
+import {
+	buildSurface,
+	createBrowser,
+	createExecutors,
+	errorResult,
+} from "../tools/index.ts";
 import { cleanupTabs } from "./cleanup.ts";
 import { registerable, syncToolVisibility } from "./register.ts";
 import { reloadState, sessionKeyOf } from "./session.ts";
@@ -36,8 +36,8 @@ export function createExtension(
 	});
 	// 本会话的自动化 target：navigate 与 tab.new 成功后写，/chrome status 读。
 	const target = createTargetHolder();
-	const outcome: Outcome = {};
-	const refs = createRefs();
+	const browser =
+		mode === "browser" ? createBrowser({ bridge, config, target }) : undefined;
 	const chrome = createChromeCommand({
 		policy,
 		bridge,
@@ -47,7 +47,7 @@ export function createExtension(
 	let active: string | undefined;
 	let access = new AbortController();
 	const toolNames: string[] = [];
-	if (mode === "legacy") {
+	if (!browser) {
 		const executors = createExecutors({ bridge, config, target });
 		for (const tool of buildSurface(config.tools, config.guidance)) {
 			toolNames.push(tool.name);
@@ -57,7 +57,7 @@ export function createExtension(
 			});
 		}
 	} else {
-		const tool = browserTool(config.tools);
+		const tool = browser.definition;
 		toolNames.push(tool.name);
 		pi.registerTool<typeof tool.parameters>({
 			...tool,
@@ -73,19 +73,10 @@ export function createExtension(
 						message: "inactive browser session",
 						hint: "",
 					});
-				return runBrowser(
-					{
-						bridge,
-						config,
-						target,
-						outcome,
-						refs,
-						sessionKey,
-						signal: signal
-							? AbortSignal.any([signal, access.signal])
-							: access.signal,
-					},
+				return browser.execute(
 					params,
+					sessionKey,
+					signal ? AbortSignal.any([signal, access.signal]) : access.signal,
 				);
 			},
 		});
@@ -132,7 +123,7 @@ export function createExtension(
 		policy.authorize(restored?.authorized ?? config.policy.authorizeOnStart);
 		if (restored?.targetId !== undefined) target.set(restored.targetId);
 		else target.clear();
-		outcome.unconfirmed = undefined;
+		browser?.startSession();
 		sync(ctx);
 		// 先起桥，给扩展留出第一次轮询的时间；授权与首个工具调用不再和它抢跑。
 		await bridge.start();

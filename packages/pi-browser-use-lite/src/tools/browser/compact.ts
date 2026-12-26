@@ -17,7 +17,7 @@ export function browserTool(tools: ResolvedConfig["tools"]) {
 			"Reads after open/go/click/Enter already let the page settle; add wait only for a slower result.",
 		act.enabled && WAIT_USAGE,
 		see.enabled &&
-			'["read"] controls + excerpt; ["read","label"] matching controls with link URLs, also by table/list row text. ["text"] main content incl. shadow DOM, headings with clickable @ref: use it, not eval, for lists, articles and comments; text filter? offset? limit? (characters) keeps matching lines under their heading. Lazy sections: ["scroll",3000],["text"]. changes, inspect target, console, network filter? sinceAction?, request id. ["network","api",true] lists matching URLs since the last action, with bodies of failed ones. For pending, reread network without repeating the action. Filter: substring or array (any). Omit unused args; no {}.',
+			'["read"] controls + excerpt; ["read","label"] matching controls with link URLs, also by table/list row text. ["text"] main content incl. shadow DOM, headings with clickable @ref: use it, not eval, for lists, articles and comments; text filter? offset? limit? (characters) shows hits with nearby text. Blank lines separate blocks; proximity alone does not prove a match. Lazy sections: ["scroll",3000],["text"]. changes, inspect target, console, network filter? sinceAction?, request id. ["network","api",true] lists matching URLs since the last action, with bodies of failed ones. For pending, reread network without repeating the action. Filter: substring or array (any). Omit unused args; no {}.',
 		see.enabled &&
 			tab.enabled &&
 			'For lookup, filter first: [["open",URL],["text",["term1","term2"]]].',
