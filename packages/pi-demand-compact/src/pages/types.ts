@@ -6,6 +6,10 @@ export type PageEntry = {
 	/** 标题第二个字段：工具调用摘要，例如 bash 的 command。 */
 	readonly tool?: string;
 	readonly exitCode?: number;
+	readonly cancelled?: boolean;
+	readonly truncated?: boolean;
+	readonly fullOutputPath?: string;
+	readonly fullOutputError?: string;
 	/** 超大条目跨文件时的分卷号。 */
 	readonly part?: number;
 	/** 正文改成工具指针时，保留主会话中的首尾定位片段，不落盘。 */

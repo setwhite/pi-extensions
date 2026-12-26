@@ -1,6 +1,6 @@
 import type { HerdrClient } from "pi-herdr-subagents-lite/herdr";
 import type { Envelope } from "pi-herdr-subagents-lite/protocol";
-import { readRunMeta, writeRunMeta } from "pi-herdr-subagents-lite/protocol";
+import { readRunMeta } from "pi-herdr-subagents-lite/protocol";
 import {
 	createRunService,
 	type RunRecord,
@@ -8,7 +8,7 @@ import {
 } from "pi-herdr-subagents-lite/run";
 import { createCliChild } from "./child.ts";
 import { renderStall } from "./envelope.ts";
-import { metaOf } from "./meta-record.ts";
+import { saveRecord } from "./meta-record.ts";
 import type { Runtime } from "./runtime.ts";
 
 export interface Control {
@@ -107,7 +107,7 @@ export function createControl(
 			? {}
 			: { workspaceId: runtime.workspaceId }),
 		onRecordChange: async (record) => {
-			await writeRunMeta(record.runDir, metaOf(record, runtime.now()));
+			if (!(await saveRecord(record, runtime.now()))) return takeover();
 			if (record.status === "running") {
 				runningWrites += 1;
 				checkDelivered();

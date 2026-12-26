@@ -102,4 +102,61 @@ describe("project", () => {
 			thoughtSignature: "sig-xyz",
 		});
 	});
+
+	it("keeps bash exit, cancel, truncation and full-output metadata", () => {
+		const bash = {
+			role: "bashExecution",
+			command: "pnpm test",
+			output: "last line",
+			truncated: true,
+			exitCode: 2,
+			fullOutputPath: "/tmp/full.log",
+			fullOutputError: "partial tail only",
+			timestamp: 1,
+		} as unknown as AgentMessage;
+		const src = {
+			id: "b1",
+			type: "message",
+			message: bash,
+			timestamp: 1,
+		} as unknown as SessionEntry;
+		const view = project([src], {
+			entries: [{ sourceEntry: src, messages: [bash] }],
+		} as unknown as SessionProjection);
+		const item = view.entries[0];
+		expect(item).toMatchObject({
+			command: "pnpm test",
+			rawIndex: 0,
+		});
+		expect(item?.exitCode).toBe(2);
+		expect(item?.truncated).toBe(true);
+		expect(item?.fullOutputPath).toBe("/tmp/full.log");
+		expect(item?.text).toContain("Command exited with code 2");
+		expect(item?.text).toContain(
+			"Output truncated. Full output: /tmp/full.log",
+		);
+		expect(item?.text).toContain("partial tail only");
+		expect(item?.text).toContain("last line");
+	});
+
+	it("keeps cancelled bash commands marked in page text", () => {
+		const bash = {
+			role: "bashExecution",
+			command: "sleep 99",
+			output: "",
+			cancelled: true,
+			timestamp: 1,
+		} as unknown as AgentMessage;
+		const src = {
+			id: "b2",
+			type: "message",
+			message: bash,
+			timestamp: 1,
+		} as unknown as SessionEntry;
+		const view = project([src], {
+			entries: [{ sourceEntry: src, messages: [bash] }],
+		} as unknown as SessionProjection);
+		expect(view.entries[0]?.cancelled).toBe(true);
+		expect(view.entries[0]?.text).toContain("(command cancelled)");
+	});
 });

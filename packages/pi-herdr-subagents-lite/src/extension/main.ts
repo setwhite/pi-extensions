@@ -38,7 +38,7 @@ export function registerMain(
 	const notifications = createNotificationWindow(config.aggregateWindowMs);
 	// 只投这个会话的条目。
 	let sessionId = "";
-	let report: (message: string) => void;
+	let report: (message: string) => void = () => undefined;
 
 	const delivery = createDelivery({
 		pi,

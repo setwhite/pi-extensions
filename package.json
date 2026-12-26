@@ -9,7 +9,9 @@
 	"scripts": {
 		"lint": "pnpm -r --no-bail lint",
 		"check:imports": "pnpm -r --no-bail check:imports",
-		"check:docs": "node scripts/check-docs.mjs",
+		"check:docs": "node --test scripts/doc-contracts.test.mjs && node scripts/check-docs.mjs",
+		"docs:sync": "node scripts/check-docs.mjs --sync",
+		"changelog:trim": "node scripts/check-docs.mjs --trim",
 		"typecheck": "pnpm -r --no-bail typecheck",
 		"test": "pnpm -r --no-bail --workspace-concurrency=1 test",
 		"test:e2e": "pnpm --filter pi-demand-compact --filter pi-ask-question-lite --filter pi-todo-lite --filter pi-web-search-lite --filter pi-herdr-subagents-lite --workspace-concurrency=1 --no-bail run test:e2e",

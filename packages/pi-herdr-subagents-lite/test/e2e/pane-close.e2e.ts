@@ -14,7 +14,7 @@ describe("live: pane-close", () => {
 			id,
 			cwd: env.project,
 			objective:
-				"Run the bash command 'sleep 30'. Wait for it to finish, then reply with exactly: done.",
+				"只读核对当前目录下的 Pi 上游 CHANGELOG.md。我们准备从 1.8 升到 1.12，逐个版本梳理可能影响 Windows 上扩展加载、工具调用、会话恢复的变化，给出版本、证据行号和建议验证步骤，不要改文件。",
 		});
 
 		await waitFor(

@@ -7,6 +7,7 @@ import { append, hostOf, setup } from "./host.ts";
 import {
 	answer,
 	appendSettledCompaction,
+	endTurn,
 	finishPrewarm,
 	prewarmEntries,
 	settleCompaction,
@@ -199,46 +200,138 @@ describe("compaction decisions", () => {
 		const stream = vi.fn(() => answer("p001 x"));
 		createWiring({ configPath, prewarm: { stream } })(host.api);
 
-		for (let turn = 0; turn < 2; turn += 1) {
-			expect(
-				await host.fire("agent_before_settle", { outcome: "completed" }),
-			).toEqual([undefined]);
-		}
-		expect(stream).toHaveBeenCalledTimes(1);
+		for (let turn = 0; turn < 2; turn += 1)
+			expect(await endTurn(host)).toEqual([undefined]);
+		expect(stream).not.toHaveBeenCalled();
 		expect(existsSync(pagesDir)).toBe(false);
 		expect(host.notifications).toContainEqual({
 			type: "warning",
-			message: expect.stringContaining(
-				"compacted history would still reach the watermark",
-			),
+			message: expect.stringContaining("fixed context reaches the watermark"),
 		});
 	});
 
-	it("takes over manual compaction below the watermark with a fresh request", async () => {
-		const { manager, host, configPath } = await setup({
-			tokens: 100,
+	it.each(["manual", "threshold"])(
+		"never requests a summary from the %s hook without a prewarm",
+		async (reason) => {
+			const stream = vi.fn(() => answer("p001 unexpected"));
+			const { manager, host, configPath } = await setup({
+				tokens: reason === "manual" ? 100 : 1500,
+				stream,
+			});
+			prewarmEntries(manager);
+			createWiring({ configPath })(host.api);
+			const result = await host.fire("session_before_compact", {
+				reason,
+				preparation: { tokensBefore: host.usage.tokens },
+				signal: new AbortController().signal,
+			});
+			expect(stream).not.toHaveBeenCalled();
+			expect(result).toEqual([{ cancel: true }]);
+		},
+	);
+
+	it("never launches from settle alone even above the watermark", async () => {
+		const stream = vi.fn(() => answer("p001 unexpected"));
+		const { manager, host, configPath } = await setup({ tokens: 1500, stream });
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		expect(
+			await host.fire("agent_before_settle", { outcome: "completed" }),
+		).toEqual([undefined]);
+		expect(stream).not.toHaveBeenCalled();
+	});
+
+	it("context edits invalidate the result without granting another request", async () => {
+		const stream = vi.fn(() => answer("p001 obsolete"));
+		const { manager, host, configPath, pagesDir } = await setup({
+			hotZone: 300,
+			stream,
 		});
-		append(manager, [
-			{ kind: "user", tokens: 10 },
-			{ kind: "assistant", tokens: 10 },
-			{ kind: "user", tokens: 10 },
-			{ kind: "assistant", tokens: 10 },
+		const ids = append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 0, toolCall: "id" },
+			{ kind: "tool", tokens: 300, toolCallId: "id" },
+			{ kind: "assistant", tokens: 100 },
 		]);
-		const stream = vi.fn(() => answer("p001 manual"));
-		createWiring({ configPath, prewarm: { stream } })(host.api);
-
-		const [result] = (await host.fire("session_before_compact", {
-			reason: "manual",
-			preparation: { tokensBefore: 100 },
-			signal: new AbortController().signal,
-		})) as [{ cancel?: boolean; compaction?: Record<string, unknown> }];
-
-		expect(stream).toHaveBeenCalledTimes(1);
-		expect(result?.cancel).toBeUndefined();
-		expect(result?.compaction).toMatchObject({
-			firstKeptEntryId: null,
-			details: { kind: "pi-demand-compact" },
+		createWiring({ configPath })(host.api);
+		await finishPrewarm(host);
+		manager.appendContextEdit(ids[2] ?? "", {
+			content: [{ type: "text", text: "changed" }],
 		});
+		host.usage.tokens = 900;
+		await endTurn(host);
+		host.usage.tokens = 1500;
+		expect(await endTurn(host)).toEqual([undefined]);
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(existsSync(pagesDir)).toBe(false);
+	});
+
+	it("uses the ready artifact for manual compaction below the watermark without another request", async () => {
+		const stream = vi.fn(() => answer("p001 ready"));
+		const { host, manager, configPath } = await setup({
+			tokens: 900,
+			hotZone: 300,
+			stream,
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await finishPrewarm(host);
+		const [manual] = await host.fire("session_before_compact", {
+			reason: "manual",
+			preparation: { tokensBefore: 900 },
+			signal: new AbortController().signal,
+		});
+		expect(manual).toMatchObject({
+			compaction: {
+				summary: expect.stringContaining("ready"),
+				details: { kind: "pi-demand-compact" },
+			},
+		});
+		expect(stream).toHaveBeenCalledTimes(1);
+	});
+
+	it("never prewarms when automatic takeover is off", async () => {
+		const stream = vi.fn(() => answer("p001 unwanted"));
+		const { host, manager, configPath } = await setup({
+			tokens: 900,
+			hotZone: 300,
+			stream,
+			compaction: { takeoverAuto: false },
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await endTurn(host);
+		host.usage.tokens = 1400;
+		expect(await endTurn(host)).toEqual([undefined]);
+		expect(stream).not.toHaveBeenCalled();
+	});
+
+	it("avoids rebuilding long projections between prewarm and commit", async () => {
+		const stream = vi.fn(() => answer("p001 ready"));
+		const { host, manager, configPath } = await setup({
+			tokens: 900,
+			hotZone: 300,
+			stream,
+		});
+		prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
+		await finishPrewarm(host);
+		const build = vi.spyOn(manager, "buildSessionProjection");
+		try {
+			append(manager, [
+				{ kind: "user", tokens: 10 },
+				{ kind: "assistant", tokens: 10 },
+			]);
+			await endTurn(host);
+			await host.fire("agent_before_settle", { outcome: "completed" });
+			expect(build).not.toHaveBeenCalled();
+			host.usage.tokens = 1100;
+			await settleCompaction(host);
+			expect(build).not.toHaveBeenCalled();
+			expect(stream).toHaveBeenCalledTimes(1);
+		} finally {
+			build.mockRestore();
+		}
 	});
 
 	it("inherits the previous summary and pages across cycles", async () => {

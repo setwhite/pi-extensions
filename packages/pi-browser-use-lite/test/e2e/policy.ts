@@ -1,5 +1,6 @@
 import type { ResolvedConfig } from "../../src/config/index.ts";
 import { plan } from "../../src/tools/browser/steps.ts";
+import { allowedPage, type PublicTask } from "./public.ts";
 
 // Real lookups took 5 to 18 calls. Running out counts as a failure.
 export const MAX_CALLS = 18;
@@ -10,12 +11,35 @@ export const TASK_TIMEOUT_MS = 180_000;
 export function denial(
 	name: string,
 	input: unknown,
-	url: string,
+	url: string | PublicTask,
 	tools: ResolvedConfig["tools"],
 ): string | undefined {
 	if (name !== "browser") return "Only browser is available";
 	try {
-		for (const step of plan(input, tools)) {
+		for (const [i, step] of plan(input, tools).entries()) {
+			if (typeof url !== "string") {
+				switch (step.op) {
+					case "open":
+					case "go":
+						if (i || !allowedPage(url, step.value))
+							return "Start a batch with one public task page URL only. No API or download URLs.";
+						break;
+					case "click":
+						if (i || !url.links.includes(step.value))
+							return "Only PyPI file list and wheel details tabs by name. Otherwise use go with the public page URL.";
+						break;
+					case "wait":
+						if (step.kind === "expression") return "No scripts on public sites";
+						break;
+					case "read":
+					case "text":
+					case "scroll":
+						break;
+					default:
+						return "Public pages are read-only: open, go, read, text, scroll, wait.";
+				}
+				continue;
+			}
 			switch (step.op) {
 				case "open":
 				case "go":

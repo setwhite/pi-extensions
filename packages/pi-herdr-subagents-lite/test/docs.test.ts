@@ -13,8 +13,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { createRequestInputTool } from "../src/child/tool.ts";
 import type { Config } from "../src/config/index.ts";
 import { CONFIG_KEYS, loadConfig } from "../src/config/index.ts";
+import { toolText } from "../src/tool/text.ts";
 
 // Windows 检出默认 core.autocrlf=true，文件到手是 CRLF —— 解析前先归一
 const read = (name: string): string =>
@@ -80,7 +82,18 @@ describe("配置文档与默认值对账", () => {
 			const pkgDir = join(dir, "pi-herdr-subagents-lite");
 			mkdirSync(pkgDir, { recursive: true });
 			writeFileSync(join(pkgDir, "config.json"), JSON.stringify(ZH), "utf-8");
-			expect(loadConfig(dir).guidance).toEqual(ZH.guidance);
+			const parsed = loadConfig(dir);
+			expect(parsed.guidance).toEqual(ZH.guidance);
+			expect(toolText(parsed)).toEqual(toolText(DEFAULTS));
+			const face = (config: Config) => {
+				const { description, promptSnippet, promptGuidelines } =
+					createRequestInputTool({
+						runDir: dir,
+						guidance: config.guidance.request_input,
+					});
+				return { description, promptSnippet, promptGuidelines };
+			};
+			expect(face(parsed)).toEqual(face(DEFAULTS));
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

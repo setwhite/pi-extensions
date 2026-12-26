@@ -9,7 +9,6 @@ import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { Bridge } from "../../src/bridge/index.ts";
 import { INSTALL_STEPS } from "../../src/commands/index.ts";
 import { HOST_VERSION, loadConfig } from "../../src/config/index.ts";
 import {
@@ -19,6 +18,7 @@ import {
 } from "../../src/tools/exec/index.ts";
 import type { ToolResult } from "../../src/tools/result.ts";
 import { listenFetchable } from "../helpers/listen.ts";
+import { VivaldiBridge } from "../helpers/vivaldi.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/", import.meta.url));
 const SESSION = "e2e-smoke";
@@ -33,7 +33,7 @@ const TYPES = new Map([
 
 let server: Server;
 let origin: string;
-let bridge: Bridge;
+let bridge: VivaldiBridge;
 let executors: Executors;
 let extensionReady: Promise<void> | undefined;
 
@@ -64,7 +64,10 @@ beforeAll(async () => {
 	origin = `http://127.0.0.1:${port}`;
 
 	const config = loadConfig(getAgentDir());
-	bridge = new Bridge({ port: config.bridge.port, hostVersion: HOST_VERSION });
+	bridge = new VivaldiBridge({
+		port: config.bridge.port,
+		hostVersion: HOST_VERSION,
+	});
 	await bridge.start();
 	let target: number | undefined;
 	const sessionTarget: SessionTarget = {
@@ -339,12 +342,12 @@ function ready(): Promise<void> {
 	return extensionReady;
 }
 
-async function requireExtension(bridge: Bridge): Promise<void> {
+async function requireExtension(bridge: VivaldiBridge): Promise<void> {
 	const deadline = Date.now() + CONNECT_TIMEOUT_MS;
 	for (;;) {
 		const status = await bridge.describe();
-		// 认身份只认 extensionVersion，理由见 docs/ARCHITECTURE.md §3。
-		if (status.connected && status.extensionVersion !== undefined) return;
+		if (status.connected && status.extensionVersion === HOST_VERSION)
+			return bridge.verify();
 		if (Date.now() >= deadline)
 			throw new Error(
 				`extension_missing: the browser extension is not connected\n${INSTALL_STEPS}`,

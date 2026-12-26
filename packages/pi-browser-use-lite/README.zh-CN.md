@@ -1,8 +1,14 @@
 # pi-browser-use-lite
 
+用一个 `browser` 工具驱动本机 Chromium 浏览器。打开页面、操作和读取结果可以一次完成。
+
 [English](README.md) | 简体中文
 
-用一个 `browser` 工具驱动本机 Chromium 浏览器。打开页面、操作和读取结果可以一次完成。
+<!-- generated:docs -->
+[安装与授权](#安装与授权) · [一次调用完成多步](#一次调用完成多步) · [配置](#配置) · [文档](#文档) · [开发](#开发)
+
+源码: [src/index.ts](src/index.ts) · [测试](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-browser-use-lite check`
+<!-- /generated:docs -->
 
 需要 Node `>= 22.19` 和 Chromium 浏览器。
 
@@ -101,14 +107,16 @@ browser({ steps: [
 
 ## 开发
 
-测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
+测试命令与前置条件统一由[仓库根 README](../../README.zh-CN.md#开发)维护。
 
 ### 手动测试
 
-两组测试都连接已打开的 Vivaldi，不启动浏览器，也不进 CI。先重新加载配套扩展，保持一个 Pi 会话打开，用 `/chrome status` 确认已连接。测试期间不要操作临时窗口。
+真机测试目前仅支持 Windows，使用已打开的 Vivaldi。重新加载本仓库的配套扩展，只留一个浏览器轮询桥。保持 Pi 会话打开，用 `/chrome status` 检查版本。测试期间不要碰临时窗口。Edge、身份不明或中途换了扩展实例时，测试命令不会操作页面。
 
-- `pnpm test:smoke`：7 项固定步骤，不调用模型。
-- `pnpm test:e2e`：**消耗真实模型额度**，模型设置见[真实模型测试](../../README.zh-CN.md#真实模型测试)。同时核对答案和服务端事件。任务取自真实需求，例如找自己的专栏、看视频评论区、在邮箱里找优惠码。页面是本地仿真的重型站点，任务名见 [site.ts](test/e2e/site.ts)。用 `pnpm test:e2e mail order` 只跑指定任务。默认 4 个任务并行，用 `--jobs` 调整；比较版本时加 `--repeat 3`。每项模型和工具执行限时 180 秒，最多 19 次模型响应、18 次工具调用。报告和 `summary.json` 写入仓库根目录的 `.tmp/browser-e2e-*/`。在 Agent 里运行时放到后台再轮询：单次调用阻塞超过 5 分钟，提示词缓存可能过期。
+- `pnpm test:smoke` 和 `pnpm exec node test/browser/compare.mjs` 在本机页面测试，不用模型。
+- `pnpm test:e2e` 用[真实模型](../../README.zh-CN.md#真实模型测试)操作[本地仿真站点](test/e2e/site.ts)，核对回答和实际发生的操作。可指定任务，如 `pnpm test:e2e mail order`。
+- `pnpm test:e2e --public` 默认串行访问[公开网站](test/e2e/public.ts)，例如用 `--public bili` 单跑 B 站。核对页面证据、独立数据源和回答。不登录、不下载、不绕过验证。用独立的未登录 Vivaldi 配置，页面内容会发给模型服务商。
+- 模型测试消耗额度。每项模型和工具执行限时 180 秒，最多 19 次模型响应、18 次工具调用。用 `--jobs` 控制并发，`--repeat` 控制轮数。仓库根目录 `.tmp/browser-e2e-*/` 保存提示、回答、工具轨迹和用量，分享前先脱敏。
 
 ## 致谢
 

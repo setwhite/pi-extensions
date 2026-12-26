@@ -1,7 +1,6 @@
-import {
-	convertToLlm,
-	type ExtensionContext,
-	type TurnEndEvent,
+import type {
+	ExtensionContext,
+	TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import { triggerCutIndex } from "../plan/index.ts";
 import {
@@ -30,7 +29,7 @@ export type Coverage =
 	| { kind: "none" | "aborted" };
 
 export function resetPrewarm(state: State): void {
-	state.attempt = undefined;
+	state.attemptedCycle = undefined;
 	discardPrewarm(state);
 }
 
@@ -47,24 +46,8 @@ export function closeAuto(
 ): void {
 	if (state.closed) return;
 	state.closed = true;
-	state.attempt = undefined;
 	discardPrewarm(state);
 	notifyWarning(ctx, text, config);
-}
-
-function ensureController(
-	state: State,
-	ctx: ExtensionContext,
-	options: WiringOptions,
-): PrewarmController {
-	state.controller ??= new PrewarmController({
-		...options.prewarm,
-		stream:
-			options.prewarm?.stream ??
-			((model, context, streamOptions) =>
-				ctx.modelRegistry.streamSimple(model, context, streamOptions)),
-	});
-	return state.controller;
 }
 
 function jobLabel(job: PrewarmJob): string {
@@ -77,51 +60,51 @@ function jobLabel(job: PrewarmJob): string {
 export async function triggerPrewarm(
 	state: State,
 	ctx: ExtensionContext,
-	_event: TurnEndEvent,
+	event: TurnEndEvent,
 	options: WiringOptions,
 	current: Snapshot,
 ): Promise<void> {
-	if (state.closed || !current.key || !current.cycle) return;
+	const { key, cycle, entries, config } = current;
 	if (
-		state.attempt?.cycle === current.cycle &&
-		state.attempt.key === current.key
+		state.closed ||
+		!key ||
+		!cycle ||
+		!ctx.model ||
+		state.attemptedCycle === cycle
 	)
 		return;
-	await launch(state, ctx, options, current, true, _event.context.llmMessages);
-}
-
-async function launch(
-	state: State,
-	ctx: ExtensionContext,
-	options: WiringOptions,
-	current: Snapshot,
-	closeOnFailure: boolean,
-	messages?: PrewarmJob["messages"],
-	recordAttempt = true,
-): Promise<boolean> {
-	const { key, cycle, entries, config } = current;
-	const model = ctx.model;
-	if (!key || !cycle || !model) return false;
+	// Reserve before async preparation. An edit invalidates the result, not the budget.
+	discardPrewarm(state);
+	state.attemptedCycle = cycle;
+	const controller = new PrewarmController({
+		...options.prewarm,
+		stream:
+			options.prewarm?.stream ??
+			((model, context, streamOptions) =>
+				ctx.modelRegistry.streamSimple(model, context, streamOptions)),
+	});
+	state.controller = controller;
 	const cutIndex = triggerCutIndex(
 		entries,
 		config,
 		current.contextWindow,
 		current.history,
 	);
-	const job = await prepareJob(current, ctx, options, cutIndex, messages);
-	if (!job) return false;
-	const controller = ensureController(state, ctx, options);
-	if (recordAttempt) state.attempt = { cycle, key, cutIndex: job.cutIndex };
+	const job = await prepareJob(
+		current,
+		ctx,
+		options,
+		cutIndex,
+		event.context.llmMessages,
+	);
+	if (state.controller !== controller) return;
+	if (!job || ctx.signal?.aborted) {
+		// No request left the process. A later complete turn may supply the first safe cut.
+		resetPrewarm(state);
+		return;
+	}
 	notifyProgress(ctx, `Preparing ${jobLabel(job)}…`, config);
-	const promise = controller.start(job, {
-		onRetry: (retry) =>
-			notifyProgress(
-				ctx,
-				`Retry ${retry.attempt}/${retry.retries} in ${retry.delayMs / 1000}s: ${retry.reason}`,
-				config,
-			),
-	});
-	void promise.then((result) => {
+	void controller.start(job).then((result) => {
 		if (state.controller !== controller) return;
 		if (result.kind === "ready") {
 			notifyProgress(
@@ -129,16 +112,15 @@ async function launch(
 				`${pageCount(result.artifact.commit.pages.length)} ready`,
 				config,
 			);
-		} else if (result.kind === "failed" && closeOnFailure) {
+		} else if (result.kind === "failed") {
 			closeAuto(
 				state,
 				ctx,
 				config,
-				`auto compaction disabled for this session (retries exhausted: ${result.message})`,
+				`auto compaction disabled for this session (${result.message})`,
 			);
 		}
 	});
-	return true;
 }
 
 async function prepareJob(
@@ -146,7 +128,7 @@ async function prepareJob(
 	ctx: ExtensionContext,
 	options: WiringOptions,
 	cutIndex: number,
-	source?: PrewarmJob["messages"],
+	messages: PrewarmJob["messages"],
 ): Promise<PrewarmJob | undefined> {
 	const { key, cycle, branch, config } = current;
 	const model = ctx.model;
@@ -154,9 +136,6 @@ async function prepareJob(
 	try {
 		const cold = uncoveredEntries(current, cutIndex);
 		if (!cold.length) return;
-		const messages = source?.length
-			? source
-			: (convertToLlm(current.messages) as PrewarmJob["messages"]);
 		if (!messages.length) return;
 		cold.sort((a, b) => a.rawIndex - b.rawIndex);
 		const target = pageTarget(config, ctx, options);
@@ -196,64 +175,19 @@ function isEscape(data: string): boolean {
 
 export { isEscape };
 
-/** 到水位线时等待同一轮压缩结束。Esc 会中止并关闭本会话自动压缩。 */
-export async function waitForCompaction(
-	state: State,
+export interface EscapeGuard {
+	/** 宿主要求取消或用户按 Esc 时触发。 */
+	signal: AbortSignal;
+	/** 仅记录 Esc 是否触发，用于区分取消来源。 */
+	esc: AbortSignal;
+	dispose(): void;
+}
+
+/** Esc 监听跨等待和落盘两个阶段常驻，调用方结束操作后再释放。 */
+export function guardEscape(
 	ctx: ExtensionContext,
-	options: WiringOptions,
-	current: Snapshot,
 	signal: AbortSignal | undefined,
-	{
-		manual = false,
-		messages,
-	}: { manual?: boolean; messages?: PrewarmJob["messages"] } = {},
-): Promise<Coverage> {
-	const { key, cycle, config } = current;
-	if (!key || !cycle) return { kind: "none" };
-	if (!manual && state.closed) return { kind: "none" };
-
-	const controller = ensureController(state, ctx, options);
-	let active = controller;
-	const matching = state.attempt?.cycle === cycle && state.attempt.key === key;
-	if (!matching) {
-		if (manual) {
-			const ready = controller.readyFor(key);
-			if (ready) return { kind: "ready", artifact: ready };
-			if (!controller.hasInflight(key)) {
-				discardPrewarm(state);
-				active = ensureController(state, ctx, options);
-				if (
-					!(await launch(
-						state,
-						ctx,
-						options,
-						current,
-						!manual,
-						messages,
-						!manual,
-					))
-				)
-					return { kind: "none" };
-			}
-		} else {
-			if (state.attempt && state.attempt.cycle === cycle)
-				return { kind: "none" };
-			if (!(await launch(state, ctx, options, current, true, messages)))
-				return { kind: "none" };
-		}
-	} else if (manual && !controller.hasInflight(key)) {
-		const ready = controller.readyFor(key);
-		if (ready) return { kind: "ready", artifact: ready };
-		discardPrewarm(state);
-		active = ensureController(state, ctx, options);
-		if (!(await launch(state, ctx, options, current, false, messages, false)))
-			return { kind: "none" };
-	}
-	const currentKey = key;
-	if (active.hasInflight(currentKey)) {
-		notifyProgress(ctx, "Waiting for compaction… · Esc to cancel", config);
-	}
-
+): EscapeGuard {
 	const esc = new AbortController();
 	const unsubscribe =
 		ctx.mode === "tui" && typeof ctx.ui.onTerminalInput === "function"
@@ -262,18 +196,33 @@ export async function waitForCompaction(
 					return undefined;
 				})
 			: undefined;
-	const combined = signal ? AbortSignal.any([signal, esc.signal]) : esc.signal;
-	let result: PrewarmWait;
-	try {
-		result = await active.wait(currentKey, combined);
-	} finally {
-		unsubscribe?.();
-	}
-	if (result.kind === "ready")
-		return { kind: "ready", artifact: result.artifact };
+	return {
+		signal: signal ? AbortSignal.any([signal, esc.signal]) : esc.signal,
+		esc: esc.signal,
+		dispose: () => unsubscribe?.(),
+	};
+}
+
+/** 到水位线时等待同一轮压缩结束。Esc 会中止并关闭本会话自动压缩。 */
+export async function waitForCompaction(
+	state: State,
+	ctx: ExtensionContext,
+	current: Snapshot,
+	guard: EscapeGuard,
+): Promise<Coverage> {
+	const { key, config } = current;
+	const active = state.controller;
+	if (!key || !active || state.closed) return { kind: "none" };
+	const ready = active.readyFor(key);
+	if (ready) return { kind: "ready", artifact: ready };
+	if (!active.hasInflight(key)) return { kind: "none" };
+	notifyProgress(ctx, "Waiting for compaction… · Esc to cancel", config);
+	const result: PrewarmWait = await active.wait(key, guard.signal);
+	if (state.controller !== active) return { kind: "aborted" };
+	if (result.kind === "ready") return result;
 	if (result.kind === "aborted") {
 		active.abortAll();
-		if (esc.signal.aborted && !manual) {
+		if (guard.esc.aborted) {
 			closeAuto(
 				state,
 				ctx,
@@ -283,19 +232,6 @@ export async function waitForCompaction(
 		}
 		return { kind: "aborted" };
 	}
-	if (result.kind === "none") return { kind: "none" };
-	// failed：后台失败已在结果回调里关闭会话；手动失败只提示这一次。
-	if (!manual) {
-		if (!state.closed)
-			closeAuto(
-				state,
-				ctx,
-				config,
-				`auto compaction disabled for this session (retries exhausted: ${result.message})`,
-			);
-	} else {
-		notifyWarning(ctx, `manual compaction failed: ${result.message}`, config);
-	}
-	active.abortAll();
+
 	return { kind: "none" };
 }

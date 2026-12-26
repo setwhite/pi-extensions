@@ -4,11 +4,10 @@ import {
 	renderToolList,
 	withTailInstruction,
 } from "../directory/index.ts";
-import { buildArchive, InvalidOutputError } from "./archive.ts";
+import { buildArchive } from "./archive.ts";
 import { isAbort, messageOf, streamDirectory, textOf } from "./attempt.ts";
 import { pageBounds } from "./evidence.ts";
 import type {
-	PrewarmHooks,
 	PrewarmJob,
 	PrewarmOptions,
 	PrewarmOutcome,
@@ -25,27 +24,6 @@ type BranchState = { readonly key: string } & (
 	| { readonly pending: Pending; readonly result?: never }
 	| { readonly pending?: never; readonly result: PrewarmOutcome }
 );
-
-const RETRIES = 3;
-const BACKOFF_MS = [1_000, 2_000, 4_000] as const;
-
-function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise((resolve, reject) => {
-		if (signal.aborted) {
-			reject(abortError());
-			return;
-		}
-		const timer = setTimeout(() => {
-			signal.removeEventListener("abort", onAbort);
-			resolve();
-		}, ms);
-		const onAbort = (): void => {
-			clearTimeout(timer);
-			reject(abortError());
-		};
-		signal.addEventListener("abort", onAbort, { once: true });
-	});
-}
 
 function abortError(): Error {
 	const error = new Error("compaction aborted");
@@ -83,15 +61,21 @@ export class PrewarmController {
 		return this.current?.key === key ? this.current : undefined;
 	}
 
-	/** 同一快照只跑一轮压缩：失败按配置重试，结果保留到会话或周期切换。 */
-	start(job: PrewarmJob, hooks: PrewarmHooks = {}): Promise<PrewarmOutcome> {
+	/** 同一快照只跑一轮压缩：失败不重试，结果保留到会话或周期切换。 */
+	start(job: PrewarmJob): Promise<PrewarmOutcome> {
 		const { key } = job;
 		const previous = this.forKey(key);
 		if (previous?.pending) return previous.pending.promise;
 		if (previous) return Promise.resolve(previous.result);
 		this.abortAll();
 		const controller = new AbortController();
-		const promise = this.execute(job, controller.signal, hooks);
+		const promise = this.execute(job, controller.signal).then(
+			(result): PrewarmOutcome => {
+				if (controller.signal.aborted) return { kind: "aborted" };
+				this.current = { key, result };
+				return result;
+			},
+		);
 		this.current = {
 			key,
 			pending: { controller, promise },
@@ -143,54 +127,8 @@ export class PrewarmController {
 
 	private async execute(
 		job: PrewarmJob,
-		signal: AbortSignal,
-		hooks: PrewarmHooks,
-	): Promise<PrewarmOutcome> {
-		let correction: string | undefined;
-		let result: PrewarmOutcome;
-		for (let attempt = 0; ; attempt += 1) {
-			const outcome = await this.attempt(job, signal, correction);
-			if (outcome.kind === "ready" || outcome.kind === "aborted") {
-				result = outcome;
-				break;
-			}
-			if ("correction" in outcome && outcome.correction !== undefined)
-				correction = outcome.correction;
-			if (attempt >= RETRIES) {
-				result = { kind: "failed", message: outcome.message };
-				break;
-			}
-			const delayMs =
-				BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 1_000;
-			hooks.onRetry?.({
-				attempt: attempt + 1,
-				retries: RETRIES,
-				delayMs,
-				reason: outcome.message,
-			});
-			try {
-				await (this.options.sleep ?? defaultSleep)(delayMs, signal);
-			} catch {
-				result = { kind: "aborted" };
-				break;
-			}
-			if (signal.aborted) {
-				result = { kind: "aborted" };
-				break;
-			}
-		}
-		if (signal.aborted) return { kind: "aborted" };
-		this.current = { key: job.key, result };
-		return result;
-	}
-
-	private async attempt(
-		job: PrewarmJob,
 		outer: AbortSignal,
-		correction: string | undefined,
-	): Promise<
-		PrewarmOutcome | { kind: "failed"; message: string; correction?: string }
-	> {
+	): Promise<PrewarmOutcome> {
 		const controller = new AbortController();
 		const onOuterAbort = (): void => controller.abort();
 		outer.addEventListener("abort", onOuterAbort, { once: true });
@@ -205,7 +143,7 @@ export class PrewarmController {
 				streamDirectory(
 					this.options.stream,
 					job,
-					this.messages(job, correction),
+					this.messages(job),
 					controller.signal,
 				),
 				controller.signal,
@@ -222,13 +160,6 @@ export class PrewarmController {
 			if (timedOut) {
 				return { kind: "failed", message: `timed out after ${timeoutMs}ms` };
 			}
-			if (error instanceof InvalidOutputError) {
-				return {
-					kind: "failed",
-					message: error.message,
-					correction: error.correction,
-				};
-			}
 			if (isAbort(error)) return { kind: "failed", message: "request aborted" };
 			return { kind: "failed", message: messageOf(error) };
 		} finally {
@@ -237,7 +168,7 @@ export class PrewarmController {
 		}
 	}
 
-	private messages(job: PrewarmJob, correction: string | undefined) {
+	private messages(job: PrewarmJob) {
 		const tools = job.tools ?? [];
 		const { maxAnchorChars, maxPointerChars, memoryTokens } = job.config.index;
 		const requested = job.pages.map(({ entry, page }) => ({
@@ -254,7 +185,6 @@ export class PrewarmController {
 					tools.map((item) => item.listEntry),
 					maxAnchorChars,
 				),
-				correction,
 			},
 		);
 		return withTailInstruction(

@@ -10,7 +10,16 @@ export async function streamDirectory(
 	const assistant = await stream(
 		job.model,
 		{ messages },
-		{ sessionId: job.sessionId, signal, maxRetries: 0 },
+		{
+			sessionId: job.sessionId,
+			// An alternate ending may share the prefix, never the live thread.
+			disableContinuation: true,
+			// Pi 1.12's Codex adapter keys its socket by sessionId and does not
+			// honor disableContinuation. Leave that socket free for the next turn.
+			...(job.model.api === "openai-codex-responses" && { transport: "sse" }),
+			signal,
+			maxRetries: 0,
+		},
 	).result();
 	if (assistant.stopReason === "aborted" || signal.aborted) throw abortError();
 	if (assistant.stopReason === "length")

@@ -15,14 +15,24 @@ export async function commitArtifact(
 	state: State,
 	ctx: ExtensionContext,
 	ready: Ready,
+	signal?: AbortSignal,
 ) {
 	const { artifact, plan, snapshot } = ready;
 	const { directory, commit, usage } = artifact;
+	if (signal?.aborted) return undefined;
 	try {
-		if (commit) await commitPrewarm(commit);
+		if (commit) await commitPrewarm(commit, signal);
+		if (signal?.aborted) {
+			discardPrewarm(state);
+			return undefined;
+		}
 		const details = detailsOf(directory);
 		if (commit && snapshot.config.pages.retentionDays > 0) {
 			await cleanupExpired(ctx, snapshot.config, commit.target, details);
+		}
+		if (signal?.aborted) {
+			discardPrewarm(state);
+			return undefined;
 		}
 		return {
 			summary: ready.summary,
@@ -33,7 +43,7 @@ export async function commitArtifact(
 	} catch (error) {
 		// 可能已写入部分页；不可用同一份产物重试排他写。
 		discardPrewarm(state);
-		notifyWriteFailure(ctx, error);
+		if (!signal?.aborted) notifyWriteFailure(ctx, error);
 		return undefined;
 	}
 }

@@ -127,6 +127,15 @@ function pageEntryOf(
 			? {}
 			: { sourceBounds: textBounds(entry.pageText, maxAnchorChars) }),
 		...(entry.command === undefined ? {} : { tool: entry.command }),
+		...(entry.exitCode === undefined ? {} : { exitCode: entry.exitCode }),
+		...(entry.cancelled ? { cancelled: true } : {}),
+		...(entry.truncated ? { truncated: true } : {}),
+		...(entry.fullOutputPath === undefined
+			? {}
+			: { fullOutputPath: entry.fullOutputPath }),
+		...(entry.fullOutputError === undefined
+			? {}
+			: { fullOutputError: entry.fullOutputError }),
 	};
 }
 

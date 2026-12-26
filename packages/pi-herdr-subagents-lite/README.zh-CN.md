@@ -4,20 +4,13 @@
 
 [English](README.md) | 简体中文
 
+<!-- generated:docs -->
+[安装](#安装) · [快速开始](#快速开始) · [使用](#使用) · [文件与边界](#文件与边界) · [恢复与排错](#恢复与排错) · [配置](#配置) · [文档](#文档) · [开发](#开发)
+
+源码: [src/index.ts](src/index.ts) · [测试](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-herdr-subagents-lite check`
+<!-- /generated:docs -->
+
 ![pi-herdr-subagents-lite：子代理开进自己的 herdr 标签页，任务结果异步送达](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-herdr-subagents-lite/assets/cover.png)
-
-## 目录
-
-- [安装](#安装)
-- [快速开始](#快速开始)
-- [使用](#使用)
-- [文件与边界](#文件与边界)
-- [恢复与排错](#恢复与排错)
-- [配置](#配置)
-- [文档](#文档)
-- [开发](#开发)
-- [致谢](#致谢)
-- [许可证](#许可证)
 
 ## 安装
 
@@ -186,7 +179,7 @@ User packages:
 
 ## 开发
 
-测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
+测试命令与前置条件统一由[仓库根 README](../../README.zh-CN.md#开发)维护。
 
 ## 致谢
 

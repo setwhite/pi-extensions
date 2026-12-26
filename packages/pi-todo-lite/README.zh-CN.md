@@ -4,6 +4,12 @@
 
 [English](README.md) | 简体中文
 
+<!-- generated:docs -->
+[安装](#安装) · [快速开始](#快速开始) · [使用](#使用) · [配置](#配置) · [状态、上下文与安全边界](#状态上下文与安全边界) · [排错](#排错) · [文档](#文档) · [开发](#开发)
+
+源码: [src/index.ts](src/index.ts) · [测试](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-todo-lite check`
+<!-- /generated:docs -->
+
 > 作者提醒：强模型用这个会多出工具调用轮次。在意成本可以不装。
 
 ![pi-todo-lite：角落浮窗里的任务表，旁边是一次正在跑的工具调用](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-todo-lite/assets/cover.png)
@@ -166,7 +172,7 @@ Todo 0/3 · 1 doing
 
 ## 开发
 
-测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
+测试命令与前置条件统一由[仓库根 README](../../README.zh-CN.md#开发)维护。
 
 ## 许可证
 

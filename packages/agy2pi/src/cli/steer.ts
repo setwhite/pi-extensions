@@ -54,6 +54,9 @@ export async function steerCommand(
 		status: isActive(meta.status) ? "interrupting" : meta.status,
 		updatedAt: runtime.now(),
 	});
+	if (next === undefined) {
+		throw new CliError("not_ready", `"${meta.id}" changed concurrently; retry`);
+	}
 	// 内存里仍按 running 交给 Core：真正进入 interrupting 由 armInterrupt 负责。
 	const record: RunRecord = {
 		...recordOf(next),

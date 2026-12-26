@@ -1,4 +1,4 @@
-import { readChildResult } from "pi-herdr-subagents-lite/protocol";
+import { readChildResult, readRunMeta } from "pi-herdr-subagents-lite/protocol";
 import { isActive } from "pi-herdr-subagents-lite/run";
 import { parse, target, type WaitCommand } from "./args.ts";
 import { createControl } from "./control.ts";
@@ -37,11 +37,23 @@ export async function waitCommand(
 			status: "failed",
 			updatedAt: runtime.now(),
 		});
+		if (failed === undefined) {
+			const current = await readRunMeta(meta.runDir);
+			if (current !== undefined && !isActive(current.status)) {
+				const result = await readChildResult(current.runDir);
+				runtime.io.out(renderEnvelope(envelopeOf(current, result, limit)));
+				return 0;
+			}
+			return printSettled(runtime.io, meta.id, meta.runKey, "superseded");
+		}
 		const result = await readChildResult(meta.runDir);
 		runtime.io.out(renderEnvelope(envelopeOf(failed, result, limit)));
 		return 0;
 	}
 	const next = await takeOver(meta, { updatedAt: runtime.now() });
+	if (next === undefined) {
+		return printSettled(runtime.io, meta.id, meta.runKey, "superseded");
+	}
 	const control = createControl(runtime, client, [recordOf(next)]);
 	return printSettled(
 		runtime.io,

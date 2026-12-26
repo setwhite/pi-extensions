@@ -6,16 +6,16 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Bridge } from "../../src/bridge/index.ts";
 import { HOST_VERSION, loadConfig } from "../../src/config/index.ts";
 import { createTargetHolder } from "../../src/extension/target.ts";
 import { browserTool } from "../../src/tools/browser/compact.ts";
 import { runBrowser } from "../../src/tools/browser/run.ts";
 import { createExecutors } from "../../src/tools/exec/index.ts";
 import { buildSurface } from "../../src/tools/index.ts";
+import { VivaldiBridge } from "../helpers/vivaldi.ts";
 
 const config = loadConfig(getAgentDir());
-const bridge = new Bridge({
+const bridge = new VivaldiBridge({
 	port: config.bridge.port,
 	hostVersion: HOST_VERSION,
 });
@@ -69,6 +69,7 @@ try {
 		throw new Error(
 			"Need an open Pi session connected to Vivaldi with the matching extension. Run /chrome status first.",
 		);
+	await bridge.verify();
 	const tab = (params) => ["chrome_tab", params];
 	const act = (params) => ["chrome_act", params];
 	const batch = (...steps) => act({ action: "batch", steps });

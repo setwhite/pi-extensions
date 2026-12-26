@@ -90,12 +90,20 @@ describe("配置文档与校验器对账", () => {
 	it("示例能原样通过校验：没有未知键、没有非法值", () => {
 		const errors: string[] = [];
 		buildConfig(ZH, {}, errors);
+		buildConfig(EN, {}, errors);
 		expect(errors).toEqual([]);
 	});
 
 	it("示例里的值与 schema 的默认常量一致", () => {
 		const errors: string[] = [];
 		const resolved = buildConfig(ZH, {}, errors);
+		const defaults = buildConfig({}, {}, errors);
+		expect(errors).toEqual([]);
+		expect(ZH.tools).toEqual(defaults.tools);
+		expect(ZH.handlers).toMatchObject({
+			github: { enabled: defaults.handlers.github.enabled },
+			reddit: { enabled: defaults.handlers.reddit.enabled },
+		});
 		expect(resolved).toMatchObject({
 			provider: DEFAULT_PROVIDER,
 			timeoutMs: DEFAULT_TIMEOUT_MS,

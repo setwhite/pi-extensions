@@ -1,5 +1,4 @@
 // 用例 2：子代理调用 request_input 落盘，父侧按 seq 读出问题，并核对子进程 argv 与 env 透传。
-import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,7 +23,7 @@ describe("live: request-input", () => {
 			id,
 			cwd: env.project,
 			objective:
-				"Call the request_input tool exactly once with questions: [{question: 'Which branch should I use?', options: ['main', 'next']}]. Then end the turn without doing anything else.",
+				"我在排查 GitHub Actions 的 Node 版本。先让我在 CI 和 Publish 两条流程里选一条，不要替我决定。选定后只读对应的工作流文件，告诉我文件名、运行系统和 Node 主版本，不改文件。",
 		});
 
 		// 真机上 herdr 只在 agent.get 里推进 managed agent 的启动状态：先轮询再 prompt，顺序不能反。
@@ -43,8 +42,9 @@ describe("live: request-input", () => {
 
 		expect(envelope.status).toBe("needs_input");
 		expect(hasModelCall(spawned.sessionFile, "request_input")).toBe(true);
-		expect(envelope.questions?.[0]?.question).toMatch(/branch/i);
-		expect(envelope.questions?.[0]?.options).toEqual(["main", "next"]);
+		const question = JSON.stringify(envelope.questions);
+		expect(question).toMatch(/\bCI\b/i);
+		expect(question).toMatch(/Publish/i);
 
 		// 目录名是 runKey，不是模型给的 id：产物在 runs/<runKey>，子会话在 sessions/<runKey>。
 		const result = await readChildResult(spawned.runDir);
@@ -76,10 +76,9 @@ describe("live: request-input", () => {
 		expect(excludeAt).toBeGreaterThanOrEqual(0);
 		expect(argv[excludeAt + 1]).toBe("ask");
 
-		const receipt = randomBytes(8).toString("hex");
 		await env.service.steer(
 			id,
-			`Use next. Do not run commands or make changes. Reply only with this receipt: ${receipt}`,
+			"先查发包这条。还有，认证用的是长期 token 还是 OIDC？",
 		);
 		const resumed = await waitFor(
 			() =>
@@ -90,7 +89,11 @@ describe("live: request-input", () => {
 		);
 		expect(resumed.status).toBe("done");
 		expect(resumed.seq).toBeGreaterThan(envelope.seq ?? 0);
-		expect(resumed.summary?.trim()).toBe(receipt);
+		expect(hasModelCall(spawned.sessionFile, "bash")).toBe(true);
+		expect(resumed.summary).toContain("npm-publish.yml");
+		expect(resumed.summary).toMatch(/ubuntu-latest/i);
+		expect(resumed.summary).toMatch(/\b24\b/);
+		expect(resumed.summary).toMatch(/OIDC/i);
 		expect(resumed.questions).toBeUndefined();
 		expect(env.problems).toEqual([]);
 	}, 240_000);

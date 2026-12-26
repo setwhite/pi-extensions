@@ -4,6 +4,12 @@
 
 [English](README.md) | 简体中文
 
+<!-- generated:docs -->
+[安装](#安装) · [快速开始](#快速开始) · [为什么](#为什么) · [功能](#功能) · [使用](#使用) · [配置](#配置) · [文档](#文档) · [开发](#开发)
+
+源码: [src/bin.ts](src/bin.ts) · [测试](test/) · `pnpm -C packages/agy2pi check`
+<!-- /generated:docs -->
+
 它不是 pi 扩展：不往 pi 会话里注册任何东西，宿主也不会加载它。
 
 ```text
@@ -16,18 +22,6 @@ invalid_args: usage: agy2pi <spawn|steer|wait|inspect|stop|install-plugin> [opti
   stop <target> [--remove-worktree]
   install-plugin [--workspace]
 ```
-
-## 目录
-
-- [安装](#安装)
-- [快速开始](#快速开始)
-- [为什么](#为什么)
-- [功能](#功能)
-- [使用](#使用)
-- [配置](#配置)
-- [文档](#文档)
-- [开发](#开发)
-- [许可证](#许可证)
 
 ## 安装
 

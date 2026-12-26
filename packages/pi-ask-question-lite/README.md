@@ -4,6 +4,12 @@ The model asks 1–4 questions in one dialog; you answer with keys, and Esc abor
 
 English | [简体中文](README.zh-CN.md)
 
+<!-- generated:docs -->
+[Install](#install) · [Quick start](#quick-start) · [Usage](#usage) · [Configuration](#configuration) · [Safety and limits](#safety-and-limits) · [Troubleshooting](#troubleshooting) · [Docs](#docs) · [Development](#development)
+
+Source: [src/index.ts](src/index.ts) · [Tests](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-ask-question-lite check`
+<!-- /generated:docs -->
+
 ![pi-ask-question-lite: one ask call asking question 1 of 2, three options plus Custom, a preview on the right and the key hints on the bottom row](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
 
 ## Install

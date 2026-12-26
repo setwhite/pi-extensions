@@ -165,6 +165,40 @@ it("AC2: 24 条动作都接上了", () => {
 	expect([...routes.keys()].sort()).toStrictEqual([...ACTION_NAMES].sort());
 });
 
+it("Vivaldi 手动测试在执行前拒绝 Edge、未知浏览器和换掉的轮询者", async () => {
+	const stub = stubChrome({ version: "0.1.0" });
+	const { dispatch } = (await import(
+		extensionUrl("dispatch.js")
+	)) as DispatchModule;
+	const probe = { port: 17319 };
+	const fetch = vi.fn().mockResolvedValue(new Response(crypto.randomUUID()));
+	vi.stubGlobal("fetch", fetch);
+	vi.stubGlobal("navigator", { userAgent: "Chromium" });
+	try {
+		await expect(dispatch("test.vivaldi")).rejects.toThrow("Vivaldi");
+		expect(fetch).not.toHaveBeenCalled();
+		vi.stubGlobal("navigator", { userAgent: "Edg/140" });
+		await expect(dispatch("test.vivaldi", probe)).rejects.toThrow("Vivaldi");
+		expect(fetch).not.toHaveBeenCalled();
+		vi.stubGlobal("navigator", { userAgent: "Chromium" });
+		const client = await dispatch("test.vivaldi", probe);
+		expect(client).toEqual(expect.any(String));
+		const action = "tab.version";
+		await expect(dispatch("test.vivaldi", { action })).rejects.toThrow(
+			"Vivaldi",
+		);
+		await expect(
+			dispatch("test.vivaldi", { action, client: "another" }),
+		).rejects.toThrow("Vivaldi");
+		expect(stub.runtime.getManifest).not.toHaveBeenCalled();
+		await expect(dispatch("test.vivaldi", { action, client })).resolves.toEqual(
+			{ extensionVersion: "0.1.0" },
+		);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
 it("tab.version 报出清单版本", async () => {
 	stubChrome({ version: "0.1.0" });
 

@@ -124,6 +124,11 @@ describe("配置文档与校验器对账", () => {
 	});
 
 	it("手动测试限额与 E2E 策略一致", () => {
+		for (const doc of [EN, ZH]) {
+			expect(doc).toContain("Vivaldi");
+			expect(doc).toContain("pnpm test:e2e --public");
+			expect(doc).toContain(".tmp/browser-e2e-*/");
+		}
 		const seconds = TASK_TIMEOUT_MS / 1000;
 		expect(EN).toContain(
 			`Each allows ${seconds} seconds of model/tool work, ${MAX_TURNS} model responses and ${MAX_CALLS} calls.`,

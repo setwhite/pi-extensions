@@ -11,7 +11,7 @@ export type AgentMessage = ProjectedSessionEntry["messages"][number];
 export type WiringOptions = {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly configPath?: string;
-	/** 测试可注入模型流与退避等待；正常运行时留空。 */
+	/** 测试可注入模型流与时钟；正常运行时留空。 */
 	readonly prewarm?: Partial<PrewarmOptions>;
 };
 
@@ -28,6 +28,7 @@ export type ProjectionCache = {
 	readonly rootId: string | undefined;
 	readonly leafId: string | undefined;
 	readonly length: number;
+	readonly branchIds: readonly string[];
 	readonly config: Config;
 	readonly entries: ViewEntry[];
 	readonly missingSources: number;
@@ -38,14 +39,10 @@ export type State = {
 	config?: Config | null;
 	/** 当前会话 ID；变化时视为新会话并恢复自动压缩。 */
 	sessionId?: string;
-	/** 本会话自动压缩已关闭（Esc、超时或重试耗尽）。新会话恢复。 */
+	/** 本会话自动压缩已关闭（Esc、超时或预热失败）。新会话恢复。 */
 	closed?: boolean;
 	/** 当前周期的后台压缩尝试；同一周期只触发一次。 */
-	attempt?: {
-		readonly cycle: string;
-		readonly key: string;
-		readonly cutIndex: number;
-	};
+	attemptedCycle?: string;
 	controller?: PrewarmController;
 	projectionCache?: ProjectionCache;
 	/** 本轮到线时的叶子，避免收尾重复提交同一份草稿。 */
@@ -67,6 +64,12 @@ export type ViewEntry = PlanEntry & {
 	readonly toolName?: string;
 	readonly command?: string;
 	readonly toolTarget?: string;
+	/** bashExecution 的执行元数据，供冷页保留退出与截断信息。 */
+	readonly exitCode?: number;
+	readonly cancelled?: boolean;
+	readonly truncated?: boolean;
+	readonly fullOutputPath?: string;
+	readonly fullOutputError?: string;
 	/** 用投影中的正文和工具调用渲染冷页，不修改会话消息。 */
 	readonly assistantContent?: readonly unknown[];
 	readonly oversizedInputs?: readonly ToolCallInput[];

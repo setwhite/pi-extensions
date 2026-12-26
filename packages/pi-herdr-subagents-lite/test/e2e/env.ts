@@ -5,9 +5,6 @@ import { fileURLToPath } from "node:url";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { REAL_AGENT_DIR, REPO } from "./prereq.ts";
 
-const README =
-	"# E2E Project\n\nThis is a throwaway project for real-machine tests.\n";
-
 export interface IsolatedEnv {
 	agentDir: string;
 	project: string;
@@ -24,7 +21,21 @@ export function prepareDirs(root: string): IsolatedEnv {
 	mkdirSync(runsDir, { recursive: true });
 	mkdirSync(sessionsDir, { recursive: true });
 	mkdirSync(project, { recursive: true });
-	writeFileSync(join(project, "README.md"), README);
+	// Only public release material, never the user's checkout or session history.
+	const workflows = join(project, ".github", "workflows");
+	mkdirSync(workflows, { recursive: true });
+	for (const name of ["ci.yml", "npm-publish.yml"])
+		copyFileSync(
+			join(REPO, "..", "..", ".github", "workflows", name),
+			join(workflows, name),
+		);
+	copyFileSync(
+		new URL(
+			"../CHANGELOG.md",
+			import.meta.resolve("@earendil-works/pi-coding-agent"),
+		),
+		join(project, "CHANGELOG.md"),
+	);
 	// 装上 herdr 的 pi 集成（hook authority）：不装时 herdr 靠屏幕检测推进状态，
 	// agent.get 轮询缺失这类 bug 就测不出来。
 	const extensions = join(agentDir, "extensions");

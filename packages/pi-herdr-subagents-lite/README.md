@@ -4,20 +4,13 @@ Each subagent runs as a separate pi process in its own herdr tab; results arrive
 
 English | [简体中文](README.zh-CN.md)
 
+<!-- generated:docs -->
+[Install](#install) · [Quick start](#quick-start) · [Usage](#usage) · [Files and boundaries](#files-and-boundaries) · [Recovery and troubleshooting](#recovery-and-troubleshooting) · [Configuration](#configuration) · [Docs](#docs) · [Development](#development)
+
+Source: [src/index.ts](src/index.ts) · [Tests](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-herdr-subagents-lite check`
+<!-- /generated:docs -->
+
 ![pi-herdr-subagents-lite: a subagent spawns into its own herdr tab and reports its result asynchronously](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-herdr-subagents-lite/assets/cover.png)
-
-## Contents
-
-- [Install](#install)
-- [Quick start](#quick-start)
-- [Usage](#usage)
-- [Files and boundaries](#files-and-boundaries)
-- [Recovery and troubleshooting](#recovery-and-troubleshooting)
-- [Configuration](#configuration)
-- [Docs](#docs)
-- [Development](#development)
-- [Credits](#credits)
-- [License](#license)
 
 ## Install
 
@@ -113,7 +106,7 @@ Safety boundaries:
 ## Recovery and troubleshooting
 
 - Reloading or resuming a parent session replays pending notifications, not runs. Messages marked `historical` are for reference only. A previous `needs_input` is not a live question. Do not use `steer` or `stop` on the old id: it may now refer to a different run. Use `inspect` for current runs; if work is unfinished, check any remaining pane, output and worktree before starting a new run. Results not yet staged in the outbox are not recovered automatically.
-- A child pane or agent that disappears mid-run settles as `failed` with the herdr error, such as `agent_not_found` or `agent_not_running`. Worktrees are kept. Start a new run when ready.
+- A child pane or agent that disappears mid-run settles as `failed` with the herdr error, such as `agent_not_found` or `agent_not_running`. Worktrees are kept. The stale pane handle is discarded, so a later `steer` reopens the pane on the same session; start a new run if you do not want to continue.
 - A `stalled` notice is not a failure: it reports the current status and silence window, leaves state unchanged, and warns once per window. Use `inspect`, `steer` or `stop` as needed.
 - HTTP 429, rate limits, quota errors or aborted turns settle as `failed` with `errorKind` (`rate_limited`, `aborted` or `error`). Nothing retries automatically or switches models; the pane stays for takeover.
 - If herdr reports `blocked` (approval or dialog in the child pane), the run becomes `needs_input` and asks you to answer in the pane, then `steer` again. No keys are sent blindly.

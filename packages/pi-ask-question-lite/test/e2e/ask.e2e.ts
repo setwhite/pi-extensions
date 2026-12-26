@@ -1,12 +1,12 @@
-import { randomBytes } from "node:crypto";
 import * as sdk from "@earendil-works/pi-coding-agent";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
 import { withLivePi } from "../../../../scripts/live-pi.mjs";
 import ask from "../../src/index.ts";
 
-it("asks once and returns the deployment name typed by the user", async () => {
-	const name = `field-${randomBytes(6).toString("hex")}`;
+it("uses the user's actual browser workflow to choose the extension", async () => {
+	const need =
+		"我要在已经登录的 Vivaldi 里筛工单，还得点开详情。没有搜索服务的密钥。";
 	const forms: string[] = [];
 	sdk.initTheme("dark", false);
 	// Only the terminal is simulated. Exercise the extension's real render, key
@@ -37,8 +37,16 @@ it("asks once and returns the deployment name typed by the user", async () => {
 					resolve(value);
 				});
 				forms.push(form.render(120).join("\n"));
-				for (const key of ["\x1b[B", "\x1b[B", "\r", ...name, "\r"])
-					form.handleInput?.(key);
+				// Navigate by the rendered focus, not a prescribed number of options.
+				for (
+					let i = 0;
+					i < 10 &&
+					!form.render(120).some((line) => /›\s*\+ Custom/.test(line));
+					i++
+				)
+					form.handleInput?.("\x1b[B");
+				expect(form.render(120).join("\n")).toMatch(/›\s*\+ Custom/);
+				for (const key of ["\r", ...need, "\r"]) form.handleInput?.(key);
 				if (!submitted)
 					reject(
 						new Error("Form did not submit after typing the custom answer"),
@@ -52,22 +60,24 @@ it("asks once and returns the deployment name typed by the user", async () => {
 		async (session) => {
 			await session.bindExtensions({ mode: "tui", uiContext: ui });
 			await session.prompt(
-				"Use the ask tool once to let me choose a deployment name. Show one single-select question with exactly two options, Cedar and Maple. I may enter a custom answer. Reply with only my chosen name.",
+				"我只想装一个扩展：pi-web-search-lite 或 pi-browser-use-lite。前者用搜索服务查公开网页，后者通过配套扩展操作 Chromium。先让我选一下主要使用场景，再给出适合我的 pi install 命令和理由，别替我安装。",
 			);
 			expect(forms).toHaveLength(1);
-			expect(forms[0]).toContain("Cedar");
-			expect(forms[0]).toContain("Maple");
+			expect(forms[0]).toMatch(/网页|搜索|浏览|场景|操作/);
 			expect(session.messages).toContainEqual(
 				expect.objectContaining({
 					role: "toolResult",
 					toolName: "ask",
 					isError: false,
 					details: expect.objectContaining({
-						answers: [expect.objectContaining({ custom: name })],
+						answers: [expect.objectContaining({ custom: need })],
 					}),
 				}),
 			);
-			expect(session.getLastAssistantText()?.trim()).toBe(name);
+			const answer = session.getLastAssistantText() ?? "";
+			expect(answer).toContain("pi install npm:pi-browser-use-lite");
+			expect(answer).not.toContain("pi install npm:pi-web-search-lite");
+			expect(answer).toMatch(/登录|工单|Vivaldi/i);
 		},
 	);
 });

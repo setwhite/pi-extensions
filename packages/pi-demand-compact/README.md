@@ -4,6 +4,12 @@ Pi extension that pages oversized tool calls and cold session history to local f
 
 English | [简体中文](README.zh-CN.md)
 
+<!-- generated:docs -->
+[Install](#install) · [Quick start](#quick-start) · [Usage](#usage) · [Configuration](#configuration) · [Safety and privacy](#safety-and-privacy) · [Troubleshooting](#troubleshooting) · [Docs](#docs) · [Development](#development)
+
+Source: [src/index.ts](src/index.ts) · [Tests](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-demand-compact check`
+<!-- /generated:docs -->
+
 ## Install
 
 ```bash
@@ -23,19 +29,21 @@ Compact · Preparing 2 pages, 3 tools…
 Compact · 2 pages ready
 ```
 
-Run `/compact` at any time to page cold history immediately.
+After prewarm completes, use `/compact` to commit early.
 
 ## Usage
 
 | Action | Behavior |
 | --- | --- |
 | End of each turn | At `watermark.tokens - hotZone.tokens`, start one background compaction request while the user keeps chatting. At the watermark, wait and replace history with the cold-page directory plus the hot zone. |
-| `/compact` | Reuse a result, wait for the in-flight request, or start one now; still available after auto compaction is closed, and one successful run re-enables it. |
-| `Esc` while waiting | Aborts the request, closes auto compaction for the session and writes nothing; the notice is always shown. |
+| `/compact` | Reuse this cycle’s result or wait for its pending request. Cancel if unavailable rather than implicitly asking Pi to send a second request. |
+| `Esc` while waiting or before commit finishes | Aborts the request, closes auto compaction for the session and writes nothing; the notice is always shown. |
 
 At the trigger point, all messages before it become cold pages; messages added afterwards form the hot zone and stay verbatim. If one turn crosses both lines, the extension tries to keep the last complete turn; if that turn exceeds `hotZone.tokens`, it joins the cold pages and the hot zone is empty. The result keeps only the directory plus the hot zone; pages and tool files are read on demand.
 
-Each request has a 30-second timeout (`prewarm.waitMs`). Failures and timeouts retry 3 times with 1, 2 and 4 second exponential backoff; missing list IDs in model output add a correction to the next retry. If the request is still running at the watermark, wait until it finishes. Exhausted retries, timeouts, `Esc` while waiting, or actual usage still at or above the watermark after one compaction close auto compaction for this session; one successful manual `/compact`, a new session, or a restart restores it. There is no local directory fallback. Overflow, retry and custom-instruction compactions are always left to Pi native compaction; the extension never appends `context_edit` entries.
+Prewarm sends a model request before compaction is committed. It keeps the session cache key but opts out of conversation continuation. Codex prewarm uses SSE to leave the main WebSocket free. Providers can still evict cached prefixes.
+
+Only the first turn ending at or above the trigger can request a summary, once per cycle, even when crossing both thresholds together. Failures, timeouts, incomplete replies and cancellation never retry. Context edits invalidate the result without granting another request. Set `compaction.takeoverAuto: false` to disable automatic prewarm and commit.
 
 After compaction, start from the working state and newer messages. Check current source for code; only when evidence is missing, search the relevant page and read matching lines. Working memory keeps user requests from the compressed batch verbatim, newest first, identified by message index, each up to 1,024 tokens (`index.recentUserTokens`) and all of them together up to 4,096 tokens (`index.recentUserTotalTokens`); longer requests or older ones over the total are cut with local page paths and part numbers and the truncation note counts against the budget. The model writes the rest freely within `index.memoryTokens`, with its truncation marker also counted. Earlier user requests stay in cold pages. No separate request is made.
 
@@ -93,7 +101,7 @@ Validation is strict JSON: unknown keys, wrong types or out-of-range values fail
 - **Config fails at session start**: the error lists every invalid field path. Fix the file; the next `session_start` reloads it.
 - **Inspect archive reads**: set `"log": { "level": "debug" }`. Debug output reports missing projection sources and per-run counts of archive `read` calls, distinct files and estimated returned tokens. It does not log response text or paths.
 - **Compaction does not happen**: the trigger threshold is `min(watermark.tokens, contextWindow - reserveTokens) - hotZone.tokens`. The watermark measures full context including system prompt and tool definitions; if fixed context plus the estimated summary and hot zone still reaches it, compaction is skipped. If actual usage remains at or above the watermark after compaction, auto compaction closes for the session instead of committing again. Check `watermark.enabled` and that the watermark exceeds fixed overhead. Auto compaction closed for this session, missing safe cut points, incomplete cold coverage or missing branch sources skip archiving and leave recovery to Pi. Enable debug logging to check for missing sources.
-- **Failure and close**: progress notices show `Preparing…`, `Waiting for compaction… · Esc to cancel` and retry attempts. Failure, timeout or Esc close warnings always show even with `ui.notices: false`. One successful manual `/compact`, a new session or a restart restores auto compaction.
+- **Recovery**: `prewarm.waitMs` limits the request. Failure, timeout or Esc disables automatic compaction for this session with a warning. Use `/compact preserve current tasks and evidence` to explicitly request native compaction. Instructions, overflow recovery, host retries and paths not taken over by the extension belong to Pi and may call a model.
 - **Write failure**: an error notice reports the failed page. Already written immutable files remain, the result is discarded and there is no local rebuild. A path conflict on differing content aborts that commit.
 
 ## Docs

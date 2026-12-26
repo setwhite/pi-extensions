@@ -1,6 +1,7 @@
 import type { RunRecord } from "pi-herdr-subagents-lite/run";
 import { parse, type StopCommand, target } from "./args.ts";
 import { createControl } from "./control.ts";
+import { CliError } from "./errors.ts";
 import { recordOf, takeOver } from "./meta-record.ts";
 import { resolveTarget } from "./resolve.ts";
 import type { Runtime } from "./runtime.ts";
@@ -31,6 +32,9 @@ export async function stopCommand(
 		status: "cancelled",
 		updatedAt: runtime.now(),
 	});
+	if (next === undefined) {
+		throw new CliError("not_ready", `"${meta.id}" changed concurrently; retry`);
+	}
 	// 内存里保留原状态：Core 看到「非 cancelled」才会去关 pane。
 	const record: RunRecord = { ...recordOf(next), status: meta.status };
 	const control = createControl(runtime, client, [record]);

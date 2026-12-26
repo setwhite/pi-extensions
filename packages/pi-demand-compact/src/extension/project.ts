@@ -1,7 +1,8 @@
-import type {
-	ExtensionContext,
-	SessionEntry,
-	SessionProjection,
+import {
+	buildSessionProjection,
+	type ExtensionContext,
+	type SessionEntry,
+	type SessionProjection,
 } from "@earendil-works/pi-coding-agent";
 import { type Config, DEFAULTS } from "../config/index.ts";
 import { estimateTokens } from "../pages/index.ts";
@@ -22,7 +23,6 @@ export function snapshot(
 	if (contextWindow === undefined || contextWindow <= 0) return undefined;
 
 	const branch = ctx.sessionManager.getBranch();
-	const projection = ctx.sessionManager.buildSessionProjection();
 	const root = branch[0]?.id;
 	const compacted = branch.findLast((entry) => entry.type === "compaction")?.id;
 	const cycle =
@@ -38,14 +38,34 @@ export function snapshot(
 		cached.leafId === leaf &&
 		cached.length === branch.length &&
 		cached.config === config;
-	const { entries, missingSources } = hit
-		? cached
-		: project(branch, projection, config);
+	let entries: ViewEntry[];
+	let missingSources: number;
+	if (hit) {
+		entries = cached.entries;
+		missingSources = cached.missingSources;
+	} else if (cached && extendsSafe(cached, branch, root, config)) {
+		const suffix = branch.slice(cached.length);
+		const projected = project(suffix, buildSessionProjection(suffix), config, {
+			rawIndexOffset: cached.length,
+			pending: pendingCalls(cached.entries),
+		});
+		entries = [...cached.entries, ...projected.entries];
+		missingSources = projected.missingSources;
+	} else {
+		const projected = project(
+			branch,
+			ctx.sessionManager.buildSessionProjection(),
+			config,
+		);
+		entries = projected.entries;
+		missingSources = projected.missingSources;
+	}
 	if (state && !hit && missingSources === 0) {
 		state.projectionCache = {
 			rootId: root,
 			leafId: leaf,
 			length: branch.length,
+			branchIds: branch.map((entry) => entry.id),
 			config,
 			entries,
 			missingSources,
@@ -70,17 +90,52 @@ export function snapshot(
 		config,
 		branch,
 		entries,
-		messages: projection.messages,
 		contextWindow,
 		history,
 		fixedTokens,
 		cycle,
-		frozen: state?.attempt?.cycle === cycle ? state?.attempt : undefined,
 		key: cycle === undefined ? undefined : `${cycle}:${edit ?? ""}`,
 	};
 }
 
 export type Snapshot = NonNullable<ReturnType<typeof snapshot>>;
+
+function extendsSafe(
+	cached: NonNullable<State["projectionCache"]>,
+	branch: readonly SessionEntry[],
+	root: string | undefined,
+	config: Config,
+): boolean {
+	if (
+		cached.rootId !== root ||
+		cached.config !== config ||
+		branch.length <= cached.length
+	) {
+		return false;
+	}
+	for (let index = 0; index < cached.length; index++) {
+		if (branch[index]?.id !== cached.branchIds[index]) return false;
+	}
+	return branch
+		.slice(cached.length)
+		.every(
+			(entry) => entry.type !== "compaction" && entry.type !== "context_edit",
+		);
+}
+
+function pendingCalls(entries: readonly ViewEntry[]): Map<string, ToolCall> {
+	const pending = new Map<string, ToolCall>();
+	for (const entry of entries) {
+		if (entry.kind === "assistant" && entry.assistantContent) {
+			for (const call of toolCallsFromContent(entry.assistantContent)) {
+				pending.set(call.id, call);
+			}
+		} else if (entry.toolCallId !== undefined) {
+			pending.delete(entry.toolCallId);
+		}
+	}
+	return pending;
+}
 
 /** 切点按宿主投影取；压缩摘要是合成消息，不是需要换出的原文。 */
 export function uncoveredEntries(
@@ -98,12 +153,22 @@ export function uncoveredEntries(
 		);
 }
 
+type ToolCall = { id: string; name: string; arguments: unknown };
+
 export function project(
 	branch: readonly SessionEntry[],
 	projection: SessionProjection,
 	config: Config = DEFAULTS,
+	options: {
+		rawIndexOffset?: number;
+		pending?: ReadonlyMap<string, ToolCall>;
+	} = {},
 ) {
-	const { indices, edited, callsByResult } = indexBranch(branch);
+	const { indices, edited, callsByResult } = indexBranch(
+		branch,
+		options.rawIndexOffset ?? 0,
+		options.pending,
+	);
 	const excludedTools = new Set(config.tools.excludeTools);
 	const includePageThinking = !config.pages.stripThinking;
 	const entries: ViewEntry[] = [];
@@ -148,7 +213,11 @@ export function project(
 		const toolName = result?.toolName;
 		const call = callsByResult.get(source.id);
 		const args = isRecord(call?.arguments) ? call.arguments : undefined;
-		const command = args?.command;
+		const bash =
+			source.type === "message" && source.message.role === "bashExecution"
+				? source.message
+				: undefined;
+		const command = args?.command ?? bash?.command;
 		const toolTarget = args && extractToolTarget(args);
 		entries.push({
 			id: source.id,
@@ -166,6 +235,17 @@ export function project(
 			...(toolName === undefined ? {} : { toolName }),
 			...(typeof command === "string" ? { command } : {}),
 			...(toolTarget === undefined ? {} : { toolTarget }),
+			...(bash && typeof bash.exitCode === "number"
+				? { exitCode: bash.exitCode }
+				: {}),
+			...(bash?.cancelled === true ? { cancelled: true } : {}),
+			...(bash?.truncated === true ? { truncated: true } : {}),
+			...(bash && typeof bash.fullOutputPath === "string"
+				? { fullOutputPath: bash.fullOutputPath }
+				: {}),
+			...(bash && typeof bash.fullOutputError === "string"
+				? { fullOutputError: bash.fullOutputError }
+				: {}),
 			...(assistantMessage && Array.isArray(assistantMessage.content)
 				? { assistantContent: assistantMessage.content }
 				: {}),
@@ -208,14 +288,17 @@ function kindOf(
 	}
 }
 
-function indexBranch(branch: readonly SessionEntry[]) {
+function indexBranch(
+	branch: readonly SessionEntry[],
+	offset: number,
+	initialPending?: ReadonlyMap<string, ToolCall>,
+) {
 	const indices = new Map<string, number>();
-	type Call = ReturnType<typeof toolCalls>[number];
-	const pending = new Map<string, Call>();
-	const callsByResult = new Map<string, Call>();
+	const pending = new Map<string, ToolCall>(initialPending);
+	const callsByResult = new Map<string, ToolCall>();
 	const edited = new Set<string>();
 	for (const [index, entry] of branch.entries()) {
-		indices.set(entry.id, index);
+		indices.set(entry.id, offset + index);
 		if (entry.type === "message") {
 			// 不同轮可能复用调用 ID。按分支顺序配对，不能把后来的路径记到旧结果上。
 			const message = entry.message;
@@ -234,20 +317,35 @@ function indexBranch(branch: readonly SessionEntry[]) {
 	return { indices, edited, callsByResult };
 }
 
-function toolCalls(message: AgentMessage) {
+function toolCalls(message: AgentMessage): ToolCall[] {
 	return message.role === "assistant" && Array.isArray(message.content)
-		? message.content.filter((block) => block.type === "toolCall")
+		? toolCallsFromContent(message.content)
 		: [];
 }
 
+function toolCallsFromContent(content: readonly unknown[]): ToolCall[] {
+	const calls: ToolCall[] = [];
+	for (const block of content) {
+		if (
+			isRecord(block) &&
+			block.type === "toolCall" &&
+			typeof block.id === "string" &&
+			typeof block.name === "string"
+		) {
+			calls.push({
+				id: block.id,
+				name: block.name,
+				arguments: block.arguments,
+			});
+		}
+	}
+	return calls;
+}
+
 function messageText(message: AgentMessage, includeThinking: boolean): string {
+	if (message.role === "bashExecution") return bashText(message);
 	if ("content" in message)
 		return contentText(message.content, includeThinking);
-	if (message.role === "bashExecution") {
-		return [`$ ${message.command}`, message.output]
-			.filter((part) => part !== "")
-			.join("\n");
-	}
 	if (
 		message.role === "branchSummary" ||
 		message.role === "compactionSummary"
@@ -255,6 +353,26 @@ function messageText(message: AgentMessage, includeThinking: boolean): string {
 		return message.summary;
 	}
 	return "";
+}
+
+function bashText(
+	message: Extract<AgentMessage, { role: "bashExecution" }>,
+): string {
+	const parts = [`$ ${message.command}`];
+	if (message.output !== "") parts.push(message.output);
+	if (message.cancelled) parts.push("(command cancelled)");
+	else if (typeof message.exitCode === "number" && message.exitCode !== 0) {
+		parts.push(`Command exited with code ${message.exitCode}`);
+	}
+	if (message.truncated) {
+		parts.push(
+			message.fullOutputPath
+				? `Output truncated. Full output: ${message.fullOutputPath}`
+				: "Output truncated.",
+		);
+	}
+	if (message.fullOutputError) parts.push(message.fullOutputError);
+	return parts.join("\n");
 }
 
 export function contentText(content: unknown, includeThinking = true): string {

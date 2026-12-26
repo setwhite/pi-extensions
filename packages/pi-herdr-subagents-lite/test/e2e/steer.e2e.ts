@@ -14,7 +14,7 @@ describe("live: steer", () => {
 			id,
 			cwd: env.project,
 			objective:
-				"Run the bash command 'sleep 20'. Wait for it to finish, then reply with exactly: alpha.",
+				"从当前目录的 Pi 上游 CHANGELOG.md 查一下最近几个版本对所有平台的扩展兼容性有什么影响。按版本列出需要回归的功能，标明出处。只读，不联网。",
 		});
 
 		await waitFor(
@@ -27,7 +27,7 @@ describe("live: steer", () => {
 		await expect(
 			env.service.steer(
 				id,
-				"Stop what you are doing. Reply with exactly: beta",
+				"先别整理变更了。我只想在 Windows 复现我们 CI 的测试失败。看一下 .github/workflows 下实际跑测试的配置，告诉我 Windows runner 名称、Node 主版本和测试 worker 数上限，用原始环境变量名。",
 			),
 		).resolves.toEqual({
 			id,
@@ -42,7 +42,12 @@ describe("live: steer", () => {
 
 		console.log(`[e2e] steer -> ${envelope.status}: ${envelope.summary}`);
 		expect(envelope.status).toBe("done");
-		expect(envelope.summary ?? "").toMatch(/beta/i);
+		expect(envelope.summary).toContain("windows-latest");
+		expect(envelope.summary).toMatch(/\b22\b/);
+		expect(envelope.summary).toContain("VITEST_MAX_WORKERS");
+		expect(envelope.summary).toMatch(
+			/(?:worker[^\n]{0,30}\b2\b|\b2\b[^\n]{0,30}worker)/i,
+		);
 		expect(env.problems).toEqual([]);
 	}, 240_000);
 });

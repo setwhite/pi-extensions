@@ -8,6 +8,7 @@ import { createWiring } from "../../src/index.ts";
 import { append, setup } from "./host.ts";
 import {
 	answer,
+	endTurn,
 	finishPrewarm,
 	settleCompaction,
 	startPrewarm,
@@ -66,9 +67,7 @@ describe("tool archiving in cold pages", () => {
 		})(host.api);
 
 		// 上下文编辑后投影仍有效；触发点把编辑后的条目作为冷页内容。
-		const [result] = (await host.fire("agent_before_settle", {
-			outcome: "completed",
-		})) as [AgentBeforeSettleEventResult];
+		const [result] = (await endTurn(host)) as [AgentBeforeSettleEventResult];
 
 		const compaction = result?.entries?.[0];
 		expect(compaction).toMatchObject({ type: "compaction" });
@@ -177,9 +176,7 @@ describe("tool archiving in cold pages", () => {
 		const stream = vi.fn(() => answer("p001 初始任务"));
 		createWiring({ configPath, prewarm: { stream } })(host.api);
 
-		const [result] = (await host.fire("agent_before_settle", {
-			outcome: "completed",
-		})) as [AgentBeforeSettleEventResult];
+		const [result] = (await endTurn(host)) as [AgentBeforeSettleEventResult];
 
 		const compaction = result?.entries?.[0];
 		if (compaction?.type !== "compaction")

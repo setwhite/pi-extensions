@@ -67,7 +67,7 @@ export function buildTailInstruction(
 	pageLines: readonly string[],
 	memoryTokens: number,
 	maxPointerChars: number,
-	{ prompt, toolLines = [], correction }: TailInstructionOptions,
+	{ prompt, toolLines = [] }: TailInstructionOptions,
 ): string {
 	const count = pageLines.length + toolLines.length;
 	const lines = [
@@ -85,7 +85,6 @@ export function buildTailInstruction(
 		"Use each item's own evidence, not examples, task titles or archive paths.",
 		prompt.prewarm,
 	];
-	if (correction) lines.push("", correction);
 
 	if (memoryTokens > 0) {
 		lines.push(

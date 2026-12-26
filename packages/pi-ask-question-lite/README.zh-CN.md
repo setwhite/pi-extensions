@@ -4,6 +4,12 @@
 
 [English](README.md) | 简体中文
 
+<!-- generated:docs -->
+[安装](#安装) · [快速开始](#快速开始) · [使用](#使用) · [配置](#配置) · [安全边界与限制](#安全边界与限制) · [排错](#排错) · [文档](#文档) · [开发](#开发)
+
+源码: [src/index.ts](src/index.ts) · [测试](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-ask-question-lite check`
+<!-- /generated:docs -->
+
 ![pi-ask-question-lite：一次 ask 调用问到第 1 题共 2 题，三个选项加 Custom，右侧预览，底部一行键位提示](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-ask-question-lite/assets/cover.png)
 
 ## 安装
@@ -147,7 +153,7 @@ Ask Test runner · CI provider
 
 ## 开发
 
-测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
+测试命令与前置条件统一由[仓库根 README](../../README.zh-CN.md#开发)维护。
 
 ## 许可证
 

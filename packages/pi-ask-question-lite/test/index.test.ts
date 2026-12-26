@@ -371,6 +371,27 @@ describe("提交", () => {
 		const result = await pending;
 		expect(result.details.answers[0]).toMatchObject({ custom: "hs" });
 	});
+
+	it("Custom 行以数字开头时进入编辑，不误选预置选项", async () => {
+		useConfig({ ui: { bell: false } });
+		const { execute } = setup();
+		const state = controls();
+		const pending = execute(
+			"call",
+			params,
+			undefined,
+			undefined,
+			makeCtx("tui", state),
+		);
+		state.component?.handleInput?.("\x1b[B");
+		state.component?.handleInput?.("\x1b[B");
+		state.component?.handleInput?.("1");
+		state.component?.handleInput?.("2");
+		state.component?.handleInput?.("\r");
+		expect(state.settled).toBe(true);
+		const result = await pending;
+		expect(result.details.answers[0]).toMatchObject({ custom: "12" });
+	});
 });
 
 it("小终端向上编辑 Custom 时，光标所在行仍可见", async () => {

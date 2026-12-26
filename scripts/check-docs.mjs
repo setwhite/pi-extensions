@@ -4,8 +4,11 @@
  *
  * 规则改了先改本文件，再改文档；CI 与本脚本跑同一支。
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+
+import { headings, prose } from "./doc-contracts.mjs";
+import { checkPackages } from "./package-docs.mjs";
 
 const ROOT = process.cwd();
 const SKIP = new Set(["node_modules", "_repos", ".git", ".tmp", "dist"]);
@@ -34,6 +37,9 @@ const posix = (path) => path.replaceAll("\\", "/");
 const rel = (path) => posix(relative(ROOT, path));
 const failures = [];
 const paragraphs = new Map();
+checkPackages(failures, process.argv[2]);
+const anchors = new Map();
+let checked = 0;
 
 function packageRoot(file) {
 	const marker = posix(file).lastIndexOf("/docs/");
@@ -45,15 +51,22 @@ for (const file of files) {
 	const name = rel(file);
 	const normative = NORMATIVE.test(name);
 	if (HISTORICAL.test(name) || !(normative || PUBLIC.test(name))) continue;
+	checked++;
 	const text = readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 
 	// README 的配置示例可能包含字面量 [Title](URL)，不是文档链接。
-	const prose = normative ? text : text.replace(/^```[^\n]*\n[\s\S]*?^```[ \t]*$/gm, "");
-	for (const match of prose.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-		const target = (match[1] ?? "").trim().replace(/^<|>$/g, "").split("#")[0];
-		if (target === "" || /^(https?:|mailto:|#)/.test(target)) continue;
-		const path = resolve(dirname(file), decodeURIComponent(target));
-		if (!existsSync(path)) failures.push(`${name}: broken link -> ${target}`);
+	const body = normative ? text : prose(text);
+	for (const match of body.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+		const href = (match[1] ?? "").trim().replace(/^<|>$/g, "");
+		if (/^(https?:|mailto:)/.test(href)) continue;
+		const [target, anchor] = href.split("#");
+		const path = target ? resolve(dirname(file), decodeURIComponent(target)) : file;
+		if (!existsSync(path)) failures.push(`${name}: broken link -> ${href}`);
+		else if (anchor && path.endsWith(".md")) {
+			if (!anchors.has(path)) anchors.set(path, new Set(headings(readFileSync(path, "utf8")).map(h => h.id)));
+			if (!anchors.get(path).has(decodeURIComponent(anchor)))
+				failures.push(`${name}: missing heading -> ${href}`);
+		}
 	}
 
 	if (!normative) continue;
@@ -99,4 +112,4 @@ if (failures.length > 0) {
 	for (const failure of failures) console.error(`  ${failure}`);
 	process.exit(1);
 }
-console.log(`ok: ${files.length} docs`);
+console.log(`ok: ${checked} active docs`);

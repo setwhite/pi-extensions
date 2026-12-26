@@ -23,7 +23,12 @@ const USAGE = {
 
 type Captured = {
 	context: { messages: unknown[]; [key: string]: unknown };
-	options: { sessionId?: string; cacheRetention?: string; hasSignal?: boolean };
+	options: {
+		sessionId?: string;
+		cacheRetention?: string;
+		disableContinuation?: boolean;
+		hasSignal?: boolean;
+	};
 };
 
 const temps: string[] = [];
@@ -81,6 +86,7 @@ function fetchStream(url: string): PrewarmStream {
 		options: {
 			sessionId?: string;
 			cacheRetention?: string;
+			disableContinuation?: boolean;
 			signal?: AbortSignal;
 		},
 	) => ({
@@ -93,6 +99,7 @@ function fetchStream(url: string): PrewarmStream {
 					options: {
 						sessionId: options.sessionId,
 						cacheRetention: options.cacheRetention,
+						disableContinuation: options.disableContinuation,
 						hasSignal: options.signal !== undefined,
 					},
 				}),
@@ -242,6 +249,7 @@ describe("prewarm request over fetch", () => {
 		expect(body.context.messages.at(-1)).toMatchObject({ role: "user" });
 		expect(body.options.sessionId).toBe(manager.getSessionId());
 		expect(body.options.cacheRetention).toBeUndefined();
+		expect(body.options.disableContinuation).toBe(true);
 		expect(body.options.hasSignal).toBe(true);
 
 		const compaction = result?.entries?.find(

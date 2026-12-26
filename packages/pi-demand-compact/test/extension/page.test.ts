@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { DEFAULTS } from "../../src/config/index.ts";
 import { planPrewarmPages } from "../../src/extension/page.ts";
@@ -65,6 +66,41 @@ it("keeps task boundaries and searchable user excerpts through cold page readbac
 		anchors: [question],
 		tools: [],
 	});
+});
+
+it("renders bash exit, truncation and full output path on cold pages", async () => {
+	const config = structuredClone(DEFAULTS);
+	config.pages.minTokens = 1;
+	const target = {
+		dir: await temporaryDir(),
+		sessionId: "s",
+		branchLeafId: "b",
+	};
+	const content = [
+		"$ pnpm test",
+		"failed",
+		"Command exited with code 2",
+		"Output truncated. Full output: /tmp/full.log",
+	].join("\n");
+	const bash: ViewEntry = {
+		...entry(9, "other", content),
+		command: "pnpm test",
+		exitCode: 2,
+		truncated: true,
+		fullOutputPath: "/tmp/full.log",
+	};
+	const { pages } = await planPrewarmPages([bash], previous, target, config);
+	const planned = pages[0];
+	if (!planned || !("file" in planned)) throw new Error("missing cold page");
+	expect(planned.file.content).toContain(
+		"## t10  other  pnpm test  exit=2  truncated",
+	);
+	expect(planned.file.content).toContain("Command exited with code 2");
+	expect(planned.file.content).toContain(
+		"Output truncated. Full output: /tmp/full.log",
+	);
+	const written = await writePreparedPage(planned.file);
+	expect(await readFile(written, "utf8")).toBe(planned.file.content);
 });
 
 it("locates a cold page by the original tool output, not its generated pointer", async () => {

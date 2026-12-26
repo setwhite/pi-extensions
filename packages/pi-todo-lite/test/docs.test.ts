@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { buildConfig } from "../src/config/build.ts";
 import { DEFAULTS } from "../src/config/index.ts";
 
 // Windows 检出默认 core.autocrlf=true，文件到手是 CRLF —— 解析前先归一
@@ -40,44 +41,16 @@ function sample(doc: string, label: string): unknown {
 	return JSON.parse(stripComments(block));
 }
 
-function leafPaths(value: unknown, prefix = ""): string[] {
-	return Object.entries(value as Record<string, unknown>).flatMap(
-		([key, item]) => {
-			const path = prefix === "" ? key : `${prefix}.${key}`;
-			return item !== null && typeof item === "object" && !Array.isArray(item)
-				? leafPaths(item, path)
-				: [path];
-		},
-	);
-}
-
-function atPath(
-	root: unknown,
-	path: string,
-): { found: boolean; value: unknown } {
-	let current: unknown = root;
-	for (const part of path.split(".")) {
-		if (current === null || typeof current !== "object" || !(part in current))
-			return { found: false, value: undefined };
-		current = (current as Record<string, unknown>)[part];
-	}
-	return { found: true, value: current };
-}
-
 const ZH_SAMPLE = sample(ZH, "README.zh-CN.md");
 const EN_SAMPLE = sample(EN, "README.md");
 
 describe("README 的配置示例与 config.ts 对账", () => {
-	it("示例的键正好是 DEFAULTS 的键，值逐字一致（guidance 三格是占位符）", () => {
-		const leaves = leafPaths(DEFAULTS).sort();
-		expect(leafPaths(ZH_SAMPLE).sort()).toEqual(leaves);
-
-		for (const path of leaves) {
-			if (path.startsWith("guidance.")) continue;
-			expect(atPath(ZH_SAMPLE, path).value, path).toEqual(
-				atPath(DEFAULTS, path).value,
-			);
-		}
+	it("完整示例通过实际解析，所有字段与默认值一致", () => {
+		const errors: string[] = [];
+		const resolved = buildConfig(ZH_SAMPLE, errors);
+		expect(errors).toEqual([]);
+		expect(ZH_SAMPLE).toStrictEqual(DEFAULTS);
+		expect(resolved).toStrictEqual(DEFAULTS);
 	});
 
 	it("英文 README 的示例与中文解析出同一个对象", () => {

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HerdrError } from "../../src/herdr/index.ts";
 import { writeChildResult } from "../../src/protocol/index.ts";
 import { cleanupRuns, setupRun, writeResult } from "../support/run-env.ts";
 
@@ -146,16 +147,45 @@ describe("settle", () => {
 		service.shutdown();
 	});
 
-	it("reports a paneless child as failed", async () => {
+	it("reports a paneless child as failed and reopens on steer", async () => {
 		const { service, fake, batches } = setupRun();
 		await service.spawn({ id: "alpha", objective: "x" });
 		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
 
-		fake.rejectWait(new Error("agent_not_found"));
+		fake.rejectWait(
+			new HerdrError("agent_not_found", "no agent in pane w1:p1"),
+		);
 
 		await vi.waitFor(() => expect(batches).toHaveLength(1));
 		expect(batches[0]?.[0]).toMatchObject({ id: "alpha", status: "failed" });
 		expect(service.inspect("alpha")[0]?.status).toBe("failed");
+
+		await expect(service.steer("alpha", "continue")).resolves.toEqual({
+			id: "alpha",
+			status: "running",
+		});
+		expect(fake.tabs).toHaveLength(2);
+		expect(fake.prompts.at(-1)).toContain("continue");
+		service.shutdown();
+	});
+
+	it("keeps the pane handle when the error does not prove it is gone", async () => {
+		const { service, fake, batches } = setupRun();
+		await service.spawn({ id: "alpha", objective: "x" });
+		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
+
+		fake.rejectWait(
+			new HerdrError("herdr_disconnected", "herdr socket closed"),
+		);
+
+		await vi.waitFor(() => expect(batches).toHaveLength(1));
+		expect(batches[0]?.[0]).toMatchObject({ id: "alpha", status: "failed" });
+		await expect(service.steer("alpha", "continue")).resolves.toEqual({
+			id: "alpha",
+			status: "running",
+		});
+		expect(fake.tabs).toHaveLength(1);
+		expect(fake.prompts.at(-1)).toContain("w1:p1|continue");
 		service.shutdown();
 	});
 

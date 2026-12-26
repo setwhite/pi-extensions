@@ -30,7 +30,6 @@ export function createWiring(
 			if (state.sessionId === id) return;
 			state.sessionId = id;
 			state.closed = false;
-			state.attempt = undefined;
 			state.projectionCache = undefined;
 			state.turnLeaf = undefined;
 			state.justCompacted = false;
@@ -119,7 +118,7 @@ export function createWiring(
 			)
 				notifyProgress(
 					ctx,
-					"Context at watermark. Run /compact to free space.",
+					"Context at watermark. Use /compact with explicit instructions for native compaction.",
 					config,
 				);
 		});
@@ -133,7 +132,7 @@ export function createWiring(
 		pi.on("session_before_compact", async (event, ctx) => {
 			ensureConfig(state, options, ctx);
 			syncSession(ctx);
-			return compact(state, ctx, event, options);
+			return compact(state, ctx, event);
 		});
 
 		pi.on("session_compact", (event, ctx) => {
@@ -154,7 +153,6 @@ export function createWiring(
 			reads = undefined;
 			state.turnLeaf = undefined;
 			state.projectionCache = undefined;
-			state.attempt = undefined;
 			state.justCompacted = false;
 			resetPrewarm(state);
 		};

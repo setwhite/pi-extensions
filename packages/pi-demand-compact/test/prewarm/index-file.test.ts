@@ -123,7 +123,6 @@ function jobOf(
 async function prepare(job: PrewarmJob) {
 	const controller = new PrewarmController({
 		stream: stream(job),
-		sleep: async () => undefined,
 	});
 	const result = await controller.start(job);
 	if (result.kind !== "ready")
@@ -140,6 +139,18 @@ async function run(job: PrewarmJob): Promise<DirectorySnapshot> {
 }
 
 describe("index files", () => {
+	it("writes no page when the commit signal is already aborted", async () => {
+		const directory = await temporaryDir();
+		const artifact = await prepare(
+			jobOf(directory, { ours: false, summary: "", groups: [] }),
+		);
+
+		await expect(
+			commitPrewarm(artifact.commit, AbortSignal.abort()),
+		).rejects.toThrow(/abort/i);
+		expect(existsSync(join(directory, "pages"))).toBe(false);
+	});
+
 	it("moves the oldest groups into index-001.md without dropping lines", async () => {
 		const directory = await temporaryDir();
 		const previous = {

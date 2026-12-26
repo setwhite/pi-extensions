@@ -134,6 +134,8 @@ export function renderTurn(turn: PageTurn): string {
 		if (entry.part) heading.push(`part=${entry.part}`);
 		if (entry.tool !== undefined && entry.tool !== "") heading.push(entry.tool);
 		if (entry.exitCode !== undefined) heading.push(`exit=${entry.exitCode}`);
+		if (entry.cancelled) heading.push("cancelled");
+		if (entry.truncated) heading.push("truncated");
 		const line = heading.join("  ");
 		blocks.push(entry.content === "" ? line : `${line}\n${entry.content}`);
 	}

@@ -1,8 +1,14 @@
 # pi-browser-use-lite
 
+Use one `browser` call to open a tab, interact and read the result in your Chromium browser.
+
 English | [简体中文](README.zh-CN.md)
 
-Use one `browser` call to open a tab, interact and read the result in your Chromium browser.
+<!-- generated:docs -->
+[Setup](#setup) · [One call, several steps](#one-call-several-steps) · [Configuration](#configuration) · [Docs](#docs) · [Development](#development)
+
+Source: [src/index.ts](src/index.ts) · [Tests](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-browser-use-lite check`
+<!-- /generated:docs -->
 
 Requires Node `>= 22.19` and a Chromium browser.
 
@@ -105,10 +111,12 @@ Test commands and prerequisites are maintained in the [repository README](../../
 
 ### Manual tests
 
-Both suites join a running Vivaldi. They never start a browser and do not run in CI. Reload the companion first, keep one Pi session open and check `/chrome status`. Leave the temporary windows alone during a run.
+Manual tests currently require a running Vivaldi on Windows. Reload the companion from this checkout. Keep one browser polling, leave a Pi session open and verify versions with `/chrome status`. Leave temporary windows alone. Test commands refuse to act on pages in Edge, unknown browsers or a different worker mid-run.
 
-- `pnpm test:smoke`: seven scripted checks, no model.
-- `pnpm test:e2e`: uses **real model quota**, see [live tests](../../README.md#live-tests) for model setup. It checks both the answer and server events. Tasks replay real requests (find my article, read a video's comments, find a coupon in the mail) on local replicas of heavy sites; names are in [site.ts](test/e2e/site.ts). Run selected ones with `pnpm test:e2e mail order`. Four run at once; change that with `--jobs`, and use `--repeat 3` to compare versions. Each allows 180 seconds of model/tool work, 19 model responses and 18 calls. Reports and `summary.json` go to `.tmp/browser-e2e-*/` at the repository root. From inside an agent, run it in the background and poll: a call that blocks for over five minutes can expire the prompt cache.
+- `pnpm test:smoke` and `pnpm exec node test/browser/compare.mjs` exercise local pages without a model.
+- `pnpm test:e2e` uses a [live model](../../README.md#live-tests) on [local replicas](test/e2e/site.ts), checking answers and actual operations. Select tasks with e.g. `pnpm test:e2e mail order`.
+- `pnpm test:e2e --public` visits [public sites](test/e2e/public.ts) sequentially by default. Use `--public bili` for Bilibili alone. Answers need page evidence and independent reference data. No logins, downloads or bypassing challenges. Use a separate signed-out Vivaldi profile: page content goes to the model provider.
+- Model runs consume quota. Each allows 180 seconds of model/tool work, 19 model responses and 18 calls. Set concurrency with `--jobs` and rounds with `--repeat`. Redact prompts, answers, tool traces and usage in the repository's `.tmp/browser-e2e-*/` before sharing.
 
 ## Credits
 

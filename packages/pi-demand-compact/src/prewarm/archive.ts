@@ -10,11 +10,9 @@ import { workingMemory } from "./memory.ts";
 import type { PrewarmJob } from "./types.ts";
 
 export class InvalidOutputError extends Error {
-	readonly correction: string;
-	constructor(message: string, correction = message) {
+	constructor(message: string) {
 		super(message);
 		this.name = "InvalidOutputError";
-		this.correction = correction;
 	}
 }
 
@@ -64,27 +62,14 @@ export async function buildArchive(job: PrewarmJob, text = "") {
 		...pageIds.filter((id) => !parsedPageHints.has(id)),
 		...toolIds.filter((id) => !parsedToolHints.has(id)),
 	];
-	if (missing.length) {
-		const ids = missing.join(", ");
+	if (missing.length)
+		throw new InvalidOutputError(`missing hints for ${missing.join(", ")}`);
+	if (memoryTokens > 0 && !reply.memory)
 		throw new InvalidOutputError(
-			`missing hints for ${ids}`,
-			`Previous reply was invalid (missing hints for ${ids}). Output every listed ID in order, including all of: ${ids}. Do not skip any ID.`,
+			reply.memory === undefined
+				? "missing working state section"
+				: "empty working state section",
 		);
-	}
-	if (memoryTokens > 0) {
-		if (reply.memory === undefined) {
-			throw new InvalidOutputError(
-				"missing working state section",
-				"Previous reply was invalid (missing working state section). After all hint lines, add one line exactly: ## Working state, then the free-form working memory.",
-			);
-		}
-		if (reply.memory === "") {
-			throw new InvalidOutputError(
-				"empty working state section",
-				"Previous reply was invalid (empty working state section). Write the free-form working memory after the ## Working state line.",
-			);
-		}
-	}
 
 	const toolHints: Record<string, string> = {};
 	for (const item of tools) {

@@ -5,6 +5,7 @@
 
 /** 动作名。命令里的 `action` 取值，唯一来源。 */
 export const ACTION_NAMES = [
+	"test.vivaldi",
 	"tab.version",
 	"tab.list",
 	"tab.new",

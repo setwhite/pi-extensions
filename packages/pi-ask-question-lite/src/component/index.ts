@@ -184,11 +184,6 @@ export class AskComponent implements Component {
 			this.dispatch(action);
 			return;
 		}
-		const digit = /^[1-9]$/.exec(data);
-		if (digit !== null) {
-			this.dispatch({ kind: "digit", value: Number(digit[0]) });
-			return;
-		}
 		if (matches(data, this.config.keys.submitEarly)) {
 			this.dispatch({ kind: "submitEarly" });
 			return;
@@ -196,6 +191,11 @@ export class AskComponent implements Component {
 		if (this.session.focus.kind === "custom" && isPrintable(data)) {
 			this.dispatch({ kind: "confirm" });
 			this.editor?.insertTextAtCursor(data);
+			return;
+		}
+		const digit = /^[1-9]$/.exec(data);
+		if (digit !== null) {
+			this.dispatch({ kind: "digit", value: Number(digit[0]) });
 			return;
 		}
 		if (matches(data, this.config.keys.annotate)) {

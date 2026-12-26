@@ -45,7 +45,7 @@
 - `stallWarnMs` 是 `agent.wait` 的 `timeout_ms`，到点只投一次 `stalled` 软提醒，不杀 pane、不改状态、不结算；新回合活动或 `steer` 重置静默窗口。
 - 活跃 run 的 pane 变更、超时重开与结算只在 watcher 单循环里发生；`steer` 只写 `pendingSteer`/`interruptDeadline` 并唤醒长等。每次重开或重问递增 `generation`，旧长等与旧回调作废；所有 `await` 后复查 `generation`、取消与 `state.stopped`。
 - 会话结束或 run 取消后，`spawn`/`steer` 直接返回 `cancelled`。关闭全部子 pane 先取消所有 run，再并行 `pane.close`；单个关闭失败保留句柄供下次 `stop` 重试，不阻塞其他 pane。
-- `steer` 前先查 `agent.get`：已 `idle`/`done` 不发 `esc`；查不到状态只报问题，不向去向不明的 pane 盲发按键。打断超过 `interruptGraceMs` 时关旧 pane、按原 session 重开并投递；旧 pane 关不掉就直接 `failed`，不把转向送进旧 pane。
+- `steer` 前先查 `agent.get`：已 `idle`/`done` 不发 `esc`；查不到状态只报问题，不向去向不明的 pane 盲发按键。打断超过 `interruptGraceMs` 时关旧 pane、按原 session 重开并投递；旧 pane 关不掉就直接 `failed`，不把转向送进旧 pane。pane/agent 明确消失导致 `failed` 时清掉旧句柄，后续 `steer` 按原 session 重开；断连等不确定错误保留句柄。
 - worktree 默认永不自动删；`done`、`failed` 与普通 `stop` 都保留。只有显式 `removeWorktree: true` 才回收：先 `worktree.remove`，失败且为 `workspace_not_found` 时回退 `git worktree remove --force`，最后才关 pane，因为关掉 workspace 最后一个 pane 会连 workspace 一起销毁。spawn 在 prompt 投递前失败才回滚删除 worktree；投递阶段被取消只关 pane，保留可能已有改动的 checkout。
 - 环境身份只认 `PI_SUBAGENT_DEPTH`、`PI_SUBAGENT_RUN_DIR`、`PI_SUBAGENT_ID` 与 `HERDR_SOCKET_PATH`；不看 TTY 或进程名。默认工作目录取所属 pi 会话的 `cwd`，不是进程 `cwd`；相对 `cwd` 也按会话目录解析。
 - 配置只有 `<agent-dir>/pi-herdr-subagents-lite/config.json` 一份，启动读一次；未知键、类型或范围错误直接阻止加载。`guidance` 按固定工具 id `subagent` 与 `request_input` 分组覆盖内置文案，子侧不读配置文件，父侧把 `guidance.request_input` 序列化进 `PI_SUBAGENT_GUIDANCE`。

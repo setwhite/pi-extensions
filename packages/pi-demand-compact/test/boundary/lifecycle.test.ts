@@ -154,7 +154,7 @@ describe("session lifecycle", () => {
 		expect(existsSync(pagesDir)).toBe(false);
 	});
 
-	it("cancels a manual request on abort without closing anything", async () => {
+	it("aborting a manual wait never grants another request", async () => {
 		const abort = new AbortController();
 		const stream = vi
 			.fn<PrewarmStream>()
@@ -166,6 +166,7 @@ describe("session lifecycle", () => {
 		prewarmEntries(manager);
 		createWiring({ configPath, prewarm: { stream } })(host.api);
 
+		await startPrewarm(host);
 		const pending = host.fire("session_before_compact", {
 			reason: "manual",
 			preparation: { tokensBefore: 1500 },
@@ -185,7 +186,7 @@ describe("session lifecycle", () => {
 			preparation: { tokensBefore: 1500 },
 			signal: new AbortController().signal,
 		})) as [{ compaction?: { summary: string } }];
-		expect(stream).toHaveBeenCalledTimes(2);
-		expect(next?.compaction?.summary).toContain("新");
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(next).toEqual({ cancel: true });
 	});
 });

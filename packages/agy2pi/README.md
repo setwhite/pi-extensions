@@ -4,6 +4,12 @@ A standalone CLI that hands Antigravity CLI tasks to pi subagents in herdr panes
 
 English | [简体中文](README.zh-CN.md)
 
+<!-- generated:docs -->
+[Install](#install) · [Quick start](#quick-start) · [Why](#why) · [Features](#features) · [Usage](#usage) · [Configuration](#configuration) · [Docs](#docs) · [Development](#development)
+
+Source: [src/bin.ts](src/bin.ts) · [Tests](test/) · `pnpm -C packages/agy2pi check`
+<!-- /generated:docs -->
+
 It is not a pi extension: it registers nothing in a pi session, and the host never loads it.
 
 ```text
@@ -16,18 +22,6 @@ invalid_args: usage: agy2pi <spawn|steer|wait|inspect|stop|install-plugin> [opti
   stop <target> [--remove-worktree]
   install-plugin [--workspace]
 ```
-
-## Contents
-
-- [Install](#install)
-- [Quick start](#quick-start)
-- [Why](#why)
-- [Features](#features)
-- [Usage](#usage)
-- [Configuration](#configuration)
-- [Docs](#docs)
-- [Development](#development)
-- [License](#license)
 
 ## Install
 

@@ -97,7 +97,39 @@ const CHANGED_ACTIONS = new Set([
 	"page.scroll",
 ]);
 
+// 手动测试用独立动作封装，旧扩展只会拒绝未知动作，不会忽略限制后继续操作页面。
+// 随 worker 重启换号；其他轮询者即使也用 Vivaldi，也不能接手已开始的测试。
+let testClient;
+async function vivaldi({ client, action, params, port } = {}) {
+	if (action === undefined) {
+		const brands =
+			navigator.userAgentData?.brands?.map(({ brand }) => brand) ?? [];
+		const edge =
+			/Edg(?:e|A|iOS)?\//.test(navigator.userAgent) ||
+			brands.includes("Microsoft Edge");
+		if (edge || !Number.isInteger(port) || port < 1024 || port > 65535)
+			throw new Error("Manual tests require Vivaldi");
+		// 浏览器品牌可能被隐藏。只让本机测试端核对这条连接的客户端进程。
+		const response = await fetch(`http://127.0.0.1:${port}/pi-vivaldi-check`, {
+			redirect: "error",
+			credentials: "omit",
+			cache: "no-store",
+			signal: AbortSignal.timeout(8000),
+		});
+		if (!response.ok) throw new Error("Vivaldi process not verified");
+		const proof = await response.text();
+		if (!/^[a-f0-9-]{36}$/.test(proof))
+			throw new Error("Invalid Vivaldi check");
+		testClient = proof;
+		return testClient;
+	}
+	if (!testClient || client !== testClient || action === "test.vivaldi")
+		throw new Error("Vivaldi companion changed during the test");
+	return dispatch(action, params);
+}
+
 export const routes = new Map([
+	["test.vivaldi", vivaldi],
 	[
 		"tab.version",
 		() => ({ extensionVersion: chrome.runtime.getManifest().version }),

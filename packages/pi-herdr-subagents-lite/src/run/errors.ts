@@ -1,6 +1,26 @@
+import { HerdrError } from "../herdr/index.ts";
 import type { StartVerdict } from "./rules.ts";
 
 export { errorText } from "../protocol/index.ts";
+
+const GONE_CODES = new Set([
+	"agent_not_found",
+	"agent_not_running",
+	"pane_not_found",
+]);
+
+/** 只有明确表示 pane 或 agent 已经消失的错误才清掉旧句柄；断连等不确定错误保留。 */
+export function paneGone(error: unknown): boolean {
+	if (error instanceof HerdrError) return GONE_CODES.has(error.code);
+	const record = error as { code?: unknown; message?: unknown } | null;
+	const code = typeof record?.code === "string" ? record.code : undefined;
+	if (code !== undefined) return GONE_CODES.has(code);
+	const message =
+		typeof record?.message === "string" ? record.message : String(error);
+	return /^(?:agent_not_found|agent_not_running|pane_not_found)\b/.test(
+		message,
+	);
+}
 
 export class ToolError extends Error {
 	readonly code: string;

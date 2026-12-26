@@ -26,10 +26,11 @@ const STATUS_KEY = "pi-browser-use-lite";
 export function createExtension(
 	pi: ExtensionAPI,
 	mode: "browser" | "legacy" = "browser",
+	BridgeType: typeof Bridge = Bridge,
 ): void {
 	const config = loadConfig(getAgentDir());
 	const policy = createSessionPolicy(config.policy);
-	const bridge = new Bridge({
+	const bridge = new BridgeType({
 		port: config.bridge.port,
 		hostVersion: HOST_VERSION,
 	});

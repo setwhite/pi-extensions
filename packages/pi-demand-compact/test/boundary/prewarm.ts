@@ -92,6 +92,13 @@ export async function finishPrewarm(host: Host) {
 	}
 }
 
+export async function turnCompaction(host: Host) {
+	const [result] = (await endTurn(host)) as [AgentBeforeSettleEventResult];
+	const entry = result?.entries?.find((entry) => entry.type === "compaction");
+	if (entry?.type !== "compaction") throw new Error("missing turn compaction");
+	return entry;
+}
+
 export async function settleCompaction(host: Host) {
 	const [result] = (await host.fire("agent_before_settle", {
 		outcome: "completed",

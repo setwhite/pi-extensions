@@ -10,7 +10,7 @@ import { preflight } from "./preflight.ts";
 import {
 	closeAuto,
 	discardPrewarm,
-	resetPrewarm,
+	guardEscape,
 	triggerPrewarm,
 	waitForCompaction,
 } from "./prewarm.ts";
@@ -23,11 +23,12 @@ export async function settle(
 	ctx: ExtensionContext,
 	event: AgentBeforeSettleEvent | TurnEndEvent,
 	options: WiringOptions,
-	escapeSignal?: AbortSignal,
 ): Promise<AgentBeforeSettleEventResult | undefined> {
 	const config = state.config;
 	if (
 		!config?.watermark.enabled ||
+		!config.compaction.takeoverAuto ||
+		state.closed ||
 		event.outcome !== "completed" ||
 		(event.type === "agent_before_settle" && state.turnLeaf !== undefined) ||
 		event.entries.some(
@@ -36,16 +37,19 @@ export async function settle(
 	)
 		return undefined;
 
-	const hostSignal = ctx.signal;
-	const signal =
-		escapeSignal && hostSignal
-			? AbortSignal.any([escapeSignal, hostSignal])
-			: (escapeSignal ?? hostSignal);
-
+	const signal = ctx.signal;
 	const usage = ctx.getContextUsage();
 	const window = usage?.contextWindow ?? ctx.model?.contextWindow;
 	if (usage?.tokens != null && window !== undefined) {
-		if (usage.tokens < triggerThreshold(config, window)) return undefined;
+		// Once a request is reserved, growing the hot zone needs no history scan.
+		if (
+			usage.tokens < triggerThreshold(config, window) ||
+			((state.controller || event.type === "agent_before_settle") &&
+				usage.tokens < effectiveWatermark(config, window))
+		) {
+			state.justCompacted = false;
+			return undefined;
+		}
 	}
 	const current = snapshot(ctx, config, state, usage);
 	if (!current) return undefined;
@@ -63,44 +67,79 @@ export async function settle(
 			return undefined;
 		}
 	}
-	if (current.history < watermark) {
-		if (
-			event.type === "turn_end" &&
-			!state.closed &&
-			current.history >= triggerThreshold(config, current.contextWindow)
-		) {
-			await triggerPrewarm(state, ctx, event, options, current);
-		}
+	if (current.history < triggerThreshold(config, current.contextWindow))
 		return undefined;
-	}
-	if (state.closed) return undefined;
-	if (event.type === "turn_end")
-		state.turnLeaf = ctx.sessionManager.getLeafId();
 	if (signal?.aborted) {
 		discardPrewarm(state);
 		return undefined;
 	}
-
-	const result = await waitForCompaction(state, ctx, options, current, signal, {
-		manual: false,
-		messages: event.type === "turn_end" ? event.context.llmMessages : undefined,
-	});
-	if (result.kind === "aborted" || signal?.aborted) return undefined;
-	if (result.kind !== "ready") return undefined;
-
-	const checked = preflight(current, result.artifact);
-	if (checked.kind !== "ready") {
-		if (checked.kind === "skip")
-			log(ctx, config, "warn", `${checked.message}; skipped compaction`);
+	if (current.fixedTokens >= watermark) {
+		closeAuto(
+			state,
+			ctx,
+			config,
+			"auto compaction disabled for this session (fixed context reaches the watermark)",
+		);
 		return undefined;
 	}
-	const compaction = await commitArtifact(state, ctx, checked);
-	if (!compaction || signal?.aborted || state.config !== config)
-		return undefined;
-	state.projectionCache = undefined;
-	state.justCompacted = true;
-	resetPrewarm(state);
-	return {
-		entries: [...event.entries, { type: "compaction", ...compaction }],
-	};
+	// Only turn_end can cross the trigger, including a turn crossing both lines.
+	if (event.type === "turn_end") {
+		await triggerPrewarm(state, ctx, event, options, current);
+		if (current.history >= watermark)
+			state.turnLeaf = ctx.sessionManager.getLeafId();
+	}
+	if (current.history < watermark) return undefined;
+	const guard = guardEscape(ctx, signal);
+	try {
+		const result = await waitForCompaction(state, ctx, current, guard);
+		if (result.kind === "aborted" || guard.signal.aborted) {
+			if (result.kind !== "aborted")
+				cancelByEsc(state, ctx, config, guard.esc.aborted);
+			return undefined;
+		}
+		if (result.kind !== "ready") return undefined;
+
+		const checked = preflight(current, result.artifact);
+		if (checked.kind !== "ready") {
+			if (checked.kind === "skip")
+				log(ctx, config, "warn", `${checked.message}; skipped compaction`);
+			return undefined;
+		}
+		if (guard.signal.aborted) {
+			cancelByEsc(state, ctx, config, guard.esc.aborted);
+			return undefined;
+		}
+		const compaction = await commitArtifact(state, ctx, checked, guard.signal);
+		if (guard.signal.aborted) {
+			cancelByEsc(state, ctx, config, guard.esc.aborted);
+			return undefined;
+		}
+		if (!compaction || state.config !== config) return undefined;
+		state.projectionCache = undefined;
+		state.justCompacted = true;
+		discardPrewarm(state);
+		return {
+			entries: [...event.entries, { type: "compaction", ...compaction }],
+		};
+	} finally {
+		guard.dispose();
+	}
+}
+
+function cancelByEsc(
+	state: State,
+	ctx: ExtensionContext,
+	config: NonNullable<State["config"]>,
+	escaped: boolean,
+): void {
+	if (escaped) {
+		closeAuto(
+			state,
+			ctx,
+			config,
+			"auto compaction disabled for this session (cancelled with Esc)",
+		);
+	} else {
+		discardPrewarm(state);
+	}
 }

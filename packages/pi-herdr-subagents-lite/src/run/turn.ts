@@ -1,5 +1,5 @@
 import { readChildResult } from "../protocol/index.ts";
-import { errorText } from "./errors.ts";
+import { errorText, paneGone } from "./errors.ts";
 import { submitPending } from "./interrupt.ts";
 import { reopenAndSubmit } from "./reopen.ts";
 import { isActive } from "./rules.ts";
@@ -74,6 +74,9 @@ export async function step(
 			await reopenAndSubmit(state, record, record.pendingSteer, reason);
 			return {};
 		}
+		// 只有明确消失的 pane 才清掉句柄，steer 续跑时会新建 pane；
+		// 断连等不确定错误保留原 pane，避免误开重复会话。
+		if (paneGone(outcome.error)) record.paneId = undefined;
 		await failRun(
 			state,
 			record,

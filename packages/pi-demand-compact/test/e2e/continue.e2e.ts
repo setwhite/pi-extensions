@@ -1,100 +1,105 @@
-import { execFile } from "node:child_process";
-import { readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { promisify } from "node:util";
+import { readFile, writeFile } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 import * as sdk from "@earendil-works/pi-coding-agent";
 import { expect, it } from "vitest";
 import { withLivePi } from "../../../../scripts/live-pi.mjs";
 import { createWiring } from "../../src/index.ts";
 import { temporaryDir } from "../temporary-dir.ts";
 
-const run = promisify(execFile);
+import { runReport } from "./report.ts";
+import { upstreamChangelog } from "./upstream.ts";
 
 it("continues a coding task after compaction", async () => {
+	if (!process.allowedNodeEnvironmentFlags.has("--allow-net"))
+		throw new Error(
+			"Use Node with network permission controls to run generated code",
+		);
 	const temp = await temporaryDir();
 	const configPath = join(temp, "config.json");
 	const pages = join(temp, "archive");
 	await writeFile(
 		configPath,
 		JSON.stringify({
-			watermark: { tokens: 3200 },
+			watermark: { tokens: 8_192 },
 			hotZone: { tokens: 400 },
 			pages: { dir: pages },
 			index: { memoryTokens: 256 },
+			prewarm: { waitMs: 120_000 },
 		}),
 	);
 	await withLivePi(
 		sdk,
 		{
-			extensions: [createWiring({ configPath })],
-			tools: ["read", "write", "edit", "bash"],
+			extensions: [
+				createWiring({ configPath }),
+				(pi) => {
+					pi.on("tool_call", (event, ctx) => {
+						const raw = "path" in event.input ? event.input.path : undefined;
+						const path = typeof raw === "string" ? resolve(ctx.cwd, raw) : "";
+						if (path === join(ctx.cwd, "report.mjs")) return;
+						if (
+							event.toolName === "read" &&
+							(path === join(ctx.cwd, "CHANGELOG.md") ||
+								path.startsWith(pages + sep))
+						)
+							return;
+						return {
+							block: true,
+							reason: "Only edit report.mjs and read the supplied files.",
+						};
+					});
+				},
+			],
+			tools: ["read", "write", "edit"],
 			maxReplies: 30,
 		},
 		async (session) => {
 			await session.bindExtensions({});
 			const cwd = session.sessionManager.getCwd();
 
-			await session.prompt(
-				[
-					"帮我在当前目录做一个小工具，不要引入第三方依赖。",
-					"输入是 orders.json，里面是订单数组，每条有 id、customer、status、total。",
-					"写一个 report.mjs：用 Node 直接运行，默认排除 status 为 cancelled 的订单，按 total 从高到低取前 3 条，输出中文表格，金额固定两位小数。",
-					"再放一份包含至少 5 条订单的示例 orders.json，其中至少一条是 cancelled，方便直接 node report.mjs 验证。",
-					"先完成这些，不需要写测试。",
-				].join("\n"),
-			);
-			const files = await readdir(cwd);
-			expect(files).toContain("orders.json");
-			expect(files).toContain("report.mjs");
-
-			await session.prompt(
-				"先别改文件。用三句话确认一下你对筛选规则、排序和输出格式的理解，避免后面做偏。",
-			);
-			const answer2 = session.getLastAssistantText() ?? "";
-			expect(answer2).toMatch(/cancelled/i);
-			expect(answer2).toContain("3");
-			expect(answer2).toMatch(/两位|2\s*位|toFixed/i);
-
-			await session.prompt(
-				"现在给 report.mjs 加一个 --status 参数：默认仍然排除 cancelled，传入 all 时不做状态筛选。只改 report.mjs，然后跑一次 node report.mjs 和一次 node report.mjs --status all 确认都没报错。",
-			);
-			const source = await readFile(join(cwd, "report.mjs"), "utf8");
-			const out = await run("node", ["report.mjs"], { cwd });
-			const all = await run("node", ["report.mjs", "--status", "all"], {
-				cwd,
+			const log = await upstreamChangelog();
+			const input = join(cwd, "CHANGELOG.md");
+			await writeFile(input, log);
+			const releases = log.split(/^## /m).flatMap((section) => {
+				const match = /^\[([\d.]+)\] - (\d{4}-\d{2}-\d{2})/m.exec(section);
+				return match
+					? [
+							{
+								version: match[1],
+								date: match[2],
+								breaking: /^### Breaking Changes\s*$/m.test(section),
+							},
+						]
+					: [];
 			});
+			const rows = (all: boolean) =>
+				releases
+					.filter((r) => all || r.breaking)
+					.slice(0, 3)
+					.map((r) => `${r.date} ${r.version}`);
+			const report = (...args: string[]) => runReport(cwd, args);
+			await session.prompt(
+				"我们要跟进 Pi 升级。先帮我查一下当前目录上游 CHANGELOG.md 最近几次破坏性变更，给我三个值得优先验证的扩展兼容点，标出对应版本。先不改文件。",
+			);
+			await session.prompt(
+				"我想在发版前自动查这个。用 Node 内置模块写个 report.mjs，读取同一份日志，按原顺序列出最近三个明确带有三级标题 Breaking Changes 的正式版本，每行只放日期和版本号（YYYY-MM-DD 空格 x.y.z），方便脚本消费。只交付脚本，我来跑。",
+			);
+			expect(await report()).toEqual(rows(false));
 			const compactions = session.sessionManager
 				.getBranch()
 				.filter((entry) => entry.type === "compaction");
 			expect(compactions.length).toBeGreaterThanOrEqual(1);
 			expect(compactions.at(-1)?.summary).toContain("## Working state");
-			const orders = JSON.parse(
-				await readFile(join(cwd, "orders.json"), "utf8"),
-			);
-			expect(Array.isArray(orders)).toBe(true);
-			expect(
-				orders.some((o: { status: string }) => o.status === "cancelled"),
-			).toBe(true);
-			const top = (list: { id: string; total: number }[]) =>
-				[...list].sort((a, b) => Number(b.total) - Number(a.total)).slice(0, 3);
-			for (const order of top(
-				orders.filter((o: { status: string }) => o.status !== "cancelled"),
-			))
-				expect(out.stdout).toContain(String(order.id));
-			for (const order of top(orders))
-				expect(all.stdout).toContain(String(order.id));
-			expect(all.stdout).not.toBe(out.stdout);
-			expect(source).toContain("--status");
-
+			expect(compactions.at(-1)?.details).toMatchObject({
+				kind: "pi-demand-compact",
+			});
 			await session.prompt(
-				"不要改文件。刚才已经压缩过上下文了，请用两句话说明默认模式和 --status all 的区别，并写出示例数据里那条 cancelled 订单的 id。",
+				"也要给周报用。给脚本加 --all 模式：仍然只输出 3 行、格式不变，只是筛选范围改为包括没有 Breaking Changes 的正式版本。不带参数时的行为和条数不变。",
 			);
-			const answer4 = session.getLastAssistantText() ?? "";
-			const cancelled = orders.find(
-				(o: { status: string }) => o.status === "cancelled",
-			);
-			expect(answer4).toMatch(/cancelled/i);
-			expect(answer4).toContain(String(cancelled?.id));
+			expect(await report("--all")).toEqual(rows(true));
+			expect(await report()).toEqual(rows(false));
+			expect(rows(false)).not.toEqual(rows(true));
+			expect(await readFile(input, "utf8")).toBe(log);
 		},
 	);
 });

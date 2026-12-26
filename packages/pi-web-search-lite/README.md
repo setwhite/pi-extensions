@@ -4,6 +4,12 @@ Two tools for pi: `web_search` finds pages, `web_fetch` extracts their text.
 
 English | [简体中文](README.zh-CN.md)
 
+<!-- generated:docs -->
+[Install](#install) · [Quick start](#quick-start) · [Behavior and security](#behavior-and-security) · [Usage](#usage) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Docs](#docs) · [Development](#development)
+
+Source: [src/index.ts](src/index.ts) · [Tests](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-web-search-lite check`
+<!-- /generated:docs -->
+
 ![A pi session: web_search returns 5 results via exa, then web_fetch extracts the first page](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-web-search-lite/assets/cover.png)
 
 ## Install

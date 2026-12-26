@@ -4,6 +4,12 @@
 
 [English](README.md) | 简体中文
 
+<!-- generated:docs -->
+[安装](#安装) · [快速开始](#快速开始) · [行为与安全边界](#行为与安全边界) · [使用](#使用) · [配置](#配置) · [排错](#排错) · [文档](#文档) · [开发](#开发)
+
+源码: [src/index.ts](src/index.ts) · [测试](test/) · [E2E](test/e2e/) · `pnpm -C packages/pi-web-search-lite check`
+<!-- /generated:docs -->
+
 ![一次 pi 会话：web_search 经 exa 返回 5 条结果，随后 web_fetch 提取第一条页面](https://raw.githubusercontent.com/setwhite/pi-extensions/main/packages/pi-web-search-lite/assets/cover.png)
 
 ## 安装
@@ -214,7 +220,7 @@ key 也可以走环境变量（`TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY
 
 ## 开发
 
-测试命令与前置条件统一由[仓库根 README](../../README.md#development)维护。
+测试命令与前置条件统一由[仓库根 README](../../README.zh-CN.md#开发)维护。
 
 ## 致谢
 

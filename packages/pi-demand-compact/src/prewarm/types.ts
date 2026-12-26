@@ -114,22 +114,9 @@ export type PrewarmWait = PrewarmOutcome | { readonly kind: "none" };
 
 export type PrewarmStream = Stream;
 
-export type PrewarmRetry = {
-	readonly attempt: number;
-	readonly retries: number;
-	readonly delayMs: number;
-	readonly reason: string;
-};
-
-export type PrewarmHooks = {
-	readonly onRetry?: (retry: PrewarmRetry) => void;
-};
-
 export type PrewarmOptions = {
 	readonly stream: PrewarmStream;
 	readonly now?: () => number;
-	/** 测试可注入退避等待；运行时默认 setTimeout，可被取消。 */
-	readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 
 export type IndexFile = {

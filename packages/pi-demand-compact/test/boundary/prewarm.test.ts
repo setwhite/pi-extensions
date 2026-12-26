@@ -10,9 +10,8 @@ import {
 	finishPrewarm,
 	prewarmEntries,
 	settleCompaction,
+	turnCompaction,
 } from "./prewarm.ts";
-
-const fastRetry = { sleep: async () => undefined };
 
 describe("compaction lifecycle", () => {
 	it("triggers at watermark minus hot zone and commits cold pages plus verbatim hot zone at watermark", async () => {
@@ -117,7 +116,7 @@ describe("compaction lifecycle", () => {
 		const ids = prewarmEntries(manager);
 		createWiring({ configPath })(host.api);
 
-		const draft = await settleCompaction(host);
+		const draft = await turnCompaction(host);
 
 		expect(stream).toHaveBeenCalledTimes(1);
 		expect(draft.firstKeptEntryId).toBe(ids[4]);
@@ -139,161 +138,91 @@ describe("compaction lifecycle", () => {
 		]);
 		createWiring({ configPath })(host.api);
 
-		const draft = await settleCompaction(host);
+		const draft = await turnCompaction(host);
 
 		expect(draft.firstKeptEntryId).toBeNull();
 		expect(draft.details).toMatchObject({ pages: [{ from: 1, to: 4 }] });
 	});
 
-	it("retries failures with exponential backoff, closes auto for the session, keeps manual and restores on new session", async () => {
-		let calls = 0;
-		const stream = vi.fn<PrewarmStream>(() => {
-			calls += 1;
-			if (calls <= 4) throw new Error("rate limit");
-			if (calls === 5) return answer("p001 手动成功");
-			return answer("p002 新会话");
-		});
-		const sleeps: number[] = [];
-		const { manager, host, configPath, pagesDir } = await setup({
-			hotZone: 300,
-		});
-		prewarmEntries(manager);
-		createWiring({
-			configPath,
-			prewarm: {
+	it.each(["provider", "timeout", "invalid"])(
+		"never retries a %s failure at settle, re-entry or manual compaction",
+		async (mode) => {
+			const stream = vi.fn<PrewarmStream>(() => {
+				if (mode === "timeout") return pendingForever();
+				if (mode === "invalid") return answer("no hints");
+				throw new Error("rate limit");
+			});
+			const { manager, host, configPath, pagesDir } = await setup({
+				hotZone: 300,
+				prewarm: { waitMs: 5 },
 				stream,
-				sleep: async (ms) => {
-					sleeps.push(ms);
-				},
-			},
-		})(host.api);
-
-		await startBackground(host, 900);
-		await vi.waitFor(() =>
-			expect(host.notifications).toContainEqual(
-				expect.objectContaining({
+			});
+			prewarmEntries(manager);
+			createWiring({ configPath })(host.api);
+			await startBackground(host, 900);
+			await vi.waitFor(() =>
+				expect(host.notifications).toContainEqual({
 					type: "warning",
 					message: expect.stringContaining(
-						"auto compaction disabled for this session (retries exhausted: rate limit)",
+						mode === "timeout"
+							? "timed out"
+							: mode === "invalid"
+								? "missing hints"
+								: "rate limit",
 					),
 				}),
-			),
-		);
-		expect(sleeps).toEqual([1000, 2000, 4000]);
-		expect(stream).toHaveBeenCalledTimes(4);
-		expect(host.progress.filter((line) => line.includes("Retry"))).toHaveLength(
-			3,
-		);
-		expect(existsSync(pagesDir)).toBe(false);
+			);
+			await startBackground(host, 900);
+			await endTurn(host);
+			expect(
+				await host.fire("agent_before_settle", { outcome: "completed" }),
+			).toEqual([undefined]);
+			expect(
+				await host.fire("session_before_compact", {
+					reason: "manual",
+					signal: new AbortController().signal,
+				}),
+			).toEqual([{ cancel: true }]);
+			expect(stream).toHaveBeenCalledTimes(1);
+			expect(existsSync(pagesDir)).toBe(false);
+			await host.fire("session_start");
+			await startBackground(host, 900);
+			expect(stream).toHaveBeenCalledTimes(2);
+			await host.fire("session_shutdown");
+		},
+	);
 
-		const settled = await host.fire("agent_before_settle", {
-			outcome: "completed",
-		});
-		expect(settled).toEqual([undefined]);
-		expect(stream).toHaveBeenCalledTimes(4);
-
-		const [manual] = (await host.fire("session_before_compact", {
-			reason: "manual",
-			preparation: { tokensBefore: 1500 },
-			signal: new AbortController().signal,
-		})) as [{ compaction?: { summary: string } }];
-		expect(stream).toHaveBeenCalledTimes(5);
-		expect(manual?.compaction?.summary).toContain("手动成功");
-
-		await host.fire("session_start");
-		host.progress.length = 0;
+	it("resumes prewarming after successful explicit native compaction", async () => {
+		const stream = vi
+			.fn<PrewarmStream>()
+			.mockImplementationOnce(() => {
+				throw new Error("rate limit");
+			})
+			.mockReturnValueOnce(answer("p001 自动"));
+		const { manager, host, configPath } = await setup({ hotZone: 300, stream });
+		const ids = prewarmEntries(manager);
+		createWiring({ configPath })(host.api);
 		await startBackground(host, 900);
-		await vi.waitFor(() =>
-			expect(host.progress).toContain("Compact · 1 page ready"),
-		);
-		expect(stream).toHaveBeenCalledTimes(6);
-	});
-
-	it("restores auto compaction after a successful manual compaction", async () => {
-		let calls = 0;
-		const stream = vi.fn<PrewarmStream>(() => {
-			calls += 1;
-			if (calls <= 4) throw new Error("rate limit");
-			if (calls === 5) return answer("p001 手动");
-			return answer("p002 自动");
-		});
-		const { manager, host, configPath } = await setup({
-			hotZone: 300,
-		});
-		prewarmEntries(manager);
-		createWiring({
-			configPath,
-			prewarm: { stream, sleep: async () => undefined },
-		})(host.api);
-
-		host.usage.tokens = 900;
-		await endTurn(host);
-		await vi.waitFor(() =>
-			expect(host.notifications).toContainEqual(
-				expect.objectContaining({
-					message: expect.stringContaining(
-						"auto compaction disabled for this session",
-					),
-				}),
-			),
-		);
-		expect(stream).toHaveBeenCalledTimes(4);
-
-		const [manual] = (await host.fire("session_before_compact", {
-			reason: "manual",
-			preparation: { tokensBefore: 1_500 },
-			signal: new AbortController().signal,
-		})) as [{ compaction?: Record<string, unknown> }];
-		if (manual?.compaction === undefined)
-			throw new Error("missing manual compaction");
+		await vi.waitFor(() => expect(host.notifications).toHaveLength(1));
 		manager.appendCompaction(
-			manual.compaction.summary as string,
-			manual.compaction.firstKeptEntryId as string | null,
-			1_500,
-			manual.compaction.details,
-			true,
-			manual.compaction.usage as Parameters<typeof manager.appendCompaction>[5],
+			"native summary",
+			ids[4] ?? null,
+			1500,
+			undefined,
+			false,
 		);
 		await host.fire("session_compact", {
 			compactionEntry: manager.getLeafEntry(),
 			reason: "manual",
-			fromExtension: true,
+			fromExtension: false,
 			willRetry: false,
 		});
 		append(manager, [
 			{ kind: "user", tokens: 100 },
 			{ kind: "assistant", tokens: 100 },
 		]);
-
-		await endTurn(host);
-		await vi.waitFor(() => expect(stream).toHaveBeenCalledTimes(6));
-	});
-
-	it("treats timeout as failure, retries, then closes auto without local fallback", async () => {
-		const stream = vi.fn(() => pendingForever()) as unknown as PrewarmStream;
-		const { manager, host, configPath, pagesDir } = await setup({
-			hotZone: 300,
-			prewarm: { waitMs: 5 },
-		});
-		prewarmEntries(manager);
-		createWiring({
-			configPath,
-			prewarm: { stream, sleep: async () => undefined },
-		})(host.api);
-
-		await startBackground(host, 900);
-		await vi.waitFor(() =>
-			expect(host.notifications).toContainEqual(
-				expect.objectContaining({
-					type: "warning",
-					message: expect.stringContaining(
-						"retries exhausted: timed out after 5ms",
-					),
-				}),
-			),
-		);
-		expect(stream).toHaveBeenCalledTimes(4);
-		expect(existsSync(pagesDir)).toBe(false);
+		await finishPrewarm(host);
+		expect(stream).toHaveBeenCalledTimes(2);
 	});
 
 	it("closes auto on Esc while waiting and aborts the in-flight request", async () => {
@@ -336,41 +265,43 @@ describe("compaction lifecycle", () => {
 
 		await endTurn(host);
 		expect(stream).toHaveBeenCalledTimes(1);
-		const [manual] = (await host.fire("session_before_compact", {
-			reason: "manual",
-			preparation: { tokensBefore: 1500 },
-			signal: new AbortController().signal,
-		})) as [{ compaction?: { summary: string } }];
-		expect(stream).toHaveBeenCalledTimes(2);
-		expect(manual?.compaction?.summary).toContain("手动");
+		expect(
+			await host.fire("session_before_compact", {
+				reason: "manual",
+				signal: new AbortController().signal,
+			}),
+		).toEqual([{ cancel: true }]);
+		expect(stream).toHaveBeenCalledTimes(1);
 	});
 
-	it("retries invalid model output with a correction and succeeds when fixed", async () => {
-		const prompts: string[] = [];
-		const stream = vi.fn<PrewarmStream>((_model, context) => {
-			const last = context.messages.at(-1);
-			prompts.push(
-				typeof last?.content === "string"
-					? last.content
-					: JSON.stringify(last?.content),
-			);
-			return prompts.length === 1
-				? answer("p001 一")
-				: answer("p001 一\np002 二\np003 三");
-		});
-		const { manager, host, configPath } = await setup({
+	it("Esc after prewarm is ready but before commit writes no page", async () => {
+		const stream = vi.fn(() => answer("p001 主题"));
+		const { manager, host, configPath, pagesDir } = await setup({
 			hotZone: 300,
-			minPageTokens: 100,
+			stream,
 		});
 		prewarmEntries(manager);
-		createWiring({ configPath, prewarm: { stream } })(host.api);
+		createWiring({ configPath })(host.api);
 		await finishPrewarm(host);
-		expect(stream).toHaveBeenCalledTimes(2);
-		expect(prompts[1]).toContain("Previous reply was invalid");
-		const draft = await settleCompaction(host);
-		expect(draft.details).toMatchObject({
-			pages: [{ number: 1 }, { number: 2 }, { number: 3 }],
+		append(manager, [
+			{ kind: "user", tokens: 100 },
+			{ kind: "assistant", tokens: 100 },
+		]);
+		host.usage.tokens = 1_100;
+
+		const pending = host.fire("agent_before_settle", {
+			outcome: "completed",
 		});
+		host.fireInput("\x1b");
+
+		expect(await pending).toEqual([undefined]);
+		expect(existsSync(pagesDir)).toBe(false);
+		expect(host.notifications).toContainEqual({
+			type: "warning",
+			message:
+				"Compact · auto compaction disabled for this session (cancelled with Esc)",
+		});
+		expect(stream).toHaveBeenCalledTimes(1);
 	});
 
 	it("hides progress notices when ui.notices is false but still shows failure close warnings", async () => {
@@ -384,7 +315,7 @@ describe("compaction lifecycle", () => {
 		prewarmEntries(manager);
 		createWiring({
 			configPath,
-			prewarm: { stream, ...fastRetry },
+			prewarm: { stream },
 		})(host.api);
 		await startBackground(host, 900);
 		await vi.waitFor(() =>
