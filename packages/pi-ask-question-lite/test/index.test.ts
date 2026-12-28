@@ -85,11 +85,15 @@ function setup(): {
 	tools: ToolDefinition[];
 	events: Event[];
 	execute: Execute;
+	start: (mode: string) => void;
 } {
+	const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
 	const tools: ToolDefinition[] = [];
 	const events: Event[] = [];
 	const api = {
 		registerTool: (definition: ToolDefinition) => tools.push(definition),
+		on: (name: string, handler: (event: unknown, ctx: unknown) => void) =>
+			handlers.set(name, handler),
 		events: {
 			emit: (channel: string, data: unknown) => events.push({ channel, data }),
 			on: () => () => undefined,
@@ -97,7 +101,12 @@ function setup(): {
 	} as unknown as ExtensionAPI;
 	piAsk(api);
 	const tool = firstTool(tools);
-	return { tools, events, execute: tool.execute as unknown as Execute };
+	return {
+		tools,
+		events,
+		execute: tool.execute as unknown as Execute,
+		start: (mode) => handlers.get("session_start")?.({}, { mode }),
+	};
 }
 
 const FAKE_THEME = {
@@ -751,6 +760,15 @@ describe("中止", () => {
 		expect(
 			events.map((event) => (event.data as { active: boolean }).active),
 		).toEqual([true, false]);
+	});
+
+	it("只在没有 TUI 的会话里撤下工具", () => {
+		useConfig();
+		const { tools, start } = setup();
+		start("tui");
+		expect(tools.map((tool) => tool.exposure)).toEqual(["model-only"]);
+		start("print");
+		expect(tools.at(-1)).toMatchObject({ name: "ask", exposure: "hidden" });
 	});
 
 	it("组件抛错时 herdr 事件也要成对发出", async () => {

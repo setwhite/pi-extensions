@@ -167,6 +167,43 @@ describe("推进", () => {
 		expect(apply(single(), { kind: "nextQuestion" }).active).toBe(0);
 	});
 
+	it("回看已答的单选题停在答案上，按 Enter 不改答案", () => {
+		let session = apply(
+			pair(),
+			{ kind: "digit", value: 2 },
+			{ kind: "prevQuestion" },
+		);
+		expect(session.focus).toEqual({ kind: "option", index: 1 });
+		session = apply(session, { kind: "confirm" });
+		expect(session.selected[0]).toEqual([1]);
+
+		session = apply(
+			pair(),
+			{ kind: "up" },
+			{ kind: "down" },
+			{ kind: "down" },
+			{ kind: "down" },
+			{ kind: "confirm" },
+			{ kind: "commitCustom", text: "other" },
+			{ kind: "prevQuestion" },
+		);
+		expect(session.focus).toEqual({ kind: "custom" });
+	});
+
+	it("回看已答的多选题停在确认行，按 Enter 不取消勾选", () => {
+		const session = apply(
+			createSession([
+				{ question: "m", multiSelect: true, options: [{ label: "a" }] },
+				{ question: "s", multiSelect: false, options: [{ label: "b" }] },
+			]),
+			{ kind: "digit", value: 1 },
+			{ kind: "nextQuestion" },
+			{ kind: "prevQuestion" },
+		);
+		expect(session.focus).toEqual({ kind: "confirm" });
+		expect(apply(session, { kind: "confirm" }).selected[0]).toEqual([0]);
+	});
+
 	it("答完一题跳到下一道未答；最后一题先答完也会跳回漏题", () => {
 		let session = pair();
 		session = apply(session, { kind: "nextQuestion" }, { kind: "confirm" });

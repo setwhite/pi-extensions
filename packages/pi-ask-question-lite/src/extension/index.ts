@@ -1,6 +1,7 @@
 import {
 	type ExtensionAPI,
 	getAgentDir,
+	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -69,7 +70,7 @@ export function createExtension(pi: ExtensionAPI): void {
 	const guidance = (text: string) => text.replaceAll(PLACEHOLDER, toolName);
 
 	const parameters = buildParameters(config.limits);
-	pi.registerTool<typeof parameters, AskDetails>({
+	const tool: ToolDefinition<typeof parameters, AskDetails> = {
 		name: toolName,
 		label: "Ask",
 		description: guidance(config.guidance.description),
@@ -175,5 +176,12 @@ export function createExtension(pi: ExtensionAPI): void {
 				pi.events.emit("herdr:blocked", { active: false, label: toolName });
 			}
 		},
+	};
+	pi.registerTool(tool);
+
+	// 没有界面时撤下工具，模型直接用文字提问，不必先失败一次。
+	// 只改本进程的暴露方式，同一会话回到 TUI 后照常可用。
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.mode !== "tui") pi.registerTool({ ...tool, exposure: "hidden" });
 	});
 }

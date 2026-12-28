@@ -158,6 +158,7 @@ describe("renderPanel", () => {
 			{ kind: "down" },
 			{ kind: "confirm" },
 			{ kind: "prevQuestion" },
+			{ kind: "up" },
 		);
 		const lines = plain(renderPanel(session, { ...layout, width: 60 }, style));
 		expect(lines).toContain("› 1. A");

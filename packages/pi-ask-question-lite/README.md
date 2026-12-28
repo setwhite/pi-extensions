@@ -81,7 +81,7 @@ Options with Markdown previews show beside the options on wide terminals (`ui.pr
 | Key | Action |
 | --- | --- |
 | `↑` / `↓` | Move between options, `+ Custom…` and (multi select) `→ Confirm` |
-| `Tab` / `Shift+Tab` / `←` / `→` | Switch question |
+| `Tab` / `Shift+Tab` / `←` / `→` | Switch question. An answered question opens on its answer, or on Confirm for multi-select |
 | `1`–`9` | Pick that option (toggle in multi select) |
 | `Enter` | Single select: pick and advance. Multi select: toggle the option, or finish on `→ Confirm` |
 | `e` | Note on the focused option (`keys.annotate`) |
@@ -132,14 +132,14 @@ An error names the absolute path and one `path: reason` line per fault. These th
 
 ## Safety and limits
 
-- The tool works only in the interactive TUI. Outside the TUI `ask` throws and tells the model not to retry; there is no RPC, file or other fallback channel.
+- The tool works only in the interactive TUI. In other modes it is withdrawn at session start and the model asks in plain text; there is no RPC, file or other fallback channel.
 - `Esc` aborts the whole turn and discards partial answers. Only `Ctrl+Enter` and the multi-select `→ Confirm` row can submit a partial set.
 - The extension reads its config file and never writes it. It does not persist answers; answers are returned only in the tool result.
 
 ## Troubleshooting
 
 - **A config error appears at startup:** fix the listed `path: reason` entries or delete the file to use defaults, then reload the session.
-- **The model reports it cannot ask outside the TUI:** switch to an interactive pi session; the tool refuses to retry in RPC or print modes.
+- **The model asks in plain text instead of a dialog:** the session is not a TUI. Switch to an interactive pi session.
 - **`Ctrl+Enter` acts like `Enter`:** your terminal does not report the Kitty key sequence. Change `keys.submitEarly` to a key the terminal supports.
 - **A custom key is rejected:** check modifier order, reserved keys and duplicates with the three configurable keys.
 - **The dialog shows no preview:** the focused option has no `preview`, or the terminal is too narrow, in which case the preview stacks below when present.
