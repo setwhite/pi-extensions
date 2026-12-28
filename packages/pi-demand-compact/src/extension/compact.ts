@@ -60,11 +60,7 @@ async function buildArtifact(
 	);
 	return {
 		archivePath,
-		readback: renderReadback(
-			archivePath,
-			built.retainedUsers,
-			built.entries.length,
-		),
+		readback: renderReadback(archivePath, built.retainedUsers),
 		entries: built.entries.length,
 		retainedUsers: built.retainedUsers.length,
 	};

@@ -135,7 +135,7 @@ describe("archive rendering", () => {
 			1,
 		);
 		expect(users[0]?.text.length).toBeLessThanOrEqual(4);
-		expect(renderReadback("archive.md", users, 1)).toContain(
+		expect(renderReadback("archive.md", users)).toContain(
 			"[truncated; see archive]",
 		);
 	});
@@ -170,15 +170,13 @@ describe("archive rendering", () => {
 	});
 
 	it("renders a deterministic readback with the archive path", () => {
-		const readback = renderReadback(
-			"C:\\tmp\\archive\\archive.md",
-			[{ id: "u1", text: "keep this decision", truncated: false }],
-			3,
-		);
+		const readback = renderReadback("C:\\tmp\\archive\\archive.md", [
+			{ id: "u1", text: "keep this decision", truncated: false },
+		]);
 		expect(readback).toContain("## Readback");
 		expect(readback).toContain("C:/tmp/archive/archive.md");
-		expect(readback).toContain("Archived entries: 3.");
-		expect(readback).toContain("### [u1]");
+		expect(readback).not.toContain("Archived entries");
+		expect(readback).not.toContain("[u1]");
 		expect(readback).toContain("keep this decision");
 	});
 

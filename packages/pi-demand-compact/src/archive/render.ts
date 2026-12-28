@@ -204,18 +204,16 @@ export function renderArchive(
 export function renderReadback(
 	archivePath: string,
 	retainedUsers: readonly RetainedUser[],
-	entryCount: number,
 ): string {
 	const path = archivePath.replaceAll("\\", "/");
 	const lines = [
 		"## Readback",
 		"",
-		"Earlier conversation before the retained recent messages is archived as plaintext:",
+		"Older conversation archived as plaintext:",
 		"",
 		path,
 		"",
-		"Use read or grep on that file if earlier decisions, tool results, or evidence are needed.",
-		`Archived entries: ${entryCount}.`,
+		"Read or search it for earlier context if needed.",
 		"",
 		"## Retained user requests",
 		"",
@@ -226,7 +224,7 @@ export function renderReadback(
 		for (const user of retainedUsers) {
 			const note =
 				user.truncated && !user.text.endsWith(TRUNCATED) ? ` ${TRUNCATED}` : "";
-			lines.push(`### [${user.id}]${note}`, "", user.text, "");
+			lines.push(`${user.text}${note}`, "");
 		}
 	}
 	return lines.join("\n");
