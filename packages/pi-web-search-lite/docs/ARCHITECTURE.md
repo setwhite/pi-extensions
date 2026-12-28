@@ -31,7 +31,7 @@
 
 - 三道上限作用对象不同：`fetch.maxCharsPerPage` 管单个提取器返回的正文（保留截断前全文供 spill），`handlers.github.maxChars` 管 `gh` 渲染后的 markdown，`context.maxInlineChars` / `context.maxInlineLines` 管最终发给模型的信封；上下文上限不会超过宿主默认值。正文截断不拆开 UTF-16 代理对。
 - `web_search` 超限时先为完整链接预留空间，再分配标题与摘要。`web_fetch` 的 `match` 在提取器或 `gh` 返回的全文中查找，不触发网络请求。原文或选段超限时保存的是全文，不是片段。
-- 已知关键词时优先覆盖不同词，再分配剩余空间。选段按原文顺序合并。未知关键词时，只有已成功落盘、超过两屏、至少识别出三个 Markdown 标题且目录能完整放下，才用开头与目录替换截断正文。行号计入来源头，跳过围栏内的伪标题。目录不是全文索引，不能据此断言某事不存在。
+- 已知关键词时优先覆盖不同词，再分配剩余空间。选段按原文顺序合并。未知关键词时，只有已成功落盘、超过两屏、至少识别出三个 Markdown 标题且目录能完整放下，才用开头与目录替换截断正文。行号计入来源头，跳过围栏内的伪标题。目录不是全文索引，不能据此断言某事不存在。 全部未命中时必须给出目录或开头：只说「没有匹配」时，模型会断言页面没有这项内容，而真正原因常是措辞或语言不同。
 - `finalizeContent` 统一判断原文和展示内容是否超限。主动筛选不算截断。上游已截断、原文或展示内容超限时，若 `context.spillToFile` 为真，全文写到 `<agent-dir>/pi-web-search-lite/spill/<session id>/`，同会话同毫秒重名靠序号避让；路径同时回填给 `read`。启动时只清理超过 7 天未改动的会话目录，清理失败只警告。写盘失败不抛错，正文照常返回并附一行说明。`spillToFile` 为假时不落盘也不清理旧目录。
 - 配置与 spill 都跟随 pi 解析后的 agent 目录（`PI_CODING_AGENT_DIR` 优先于 `~/.pi/agent`）；显式传入配置文件只改读取路径，不移动 spill 根。
 
@@ -47,6 +47,7 @@
 - 搜索只用一个显式 provider，不做自动换源或并发搜索，缺 key 直接失败。`parallel` 固定 fast 模式且只发 `search_queries`；`deepseek` 优先 `summary`，`keenable` 优先 `snippet` 且固定 `live=true` 计费。
 - 默认提取器链 `html` → `jina` 都不需要 key；provider 提取器要显式加入。缺 key 记录为跳过，报错或正文短于 `minChars` 记录为失败，第一个合格正文胜出；总失败时报错列出每一档原因，调用方取消则立即上抛。`jina` 会把目标 URL 交给第三方 `r.jina.ai`，在意隐私要移除。
 - `html` 提取 `text/plain`、Markdown、CSV、JSON 时保留原文（不解析标签或实体），其余 HTML 先剥注释、内联 svg 与 nav/footer/aside，剥空则退回未剥版本；正文只在 `aside` 的页面会被削掉。
+- `html` 输出保留结构，因为结构就是证据：标题供目录与 `match` 定位；表格必须保留空格子并展开跨行跨列，否则模型会把 X 配到错误的列；`<pre>` 不压缩空白，否则缩进敏感的代码会读错。含标题、代码或超长单元格的表按排版表处理。行内标签不产生空格，源码折行合并成空格，字面匹配才可靠。
 - GitHub handler 覆盖仓库、文件、目录、issue、pull、release、commit、compare、Actions run；commit/compare 只给摘要不给 patch，actions run 先任务表再补失败步骤日志；目录列表按 `<path>/` 边界裁剪，compare 路径段编码并拒绝 `..`，二进制文件跳过；分支名含 `/` 或 `/releases/latest` 等未识别形态顺延。`gh` 探测只缓存成功与 `ENOENT`/`EACCES` 等确定结论，未登录与网络/代理故障不缓存；取消只影响发起探测的调用，不污染共享结果。
 - Reddit handler 只把白名单域名与子域替换为 `handlers.reddit.baseUrl`，保留路径与查询、丢弃锚点，正文仍走全局提取器链；媒体域不改写。redlib 挑战页可能返回 HTTP 200 且字数达标，会被当成成功，必要时关闭或换自建实例。
 

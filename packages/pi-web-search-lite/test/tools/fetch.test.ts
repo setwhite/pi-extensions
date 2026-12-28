@@ -402,9 +402,40 @@ describe("executeFetch: local passage selection", () => {
 		expect(readFileSync(path ?? "", "utf8")).toBe(plain);
 	});
 
-	it("does not submit a missed query to another reader or return unrelated text", async () => {
+	it("ignores case and line wrapping in match terms", async () => {
 		const http = fakeHttp(() => ({
-			text: "nonmatch ".repeat(50),
+			text: `${"filler ".repeat(200)}\nRetry\nLimit is 7.`,
+			contentType: "text/plain",
+		}));
+		const result = await executeFetch(
+			makeConfig(),
+			{ url: "https://example.com/guide", match: ["retry limit"] },
+			undefined,
+			{ http },
+		);
+		expect(firstText(result)).toContain("Limit is 7.");
+		expect(firstText(result)).not.toContain("No literal match");
+	});
+
+	it("answers a missed query with headings, so the page is not taken to lack the topic", async () => {
+		const http = fakeHttp(() => ({
+			text: "<h1>Manual</h1><h2>Soil</h2><p>secret body</p><h2>Frost quota</h2>",
+			contentType: "text/html",
+		}));
+		const result = await executeFetch(
+			makeConfig({ fetch: { minChars: 0 } }),
+			{ url: "https://example.com/guide", match: ["霜冻"] },
+			undefined,
+			{ http },
+		);
+		expect(firstText(result)).toContain("No literal matches");
+		expect(firstText(result)).toContain("## Frost quota");
+		expect(firstText(result)).not.toContain("secret body");
+	});
+
+	it("shows only the page start for a missed query without headings, using one reader", async () => {
+		const http = fakeHttp(() => ({
+			text: "nonmatch ".repeat(5_000),
 			contentType: "text/plain",
 		}));
 		const result = await executeFetch(
@@ -414,7 +445,8 @@ describe("executeFetch: local passage selection", () => {
 			{ http },
 		);
 		expect(firstText(result)).toContain("No literal matches");
-		expect(firstText(result)).not.toContain("nonmatch");
+		expect(firstText(result)).toContain("nonmatch");
+		expect(firstText(result).length).toBeLessThan(1_000);
 		expect(result.details.fullOutputPath).toBeUndefined();
 		expect(http.calls).toHaveLength(1);
 	});
@@ -479,6 +511,26 @@ describe("executeFetch: saved document navigation", () => {
 		"Retry only if rejected.",
 	].join("\r\n");
 	const page = () => fakeHttp(() => ({ text, contentType: "text/markdown" }));
+
+	it("points a missed query to exact saved lines, and only when a file is saved", async () => {
+		const run = (spillToFile: boolean) =>
+			executeFetch(
+				makeConfig({ context: { maxInlineChars: 1000, spillToFile } }),
+				{ url, match: ["霜冻"] },
+				undefined,
+				{ http: page() },
+			);
+		const result = await run(true);
+		const path = result.details.fullOutputPath ?? "";
+		spilled.push(path);
+		const line = Number(
+			/^(\d+) \| ### Exceptions$/m.exec(firstText(result))?.[1],
+		);
+		expect(readFileSync(path, "utf8").split("\n")[line - 1]?.trim()).toBe(
+			"### Exceptions",
+		);
+		expect(firstText(await run(false))).toMatch(/^### Exceptions$/m);
+	});
 
 	it("points to exact saved lines without another request, excluding fenced examples", async () => {
 		const http = page();

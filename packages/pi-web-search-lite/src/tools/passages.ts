@@ -42,32 +42,32 @@ function edge(text: string, index: number, step: 1 | -1) {
 
 type Range = { start: number; end: number };
 
+/** 忽略大小写，词间空白不论换行还是空格。 */
+function pattern(term: string): RegExp {
+	const words = term
+		.trim()
+		.split(/\s+/)
+		.map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
+	return new RegExp(words.join("\\s+"), "giu");
+}
+
 /** 不让目录和前几次提及挤掉定义或末尾的例外条款。 */
-function locations(text: string, terms: string[]) {
-	const titles = new Map<string, number>();
-	for (const { index, value } of headings(text)) {
-		for (const term of terms) {
-			if (titles.has(term)) continue;
-			const pos = value.indexOf(term);
-			if (pos >= 0) titles.set(term, index + pos);
-		}
-		if (titles.size === terms.length) break;
-	}
+function locations(text: string, terms: string[]): Range[][] {
+	const titles = [...headings(text)];
 	return terms.map((term) => {
-		const first = text.indexOf(term);
-		if (first < 0) return [];
-		const starts = new Set([
-			titles.get(term) ?? first,
-			first,
-			text.lastIndexOf(term),
-		]);
-		let at = first;
-		while (starts.size < PER_TERM) {
-			at = text.indexOf(term, at + term.length);
-			if (at < 0) break;
-			starts.add(at);
-		}
-		return [...starts].map((start) => ({ start, end: start + term.length }));
+		const all = [...text.matchAll(pattern(term))].map((hit) => ({
+			start: hit.index,
+			end: hit.index + hit[0].length,
+		}));
+		const title = titles.find(({ value }) => pattern(term).test(value));
+		const titled = title && all.find(({ start }) => start >= title.index);
+		const first = all[0];
+		const last = all.at(-1);
+		if (!first || !last) return [];
+		return [...new Set([titled ?? first, first, last, ...all.slice(1)])].slice(
+			0,
+			PER_TERM,
+		);
 	});
 }
 
@@ -101,12 +101,52 @@ function render(text: string, windows: Range[], missing: number[]) {
 	);
 }
 
+const MAX_NO_MATCH_CHARS = 3_000;
+
+/**
+ * 没命中多半是措辞或语言不同。给出目录或开头，免得模型断言页面没有这项内容。
+ * 全文已落盘时目录带行号，可以直接跳到那一节，不必从头重读。
+ */
+function noMatch(
+	text: string,
+	fits: (s: string) => boolean,
+	savedLineOffset?: number,
+): string {
+	const notice =
+		"No literal matches. The page may use other words or another language.";
+	const saved = savedLineOffset !== undefined;
+	const titles = [...headings(text)].map(({ number, value }) =>
+		saved ? `${number + savedLineOffset} | ${value.trim()}` : value.trim(),
+	);
+	const start = text.slice(0, edge(text, 600, 1));
+	const [label, lines] =
+		titles.length >= 3
+			? [
+					saved
+						? "Headings in the saved file (line | title); use read with offset and limit:"
+						: "Headings:",
+					titles,
+				]
+			: ["Page start:", start.split("\n")];
+	let view = `${notice} ${label}`;
+	if (!fits(view)) return "No literal matches.";
+	for (const line of lines) {
+		const next = `${view}\n${line}`;
+		if (next.length > MAX_NO_MATCH_CHARS || !fits(`${next}\n…`))
+			return `${view}\n…`;
+		view = next;
+	}
+	return view;
+}
+
 /** 先为每个词留一处，再扩展上下文和补充其他命中。未命中不是换源理由。 */
 export function passages(
 	text: string,
 	match: Iterable<string>,
 	maxChars: number,
 	limits?: InlineLimits,
+	/** 全文会落盘时，正文首行之前的行数。 */
+	savedLineOffset?: number,
 ) {
 	const terms = [...match];
 	const unique = [...new Set(terms)];
@@ -115,12 +155,12 @@ export function passages(
 		groups[unique.indexOf(term)]?.length ? [] : [i + 1],
 	);
 	const hits = groups.filter((group) => group.length);
-	if (!hits.length) return "No literal matches in extracted text.";
 	const fits = (s: string) =>
 		s.length <= maxChars &&
 		(!limits ||
 			(Buffer.byteLength(s) <= limits.maxBytes &&
 				s.split("\n").length <= limits.maxLines));
+	if (!hits.length) return noMatch(text, fits, savedLineOffset);
 	const expand = ({ start, end }: Range, before = 160, after = 450) => ({
 		start: edge(text, start - before, -1),
 		end: edge(text, end + after, 1),

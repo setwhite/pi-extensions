@@ -72,7 +72,7 @@ Extracted by: extractor firecrawl
 - **重定向保持保守。** 跨 origin 重定向摘掉认证头族（`authorization`、`cookie`、`proxy-authorization`，以及以 `token`、`api-key`、`api_key`、`apikey` 结尾的头名）；301/302/303 改成 GET 时同时删除 `content-*` 请求头。跨 origin 仍要转发请求体时直接失败。成功响应体上限 10 MiB；4xx/5xx 返回状态码并最多附带 64 KiB 诊断正文。
 - **raw 模式跳过后续处理。** 开着 `fetch.allowRaw: true` 时，`raw: true` 直接返回原始响应体，跳过 handler 与提取器链，只受 `context.*` 上限约束。
 - **专用页面先交给 handler。** GitHub 的仓库、文件、目录、issue、pull、release、commit、compare 与 Actions run 页面在 `gh` 可用且已登录时走 `gh`；其他 GitHub 页面走提取器链。Reddit 只把主机名换成 redlib 实例，正文仍交给提取器链；不想把 URL 交给该第三方时关掉。handler 跳过时打出原因并顺延。
-- **提取器链按顺序逐个试。** 默认链是 `html` 后 `jina`，两档都不需要 key。`html` 对纯文本、Markdown、CSV、JSON 原样返回，不做 HTML 解析；其余页面转成文本并去掉样板噪声。缺 key、报错或正文短于 `minChars` 就落到下一档；第一个可用的正文获胜，全部失败时逐条列出原因。调用方取消立即中止整条链。`jina` 会把目标 URL 发给 `r.jina.ai`；不接受就把它移出 `fetch.extractors`。
+- **提取器链按顺序逐个试。** 默认链是 `html` 后 `jina`，两档都不需要 key。`html` 对纯文本、Markdown、CSV、JSON 原样返回，不做 HTML 解析；其余页面去掉样板噪声，转成紧凑的 Markdown：保留标题、列表和代码缩进，数据表每行一行、单元格用 `|` 分隔。不保留链接地址。缺 key、报错或正文短于 `minChars` 就落到下一档；第一个可用的正文获胜，全部失败时逐条列出原因。调用方取消立即中止整条链。`jina` 会把目标 URL 发给 `r.jina.ai`；不接受就把它移出 `fetch.extractors`。
 - **结果收尾后交给模型。** 超过 `context.*` 上限的内容截断，且不拆开 UTF-16 代理对。开着 `context.spillToFile` 时全文落到 `<agent-dir>/pi-web-search-lite/spill/<session id>/`，并把路径交回给 `read`；启动时清理 7 天未动过的 spill 目录。写盘失败时正文照常返回并附一行说明。
 
 ## 使用
@@ -90,17 +90,17 @@ Extracted by: extractor firecrawl
 
 `web_fetch({ url, match?, raw? })`
 
-| 参数    | 类型     | 必填 | 说明                                                                                                            |
-| ------- | -------- | ---- | --------------------------------------------------------------------------------------------------------------- |
-| `url`   | string   | 是   | http(s) 地址，不能内嵌凭据；私有地址与回环地址被拒。                                                            |
-| `match` | string[] | 否   | 在提取全文中按字面量定位，区分大小写。1–8 个非空词，每个最多 256 个 UTF-16 单元。不可与 `raw: true` 同用。      |
-| `raw`   | boolean  | 否   | 仅在 `fetch.allowRaw: true` 时出现。`true` 返回原始响应体，跳过 handler 与提取器链，只受 `context.*` 上限约束。 |
+| 参数    | 类型     | 必填 | 说明                                                                                                                         |
+| ------- | -------- | ---- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `url`   | string   | 是   | http(s) 地址，不能内嵌凭据；私有地址与回环地址被拒。                                                                         |
+| `match` | string[] | 否   | 在提取全文中定位，不分大小写，词间空白不论空格还是换行。1–8 个非空词，每个最多 256 个 UTF-16 单元。不可与 `raw: true` 同用。 |
+| `raw`   | boolean  | 否   | 仅在 `fetch.allowRaw: true` 时出现。`true` 返回原始响应体，跳过 handler 与提取器链，只受 `context.*` 上限约束。              |
 
 `web_search` 每条命中一个块，带序号、标题、URL 与可选摘要。超限时优先保留完整链接，放不下的链接跳过，再分配标题与摘要的空间。没有可用命中时打印 `No results returned.`
 
 `web_fetch` 依次给出标题、`Source:`、可选的 `Rewritten from:`、`Extracted by:`（写明胜出的 handler 或提取器）、跳过说明，然后是正文。截断会标明；开着 `spillToFile` 时附上全文路径。
 
-已知关键词时，用 `web_fetch({ url, match: ["requirements", "npm CLI"] })`。每词最多选 4 处，优先考虑标题、首次和末次命中。预算紧时先给不同词留位置，再扩展上下文。部分词未命中时返回其序号，从 1 开始。片段并非全文。筛选只在本地进行，不外发匹配词，不因未命中换源。
+已知关键词时，用 `web_fetch({ url, match: ["requirements", "npm CLI"] })`。每词最多选 4 处，优先考虑标题、首次和末次命中。预算紧时先给不同词留位置，再扩展上下文。部分词未命中时返回其序号，从 1 开始。全部未命中时给出标题目录，没有目录就给开头一小段；全文已保存到文件时，目录带该文件的行号。片段并非全文。筛选只在本地进行，不外发匹配词，不因未命中换源。
 
 不知道关键词时，直接抓取。很长的 Markdown 文档如果已保存全文、标题目录也放得下，结果会给出开头和目录。用 `read` 的 `offset` 和 `limit` 读取所需段落。行号从 1 开始，指向本次保存的文件，不必重新抓取。
 

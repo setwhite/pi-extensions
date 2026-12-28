@@ -193,7 +193,13 @@ export async function executeFetch(
 		selection: terms
 			? (limits) =>
 					withHeader(
-						passages(original, terms, pageBudget, limits && bodyLimits(limits)),
+						passages(
+							original,
+							terms,
+							pageBudget,
+							limits && bodyLimits(limits),
+							limits && config.context.spillToFile ? lineOffset : undefined,
+						),
 					)
 			: undefined,
 		onOverflow: (limits, saved) => {
@@ -230,8 +236,7 @@ export function createFetchTool(
 			Type.Array(Type.String({ minLength: 1, maxLength: MAX_TERM_LENGTH }), {
 				minItems: 1,
 				maxItems: MAX_TERMS,
-				description:
-					"For specific facts, pass case-sensitive literals. Returns selected passages, not exhaustive results. Incompatible with raw.",
+				description: `For specific facts, pass words likely to appear in the page, in its language. Returns the passages around them, not every hit.${config.fetch.allowRaw ? " Incompatible with raw." : ""}`,
 			}),
 		),
 		url: Type.String({
