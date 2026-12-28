@@ -64,6 +64,8 @@
 	/** 标在引用前。页面正文里的 `@name` 不带它，宿主不会误认。 */
 	const REF_MARK = "\u2063@";
 	const TEXT_LIMIT = 120;
+	/** 下拉框列出的选项数。 */
+	const MAX_OPTIONS = 12;
 	/** 更长的行多半是整块布局容器，命中它说明不了是哪个控件。 */
 	const ROW_TEXT_LIMIT = 600;
 	/** 过滤词命中的行超过这个数，就不足以区分记录。 */
@@ -651,6 +653,13 @@
 			if (href) out.href = href;
 		}
 		if (record.frame) out.frame = record.frame;
+		if (tag === "select" && element.options) {
+			out.choice = compact(
+				Array.from(element.selectedOptions ?? [], (o) => o.label).join(", "),
+				TEXT_LIMIT,
+			);
+			out.options = optionList(element);
+		}
 		if (!light) out.rect = rectInTop(element, record);
 		return Object.assign(out, fieldState(element));
 	}
@@ -663,7 +672,7 @@
 		if (depth >= MAX_FRAME_DEPTH) return;
 		const childDoc = childDocumentOf(element);
 		if (!childDoc) {
-			ctx.blockedFrames += 1;
+			ctx.blocked.push(element);
 			return;
 		}
 		const record = docRecord(childDoc, element, doc);
@@ -899,7 +908,7 @@
 		const headers = {
 			headings: [],
 			elements: [],
-			blockedFrames: 0,
+			blocked: [],
 			light,
 			lines: options.lines,
 			grouped: !!options.grouped,
@@ -959,7 +968,16 @@
 				payload.records = parts.map((block) => block.record);
 		} else if (wantsText)
 			payload.bodyText = options.lines ? joinLines(parts) : parts.join(" ");
-		payload.blockedFrames = headers.blockedFrames;
+		payload.blockedFrames = headers.blocked.length;
+		if (headers.blocked.length > 0) {
+			state().blocked = headers.blocked;
+			payload.frames = headers.blocked.map((frame) => {
+				const { x, y } = frameBox(frame);
+				const { width, height } = frame.getBoundingClientRect();
+				return { x, y, width, height };
+			});
+		}
+		payload.token = state().token;
 		return payload;
 	}
 
@@ -1047,6 +1065,127 @@
 		);
 	}
 
+	/** 最近一次采集里进不去的 iframe，由调试器接着读。 */
+	function blockedFrame(index) {
+		return state().blocked?.[index];
+	}
+
+	/** iframe 内容区在本窗口的位置。给了点就核对那里露出来的确实是它。 */
+	function frameBox(frame, point) {
+		if (!frame.isConnected) throw new Error("frame is gone");
+		const record = state().docs.get(frame.ownerDocument) ?? docRecord(document);
+		const rect = rectInTop(frame, record);
+		return {
+			x: rect.x + (frame.clientLeft || 0),
+			y: rect.y + (frame.clientTop || 0),
+			view: { width: innerWidth, height: innerHeight },
+			covered: point ? !isHit(frame, record, point) : false,
+		};
+	}
+
+	/**
+	 * 在原生下拉框里选一项。它的列表由系统画，点开后页面收不到输入，
+	 * 只能直接改选中项并补发事件。自绘的下拉框只找出选项，由调用方去点。
+	 * 不是下拉框时返回 null。
+	 */
+	function choose({ text, opened, ...target }) {
+		const entry = locate(target);
+		const { element } = entry;
+		if (element.tagName !== "SELECT")
+			return isPicker(element) ? findOption(entry, text, opened) : null;
+		if (element.disabled) throw new Error("the dropdown is disabled");
+		const options = Array.from(element.options);
+		const wanted = normalize(text).toLowerCase();
+		const label = (option) => normalize(option.label);
+		const matches = (test) => options.filter((option) => test(option));
+		const exact = matches((option) => label(option).toLowerCase() === wanted);
+		const partial = matches((option) =>
+			label(option).toLowerCase().includes(wanted),
+		);
+		const [option] = [
+			exact,
+			matches((candidate) => candidate.value === text),
+			wanted && partial.length === 1 ? partial : [],
+		].flat();
+		if (!option || option.disabled)
+			throw new Error(
+				`no ${option ? "enabled " : ""}option "${text}"; options: ${optionList(element)}`,
+			);
+		if (element.multiple) option.selected = true;
+		else element.selectedIndex = option.index;
+		element.focus();
+		for (const type of ["input", "change"])
+			element.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+		// 是我们选的，不算别人改过，引用照旧。
+		if (entry.unchanged) entry.unchanged = draftGuard(element);
+		return { option: label(option) };
+	}
+
+	/** 只能选、不能打字的自绘下拉框。能打字的照常输入，由页面筛选。 */
+	function isPicker(element) {
+		if (
+			roleOf(element) !== "combobox" &&
+			element.getAttribute("aria-haspopup") !== "listbox"
+		)
+			return false;
+		if (isEditable(element)) return false;
+		return isField(element)
+			? element.readOnly === true
+			: !element.querySelector?.("input:not([readonly]),textarea");
+	}
+
+	/** 选项列表常挂在 body 末尾。有 aria-controls 就只认它，否则等点开后认看得见的。 */
+	function findOption({ element, record }, text, opened) {
+		const root = element.getRootNode?.() ?? record.doc;
+		const ids = `${element.getAttribute("aria-controls") ?? ""} ${element.getAttribute("aria-owns") ?? ""}`;
+		const lists = ids
+			.split(/\s+/)
+			.map(
+				(id) =>
+					id && (root.getElementById?.(id) ?? record.doc.getElementById(id)),
+			)
+			.filter(Boolean);
+		const expanded = element.getAttribute("aria-expanded") === "true";
+		const within = lists.length
+			? lists
+			: opened || expanded
+				? [...new Set([record.doc, root])]
+				: [];
+		const label = (option) =>
+			normalize(option.getAttribute("aria-label") || option.textContent);
+		const visible = within
+			.flatMap((list) => [...list.querySelectorAll('[role="option"]')])
+			.filter((option) => {
+				const { width, height } = option.getBoundingClientRect();
+				return width > 0 && height > 0 && isVisible(option);
+			});
+		const wanted = normalize(text).toLowerCase();
+		const named = visible.map((option) => [option, label(option)]);
+		const exact = named.filter(([, name]) => name.toLowerCase() === wanted);
+		const partial = named.filter(
+			([, name]) => wanted && name.toLowerCase().includes(wanted),
+		);
+		const hits = exact.length ? exact : partial;
+		const [hit] = hits;
+		if (hits.length !== 1 || hit[0].getAttribute("aria-disabled") === "true")
+			return { custom: true, options: listed(named.map(([, name]) => name)) };
+		return {
+			custom: true,
+			ref: refFor(hit[0], record, false),
+			option: hit[1],
+		};
+	}
+
+	function optionList(element) {
+		return listed(Array.from(element.options, (o) => normalize(o.label)));
+	}
+
+	function listed(labels) {
+		const shown = labels.slice(0, MAX_OPTIONS).map((l) => compact(l, 40));
+		const more = labels.length - shown.length;
+		return shown.join(" · ") + (more > 0 ? ` · +${more} more` : "");
+	}
+
 	/** 深查一个元素。ref 优先于 selector；`scroll` 让指针动作先把元素带进视口。 */
 	function inspect({ ref, selector, scroll, point, replacing } = {}) {
 		const { element, record, unchanged } = locate({ ref, selector });
@@ -1060,7 +1199,13 @@
 					"field changed or lost focus; take a new snapshot before replacing",
 				);
 		}
-		if (scroll) bringIntoView(element, record);
+		if (scroll === "center")
+			element.scrollIntoView({
+				block: "center",
+				inline: "center",
+				behavior: "instant",
+			});
+		else if (scroll) bringIntoView(element, record);
 		return {
 			title: document.title,
 			url: location.href,
@@ -1073,5 +1218,12 @@
 		};
 	}
 
-	globalThis.__piChromeSnapshotPage = { collect, inspect, resolve };
+	globalThis.__piChromeSnapshotPage = {
+		blockedFrame,
+		choose,
+		collect,
+		frameBox,
+		inspect,
+		resolve,
+	};
 })();

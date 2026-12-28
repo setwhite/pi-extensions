@@ -30,7 +30,7 @@ describe("loadConfig", () => {
 			aggregateWindowMs: 500,
 			interruptGraceMs: 3000,
 			stallWarnMs: 900000,
-			closeChildrenOn: ["quit", "reload"],
+			closeChildrenOn: ["quit"],
 			runRetentionMs: 2592000000,
 			guidance: {},
 		});

@@ -91,11 +91,11 @@ export class Reader {
 	reasons(): ShutdownReason[] {
 		const value = this.raw.closeChildrenOn;
 		if (value === undefined) {
-			return ["quit", "reload"];
+			return ["quit"];
 		}
 		if (!Array.isArray(value)) {
 			this.problems.push("closeChildrenOn: expected array");
-			return ["quit", "reload"];
+			return ["quit"];
 		}
 		const picked: ShutdownReason[] = [];
 		for (const item of value) {

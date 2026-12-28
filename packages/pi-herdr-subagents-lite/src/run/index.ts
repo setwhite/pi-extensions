@@ -1,10 +1,7 @@
-import type { Envelope } from "../protocol/index.ts";
-import { discardBatch } from "./batch.ts";
 import { type RunView, viewOf } from "./face.ts";
 import { isActive } from "./rules.ts";
 import { type Spawned, spawn } from "./spawn.ts";
 import {
-	type EnvelopeHandler,
 	type RunDeps,
 	type RunRecord,
 	type RunState,
@@ -36,9 +33,8 @@ export interface RunService {
 	steer(id: string, message: string): Promise<SteerResult>;
 	stop(id: string, options?: StopOptions): Promise<StopResult>;
 	inspect(id?: string): RunView[];
-	/** 对已装入且处于活跃态的记录直接启动 watch 循环；可选，旧调用方可不实现。 */
-	watch?(id: string): void;
-	onBatch(handler: EnvelopeHandler): void;
+	/** 对已装入且处于活跃态的记录直接启动 watch 循环。 */
+	watch(id: string): void;
 	shutdown(): void;
 	closeChildren(): Promise<CloseChildrenResult>;
 }
@@ -50,9 +46,6 @@ export function createRunService(deps: RunServiceDeps): RunService {
 		runs: new Map<string, RunRecord>(),
 		watchers: new Map(),
 		stopped: false,
-		onBatch: undefined,
-		pending: [] as Envelope[],
-		batchTimer: undefined,
 		now: Date.now,
 		random: deps.random ?? Math.random,
 		delay: (ms: number, signal?: AbortSignal) =>
@@ -96,19 +89,14 @@ export function createRunService(deps: RunServiceDeps): RunService {
 			}
 			return [viewOf(record)];
 		},
-		onBatch(handler) {
-			state.onBatch = handler;
-		},
 		shutdown() {
 			state.stopped = true;
-			discardBatch(state);
 			for (const record of state.runs.values()) {
 				wakeWatch(record);
 			}
 		},
 		closeChildren() {
 			state.stopped = true;
-			discardBatch(state);
 			return closeChildren(state);
 		},
 	};
@@ -116,20 +104,14 @@ export function createRunService(deps: RunServiceDeps): RunService {
 
 export type { ChildQuestion, Envelope } from "../protocol/index.ts";
 export type { ChildCommand, ChildLaunch, ChildLaunchInput } from "./child.ts";
-export { errorText, ToolError } from "./errors.ts";
-export {
-	type RunView,
-	spawnFace,
-	steerFace,
-	stopFace,
-	viewFace,
-} from "./face.ts";
+export { assertNewId, errorText, ToolError } from "./errors.ts";
+export type { RunView } from "./face.ts";
+export { metaOf, recordOf } from "./meta.ts";
 export { pruneAgedDirs } from "./prune.ts";
 export { buildEnvelope } from "./result.ts";
 export { ID_PATTERN, isActive, type RunStatus } from "./rules.ts";
-export type { Spawned } from "./spawn.ts";
+export type { Spawned, SpawnInput } from "./spawn.ts";
 export type {
-	EnvelopeHandler,
 	RunRecord,
 	RunWorktree,
 	WorktreeCleanup,

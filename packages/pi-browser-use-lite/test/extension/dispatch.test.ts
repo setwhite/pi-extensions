@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ACTION_NAMES } from "../../src/protocol/index.ts";
-import { nth } from "../helpers/nth.ts";
 import { stubChrome, uninstallChrome } from "./input/chrome-stub.ts";
 
 interface DispatchModule {
@@ -93,6 +92,7 @@ vi.mock(extensionUrl("page/snapshot.js"), () => ({
 		url: "https://a",
 		element: { rect: { x: 10, y: 20, width: 30, height: 40 } },
 	})),
+	chooseOption: vi.fn(async () => null),
 	markBaseline: vi.fn(async () => undefined),
 	changesSince: vi.fn(async () => ({ added: 1, removed: 2, updated: 3 })),
 }));
@@ -120,7 +120,6 @@ vi.mock(extensionUrl("input/keyboard.js"), () => ({
 	press: vi.fn(async () => ({ key: "Enter" })),
 	requireKey: vi.fn(),
 	type: vi.fn(async () => ({ length: 5, mode: "keys" })),
-	fill: vi.fn(async () => ({ filled: ["#q"] })),
 }));
 
 vi.mock(extensionUrl("input/upload.js"), () => ({
@@ -163,40 +162,6 @@ it("AC2: 原型链上的名字也当未知动作", async () => {
 
 it("AC2: 24 条动作都接上了", () => {
 	expect([...routes.keys()].sort()).toStrictEqual([...ACTION_NAMES].sort());
-});
-
-it("Vivaldi 手动测试在执行前拒绝 Edge、未知浏览器和换掉的轮询者", async () => {
-	const stub = stubChrome({ version: "0.1.0" });
-	const { dispatch } = (await import(
-		extensionUrl("dispatch.js")
-	)) as DispatchModule;
-	const probe = { port: 17319 };
-	const fetch = vi.fn().mockResolvedValue(new Response(crypto.randomUUID()));
-	vi.stubGlobal("fetch", fetch);
-	vi.stubGlobal("navigator", { userAgent: "Chromium" });
-	try {
-		await expect(dispatch("test.vivaldi")).rejects.toThrow("Vivaldi");
-		expect(fetch).not.toHaveBeenCalled();
-		vi.stubGlobal("navigator", { userAgent: "Edg/140" });
-		await expect(dispatch("test.vivaldi", probe)).rejects.toThrow("Vivaldi");
-		expect(fetch).not.toHaveBeenCalled();
-		vi.stubGlobal("navigator", { userAgent: "Chromium" });
-		const client = await dispatch("test.vivaldi", probe);
-		expect(client).toEqual(expect.any(String));
-		const action = "tab.version";
-		await expect(dispatch("test.vivaldi", { action })).rejects.toThrow(
-			"Vivaldi",
-		);
-		await expect(
-			dispatch("test.vivaldi", { action, client: "another" }),
-		).rejects.toThrow("Vivaldi");
-		expect(stub.runtime.getManifest).not.toHaveBeenCalled();
-		await expect(dispatch("test.vivaldi", { action, client })).resolves.toEqual(
-			{ extensionVersion: "0.1.0" },
-		);
-	} finally {
-		vi.unstubAllGlobals();
-	}
 });
 
 it("tab.version 报出清单版本", async () => {
@@ -295,25 +260,66 @@ it("window.attach 首次接管时不清别人的日志，但要清待接管窗�
 	expect(capture.resetWindowCapture).toHaveBeenCalledWith(5);
 });
 
-it("AC8: tab.new 走 createTarget，回标签 id", async () => {
-	const target = await moduleOf("target.js");
+it("tab.new 先建空白标签并开抓，再导航：加载时的弹窗和首批请求才接得住", async () => {
+	const order: string[] = [];
+	const { createTarget } = await moduleOf("target.js");
+	const { startCapture } = await moduleOf("capture.js");
+	const { navigateTab } = await moduleOf("tabs.js");
+	createTarget?.mockImplementationOnce(async () => {
+		order.push("blank");
+		return { id: 21 };
+	});
+	startCapture?.mockImplementationOnce(async () => {
+		order.push("capture");
+	});
+	navigateTab?.mockImplementationOnce(async () => {
+		order.push("navigate");
+		return { id: 21, url: "https://a" };
+	});
 
 	const result = await dispatch("tab.new", {
 		sessionKey: "s1",
 		url: "https://a",
+		timeoutMs: 500,
 	});
 
-	expect(target.createTarget).toHaveBeenCalledWith({
-		sessionKey: "s1",
+	expect(order).toEqual(["blank", "capture", "navigate"]);
+	expect(navigateTab).toHaveBeenLastCalledWith({
+		tabId: 21,
 		url: "https://a",
-		timeoutMs: undefined,
+		timeoutMs: 500,
 	});
-	expect(result).toEqual({
+	expect(result).toEqual({ id: 21, url: "https://a" });
+});
+
+it("tab.new 不给地址时停在空白标签", async () => {
+	const { navigateTab } = await moduleOf("tabs.js");
+
+	expect(await dispatch("tab.new", { sessionKey: "s1" })).toMatchObject({
 		id: 21,
-		active: true,
-		title: "",
-		url: "https://a",
 	});
+	expect(navigateTab).not.toHaveBeenCalled();
+});
+
+it("下拉框按选项名选，不走键盘；直接点它会报错并列出选项", async () => {
+	stubChrome();
+	const snapshot = await moduleOf("page/snapshot.js");
+	const keyboard = await moduleOf("input/keyboard.js");
+	const pointer = await moduleOf("input/pointer.js");
+	snapshot.chooseOption?.mockResolvedValueOnce({ option: "Tokyo" });
+
+	expect(
+		await dispatch("page.type", { sessionKey: "s1", ref: "e1", text: "Tokyo" }),
+	).toMatchObject({ option: "Tokyo" });
+	expect(keyboard.type).not.toHaveBeenCalled();
+
+	snapshot.elementAt?.mockResolvedValueOnce({
+		element: { tag: "select", options: "Paris · Tokyo" },
+	});
+	await expect(
+		dispatch("page.click", { sessionKey: "s1", ref: "e1" }),
+	).rejects.toThrow("Options: Paris · Tokyo");
+	expect(pointer.click).not.toHaveBeenCalled();
 });
 
 it("tab.list 把 tabs 包进信封", async () => {
@@ -377,13 +383,12 @@ it("AC3: 带 tabId 时不问 target", async () => {
 	);
 });
 
-it("AC4: navigate 把 initScript 与超时原样转给 tabs", async () => {
+it("AC4: navigate 把超时原样转给 tabs", async () => {
 	const tabs = await moduleOf("tabs.js");
 
 	await dispatch("page.navigate", {
 		sessionKey: "s1",
 		url: "https://a",
-		initScript: "void 0",
 		timeoutMs: 17_000,
 	});
 
@@ -391,7 +396,6 @@ it("AC4: navigate 把 initScript 与超时原样转给 tabs", async () => {
 		expect.objectContaining({
 			tabId: 7,
 			url: "https://a",
-			initScript: "void 0",
 			timeoutMs: 17_000,
 		}),
 	);
@@ -411,33 +415,6 @@ it("AC4: ref 换成坐标再交给 pointer，pointer 从不见 ref", async () =>
 	});
 	expect(pointer.click).toHaveBeenCalledWith({
 		tabId: 7,
-		x: 25,
-		y: 40,
-		verify: expect.any(Function),
-	});
-});
-
-it("AC4: fill 给 ref 字段挂上 locator，点击前才换坐标", async () => {
-	stubChrome();
-	const keyboard = await moduleOf("input/keyboard.js");
-
-	await dispatch("page.fill", {
-		sessionKey: "s1",
-		fields: [{ ref: "e1", value: "pi" }],
-	});
-
-	const [call] = nth((keyboard.fill as ReturnType<typeof vi.fn>).mock.calls, 0);
-	const field = nth(
-		call.fields as Array<{
-			ref: string;
-			value: string;
-			locate: () => Promise<{ x: number; y: number }>;
-		}>,
-		0,
-	);
-	expect(field).toMatchObject({ ref: "e1", value: "pi" });
-	// 解析会滚动页面，所以它必须在每次点击前发生，不能提前批量做完。
-	expect(await field.locate()).toEqual({
 		x: 25,
 		y: 40,
 		verify: expect.any(Function),
@@ -479,21 +456,6 @@ it("AC4: type 带 key 时补一次按键", async () => {
 	expect(result).toMatchObject({
 		changed: { added: 1, removed: 2, updated: 3 },
 	});
-});
-
-it("page.type 拒绝旧 press 参数", async () => {
-	stubChrome();
-	const keyboard = await moduleOf("input/keyboard.js");
-
-	await expect(
-		dispatch("page.type", {
-			sessionKey: "s1",
-			text: "hello",
-			press: "Enter",
-		}),
-	).rejects.toThrow("bad_args: page.type uses key, not press");
-	expect(keyboard.type).not.toHaveBeenCalled();
-	expect(keyboard.press).not.toHaveBeenCalled();
 });
 
 it("AC4: page.type 与 page.key 的 ref 和 click 一样换成元素中心坐标", async () => {
@@ -677,7 +639,6 @@ it("AC4: 其余动作的参数按 wire 表转发", async () => {
 	const target = await moduleOf("target.js");
 	const snapshot = await moduleOf("page/snapshot.js");
 
-	await dispatch("page.fill", { sessionKey: "s1", fields: [{ ref: "e1" }] });
 	await dispatch("page.key", { sessionKey: "s1", key: "Ctrl+A" });
 	await dispatch("page.drag", {
 		sessionKey: "s1",
@@ -689,10 +650,6 @@ it("AC4: 其余动作的参数按 wire 表转发", async () => {
 	await dispatch("tab.close", { sessionKey: "s1", tabId: 9 });
 	await dispatch("page.inspect", { sessionKey: "s1", ref: "e12" });
 
-	expect(keyboard.fill).toHaveBeenCalledWith({
-		tabId: 7,
-		fields: [{ ref: "e1", locate: expect.any(Function) }],
-	});
 	expect(keyboard.press).toHaveBeenCalledWith({ tabId: 7, key: "Ctrl+A" });
 	expect(pointer.drag).toHaveBeenCalledWith({
 		tabId: 7,
@@ -736,9 +693,9 @@ it("AC8: tab.new 之后同一会话的 page.snapshot 只问 target，不再建�
 it("AC10: 三条日志动作各走 capture.js 的一个函数", async () => {
 	const capture = await moduleOf("capture.js");
 
-	expect(
-		await dispatch("page.console.list", { sessionKey: "s1", clear: true }),
-	).toEqual({ records: [{ level: "log" }] });
+	expect(await dispatch("page.console.list", { sessionKey: "s1" })).toEqual({
+		records: [{ level: "log" }],
+	});
 	expect(await dispatch("page.network.list", { sessionKey: "s1" })).toEqual({
 		records: [{ id: "r1" }],
 	});
@@ -746,8 +703,8 @@ it("AC10: 三条日志动作各走 capture.js 的一个函数", async () => {
 		await dispatch("page.network.get", { sessionKey: "s1", requestId: "r1" }),
 	).toEqual({ id: "r1", responseBody: "body" });
 
-	expect(capture.listConsole).toHaveBeenCalledWith(7, { clear: true });
-	expect(capture.listNetwork).toHaveBeenCalledWith(7, { clear: false });
+	expect(capture.listConsole).toHaveBeenCalledWith(7);
+	expect(capture.listNetwork).toHaveBeenCalledWith(7, {});
 	expect(capture.networkRequest).toHaveBeenCalledWith(7, "r1");
 });
 

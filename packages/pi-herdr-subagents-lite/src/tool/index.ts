@@ -1,12 +1,17 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../config/index.ts";
-import type { RunService } from "../run/index.ts";
+import type { Fleet } from "../fleet/index.ts";
+import { ToolError } from "../protocol/index.ts";
+import { outputSchema, type SubagentOutput } from "./output.ts";
 import { parameters, type SubagentParameters } from "./schema.ts";
 import { toolText } from "./text.ts";
 
-export type SubagentTool = ToolDefinition<typeof parameters>;
+export type SubagentTool = ToolDefinition<typeof parameters, unknown>;
 
-function ok(payload: unknown, note?: string) {
+/** structuredContent 给 codemode 脚本用，拿到的是对象，不用再解析文本。 */
+type JsonObject = { [key: string]: never };
+
+function ok(payload: SubagentOutput, note?: string) {
 	const text =
 		note === undefined || note === ""
 			? JSON.stringify(payload)
@@ -14,6 +19,7 @@ function ok(payload: unknown, note?: string) {
 	return {
 		content: [{ type: "text" as const, text }],
 		details: payload,
+		structuredContent: payload as unknown as JsonObject,
 		isError: false,
 	};
 }
@@ -28,7 +34,7 @@ function failed(code: string, message: string) {
 
 export interface SubagentToolDeps {
 	config: Config;
-	service: () => RunService | Promise<RunService>;
+	service: () => Fleet | Promise<Fleet>;
 	/** 由入口判定的 herdr 身份：为假时只回 `not_in_herdr`，不碰服务。 */
 	inHerdr: boolean;
 }
@@ -65,6 +71,7 @@ export function createSubagentTool({
 		promptSnippet: text.promptSnippet,
 		promptGuidelines: text.promptGuidelines,
 		parameters,
+		outputSchema,
 		async execute(_toolCallId: string, params: SubagentParameters) {
 			if (!inHerdr) {
 				return failed(
@@ -76,25 +83,25 @@ export function createSubagentTool({
 			if (missing !== undefined) {
 				return failed("invalid_params", missing);
 			}
-			const { spawnFace, steerFace, stopFace, ToolError, viewFace } =
-				await import("../run/index.ts");
 			try {
-				const runs = await service();
+				const fleet = await service();
 				switch (params.action) {
-					case "spawn":
-						return ok(spawnFace(await runs.spawn(params)), text.spawnNote);
+					case "spawn": {
+						const { action: _action, ...request } = params;
+						return ok(await fleet.spawn(request), text.spawnNote);
+					}
 					case "steer":
-						return ok(steerFace(await runs.steer(params.id, params.message)));
+						return ok(
+							await fleet.steer(params.id, params.message, params.after),
+						);
 					case "stop":
 						return ok(
-							stopFace(
-								await runs.stop(params.id, {
-									removeWorktree: params.removeWorktree,
-								}),
-							),
+							await fleet.stop(params.id, {
+								removeWorktree: params.removeWorktree,
+							}),
 						);
 					case "inspect":
-						return ok(runs.inspect(params.id).map(viewFace));
+						return ok({ runs: await fleet.inspect(params.id) });
 				}
 			} catch (error) {
 				if (error instanceof ToolError) {

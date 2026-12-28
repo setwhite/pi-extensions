@@ -18,10 +18,14 @@ export function resolveCwd(
 export function promptText(
 	objective: string,
 	context: string | undefined,
+	results?: string,
 ): string {
 	const body = ["# Objective", objective.trim()];
 	if (context !== undefined && context.trim() !== "") {
 		body.push("", "# Context", context.trim());
+	}
+	if (results !== undefined && results !== "") {
+		body.push("", results);
 	}
 	return `${body.join("\n")}\n`;
 }

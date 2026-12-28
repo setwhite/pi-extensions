@@ -1,7 +1,8 @@
 import { HerdrError } from "../herdr/index.ts";
-import type { StartVerdict } from "./rules.ts";
+import { ToolError } from "../protocol/index.ts";
+import { ID_PATTERN } from "./rules.ts";
 
-export { errorText } from "../protocol/index.ts";
+export { errorText, ToolError } from "../protocol/index.ts";
 
 const GONE_CODES = new Set([
 	"agent_not_found",
@@ -22,36 +23,18 @@ export function paneGone(error: unknown): boolean {
 	);
 }
 
-export class ToolError extends Error {
-	readonly code: string;
-
-	constructor(code: string, message: string) {
-		super(message);
-		this.name = "ToolError";
-		this.code = code;
-	}
-}
-
-/** spawn 前置校验失败：错误码与提示只在工具面出现一次。 */
-export function startError(
-	verdict: Exclude<StartVerdict, "ok">,
-	id: string,
-	maxConcurrent: number,
-): ToolError {
-	if (verdict === "invalid_id") {
-		return new ToolError(
+/** id 的前置校验：run 与 fleet 共用，错误码与提示只写一次。 */
+export function assertNewId(id: string, taken: boolean): void {
+	if (!ID_PATTERN.test(id)) {
+		throw new ToolError(
 			"invalid_id",
-			`"${id}" must match ^[a-z][a-z0-9_-]{0,31}$`,
+			`"${id}" must match ${ID_PATTERN.source}`,
 		);
 	}
-	if (verdict === "duplicate_id") {
-		return new ToolError(
+	if (taken) {
+		throw new ToolError(
 			"duplicate_id",
-			`a run named "${id}" already exists in this session`,
+			`"${id}" already exists in this session; steer it, or pick another id`,
 		);
 	}
-	return new ToolError(
-		"max_concurrent",
-		`${maxConcurrent} runs are already active; wait or stop one`,
-	);
 }

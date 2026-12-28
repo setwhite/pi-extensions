@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -9,6 +9,35 @@ import { fakePi } from "../support/fake-pi.ts";
 function tempDir(): string {
 	return mkdtempSync(join(tmpdir(), "pi-herdr-child-"));
 }
+
+describe("child with its own subagents", () => {
+	it.each([
+		[true, "completed", "waiting"],
+		[true, "error", "waiting"],
+		[false, "completed", "turn_end"],
+	] as const)(
+		"pending=%s, outcome=%s -> %s",
+		async (pending, outcome, state) => {
+			const runDir = tempDir();
+			let handler: (event: unknown, ctx: unknown) => unknown = () => undefined;
+			registerChild(
+				{
+					on: (_event, next) => {
+						handler = next as typeof handler;
+					},
+					registerTool: () => undefined,
+				},
+				{ runDir, depth: 1, pending: () => pending },
+			);
+			await handler({ outcome, message: { content: [] } }, {});
+			const saved = JSON.parse(
+				readFileSync(join(runDir, "result.json"), "utf8"),
+			);
+			expect(saved.state).toBe(state);
+			expect(saved.errorKind).toBeUndefined();
+		},
+	);
+});
 
 describe("child extension", () => {
 	it("registers only the request_input tool", () => {

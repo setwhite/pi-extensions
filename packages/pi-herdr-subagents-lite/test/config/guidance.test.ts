@@ -33,7 +33,7 @@ describe("guidance config", () => {
 			toolText(testConfig()).description,
 		);
 		expect(toolText(config).promptSnippet).toBe("");
-		expect(toolText(config).promptGuidelines).toHaveLength(3);
+		expect(toolText(config).promptGuidelines).toHaveLength(4);
 		expect(toolText(config).spawnNote).toBe("Awaiting.");
 	});
 

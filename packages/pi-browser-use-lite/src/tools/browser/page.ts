@@ -50,6 +50,7 @@ export function clip(text: string, limit: number) {
 		: `${text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 const LABEL_CHARS = 120;
+const OPTIONS_CHARS = 160;
 const states = [
 	"checked",
 	"disabled",
@@ -87,7 +88,10 @@ function row(el: SnapshotElement, context?: string, links = false) {
 		`@${el.ref}`,
 		role,
 		clip(labelOf(el), LABEL_CHARS),
-		...states.filter((k) => el[k]),
+		el.choice !== undefined && `= ${el.choice}`,
+		el.options && `[${clip(el.options, OPTIONS_CHARS)}]`,
+		// A dropdown shows its choice, so "filled" adds nothing.
+		...states.filter((k) => el[k] && !(k === "filled" && el.options)),
 		el.frame,
 		links && el.href && clip(shortLink(el.href), 180),
 		context && `| ${clip(context.replace(/\s+/g, " "), LABEL_CHARS)}`,
@@ -321,6 +325,23 @@ function distinct(hits: SnapshotElement[]) {
 		: active;
 }
 
+/** "Edit | SO-9": a listed control named together with its row. */
+async function listedControl(needle: string, read: ReadControls) {
+	const cut = needle.lastIndexOf(" | ");
+	if (cut < 1) return undefined;
+	const name = needle.slice(0, cut);
+	const place = needle.slice(cut + 3).replace(/…$/, "");
+	const result = await read(name);
+	if (result.hints?.some((h) => h.includes("more elements omitted")))
+		return undefined;
+	const hits = (result.elements ?? []).filter(
+		(el) =>
+			exactLabel(el, name) &&
+			[el.row, el.context].some((text) => normalized(text).startsWith(place)),
+	);
+	return hits.length === 1 ? hits[0]?.ref : undefined;
+}
+
 // Never cache label matches across actions. Even the same page can replace
 // controls or open a new tab. Only the companion may issue a usable ref.
 export async function resolve(
@@ -332,6 +353,8 @@ export async function resolve(
 	const target = locator(at);
 	if (!("label" in target)) return target;
 	const needle = normalized(target.label);
+	const listed = await listedControl(needle, read);
+	if (listed) return { ref: listed };
 	const result = await read(needle);
 	const elements = (result.elements ?? []).filter((el) => el.tag !== "output");
 	// A substring like "Pay" in "Pay later" must not win a race with a late control.

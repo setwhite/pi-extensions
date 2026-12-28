@@ -1,4 +1,10 @@
 import {
+	collectFrames,
+	frameOf,
+	inspectInFrame,
+	run as runInFrame,
+} from "../frames.js";
+import {
 	executeScriptWithFallback,
 	injectScriptFile,
 } from "../input/debugger.js";
@@ -211,13 +217,24 @@ export async function elementAt(
 ) {
 	requireOptionalString(ref, "ref");
 	requireOptionalString(selector, "selector");
-	return await runPage(tabId, "inspect", {
-		ref,
-		selector,
-		scroll,
-		point,
-		replacing,
-	});
+	const args = { ref, selector, scroll, point, replacing };
+	const frame = ref && frameOf(tabId, ref);
+	return frame
+		? await inspectInFrame(tabId, frame, args)
+		: await runPage(tabId, "inspect", args);
+}
+
+/**
+ * 在原生下拉框里按名称选一项。
+ * @param {number} tabId 标签 id
+ * @param {{ ref?: string, selector?: string, text: string }} target 定位与选项名
+ * @returns {Promise<{ option: string } | null>} 选中的项；不是下拉框时为 null
+ */
+export async function chooseOption(tabId, target) {
+	const frame = target.ref && frameOf(tabId, target.ref);
+	return frame
+		? await runInFrame(tabId, frame, "choose", target)
+		: await runPage(tabId, "choose", target);
 }
 
 /**
@@ -656,7 +673,10 @@ async function runPage(tabId, op, args) {
 		throw new Error(
 			`page_error: ${envelope?.error ?? "page script returned nothing"}`,
 		);
-	return envelope.value;
+	const { value } = envelope;
+	if (op === "collect" && value?.frames)
+		await collectFrames(tabId, value, args);
+	return value;
 }
 
 /** 在页面里跑采集脚本。字符串化后经 CDP 送去时也成立，所以不能引用模块作用域。 */
@@ -702,13 +722,21 @@ async function writeBaseline(tabId, rows) {
 /** 以 ref 区分同名控件。只存可见标签与状态，不保存坐标或输入值。 */
 function rowsOf(payload) {
 	return (payload.elements ?? []).map((element) => {
-		const { ref, role, tag, name, text } = element;
+		const { ref, role, tag, name, text, choice } = element;
 		const label =
 			name && name !== text ? [name, text].filter(Boolean).join(" ") : text;
-		const states = STATE_KEYS.filter((key) => element[key] === true);
+		const states = STATE_KEYS.filter(
+			(key) =>
+				element[key] === true && !(key === "filled" && choice !== undefined),
+		);
 		return [
 			ref,
-			[role || tag, label && JSON.stringify(label), ...states]
+			[
+				role || tag,
+				label && JSON.stringify(label),
+				choice && `= ${choice}`,
+				...states,
+			]
 				.filter(Boolean)
 				.join(" "),
 		];

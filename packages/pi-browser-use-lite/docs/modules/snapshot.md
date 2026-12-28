@@ -5,7 +5,7 @@
 - `maxElements` 与 `textChars` 由宿主传入，扩展侧不留第二份默认值。
 - 无筛选概览在正文预算内补回因 `maxElements` 被省略的最后一条 `alert` 和 `status`。它们不占控件位置。有正文时最多占一半预算，正文独立裁剪，避免长首段整段消失。页面顺序不是发生时间，不能凭这条提示认定动作成功。
 - 元素字符预算不在这里：一行渲染成什么样由宿主 `format/elementLine` 决定，扩展只管条数。
-- 遍历进 open shadow root，顺序是宿元素 → 影子树 → light 子树，ref 跟着这个顺序。关闭的 root 读出来是 `null`，静默跳过。同源 iframe 最多进 3 层，顶层优先按文档顺序；跨域 iframe 不进入并计入 `blockedFrames`，在 hints 里提示。
+- 遍历进 open shadow root，顺序是宿元素 → 影子树 → light 子树，ref 跟着这个顺序。关闭的 root 读出来是 `null`，静默跳过。同源 iframe 最多进 3 层，顶层优先按文档顺序；跨域 iframe 由 [frames](frames.md) 接着读，仍读不到的计入 `blockedFrames`，在 hints 里提示。
 - ref 带文档随机前缀，换文档后旧 ref 必然失效。跨 iframe 的坐标换算到顶层视口，滚入视口也会带祖先 frame。
 - shadow root 里的元素只有 ref 一条路；selector 走顶层及同源 iframe 的 light tree。
 - 遍历没有节点数上限，`checkVisibility` 每个节点调一次，重页面耗时随节点数线性增长。
@@ -15,6 +15,7 @@
 - `rows` 只由读取步骤传。按名称定位不传，否则行文字会混进候选，还可能把结果挤过 `maxElements`。行文字超过 600 字符按布局容器处理，不参与匹配。
 - 被模态框挡住的控件标 `behind`，裁剪时才排除。变更基线仍含它们，否则开关一次对话框会把整页报成增删。原生 `:modal` 之外一律不可操作。`aria-modal` 只是声明，下拉层常挂在框外，所以还要有 `aria-hidden`、`inert` 或命中测试作证。视口外又没有标记的控件照常列出。
 - 指针动作传 `scroll`，元素不在视口里时先滚到中心；读取步骤不传，读页面不改滚动位置。
+- 原生下拉框的列表由系统画，点开后页面收不到输入，所以直接改选中项并补发事件。自绘的下拉框只在页面里找出选项，由 dispatch 真实点击。选项列表常挂在 `body` 末尾，有 `aria-controls` 就只认它，否则点开以后才认，免得误点页面上别的列表。能打字的下拉框照常输入，由页面筛选。
 - `document.body` 可能是 `null`，这时按空页面返回，不抛。
 - 元素状态并入元素：`type` 与 checked/disabled/selected/expanded/filled 布尔；字段不回传 value，contenteditable 不回传正文，页面正文跳过表单控件与可编辑内容。password 的名称不取 placeholder、正文或输入值，字段名取显式 label、aria 或 placeholder。
 - 正文长度、`href` 和提示只在对应模式给出，空字段不输出。`query` 是不分大小写的子串，不解析正则。

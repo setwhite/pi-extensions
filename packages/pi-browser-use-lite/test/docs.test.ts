@@ -119,13 +119,13 @@ describe("配置文档与校验器对账", () => {
 			},
 		});
 		for (const id of TOOL_IDS) {
-			expect(resolved.tools[id], id).toEqual({ enabled: true, name: id });
+			expect(resolved.tools[id], id).toEqual({ enabled: true });
 		}
 	});
 
 	it("手动测试限额与 E2E 策略一致", () => {
 		for (const doc of [EN, ZH]) {
-			expect(doc).toContain("Vivaldi");
+			expect(doc).toContain("PI_E2E_BROWSER");
 			expect(doc).toContain("pnpm test:e2e --public");
 			expect(doc).toContain(".tmp/browser-e2e-*/");
 		}

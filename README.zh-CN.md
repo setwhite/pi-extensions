@@ -47,7 +47,7 @@ pnpm check                           # 全仓 lint、依赖图、文档、类型
 
 - 先登录 Pi 并选择默认模型。可用 `PI_E2E_MODEL=provider/model` 临时指定模型。缺少凭据会报错。
 - 网页搜索还需要配置搜索服务并连接外网。herdr 需要安装 `herdr` 和 `pi`，且 Pi 的 `auth.json` 中有选定服务商的凭据。
-- 单包示例：`pnpm -C packages/pi-todo-lite test:e2e`。浏览器单独运行，见 [Vivaldi 手动测试](packages/pi-browser-use-lite/README.zh-CN.md#手动测试)。
+- 单包示例：`pnpm -C packages/pi-todo-lite test:e2e`。浏览器单独运行，见 [浏览器手动测试](packages/pi-browser-use-lite/README.zh-CN.md#手动测试)。
 - `pnpm -C packages/pi-web-search-lite test:integration` 不用模型，直接检查网络和搜索服务。缺少密钥的服务会跳过。
 
 ## 发布

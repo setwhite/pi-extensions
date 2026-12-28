@@ -1,6 +1,6 @@
 # 0011 工具面固定为 5 个
 
-> 已被 [DEC-0017](0017-merge-browser-tool.md) 取代：0.13 起默认入口只注册 `browser`，五个 `chrome_*` 工具保留在兼容入口。
+> 已被 [DEC-0017](0017-merge-browser-tool.md) 取代，五个 `chrome_*` 工具已由 [DEC-0018](0018-remove-legacy-tools.md) 删除。
 
 工具面固定为 5 个：`chrome_act`、`chrome_see`、`chrome_tab`、`chrome_vision`、`chrome_cdp`。新能力只能是这 5 个的参数或动作，不新增第 6 个工具。
 

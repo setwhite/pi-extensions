@@ -1,5 +1,6 @@
 import { HerdrError } from "../herdr/index.ts";
 import { errorText, paneGone, ToolError } from "./errors.ts";
+import { agentNameOf } from "./record.ts";
 import { startAgentWhenReady } from "./start.ts";
 import type { RunRecord, RunState } from "./state.ts";
 
@@ -9,9 +10,7 @@ export async function ensurePane(
 	record: RunRecord,
 	aborted?: () => boolean,
 ): Promise<void> {
-	if (record.paneId !== undefined) {
-		return;
-	}
+	if (record.paneId !== undefined) return;
 	const base = {
 		cwd: record.worktree?.path ?? record.cwd,
 		label: record.id,
@@ -26,7 +25,12 @@ export async function ensurePane(
 	record.paneId = paneId;
 	await startAgentWhenReady(
 		state,
-		{ name: record.id, paneId, args: record.args, kind: record.kind },
+		{
+			name: agentNameOf(record),
+			paneId,
+			args: record.args,
+			kind: record.kind,
+		},
 		aborted,
 	);
 }
@@ -130,6 +134,7 @@ export async function closePaneOf(
 	record.paneId = undefined;
 	try {
 		await state.client.closePane(paneId);
+		await state.onPaneClosed?.(record);
 	} catch (error) {
 		// 在途关闭先交出句柄以免重复关闭；失败只在没有新 pane 时还回句柄。
 		if (

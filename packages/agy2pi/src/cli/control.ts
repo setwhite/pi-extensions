@@ -95,11 +95,8 @@ export function createControl(
 		child: createCliChild({ guidance: runtime.config.guidance.request_input }),
 		runsDir: runtime.runsDir,
 		sessionsDir: runtime.sessionsDir,
-		maxConcurrent: runtime.config.maxConcurrent,
 		excludeTools: runtime.config.excludeTools,
 		summaryMaxChars: runtime.config.summaryMaxChars,
-		// CLI 不合并窗口：一次结算就是一次进程退出通知。
-		aggregateWindowMs: 0,
 		interruptGraceMs: runtime.config.interruptGraceMs,
 		stallWarnMs: runtime.config.stallWarnMs,
 		initialRuns: records,
@@ -122,16 +119,14 @@ export function createControl(
 			return true;
 		},
 		onProblem: (message) => runtime.io.err(`error: ${message}`),
-	});
-	service.onBatch((batch) => {
-		for (const envelope of batch) {
+		onSettled: (envelope) => {
 			if (envelope.notice === "stalled") {
 				runtime.io.out(renderStall(envelope));
-				continue;
+				return;
 			}
 			inbox.push(envelope);
 			flush();
-		}
+		},
 	});
 	runtime.track(client, service);
 
@@ -139,7 +134,7 @@ export function createControl(
 		service,
 		settle(id) {
 			const settled = take(id);
-			service.watch?.(id);
+			service.watch(id);
 			return Promise.race([settled, takenOver]);
 		},
 		delivered(id) {

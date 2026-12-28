@@ -88,7 +88,7 @@ function writeSettings(agentDir: string): void {
 		JSON.stringify({
 			transport: defaults.getTransport(),
 			extensions: [join(REPO, "src", "index.ts")],
-			defaultTools: ["bash", "request_input"],
+			defaultTools: ["bash", "request_input", "subagent"],
 			defaultProvider: provider,
 			defaultModel: model,
 			defaultThinkingLevel: "off",

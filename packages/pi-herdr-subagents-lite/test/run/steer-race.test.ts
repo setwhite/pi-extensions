@@ -64,24 +64,6 @@ describe("steer race", () => {
 		service.shutdown();
 	});
 
-	it("occupies a slot while reviving so a full table cannot be overrun", async () => {
-		const { service, fake, batches } = await settledRun({ maxConcurrent: 1 });
-		const release = fake.holdNext("getAgent");
-
-		const reviving = service.steer("alpha", "keep going");
-		await vi.waitFor(() =>
-			expect(service.inspect("alpha")[0]?.status).toBe("starting"),
-		);
-		await expect(
-			service.spawn({ id: "beta", objective: "y" }),
-		).rejects.toMatchObject({ code: "max_concurrent" });
-		release();
-
-		await expect(reviving).resolves.toEqual({ id: "alpha", status: "running" });
-		expect(batches).toHaveLength(1);
-		service.shutdown();
-	});
-
 	it("closes the reopened pane and drops the message when the run is stopped mid-revive", async () => {
 		const { service, fake, batches } = await settledRun();
 		const release = fake.holdNext("getAgent");

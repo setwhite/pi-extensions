@@ -65,7 +65,7 @@ export async function steerCommand(
 	const control = createControl(runtime, client, [record]);
 	const result = await control.service.steer(record.id, message);
 	// 打断与投递由 watch 单循环驱动；--no-wait 只是不等下个回合结算。
-	control.service.watch?.(result.id);
+	control.service.watch(result.id);
 	if (command.noWait) {
 		const delivered = await control.delivered(result.id);
 		if (delivered === "superseded") {

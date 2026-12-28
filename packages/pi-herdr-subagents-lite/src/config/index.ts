@@ -9,6 +9,8 @@ export {
 	agentDir,
 	configFile,
 	dataDir,
+	fleetDir,
+	fleetsDir,
 	outboxFile,
 	runsDir,
 	sessionsDir,

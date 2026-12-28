@@ -7,10 +7,12 @@ import type { ChildRegistrar, ChildTurnEndEvent } from "./types.ts";
 
 export interface ChildOptions {
 	runDir: string | undefined;
-	/** 深度 1 护栏：子侧永远不注册 spawn，深度不足时干脆什么都不注册。 */
+	/** 小于 1 说明不是子代理，什么都不注册。 */
 	depth: number;
 	/** 父侧配置里的 guidance.request_input；缺省从 PI_SUBAGENT_GUIDANCE 读。 */
 	guidance?: GuidanceFace;
+	/** 它自己派出的子代理还没完。没分到名额时不传。 */
+	pending?: () => boolean;
 }
 
 export function textOf(message: unknown): string {
@@ -59,10 +61,16 @@ export function registerChild(pi: ChildRegistrar, options: ChildOptions): void {
 				stopReasonOf(event.message),
 				errorMessageOf(event.message),
 			);
+			// 孙代的结果会再叫醒它，出错的回合也一样，所以这一回合都不算数。
+			const waiting = options.pending?.() === true;
 			await writeChildResult(runDir, {
-				state: failure === undefined ? "turn_end" : "error",
+				state: waiting
+					? "waiting"
+					: failure === undefined
+						? "turn_end"
+						: "error",
 				text: textOf(event.message),
-				...(failure === undefined ? {} : failure),
+				...(failure === undefined || waiting ? {} : failure),
 			});
 		} catch (error) {
 			ctx.ui.notify(

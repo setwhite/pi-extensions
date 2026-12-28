@@ -11,7 +11,7 @@ afterEach(async () => {
 
 describe("settle", () => {
 	it("fails a malformed result immediately and releases the concurrency slot", async () => {
-		const { service, fake, batches } = setupRun({ maxConcurrent: 1 });
+		const { service, fake, batches } = setupRun();
 		const { runDir } = await service.spawn({ id: "bad", objective: "x" });
 		await writeResult(runDir, {
 			seq: 1,

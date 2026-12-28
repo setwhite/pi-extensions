@@ -17,7 +17,7 @@ export interface DeliveryDeps {
 	policy(): OutboxPolicy;
 	/** 宿主会话身份：只投自己会话的条目，别的会话的留在盘上等它自己的 flush。 */
 	sessionId(): string;
-	/** 主代理忙或合并窗口未关闭时，只落盘，不交给宿主。 */
+	/** 主代理忙或合并窗口未关闭：只落盘。 */
 	isBusy(): boolean;
 	isCurrent?(envelope: Envelope): boolean;
 	onAckError(error: unknown): void;
@@ -28,6 +28,8 @@ export interface Delivery {
 	stage(envelopes: Envelope[]): Promise<void>;
 	flush(): Promise<void>;
 	waitForWrites(): Promise<void>;
+	/** 还有结算在路上：已经发生，但还没交给宿主。 */
+	owed(): boolean;
 	/** turn_end 忙时取走本会话的待投递结算；空则 undefined。与 flush 共用串行链。 */
 	drain(): Promise<AgentMessage | undefined>;
 }
@@ -38,6 +40,7 @@ export interface Delivery {
  */
 export function createDelivery(deps: DeliveryDeps): Delivery {
 	const delivered = new Set<string>();
+	let owed = 0;
 	let chain: Promise<unknown> = Promise.resolve();
 
 	/** 同一个宿主的写入、投递与确认串行，避免 flush 与 drain 重复交付。 */
@@ -77,6 +80,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 				delivered.add(entry.key);
 			}
 		}
+		owed = Math.max(0, owed - fresh.length);
 		await acknowledge(mine);
 	}
 
@@ -90,6 +94,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 			return undefined;
 		}
 		const message = buildResultMessage(fresh, deps.isCurrent);
+		owed = Math.max(0, owed - fresh.length);
 		// 部分文件可能已清除，不能再丢掉整批消息。剩下的条目下次只确认，不重发。
 		await acknowledge(mine).catch(deps.onAckError);
 		for (const entry of fresh) {
@@ -105,6 +110,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 			}
 			const sessionId = deps.sessionId();
 			const deferred = deps.isBusy();
+			owed += envelopes.length;
 			return serialize(async () => {
 				const snapshot = await deps.outbox.add(
 					sessionId,
@@ -120,25 +126,22 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 		async waitForWrites() {
 			await chain;
 		},
+		owed: () => owed > 0,
 		drain() {
 			return serialize(drainOnce);
 		},
 	};
 }
 
-/** turn_end 边界：忙时不进宿主队列，直接把待投递结算插进当前工具循环。 */
+/** 忙时不进宿主队列，直接把待投递结算插进当前工具循环。 */
 export async function turnEndResult(
 	delivery: Delivery,
 	outcome: "completed" | "aborted" | "error",
 	entries: readonly unknown[] = [],
 ): Promise<TurnEndResult | undefined> {
-	if (outcome === "aborted") {
-		return undefined;
-	}
+	if (outcome === "aborted") return undefined;
 	const message = await delivery.drain();
-	if (message === undefined) {
-		return undefined;
-	}
+	if (message === undefined) return undefined;
 	return {
 		entries: [...entries, { type: "custom_message", ...message }],
 		continue: true,

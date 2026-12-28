@@ -42,7 +42,7 @@ User packages:
 {"action":"spawn","id":"alpha","objective":"Read README.md and answer with its first heading."}
 ```
 
-`spawn` 校验 id 与 `maxConcurrent`，新建 herdr 标签页（`worktree: true` 时建独立检出），起子 pi 进程，等它到可交互，提交任务后返回：
+`spawn` 新建 herdr 标签页（`worktree: true` 时建独立检出），起子 pi 进程，等它到可交互，提交任务后返回：
 
 ```json
 {"id":"alpha","status":"running"}
@@ -50,7 +50,7 @@ User packages:
 
 新的 herdr 标签页打开，子进程开始干活。别在同一轮里等它：稍后会回来一条 `[subagent alpha] done` 消息，带摘要和完整回答的绝对路径。
 
-子进程只注册 `request_input`，不能再派子代理。子代理提问时以 `needs_input` 回来，可用 `steer` 回答。
+子代理提问时以 `needs_input` 回来，用 `steer` 回答。
 
 ## 使用
 
@@ -60,9 +60,38 @@ User packages:
 {"action":"stop","id":"alpha"}
 ```
 
-- `steer` 对运行中的子代理先发 `esc` 打断当前回合，等它空闲再送消息。超过 `interruptGraceMs` 还没空闲，就关掉 pane 并按原会话重开。查不到 agent 状态或旧 pane 关不掉时，不向去向不明的 pane 盲发输入。
-- `inspect` 不带 `id` 时列出本会话所有 run，带 `id` 时只回那一个。它是唯一的进度查询，问之前不往上下文里塞任何东西。
-- `stop` 幂等并关闭 pane；关闭失败会保留句柄，下次 `stop` 重试。`{"action":"stop","id":"alpha","removeWorktree":true}` 先删除 worktree 再关 pane，并把 `worktreeCleanup` 报成 `removed`、`kept`、`failed` 或 `not_applicable`。默认是 `false`：`done`、`failed` 与普通 `stop` 都不删 worktree，没合并的活不会丢。
+- `steer` 不带 `after` 时现在就改方向。对运行中的子代理先发 `esc` 打断当前回合，等它空闲再送消息。超过 `interruptGraceMs` 还没空闲，就关掉 pane 并按原会话重开。查不到 agent 状态或旧 pane 关不掉时，不向去向不明的 pane 盲发输入。还在排队的子代理会把消息并进待发的任务。
+- `inspect` 不带 `id` 时列出本会话所有子代理，带 `id` 时只回那一个：状态、在等谁、跑了多久、最近说的话，以及它自己派出的子代理。
+- `stop` 幂等并关闭 pane，连同它派出的子代理。等着它的排队任务一起取消，列在 `alsoCancelled` 里。关闭失败会保留句柄，下次 `stop` 重试。`{"action":"stop","id":"alpha","removeWorktree":true}` 先删除 worktree 再关 pane，并把 `worktreeCleanup` 报成 `removed`、`kept`、`failed` 或 `not_applicable`。默认是 `false`：`done`、`failed` 与普通 `stop` 都不删 worktree，没合并的活不会丢。
+
+状态栏显示有几个在跑、在排队、在等回答。`/subagents` 列出全部，包括还没有标签页的。
+
+### 把子代理连起来
+
+`after` 让一个子代理等另一些做完再开始。它启动时直接拿到上游的结果，不经过主会话：
+
+```json
+{"action":"spawn","id":"api","objective":"Find every caller of the old API."}
+{"action":"spawn","id":"docs","objective":"Find every page that documents the old API."}
+{"action":"spawn","id":"plan","after":["api","docs"],"objective":"Write a migration plan from both reports."}
+```
+
+主会话只收到 `plan` 的结果，附上两份上游输出的路径。上游失败或提问时会通知主会话，下游继续等：`steer` 上游让它做完，或 `stop` 它来取消下游。
+
+同一个字段能画出常见的几种结构：
+
+| 结构 | 写法 |
+|---|---|
+| 并行 | 各自 `spawn`，不写 `after` |
+| 流水线 | 每一步 `after` 前一步 |
+| 汇总 | 最后一个 `after` 前面所有 |
+| 评审后返工 | `spawn` 评审者 `after: ["writer"]`，再 `steer` `writer` 并带 `after: ["reviewer"]` |
+| 接着在同一份检出上干 | `cwd: "@writer"`，用 `writer` 的目录或 worktree |
+| 分层 | `subagents: 3`，让这个子代理自己再派人 |
+
+`steer` 带 `after` 时追加一个回合，不打断当前回合；同一个会话接着干，记得之前做过什么。
+
+默认子代理不能再派人。`subagents: N` 允许它同时派最多 N 个。这 N 个从 `maxConcurrent` 里预留，所以整棵树不会超过上限。它要等自己的子代理都完成才算完成。
 
 `agy2pi` CLI 从 Antigravity CLI 驱动同类子代理，复用本包核心，见 [agy2pi](../agy2pi/README.zh-CN.md)。两边状态各自独立，只管理自己派出的子代理。
 
@@ -75,8 +104,10 @@ User packages:
 | `action` | string | 全部 | 是 | `spawn`、`steer`、`inspect` 或 `stop`。 |
 | `id` | string | 全部 | spawn、steer、stop | `^[a-z][a-z0-9_-]{0,31}$`，在父会话内唯一。它同时是 herdr 代理名；`inspect` 想列全部就省掉它。 |
 | `objective` | string | spawn | 是 | 任务文本。 |
+| `after` | string[] | spawn、steer | 否 | 要等的子代理 id，必须已经存在。它们都完成后才开始，并直接收到结果。 |
+| `subagents` | integer | spawn | 否 | 允许它自己同时派最多这么多个子代理。省略时不能派。 |
 | `context` | string | spawn | 否 | 可选背景，作为 `# Context` 段附在后面。 |
-| `cwd` | string | spawn | 否 | 可选工作目录，默认取父 pi 会话目录。`~` 会展开。 |
+| `cwd` | string | spawn | 否 | 可选工作目录，默认取父 pi 会话目录。`~` 会展开，`@id` 用那个子代理的目录或 worktree。 |
 | `worktree` | boolean | spawn | 否 | `true` 建 worktree 并在其中运行。默认 `false`。 |
 | `tools` | string[] | spawn | 否 | 替换子进程默认工具集；任务要用 `codemode` 就留着。 |
 | `skills` | string[] | spawn | 否 | 追加 skill 路径。 |
@@ -85,29 +116,34 @@ User packages:
 | `message` | string | steer | 是 | 打断当前回合后送出的文本。 |
 | `removeWorktree` | boolean | stop | 否 | `true` 先删除 worktree 再关 pane。默认 `false`。 |
 
-错误码：`invalid_id`、`duplicate_id`、`unknown_id`、`max_concurrent`、`not_ready`、`cancelled`、`spawn_failed`、`submission_unconfirmed`、`steer_failed`、`not_in_herdr`。
+错误码：`invalid_id`、`duplicate_id`、`unknown_id`、`invalid_params`、`worktree_in_use`、`not_ready`、`cancelled`、`spawn_failed`、`submission_unconfirmed`、`steer_failed`、`not_in_herdr`。
 
-它走 herdr 的本地 socket，不起 CLI 子进程。启动就绪每 100ms 查一次 `agent.get`，直到 `interactive_ready`，最多 30s。零 UI 渲染，也没有逐轮上下文快照；只有结算会注入，主会话的前缀缓存不受打扰。
+它走 herdr 的本地 socket，不起 CLI 子进程。启动就绪每 100ms 查一次 `agent.get`，直到 `interactive_ready`，最多 30s。没有逐轮上下文快照；只有结算会注入，主会话的前缀缓存不受打扰。
+
+在 codemode 脚本里，工具返回对象而不是文本，可以直接读 `status`、`runs` 等字段。
 
 ## 文件与边界
 
 - `<agent-dir>/pi-herdr-subagents-lite/runs/<runKey>/` 下有 `result.json`、`questions.json`，以及每轮非空回答一个 `output-<seq>.md`。`seq` 就是该轮在 `result.json` 里的序号，后到的 `steer` 不会覆盖上一轮的答案。空回合不写输出文件。
+- 本会话有哪些子代理、谁等谁，记在 `<agent-dir>/pi-herdr-subagents-lite/fleets/<会话 id>/`。能派人的子代理把自己的记录放在它的 run 目录里。
 - 尚未投递的结算放在 `<agent-dir>/pi-herdr-subagents-lite/outbox.json.d/`。旧的 `outbox.json` 仍可读。
 - 子会话在 `<agent-dir>/pi-herdr-subagents-lite/sessions/<runKey>/session.jsonl`，与 run 文件分开。交给父代理的路径永远指不到转写记录。
 - `runKey` 每次 spawn 现生成（`<毫秒时间戳>-<8 位 base36>-<id>`）。同名 id 在别的父会话或并行 spawn 里各有目录，旧的 `result.json` 不会串到新 run。
-- herdr 里的第一次子代理调用会按 `runRetentionMs` 清理两棵树里的过期目录。
+- herdr 里的第一次子代理调用会按 `runRetentionMs` 清理这三棵树里的过期目录。
 
 安全边界：
 
 - 模型面只给 `id`、状态、`cwd`、worktree 路径、摘要或问题，以及全文输出路径。`sessionFile`、`runDir`、`paneId` 与 `workspaceId` 留在内部；错误文本把本机路径替换成 `<path>`、pane id 替换成 `<pane>`。这不是沙箱：父代理仍能直接读盘或调 herdr。
-- 子代理深度上限为 1，只暴露 `request_input`，不能再派生。默认 `excludeTools` 剔除 `ask`。任何时候人都能接管 pane。
+- 子代理只有 `request_input`，除非用 `subagents` 给了名额。默认 `excludeTools` 剔除 `ask`。任何时候人都能接管 pane。
 - 完整回答留在 `output-<seq>.md`；消息里的摘要按 `summaryMaxChars` 截断。worktree 只有显式要求才删除，所以 `done`、`failed` 与普通 `stop` 都不会丢掉未合并改动。
 
 ## 恢复与排错
 
-- 重载或恢复父会话时只补投待送达的通知，不接管旧任务。标有 `historical` 的消息只供参考，旧的 `needs_input` 不是活问题。不要用原 ID 调 `steer` 或 `stop`，它可能已经指向另一个任务。用 `inspect` 看当前 run；要继续未完成的工作，先检查留存的 pane、输出和 worktree，再决定是否新建任务。尚未写入发件箱的结果不会自动补投。
+- `/reload` 或 pi 崩溃后重开同一会话，会接回还在跑的子代理和排队的任务。退出 pi 会关掉 pane，但会话还在：恢复父会话后 `steer` 没做完的那个，它在原会话里接着干，等着它的任务照旧。
+- 同一会话在第二个 pi 里打开时，由后打开的那个管理子代理，先前那个会提示并停手。
+- 标有 `historical` 的消息来自本会话已不再管理的 run，只供参考，不要对它的 id 调 `steer` 或 `stop`。
 - `submission_unconfirmed` 表示任务可能已送达，但未收到确认。保留 pane 和 worktree，继续观察。先用 `inspect` 核实，不要直接重派。
-- 子 pane 或 agent 运行中途消失时，run 以 `failed` 结算并带 herdr 错误码，例如 `agent_not_found` 或 `agent_not_running`。worktree 保留。准备好后新建 run。
+- 子 pane 或 agent 运行中途消失时，run 以 `failed` 结算并带 herdr 错误码，例如 `agent_not_found` 或 `agent_not_running`。worktree 保留。之后 `steer` 会按原会话重开 pane；不想继续就新建 run。
 - `stalled` 提醒不是失败：它报告当前状态与静默时长，不改状态，每个窗口只提醒一次。按需用 `inspect`、`steer` 或 `stop`。
 - HTTP 429、限流、配额错误或回合被中止时，run 以 `failed` 结算并带 `errorKind`（`rate_limited`、`aborted` 或 `error`）。不会自动重试或切模型，pane 留着等人接管。
 - herdr 报 `blocked`（子 pane 停在审批或对话框）时，run 变成 `needs_input`，提示你去 pane 里回答，再 `steer`。不会盲发按键。
@@ -127,7 +163,7 @@ User packages:
   "toolName": "subagent",
   // Default ["ask"]. Comma-joined into --exclude-tools; [] sends no flag. Patterns like "mcp__*" work.
   "excludeTools": ["ask"],
-  // Default 16, range 1..64. At the limit spawn and steer return max_concurrent.
+  // Default 16, range 1..64. Work above the limit is queued and starts in order.
   "maxConcurrent": 16,
   // Default 2000, range 200..100000 characters. Longer answers are cut in the settlement; the full text stays in output-<seq>.md.
   "summaryMaxChars": 2000,
@@ -137,8 +173,8 @@ User packages:
   "interruptGraceMs": 3000,
   // Default 900000, range 0..86400000 ms. 0 = off. Soft window for a running child that has produced no new turn: one "stalled" notice, no pane kill.
   "stallWarnMs": 900000,
-  // Default ["quit", "reload"]. Values: new, resume, fork, quit, reload.
-  "closeChildrenOn": ["quit", "reload"],
+  // Default ["quit"]. Values: new, resume, fork, quit, reload. Panes left open are picked up again when the session reopens.
+  "closeChildrenOn": ["quit"],
   // Default 2592000000 (30 days), range 0..31536000000 ms. 0 = never prune.
   "runRetentionMs": 2592000000,
   // Default {}. Per-tool prompt overrides, keyed by tool id. "" clears a text, [] clears the rules. The values below are the built-in text, so keeping them changes nothing.
@@ -150,6 +186,7 @@ User packages:
       "promptGuidelines": [
         "tool-name: Delegate context-heavy exploration, long-running tasks, and independent work that can run in parallel. Keep small, focused checks local.",
         "tool-name: After spawn, do not wait or poll.",
+        "tool-name: When one subagent needs another's result, spawn both now and link them with after. You hear from the last one, plus any failure or question.",
         "tool-name: On needs_input, reply with steer only for live questions. Ask the user first if it is their decision."
       ],
       "spawnNote": "Do not repeat the delegated work. Do other work or end the turn."
@@ -169,7 +206,7 @@ User packages:
 
 `guidance` 可覆盖工具说明、摘要、指引和 `subagent.spawnNote`，不能改写参数描述或结果回投消息。省略的字段保留默认值。`""` 清空文本，`[]` 清空规则，默认指引里的 `tool-name` 会替换成配置里的工具名。键是固定 id `subagent` 与 `request_input`，改工具名不会改这两个键。
 
-`closeChildrenOn` 列出哪些收尾原因要关子 pane。父会话以列出的原因（`new`、`resume`、`fork`、`quit`、`reload`）结束时，它的子 pane 关闭；其他原因只停投递与观察，pane 继续跑。默认 `["quit", "reload"]`。
+`closeChildrenOn` 列出哪些收尾原因要关子 pane。父会话以列出的原因（`new`、`resume`、`fork`、`quit`、`reload`）结束时，它的子 pane 关闭；其他原因 pane 继续跑，会话再打开时接回。默认 `["quit"]`。
 
 ## 文档
 

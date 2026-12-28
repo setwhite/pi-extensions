@@ -18,12 +18,12 @@
 | 模块 | 职责 |
 |---|---|
 | `src/index.ts` | 只默认导出 `piBrowserUseLite`，转调 `createExtension`。不读配置、不注册工具 |
-| [`extension`](modules/extension.md) | 注册 `browser` 与 `/chrome`，管理授权、会话和桥。兼容入口单独加载 |
+| [`extension`](modules/extension.md) | 注册 `browser` 与 `/chrome`，管理授权、会话和桥 |
 | `config` | 定位、加载、校验、clamp 配置文件。只依赖 `node:`，不碰网络与浏览器 |
 | [`protocol`](modules/protocol.md) | 桥的命令与结果信封类型、动作名表、错误类别与 hint、超时常量。动作名与错误 hint 的唯一来源，无依赖 |
 | [`bridge`](modules/bridge.md) | 本地 HTTP 桥：`/next` 长轮询、`/result`、`/command` 转发、`/status`、在途命令表、扩展版本闸。端口上先到者当 server，其余当 client 转发，owner 消失时抢端口升为 server。只依赖 `protocol/`，不认识工具语义 |
 | [`policy`](modules/policy.md) | 策略插点：授权。自动化 target 归属在扩展侧 `background/target.js`。依赖 `config/`，不做 IO |
-| [`tools`](modules/tools.md) / [exec](modules/exec.md) | 定义可见参数，预检整批步骤，执行并压缩返回内容 |
+| [`tools`](modules/tools.md) | 定义可见参数，预检整批步骤，执行并压缩返回内容 |
 | [`format`](modules/format.md) | 结构化结果转模型文本的纯函数，无依赖 |
 | [`fs`](modules/fs.md) | 截图落盘与按数量修剪，只依赖 `node:` |
 | [`commands`](modules/commands.md) | `/chrome` 子命令：`on`、`off`、`status`、`attach`。依赖 `bridge/`、`policy/` |
@@ -39,7 +39,7 @@
 
 没有 `page/actions.js`：CDP 输入失败时不做 DOM 假事件回退（[DEC-0007](decisions/0007-drop-redundant-pieces.md)）。
 
-子模块页：[capture](modules/capture.md)、[debugger](modules/debugger.md)、[dispatch](modules/dispatch.md)、[evaluate](modules/evaluate.md)、[keyboard](modules/keyboard.md)、[ledger](modules/ledger.md)、[pointer](modules/pointer.md)、[screenshot](modules/screenshot.md)、[snapshot](modules/snapshot.md)、[tabs](modules/tabs.md)、[target](modules/target.md)、[transport](modules/transport.md)、[upload](modules/upload.md)、[wait-for](modules/wait-for.md)。
+子模块页：[capture](modules/capture.md)、[debugger](modules/debugger.md)、[dialog](modules/dialog.md)、[dispatch](modules/dispatch.md)、[downloads](modules/downloads.md)、[evaluate](modules/evaluate.md)、[frames](modules/frames.md)、[keyboard](modules/keyboard.md)、[ledger](modules/ledger.md)、[pointer](modules/pointer.md)、[screenshot](modules/screenshot.md)、[snapshot](modules/snapshot.md)、[tabs](modules/tabs.md)、[target](modules/target.md)、[transport](modules/transport.md)、[upload](modules/upload.md)、[wait-for](modules/wait-for.md)。
 
 ## 3. 依赖方向
 
@@ -69,7 +69,7 @@
 | seam | 位置 | 观察方式 |
 |---|---|---|
 | 工具定义 | `src/tools/browser/compact.ts`、`src/tools/browser/steps.ts` | 用 `test/browser/registration.test.ts` 核对默认入口、授权和能力开关 |
-| 工具执行 | `src/tools/browser/run.ts` | 以桥桩验证进度和错误，用 `test/browser/compare.mjs` 在已打开的 Vivaldi 里比较两种入口的调用与结果 |
+| 工具执行 | `src/tools/browser/run.ts` | 以桥桩验证进度和错误，用 `test/e2e/smoke.e2e.ts` 在真浏览器里走完整条链路 |
 | 配置解析 | `src/config/index.ts` 的 `loadConfig` | 给临时 agent 目录，看返回值或抛错 |
 | 桥端点 | `src/bridge/` 起的真 HTTP 服务 | 发真请求，看状态码与 JSON |
 | 桥 lifecycle | `src/bridge/` 的桥实例 | 停服后或 client 模式下看状态与发命令的结果 |
@@ -114,7 +114,7 @@
 - 参考仓库在 `_repos/`。根 `.gitignore` 已排除，`tsconfig.json` 必须 `exclude` 它。
 - 发布产物 `files` 列 `src`、`browser-extension`、`CHANGELOG.md`。`README.md` 与 `LICENSE` 由 npm 自动收录。
 - `package.json` 的 `pi.extensions` / `peerDependencies` / `devDependencies` / `scripts` 四项与兄弟包对齐，取值以本包 `package.json` 为准。
-- `test/e2e/` 放两组手动测试，均不启动浏览器，不进默认测试和 CI。运行条件和模型额度见[手动测试](../README.zh-CN.md#手动测试)。版本自愈只在版本号不一致时触发；同版本改动需要手动刷新已解压扩展。
-- `test:smoke` 通过兼容执行器验证受信任输入、页面采集、滚动和截图。`test:e2e` 使用真实 Pi SDK 会话和默认工具注册流程，模型自己决定调用步骤。独立临时目录不加载本机其他扩展、工具或上下文。沿用本机模型凭据和桥端口。`test/helpers/vivaldi.ts` 把测试命令封装为独立动作，旧扩展不能忽略限制后继续执行。`test/helpers/browser-process.ts` 以临时回环连接的两端端口查 Windows 客户端 PID，确认进程为 Vivaldi 后才返回一次性标识。所有测试命令绑定拿到标识的 worker。普通命令不做品牌限制。
+- `test/e2e/` 放两组手动测试，不进默认测试和 CI。运行条件和模型额度见[手动测试](../README.zh-CN.md#手动测试)。`test/helpers/isolated-browser.ts` 每次启动一个干净的无界面浏览器，扩展副本只改端口，其余与发布的一致。版本自愈只在版本号不一致时触发；同版本改动需要手动刷新自己浏览器里的扩展。
+- `test:smoke` 走真实的工具、桥、扩展和浏览器，验证受信任输入、弹窗、下拉框、下载、跨域 iframe 和高分屏坐标。只有真浏览器能证明这些，桩不算。`test:e2e` 使用真实 Pi SDK 会话和默认工具注册流程，模型自己决定调用步骤。独立临时目录不加载本机其他扩展、工具或上下文，只沿用本机模型凭据。
 - 模型测试只在会话自己的窗口运行。测试钩子预检整批步骤，限制导航和键盘操作，禁用脚本、CDP、文件和截图。本地任务取自真实会话，页面仿照 B 站、知乎、Outlook 等站点的结构和噪声，答案动态生成，只经接口返回。公开网站任务限制导航目标，参考数据不进模型输入。逐轮记录工具参数与结果、模型用量、最终回答和实际事件。回答正确但重复提交仍失败。中途工具出错后恢复允许通过，错误保留在记录中。
 - 交付前跑包内 `pnpm check`。发版前另跑 `pnpm test:smoke` 和 `pnpm test:e2e`。

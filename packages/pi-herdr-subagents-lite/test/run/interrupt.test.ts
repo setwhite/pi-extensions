@@ -160,19 +160,4 @@ describe("interrupt fallback", () => {
 		await vi.waitFor(() => expect(batches[1]?.[0]?.summary).toBe("second"));
 		service.shutdown();
 	});
-
-	it("refuses to revive a run when every slot is taken", async () => {
-		const { service, fake, batches } = setupRun({ maxConcurrent: 1 });
-		const { runDir } = await service.spawn({ id: "alpha", objective: "x" });
-		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
-		await writeResult(runDir, { seq: 1, state: "turn_end", text: "first" });
-		fake.resolveWait("idle");
-		await vi.waitFor(() => expect(batches).toHaveLength(1));
-		await service.spawn({ id: "beta", objective: "y" });
-
-		await expect(service.steer("alpha", "again")).rejects.toMatchObject({
-			code: "max_concurrent",
-		});
-		service.shutdown();
-	});
 });

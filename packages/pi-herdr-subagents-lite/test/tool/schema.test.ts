@@ -47,12 +47,15 @@ describe("tool schema", () => {
 	it("describes only the fields whose name is not enough", () => {
 		expect(described().sort()).toEqual([
 			"action",
+			"after",
 			"context",
+			"cwd",
 			"message",
 			"model",
 			"objective",
 			"removeWorktree",
 			"skills",
+			"subagents",
 			"thinking",
 			"tools",
 			"worktree",
@@ -96,7 +99,7 @@ describe("tool text", () => {
 	});
 
 	it("keeps only the cross-field rules", () => {
-		expect(text.promptGuidelines).toHaveLength(3);
+		expect(text.promptGuidelines).toHaveLength(4);
 		expect(text.promptGuidelines.join("\n")).not.toMatch(
 			/cannot spawn children/i,
 		);

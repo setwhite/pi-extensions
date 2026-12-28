@@ -14,8 +14,10 @@ import {
 	resetWindowCapture,
 	startCapture,
 } from "./capture.js";
+import { answerDialog, assertNoDialog, untilDialog } from "./dialog.js";
+import { takeDownloads } from "./downloads.js";
 import { sendCommand } from "./input/debugger.js";
-import { fill, press, requireKey, type as typeText } from "./input/keyboard.js";
+import { press, requireKey, type as typeText } from "./input/keyboard.js";
 import { click, drag, hover, scroll } from "./input/pointer.js";
 import { upload } from "./input/upload.js";
 import { evaluatePage } from "./page/evaluate.js";
@@ -23,6 +25,7 @@ import { screenshotPage } from "./page/screenshot.js";
 import { settle } from "./page/settle.js";
 import {
 	changesSince,
+	chooseOption,
 	collectPage,
 	elementAt,
 	markBaseline,
@@ -30,7 +33,7 @@ import {
 	snapshotPage,
 } from "./page/snapshot.js";
 import { waitFor } from "./page/waitFor.js";
-import { listTabs, navigateTab, waitForTabLoad } from "./tabs.js";
+import { listTabs, navigateTab, travelTab, waitForTabLoad } from "./tabs.js";
 import {
 	adoptTarget,
 	attachCandidates,
@@ -46,6 +49,8 @@ import {
 /** 需要一个标签 id 的动作。其余动作自己从 params 取会话信息。 */
 const TAB_ACTIONS = new Set([
 	"page.navigate",
+	"page.history",
+	"page.dialog",
 	"page.snapshot",
 	"page.inspect",
 	"page.evaluate",
@@ -54,7 +59,6 @@ const TAB_ACTIONS = new Set([
 	"page.drag",
 	"page.upload",
 	"page.type",
-	"page.fill",
 	"page.key",
 	"page.scroll",
 	"page.screenshot",
@@ -76,12 +80,7 @@ const PAGE_GONE =
 const ARRIVAL_QUIET_MS = 400;
 
 /** 可能顺带开新标签的动作：点链接、回车提交都可能走 `target=_blank`，这时目标标签的 URL 不变。 */
-const OPENING_ACTIONS = new Set([
-	"page.click",
-	"page.type",
-	"page.fill",
-	"page.key",
-]);
+const OPENING_ACTIONS = new Set(["page.click", "page.type", "page.key"]);
 
 /**
  * 结果要带变更量的动作。悬停不在里面：鼠标经过不改 DOM，拍两次快照只会白花时间。
@@ -90,46 +89,13 @@ const OPENING_ACTIONS = new Set([
 const CHANGED_ACTIONS = new Set([
 	"page.click",
 	"page.type",
-	"page.fill",
 	"page.key",
 	"page.drag",
 	"page.upload",
 	"page.scroll",
 ]);
 
-// 手动测试用独立动作封装，旧扩展只会拒绝未知动作，不会忽略限制后继续操作页面。
-// 随 worker 重启换号；其他轮询者即使也用 Vivaldi，也不能接手已开始的测试。
-let testClient;
-async function vivaldi({ client, action, params, port } = {}) {
-	if (action === undefined) {
-		const brands =
-			navigator.userAgentData?.brands?.map(({ brand }) => brand) ?? [];
-		const edge =
-			/Edg(?:e|A|iOS)?\//.test(navigator.userAgent) ||
-			brands.includes("Microsoft Edge");
-		if (edge || !Number.isInteger(port) || port < 1024 || port > 65535)
-			throw new Error("Manual tests require Vivaldi");
-		// 浏览器品牌可能被隐藏。只让本机测试端核对这条连接的客户端进程。
-		const response = await fetch(`http://127.0.0.1:${port}/pi-vivaldi-check`, {
-			redirect: "error",
-			credentials: "omit",
-			cache: "no-store",
-			signal: AbortSignal.timeout(8000),
-		});
-		if (!response.ok) throw new Error("Vivaldi process not verified");
-		const proof = await response.text();
-		if (!/^[a-f0-9-]{36}$/.test(proof))
-			throw new Error("Invalid Vivaldi check");
-		testClient = proof;
-		return testClient;
-	}
-	if (!testClient || client !== testClient || action === "test.vivaldi")
-		throw new Error("Vivaldi companion changed during the test");
-	return dispatch(action, params);
-}
-
 export const routes = new Map([
-	["test.vivaldi", vivaldi],
 	[
 		"tab.version",
 		() => ({ extensionVersion: chrome.runtime.getManifest().version }),
@@ -143,8 +109,16 @@ export const routes = new Map([
 	],
 	[
 		"tab.new",
-		({ sessionKey, url, timeoutMs } = {}) =>
-			createTarget({ sessionKey, url, timeoutMs }),
+		async ({ sessionKey, url, timeoutMs } = {}) => {
+			const tab = await createTarget({ sessionKey });
+			if (!url) return tab;
+			await startCapture(tab.id);
+			const opened = await untilDialog(
+				tab.id,
+				navigateTab({ tabId: tab.id, url, timeoutMs }),
+			);
+			return opened.dialog ? { ...tab, ...opened } : opened;
+		},
 	],
 	[
 		"tab.activate",
@@ -175,8 +149,7 @@ export const routes = new Map([
 	],
 	[
 		"page.navigate",
-		({ tabId, url, initScript, timeoutMs } = {}) =>
-			navigateTab({ tabId, url, initScript, timeoutMs }),
+		({ tabId, url, timeoutMs } = {}) => navigateTab({ tabId, url, timeoutMs }),
 	],
 	[
 		"page.snapshot",
@@ -197,7 +170,12 @@ export const routes = new Map([
 		"page.evaluate",
 		({ tabId, js, timeoutMs } = {}) => evaluatePage({ tabId, js, timeoutMs }),
 	],
-	["page.click", async (params) => click(await atPoint(params))],
+	[
+		"page.history",
+		({ tabId, to, timeoutMs } = {}) => travelTab({ tabId, to, timeoutMs }),
+	],
+	["page.dialog", ({ tabId, answer } = {}) => answerDialog(tabId, answer)],
+	["page.click", async (params) => click(await clickable(params))],
 	["page.hover", async (params) => hover(await atPoint(params))],
 	[
 		"page.drag",
@@ -216,18 +194,15 @@ export const routes = new Map([
 	],
 	[
 		"page.type",
-		async ({
-			tabId,
-			text,
-			replace,
-			per_char,
-			key,
-			press: legacyPress,
-			...target
-		} = {}) => {
-			if (legacyPress !== undefined)
-				throw new Error("bad_args: page.type uses key, not press");
+		async ({ tabId, text, replace, per_char, key, ...target } = {}) => {
 			if (key !== undefined) requireKey(key);
+			if (target.ref !== undefined || target.selector !== undefined) {
+				const chosen = await choose(tabId, { ...target, text });
+				if (chosen) {
+					if (key !== undefined) await press({ tabId, key });
+					return chosen;
+				}
+			}
 			const located =
 				target.ref !== undefined ||
 				target.selector !== undefined ||
@@ -246,22 +221,6 @@ export const routes = new Map([
 			await press({ tabId, key });
 			return typed;
 		},
-	],
-	[
-		"page.fill",
-		// ref 只有快照能解成坐标，而且要在每次点击前才解：解析会滚动页面，
-		// 预先解完所有字段会让先解析的坐标失效。
-		({ tabId, fields } = {}) =>
-			fill({
-				tabId,
-				fields: Array.isArray(fields)
-					? fields.map((field) =>
-							typeof field?.ref === "string" && field.ref !== ""
-								? { ...field, locate: () => locator(tabId, field) }
-								: field,
-						)
-					: fields,
-			}),
 	],
 	[
 		"page.key",
@@ -286,15 +245,11 @@ export const routes = new Map([
 		({ tabId, format, fullPage } = {}) =>
 			screenshotPage({ tabId, format, fullPage }),
 	],
-	[
-		"page.console.list",
-		({ tabId, clear } = {}) => listConsole(tabId, { clear: clear === true }),
-	],
+	["page.console.list", ({ tabId } = {}) => listConsole(tabId)],
 	[
 		"page.network.list",
-		({ tabId, clear, query, since, waitForAction } = {}) =>
+		({ tabId, query, since, waitForAction } = {}) =>
 			listNetwork(tabId, {
-				clear: clear === true,
 				query,
 				since,
 				waitForAction,
@@ -340,10 +295,20 @@ export async function dispatch(action, params = {}) {
 	if (!TAB_ACTIONS.has(action)) return await route(params);
 
 	const tabId = await tabIdOf(action, params);
+	if (action === "page.dialog") return await route({ ...params, tabId });
+	assertNoDialog(tabId);
+	return await untilDialog(tabId, perform(action, route, params, tabId));
+}
+
+async function perform(action, route, params, tabId) {
 	await startCapture(tabId);
 	const withTab = { ...params, tabId };
 	if (!CHANGED_ACTIONS.has(action)) {
-		if (["page.navigate", "page.evaluate", "page.hover"].includes(action))
+		if (
+			["page.navigate", "page.history", "page.evaluate", "page.hover"].includes(
+				action,
+			)
+		)
 			markAction(tabId);
 		return await route(withTab);
 	}
@@ -382,7 +347,9 @@ export async function dispatch(action, params = {}) {
 			}
 		} else {
 			const fieldRef =
-				action === "page.type" && !params.key ? params.ref : undefined;
+				action === "page.type" && !params.key && !result?.option
+					? params.ref
+					: undefined;
 			const options = params.snapshot ?? { mode: "changes" };
 			const payload = await collectPage(tabId, {
 				...options,
@@ -410,6 +377,8 @@ export async function dispatch(action, params = {}) {
 		if (params.snapshot || !PAGE_GONE.test(message))
 			reply.snapshotError = message;
 	}
+	const downloads = await takeDownloads(tabId).catch(() => []);
+	if (downloads.length > 0) reply.downloads = downloads;
 	return reply;
 }
 
@@ -511,19 +480,60 @@ async function tabIdOf(action, params) {
 	return targetFor({ sessionKey: params.sessionKey, action });
 }
 
+/** 自绘下拉框点开后，选项最多等这么久。远程选项常要先请求一次。 */
+const OPTIONS_MS = 2000;
+
+/** 在下拉框里按名称选一项。原生的由页面直接改，自绘的点开后点选项。不是下拉框时返回 null。 */
+async function choose(tabId, { text, ...target }) {
+	let found = await chooseOption(tabId, { ...target, text });
+	if (!found?.custom) return found;
+	if (!found.ref) {
+		await click({ tabId, ...(await locator(tabId, target)) });
+		const deadline = Date.now() + OPTIONS_MS;
+		do {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			found = await chooseOption(tabId, { ...target, text, opened: true });
+		} while (!found?.ref && Date.now() < deadline);
+	}
+	if (!found?.ref)
+		throw new Error(
+			`page_error: no single option "${text}"; ${found?.options ? `options: ${found.options}` : "the dropdown was clicked but listed none; read the page"}`,
+		);
+	await click({ tabId, ...(await locator(tabId, { ref: found.ref })) });
+	return { option: found.option };
+}
+
 /** 指针层的入参：ref 换成元素中心的视口坐标，其余原样。 */
 async function atPoint({ tabId, ...target }) {
 	return { tabId, ...(await locator(tabId, target)) };
+}
+
+/** 原生下拉框点开后是系统画的列表，页面和截图都看不到，也点不了。 */
+function assertClickable(element) {
+	if (element?.tag === "select")
+		throw new Error(
+			`page_error: native dropdown; pick an option with type. Options: ${element.options}`,
+		);
+}
+
+/** 点击的目标。坐标没有元素可查，原样放行。 */
+async function clickable({ tabId, ...target }) {
+	if (target.selector) {
+		const { element } = await elementAt(tabId, { selector: target.selector });
+		assertClickable(element);
+	}
+	return { tabId, ...(await locator(tabId, target, assertClickable)) };
 }
 
 /**
  * 指针层认 selector 或坐标，ref 由快照解析成坐标。
  * @returns {Promise<{ selector?: string, x?: number, y?: number }>} 定位
  */
-async function locator(tabId, target = {}) {
+async function locator(tabId, target = {}, check = undefined) {
 	const { ref, selector, x, y } = target;
 	if (typeof ref !== "string" || ref === "") return { selector, x, y };
 	const { element } = await elementAt(tabId, { ref, scroll: true });
+	check?.(element);
 	const rect = element?.rect;
 	if (!rect) throw new Error(`page_error: ref ${ref} is not on the page`);
 	return {

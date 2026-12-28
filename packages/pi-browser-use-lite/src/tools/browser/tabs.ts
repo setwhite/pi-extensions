@@ -2,7 +2,7 @@ import type { TabInfo } from "../../format/index.ts";
 import { BridgeError } from "../../protocol/index.ts";
 import { clip } from "./page.ts";
 import type { Batch } from "./run.ts";
-import type { Step } from "./steps.ts";
+import { isTravel, type Step } from "./steps.ts";
 
 export function tabLine(tab: TabInfo, list = false) {
 	return [
@@ -64,11 +64,17 @@ export async function tabs(batch: Batch, step: TabStep) {
 							{ url: step.value || undefined, timeoutMs: load },
 							load + 2000,
 						)
-					: await send<TabInfo>(
-							"page.navigate",
-							{ url: step.value, timeoutMs: load },
-							load + 2000,
-						);
+					: isTravel(step.value)
+						? await send<TabInfo>(
+								"page.history",
+								{ to: step.value, timeoutMs: load },
+								load + 2000,
+							)
+						: await send<TabInfo>(
+								"page.navigate",
+								{ url: step.value, timeoutMs: load },
+								load + 2000,
+							);
 			showTab(tab);
 			break;
 		}

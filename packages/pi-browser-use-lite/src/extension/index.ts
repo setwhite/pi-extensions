@@ -10,14 +10,9 @@ import {
 } from "../commands/index.ts";
 import { HOST_VERSION, loadConfig } from "../config/index.ts";
 import { createSessionPolicy } from "../policy/index.ts";
-import {
-	buildSurface,
-	createBrowser,
-	createExecutors,
-	errorResult,
-} from "../tools/index.ts";
+import { createBrowser, denied } from "../tools/index.ts";
 import { cleanupTabs } from "./cleanup.ts";
-import { registerable, syncToolVisibility } from "./register.ts";
+import { syncToolVisibility } from "./register.ts";
 import { reloadState, sessionKeyOf } from "./session.ts";
 import { createTargetHolder } from "./target.ts";
 
@@ -25,7 +20,6 @@ const STATUS_KEY = "pi-browser-use-lite";
 
 export function createExtension(
 	pi: ExtensionAPI,
-	mode: "browser" | "legacy" = "browser",
 	BridgeType: typeof Bridge = Bridge,
 ): void {
 	const config = loadConfig(getAgentDir());
@@ -36,8 +30,7 @@ export function createExtension(
 	});
 	// 本会话的自动化 target：navigate 与 tab.new 成功后写，/chrome status 读。
 	const target = createTargetHolder();
-	const browser =
-		mode === "browser" ? createBrowser({ bridge, config, target }) : undefined;
+	const browser = createBrowser({ bridge, config, target });
 	const chrome = createChromeCommand({
 		policy,
 		bridge,
@@ -46,45 +39,34 @@ export function createExtension(
 	});
 	let active: string | undefined;
 	let access = new AbortController();
-	const toolNames: string[] = [];
-	if (!browser) {
-		const executors = createExecutors({ bridge, config, target });
-		for (const tool of buildSurface(config.tools, config.guidance)) {
-			toolNames.push(tool.name);
-			pi.registerTool({
-				...registerable(tool, policy, executors),
-				defaultActive: config.policy.authorizeOnStart,
+	const tool = browser.definition;
+	pi.registerTool<typeof tool.parameters>({
+		...tool,
+		defaultActive: config.policy.authorizeOnStart,
+		executionMode: "sequential",
+		async execute(_id, params, signal, _update, ctx) {
+			const denial = policy.check();
+			if (denial) return denied(denial);
+			const sessionKey = sessionKeyOf(ctx);
+			if (sessionKey !== active)
+				return denied({
+					class: "locked",
+					message: "inactive browser session",
+					hint: "",
+				});
+			return browser.execute(params, {
+				sessionKey,
+				images: ctx.model?.input.includes("image") === true,
+				signal: signal
+					? AbortSignal.any([signal, access.signal])
+					: access.signal,
 			});
-		}
-	} else {
-		const tool = browser.definition;
-		toolNames.push(tool.name);
-		pi.registerTool<typeof tool.parameters>({
-			...tool,
-			defaultActive: config.policy.authorizeOnStart,
-			executionMode: "sequential",
-			async execute(_id, params, signal, _update, ctx) {
-				const denial = policy.check();
-				if (denial) return errorResult(denial);
-				const sessionKey = sessionKeyOf(ctx);
-				if (sessionKey !== active)
-					return errorResult({
-						class: "locked",
-						message: "inactive browser session",
-						hint: "",
-					});
-				return browser.execute(
-					params,
-					sessionKey,
-					signal ? AbortSignal.any([signal, access.signal]) : access.signal,
-				);
-			},
-		});
-	}
+		},
+	});
 	function sync(ctx: ExtensionContext) {
 		if (!policy.authorized) access.abort();
 		else if (access.signal.aborted) access = new AbortController();
-		syncToolVisibility(pi, policy, toolNames);
+		syncToolVisibility(pi, tool.name, policy.authorized);
 		if (ctx.hasUI)
 			ctx.ui.setStatus(
 				STATUS_KEY,
@@ -96,7 +78,7 @@ export function createExtension(
 		description: "toggle browser control, show status, or attach a window",
 		getArgumentCompletions: completeChromeArgument,
 		handler: async (args, ctx) => {
-			if (args.trim() && sessionKeyOf(ctx) !== active && mode !== "legacy")
+			if (args.trim() && sessionKeyOf(ctx) !== active)
 				throw new Error("inactive browser session");
 			const ui = {
 				hasUI: ctx.hasUI,
@@ -123,7 +105,7 @@ export function createExtension(
 		policy.authorize(restored?.authorized ?? config.policy.authorizeOnStart);
 		if (restored?.targetId !== undefined) target.set(restored.targetId);
 		else target.clear();
-		browser?.startSession();
+		browser.startSession();
 		sync(ctx);
 		// 先起桥，给扩展留出第一次轮询的时间；授权与首个工具调用不再和它抢跑。
 		await bridge.start();

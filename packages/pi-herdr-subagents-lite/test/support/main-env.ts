@@ -6,9 +6,9 @@ import { createPiChild } from "../../src/extension/pi-child.ts";
 import type { HerdrClient } from "../../src/herdr/index.ts";
 import { testConfig } from "./config.ts";
 import { fakeClient } from "./fake-client.ts";
-import { fakePi } from "./fake-pi.ts";
+import { type FakePi, fakePi } from "./fake-pi.ts";
 
-export interface MainEnv {
+export interface MainEnv extends Pick<FakePi, "commands" | "statuses" | "ctx"> {
 	tools: Array<{ name: string }>;
 	messages: Array<{ message: { content: string }; options: unknown }>;
 	notifications: Array<{ message: string; type: string | undefined }>;
@@ -22,6 +22,7 @@ export interface MainEnv {
 		payload: unknown,
 	): Promise<unknown[]>;
 	setSessionId(id: string): void;
+	pending(): boolean;
 	fake: ReturnType<typeof fakeClient>;
 	root: string;
 	runsDir: string;
@@ -48,22 +49,26 @@ export function mainEnv(
 	deps: {
 		inHerdr?: boolean;
 		createClient?: () => HerdrClient | Promise<HerdrClient>;
+		root?: string;
 	} = {},
 ): MainEnv {
 	const fake = fakeClient();
-	const root = mkdtempSync(join(tmpdir(), "pi-herdr-main-"));
+	// 传同一个 root 就是同一台机器上的下一个 pi 进程。
+	const root = deps.root ?? mkdtempSync(join(tmpdir(), "pi-herdr-main-"));
 	const harness = fakePi();
 	const runsDir = join(root, "runs");
 	const outboxFile = join(root, "outbox.json");
-	const start = registerMain(harness.pi, {
+	const { start, pending } = registerMain(harness.pi, {
 		config: testConfig(overrides),
 		createClient: deps.createClient ?? (() => fake.client),
 		child: createPiChild(),
 		runsDir: () => runsDir,
 		sessionsDir: () => join(root, "sessions"),
+		fleetsDir: () => join(root, "fleets"),
+		fleetFile: (id) => join(root, "fleets", id, "fleet.json"),
 		outboxFile: () => outboxFile,
 		inHerdr: deps.inHerdr ?? true,
 	});
 	harness.pi.on("session_start", start);
-	return { ...harness, fake, root, runsDir, outboxFile };
+	return { ...harness, pending, fake, root, runsDir, outboxFile };
 }

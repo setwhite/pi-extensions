@@ -5,7 +5,7 @@ import type {
 	WorktreeCleanup,
 } from "../protocol/index.ts";
 import type { ChildLaunch } from "./child.ts";
-import { canTransition, occupiesSlot } from "./rules.ts";
+import { canTransition } from "./rules.ts";
 
 export interface RunWorktree {
 	workspaceId: string;
@@ -44,8 +44,6 @@ export interface RunRecord {
 	generation: number;
 }
 
-export type EnvelopeHandler = (envelopes: Envelope[]) => void;
-
 export interface RunDeps {
 	/** Base directory of the owning Pi session, not necessarily process.cwd(). */
 	cwd?: string;
@@ -54,10 +52,8 @@ export interface RunDeps {
 	child: ChildLaunch;
 	runsDir: string;
 	sessionsDir: string;
-	maxConcurrent: number;
 	excludeTools: string[];
 	summaryMaxChars: number;
-	aggregateWindowMs: number;
 	emptyResultGraceMs: number;
 	interruptGraceMs: number;
 	/** 0 表示关闭卡死软提醒。 */
@@ -67,6 +63,10 @@ export interface RunDeps {
 	onProblem: (message: string) => void;
 	/** 结算先交给持久化入口，成功后才能清理 pane。 */
 	stageSettlement?: (envelope: Envelope) => Promise<void>;
+	/** 清理与落盘都做完后才通知：短命 CLI 收到它就会退出进程。 */
+	onSettled?: (envelope: Envelope) => void;
+	/** pane 已关。子代理自己派出的 pane 由调用方在这里回收。 */
+	onPaneClosed?: (record: RunRecord) => Promise<void>;
 	/** 兜底清磁盘 checkout：workspace 已被 herdr 收掉时用它，实现见 run/worktree.ts。 */
 	removeWorktreeDir?: (cwd: string, path: string) => Promise<void>;
 	/** 状态迁移后的同步回调：CLI 用它把 record 落成 run.json。 */
@@ -80,27 +80,11 @@ export interface RunDeps {
 }
 
 export type { WorktreeCleanup };
-export interface BatchState {
-	aggregateWindowMs: number;
-	stopped: boolean;
-	onBatch: EnvelopeHandler | undefined;
-	pending: Envelope[];
-	batchTimer: ReturnType<typeof setTimeout> | undefined;
-}
 
-export interface RunState extends RunDeps, BatchState {
+export interface RunState extends RunDeps {
+	stopped: boolean;
 	runs: Map<string, RunRecord>;
 	watchers: Map<RunRecord, Promise<void>>;
-}
-
-export function slottedCount(runs: Iterable<RunRecord>): number {
-	let count = 0;
-	for (const record of runs) {
-		if (occupiesSlot(record.status)) {
-			count += 1;
-		}
-	}
-	return count;
 }
 
 export function targetOf(record: RunRecord): string {

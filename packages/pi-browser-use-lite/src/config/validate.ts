@@ -8,16 +8,12 @@ import {
 	CONFIG_SUBPATH,
 	DEFAULTS,
 	type Errors,
-	GUIDANCE_KEYS,
-	type GuidanceFields,
 	RANGES,
 	type Raw,
-	RESERVED_TOOL_NAMES,
 	type ResolvedConfig,
 	SCREENSHOT_FORMATS,
 	type ScreenshotFormat,
 	TOOL_IDS,
-	TOOL_NAME_PATTERN,
 	type ToolId,
 	type ToolSettings,
 } from "./schema.ts";
@@ -30,7 +26,6 @@ const TOP_KEYS = [
 	"output",
 	"screenshot",
 	"tools",
-	"guidance",
 ];
 
 export function buildConfig(
@@ -168,7 +163,6 @@ export function buildConfig(
 			),
 		},
 		tools: readTools(raw.tools, errors),
-		guidance: readGuidance(raw.guidance, errors),
 	};
 }
 
@@ -180,18 +174,11 @@ function readTools(
 	checkUnknownKeys(raw, TOOL_IDS, "tools", errors);
 	const tools = {} as Record<ToolId, ToolSettings>;
 	for (const id of TOOL_IDS) {
-		tools[id] = readToolSettings(raw[id], `tools.${id}`, id, errors);
+		tools[id] = readToolSettings(raw[id], `tools.${id}`, errors);
 	}
 	if (!TOOL_IDS.some((id) => tools[id].enabled)) {
 		errors.push(
 			`tools: all ${TOOL_IDS.length} tools are disabled; keep at least one enabled`,
-		);
-	}
-	const names = TOOL_IDS.map((id) => tools[id].name);
-	const duplicated = names.find((name, index) => names.indexOf(name) !== index);
-	if (duplicated !== undefined) {
-		errors.push(
-			`tools: two tools cannot share the same name ("${duplicated}")`,
 		);
 	}
 	return tools;
@@ -200,24 +187,12 @@ function readTools(
 function readToolSettings(
 	value: unknown,
 	path: string,
-	defaultName: string,
 	errors: Errors,
 ): ToolSettings {
 	const raw = asObject(value, path, errors);
-	checkUnknownKeys(raw, ["enabled", "name"], path, errors);
-	const name = readString(raw.name, defaultName, `${path}.name`, errors);
-	if (typeof raw.name === "string" && raw.name.trim() !== "") {
-		if (!TOOL_NAME_PATTERN.test(name)) {
-			errors.push(
-				`${path}.name: must start with a lowercase letter and contain only lowercase letters, digits or "_", got ${JSON.stringify(name)}`,
-			);
-		} else if (RESERVED_TOOL_NAMES.has(name)) {
-			errors.push(`${path}.name: "${name}" is reserved by the host`);
-		}
-	}
+	checkUnknownKeys(raw, ["enabled"], path, errors);
 	return {
 		enabled: readBoolean(raw.enabled, true, `${path}.enabled`, errors),
-		name,
 	};
 }
 
@@ -231,88 +206,6 @@ function checkUnknownKeys(
 		if (!allowed.includes(key))
 			errors.push(`${path === "" ? key : `${path}.${key}`}: unknown key`);
 	}
-}
-
-function readGuidance(
-	value: unknown,
-	errors: Errors,
-): Partial<Record<ToolId, GuidanceFields>> {
-	const raw = asObject(value, "guidance", errors);
-	checkUnknownKeys(raw, TOOL_IDS, "guidance", errors);
-	const guidance: Partial<Record<ToolId, GuidanceFields>> = {};
-	for (const id of TOOL_IDS) {
-		if (raw[id] !== undefined)
-			guidance[id] = readGuidanceFields(raw[id], `guidance.${id}`, errors);
-	}
-	return guidance;
-}
-
-function readGuidanceFields(
-	value: unknown,
-	path: string,
-	errors: Errors,
-): GuidanceFields {
-	const raw = asObject(value, path, errors);
-	checkUnknownKeys(raw, GUIDANCE_KEYS, path, errors);
-	const fields: GuidanceFields = {};
-	const description = optionalClearableString(
-		raw.description,
-		`${path}.description`,
-		errors,
-	);
-	const snippet = optionalClearableString(
-		raw.promptSnippet,
-		`${path}.promptSnippet`,
-		errors,
-	);
-	if (description !== undefined) fields.description = description;
-	if (snippet !== undefined) fields.promptSnippet = snippet;
-	if (raw.promptGuidelines !== undefined) {
-		fields.promptGuidelines = readStringArray(
-			raw.promptGuidelines,
-			`${path}.promptGuidelines`,
-			errors,
-		);
-	}
-	return fields;
-}
-
-/** 允许空串的字符串：`""` 原样返回，让调用方区分「未配置」与「显式清空」。 */
-function optionalClearableString(
-	value: unknown,
-	path: string,
-	errors: Errors,
-): string | undefined {
-	if (value === undefined) return undefined;
-	if (typeof value !== "string" || (value !== "" && value.trim() === "")) {
-		errors.push(
-			`${path}: expected a string ("" clears it), got ${JSON.stringify(value)}`,
-		);
-		return undefined;
-	}
-	return value;
-}
-
-function readStringArray(
-	value: unknown,
-	path: string,
-	errors: Errors,
-): string[] {
-	if (!Array.isArray(value)) {
-		errors.push(`${path}: expected an array of strings`);
-		return [];
-	}
-	const items: string[] = [];
-	for (const item of value) {
-		if (typeof item !== "string" || item.trim() === "") {
-			errors.push(
-				`${path}: expected non-empty strings, got ${JSON.stringify(item)}`,
-			);
-			continue;
-		}
-		items.push(item);
-	}
-	return items;
 }
 
 function asObject(value: unknown, path: string, errors: Errors): Raw {

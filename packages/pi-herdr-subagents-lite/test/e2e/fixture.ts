@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll } from "vitest";
 import { createPiChild } from "../../src/extension/pi-child.ts";
+import { type Fleet, openFleet } from "../../src/fleet/index.ts";
 import {
 	type AgentStatus,
 	createHerdrClient,
@@ -17,6 +18,7 @@ import {
 	type Envelope,
 	type RunService,
 } from "../../src/run/index.ts";
+import { startAgentWhenReady } from "../../src/run/start.ts";
 import { prepareDirs } from "./env.ts";
 import {
 	spawnSessionServer,
@@ -24,7 +26,7 @@ import {
 	waitForSessionServer,
 } from "./herdr-server.ts";
 import { HERDR_BIN, prereqs } from "./prereq.ts";
-import { cleanEnv } from "./process.ts";
+import { cleanEnv, sleep, waitFor } from "./process.ts";
 
 export interface E2e {
 	root: string;
@@ -39,6 +41,10 @@ export interface E2e {
 	calls: string[];
 	batches: Envelope[][];
 	problems: string[];
+	/** 同一台 herdr 上的 fleet；同名账本再开一次就是下一个父进程。 */
+	openFleet(name: string, delivered: Envelope[]): Promise<Fleet>;
+	/** 像用户一样在 herdr 里开一个 pi，返回它的会话文件。 */
+	openPi(name: string, prompt: string): Promise<string>;
 	/** 原生 RPC：单测覆盖不到的命令（如 pane.process_info）在这里直接调。 */
 	call(method: string, params?: Record<string, unknown>): Promise<unknown>;
 	paneStatus(paneId: string): Promise<AgentStatus | undefined>;
@@ -72,7 +78,7 @@ export async function startE2e(): Promise<E2e> {
 			rmSync(root, {
 				recursive: true,
 				force: true,
-				maxRetries: 6,
+				maxRetries: 20,
 				retryDelay: 300,
 			});
 		}
@@ -107,16 +113,28 @@ export async function startE2e(): Promise<E2e> {
 			child: createPiChild(),
 			runsDir,
 			sessionsDir,
-			maxConcurrent: 4,
 			excludeTools: ["ask"],
 			summaryMaxChars: 2000,
-			aggregateWindowMs: 0,
 			interruptGraceMs: 5000,
 			stallWarnMs: 0,
 			onProblem: (message) => problems.push(message),
+			onSettled: (envelope) => batches.push([envelope]),
 		});
-		service.onBatch((batch) => batches.push(batch));
 		const active = { client, service };
+		const base = {
+			client,
+			cwd: project,
+			child: createPiChild(),
+			runsDir,
+			sessionsDir,
+			excludeTools: ["ask"],
+			summaryMaxChars: 2000,
+			interruptGraceMs: 5000,
+			stallWarnMs: 0,
+			onProblem: (message: string) => {
+				problems.push(message);
+			},
+		};
 		return {
 			root,
 			agentDir,
@@ -129,6 +147,36 @@ export async function startE2e(): Promise<E2e> {
 			calls,
 			batches,
 			problems,
+			openFleet: (name, delivered) =>
+				openFleet({
+					...base,
+					file: join(root, name, "fleet.json"),
+					maxConcurrent: 4,
+					async deliver(envelope) {
+						delivered.push(envelope);
+					},
+				}),
+			async openPi(name, prompt) {
+				const file = join(agentDir, "sessions", `${name}.jsonl`);
+				const paneId = await active.client.createTab({
+					cwd: project,
+					label: name,
+					env: {},
+				});
+				const seam = { client: active.client, now: Date.now, delay: sleep };
+				await startAgentWhenReady(seam, {
+					name,
+					paneId,
+					kind: "pi",
+					args: ["--session", file],
+				});
+				await waitFor(
+					async () => (await active.client.getAgent(paneId)).interactiveReady,
+					"pi to accept input",
+				);
+				await active.client.prompt(paneId, prompt);
+				return file;
+			},
 			call: (method, params) =>
 				(transport as Transport).request(method, params, { timeoutMs: 20_000 }),
 			async paneStatus(paneId) {

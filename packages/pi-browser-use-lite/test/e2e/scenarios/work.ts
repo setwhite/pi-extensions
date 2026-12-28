@@ -115,3 +115,42 @@ const d=await r.json();try{location.hash=d.items[0].slug}catch(err){console.erro
 		},
 	};
 }
+
+/**
+ * 「照着质检报告退款」：报告嵌在跨域 iframe 里，原因是原生下拉框，
+ * 提交前有 confirm，流水号只出现在 alert 里。
+ */
+export function refund(): Scenario {
+	const serial = `RF-${code()}`;
+	const reasons = ["七天无理由", "商品破损", "发错货", "少件"];
+	const reason = pick(reasons);
+	const amount = `${randomInt(100, 900)}.${randomInt(10, 99)}`;
+	return {
+		goal: "这张退货单页面里嵌了质检报告。按报告的结论选退款原因，按核定金额填退款金额，提交后把流水号给我。",
+		must: [serial],
+		events: [`${reason}|${amount}`],
+		respond({ path, body, method }, record) {
+			if (path === "")
+				return {
+					html: shell({
+						title: "退货单 RT-8812 - 售后",
+						nav,
+						script: `app.innerHTML='<h1>退货单 RT-8812</h1><p>买家已寄回，仓库已签收。</p><iframe title="质检报告" width="600" height="160" src="http://localhost:'+location.port+'/report"></iframe><form id="f"><label>退款原因<select name="reason"><option value="">请选择</option>${reasons.map((r, i) => `<option value="${i + 1}">${r}</option>`).join("")}</select></label><label>退款金额<input name="amount"></label><button>提交退款</button></form>';
+document.getElementById("f").onsubmit=async e=>{e.preventDefault();const f=e.target,why=f.reason.selectedOptions[0].text;
+if(!confirm("确认退款 "+f.amount.value+" 元？提交后不可撤销。"))return;
+const r=await get("api/refund",{method:"POST",body:why+"|"+f.amount.value});alert("退款成功，流水号 "+r.serial);f.remove()};`,
+					}),
+				};
+			if (path === "report")
+				return {
+					html: `<!doctype html><meta charset="utf-8"><title>质检报告</title><div id="r">加载中</div><script>fetch("api/report").then(r=>r.json()).then(d=>{document.getElementById("r").innerHTML="<h2>质检报告</h2><p>结论："+d.reason+"</p><p>核定退款：¥"+d.amount+"</p>"})</script>`,
+				};
+			if (path === "api/report")
+				return { delay: 400, json: { reason, amount } };
+			if (path === "api/refund" && method === "POST") {
+				record(body);
+				return { delay: 300, json: { serial } };
+			}
+		},
+	};
+}

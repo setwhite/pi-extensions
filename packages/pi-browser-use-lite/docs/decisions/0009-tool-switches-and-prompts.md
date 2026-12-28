@@ -1,6 +1,6 @@
 # 0009 工具开关与可配置提示词
 
-> 0.13 起改名与 `guidance` 只在兼容入口生效，能力开关仍按工具组控制步骤；见 [DEC-0017](0017-merge-browser-tool.md)。
+> 改名与 `guidance` 已由 [DEC-0018](0018-remove-legacy-tools.md) 删除。能力开关仍按工具组控制步骤，见 [DEC-0017](0017-merge-browser-tool.md)。
 
 固定的 5 个工具和内置提示都不能改，只用两三个工具时剩下的说明白占上下文。改成与兄弟包同形的 `tools` 开关、改名与 `guidance` 覆盖。
 

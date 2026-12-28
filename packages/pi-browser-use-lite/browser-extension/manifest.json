@@ -5,6 +5,7 @@
 	"description": "Lets Pi drive tabs in your own Chrome through a local bridge at 127.0.0.1.",
 	"permissions": [
 		"debugger",
+		"downloads",
 		"scripting",
 		"tabs",
 		"storage",

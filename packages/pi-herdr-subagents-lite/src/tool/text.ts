@@ -6,6 +6,7 @@ const DEFAULT_DESCRIPTION =
 const DEFAULT_GUIDELINES = [
 	"tool-name: Delegate context-heavy exploration, long-running tasks, and independent work that can run in parallel. Keep small, focused checks local.",
 	"tool-name: After spawn, do not wait or poll.",
+	"tool-name: When one subagent needs another's result, spawn both now and link them with after. You hear from the last one, plus any failure or question.",
 	"tool-name: On needs_input, reply with steer only for live questions. Ask the user first if it is their decision.",
 ];
 

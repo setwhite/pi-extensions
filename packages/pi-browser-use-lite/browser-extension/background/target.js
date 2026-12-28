@@ -15,7 +15,6 @@ import {
 	closeTab,
 	forgetSessionWindow,
 	newTab,
-	openedTab,
 	readAttachedWindow,
 	sessionWindowId,
 	WINDOW_KEY_PREFIX,
@@ -25,14 +24,12 @@ export const TARGET_KEY_PREFIX = "target.tabId.";
 export const OWNED_KEY_PREFIX = "target.owned.";
 
 /**
- * 建一个新标签当本会话的 target，记进台账。`chrome_tab new` 走这里。
+ * 建一个空白标签当本会话的 target，记进台账。导航由调用方接着做。
  * @param {object} params
  * @param {string} params.sessionKey 会话标识
- * @param {string} [params.url] 新标签的地址
- * @param {number} [params.timeoutMs] 等加载完成的上限
- * @returns {Promise<{ id: number, active: boolean, title: string, url: string }>} 加载后的新标签
+ * @returns {Promise<{ id: number, active: boolean, title: string, url: string }>} 新标签
  */
-export async function createTarget({ sessionKey, url, timeoutMs } = {}) {
+export async function createTarget({ sessionKey } = {}) {
 	requireSessionKey(sessionKey);
 
 	const attachedWindow = await readAttachedWindow(sessionKey);
@@ -41,12 +38,11 @@ export async function createTarget({ sessionKey, url, timeoutMs } = {}) {
 		if (live === null)
 			await removeRecord(ATTACHED_WINDOW_KEY_PREFIX + sessionKey);
 	}
-	const created = await newTab({ sessionKey, url });
+	const created = await newTab({ sessionKey });
 	await writeRecord(TARGET_KEY_PREFIX + sessionKey, created.id);
 	const owned = await readOwned(sessionKey);
 	await writeRecord(OWNED_KEY_PREFIX + sessionKey, [...owned, created.id]);
-	if (timeoutMs === undefined) return created;
-	return await openedTab(created.id, timeoutMs);
+	return created;
 }
 
 /**

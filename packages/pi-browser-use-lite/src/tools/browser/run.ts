@@ -6,14 +6,21 @@ import {
 	type ActionName,
 	BridgeError,
 	DEFAULT_COMMAND_TIMEOUT_MS,
+	ERROR_HINTS,
 } from "../../protocol/index.ts";
-import type { SessionTarget } from "../exec/common.ts";
-import { expectResponse, interact } from "./interaction.ts";
+import { expectResponse, type Feedback, interact } from "./interaction.ts";
 import { observations } from "./observe.ts";
 import { clip, delta, json, notices, observation } from "./page.ts";
 import type { Refs } from "./refs.ts";
 import { BATCH_MS, plan, type Step, usage } from "./steps.ts";
 import { tabLine, tabs } from "./tabs.ts";
+
+/** 本会话的自动化 target 标签 id。`/chrome status` 读它，打开、切换和关闭标签时改它。 */
+export interface SessionTarget {
+	get(): number | undefined;
+	set(id: number): void;
+	clear(): void;
+}
 
 /** 回执丢失或输入已发出但观察失败时保留，阻止直接重放。 */
 export interface Outcome {
@@ -27,6 +34,8 @@ export interface Session {
 	target: SessionTarget;
 	outcome: Outcome;
 	refs: Refs;
+	/** The model accepts images, so a screenshot can go straight to it. */
+	images?: boolean;
 	signal?: AbortSignal;
 }
 
@@ -37,6 +46,7 @@ const gestures: ReadonlySet<Step["op"]> = new Set([
 	"key",
 	"drag",
 	"upload",
+	"dialog",
 ]);
 const gestureActions: ReadonlySet<ActionName> = new Set([
 	"page.click",
@@ -44,6 +54,7 @@ const gestureActions: ReadonlySet<ActionName> = new Set([
 	"page.key",
 	"page.drag",
 	"page.upload",
+	"page.dialog",
 ]);
 const evidence: ReadonlySet<Step["op"]> = new Set([
 	"read",
@@ -72,7 +83,28 @@ const pageChanging: ReadonlySet<Step["op"]> = new Set([
 	"cdp",
 ]);
 
-function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
+/** What the companion adds to any result. */
+interface Asides {
+	/** The page waits for an answer. The step itself was carried out. */
+	dialog?: { type: string; message: string };
+	/** Dialogs with a single way out, already accepted. */
+	notices?: string[];
+	downloads?: string[];
+}
+
+/** A step that ran into a question. Its result comes with the answer. */
+class Interrupted extends Error {}
+
+type Image = { type: "image"; data: string; mimeType: string };
+/** More tiles than this cost more than they show. The files hold the rest. */
+const MAX_IMAGES = 4;
+
+function createBatch(
+	session: Session,
+	signal: AbortSignal,
+	lines: string[],
+	images: Image[],
+) {
 	const {
 		bridge,
 		sessionKey,
@@ -80,6 +112,9 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 		config: { output: limits },
 	} = session;
 	let arrived = false;
+	function add(text?: string) {
+		if (text) lines.push(text);
+	}
 	async function send<T>(
 		action: ActionName,
 		params: Record<string, unknown> = {},
@@ -88,13 +123,24 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 		if (signal.aborted)
 			throw new BridgeError("aborted", `stopped before ${action}`);
 		try {
-			return refs.shorten(
+			const result = refs.shorten(
 				(await bridge.send(
 					action,
 					{ ...refs.expand(params), sessionKey },
 					{ timeoutMs, signal },
 				)) as T,
 			);
+			const asides = (result ?? {}) as Asides;
+			for (const line of asides.notices ?? []) add(clip(line, 600));
+			for (const line of asides.downloads ?? []) add(line);
+			if (asides.dialog) {
+				const { type, message } = asides.dialog;
+				const question = `${type}: ${clip(message, 600)}`;
+				if (action === "page.snapshot" || action === "page.inspect")
+					throw new BridgeError("dialog_open", question);
+				throw new Interrupted(question);
+			}
+			return result;
 		} catch (error) {
 			if (
 				gestureActions.has(action) &&
@@ -124,8 +170,10 @@ function createBatch(session: Session, signal: AbortSignal, lines: string[]) {
 			limits,
 			signal,
 		),
-		add(text?: string) {
-			if (text) lines.push(text);
+		add,
+		show(data: string, format: "png" | "jpeg") {
+			if (session.images && images.length < MAX_IMAGES)
+				images.push({ type: "image", data, mimeType: `image/${format}` });
 		},
 	};
 }
@@ -156,6 +204,7 @@ function output(
 	completed: number,
 	skipped: number,
 	check: Check | undefined,
+	images: Image[],
 	error?: BridgeError,
 	phase = "",
 	step?: Step,
@@ -172,19 +221,13 @@ function output(
 		info.hint = `use ${usage(step.op)}`;
 	const failure: string[] = [];
 	if (info) {
-		const hint =
-			info.class === "no_target"
-				? "open a page first"
-				: info.class === "tab_not_found"
-					? 'use ["tabs"]'
-					: info.hint;
 		const where = phase
 			? phase
 			: info.class === "bad_args" && !completed && !skipped
 				? ""
 				: `step ${completed + skipped + 1} `;
 		failure.push(`${where}${info.class}: ${clip(info.message, 1200)}`);
-		if (hint) failure.push(hint);
+		if (info.hint) failure.push(info.hint);
 		failure.push(
 			`${completed} completed${skipped ? `, ${skipped} skipped` : ""}`,
 		);
@@ -220,7 +263,10 @@ function output(
 			.filter(Boolean)
 			.join("\n") || "ok";
 	return {
-		content: [{ type: "text" as const, text }],
+		content: [{ type: "text", text }, ...images] as [
+			{ type: "text"; text: string },
+			...Image[],
+		],
 		isError: !!info,
 		details: { ok: !info, completed, skipped, truncated, error: info },
 	};
@@ -327,6 +373,23 @@ async function execute(
 			add(result.note);
 			break;
 		}
+		case "dialog": {
+			const { value, ...feedback } = await send<Feedback & { value?: unknown }>(
+				"page.dialog",
+				{ answer: step.value },
+				config.timing.navigateTimeoutMs + DEFAULT_COMMAND_TIMEOUT_MS,
+			);
+			if (value !== undefined) add(json(value, limits.evalChars));
+			batch.arrive();
+			const { adopted, opened, note, changed } = feedback;
+			if (!next && adopted === undefined && config.tools.chrome_see.enabled)
+				add(
+					changed?.lines?.length || changed?.text
+						? delta(changed)
+						: await batch.pageNow(),
+				);
+			return { adopted, opened, note };
+		}
 		case "cdp": {
 			const result = await send<{ result: unknown }>("cdp.call", {
 				method: step.value,
@@ -375,6 +438,8 @@ async function execute(
 			);
 			if (!images?.length)
 				throw new BridgeError("page_error", "no screenshot returned");
+			for (const { data } of images)
+				batch.show(data, format ?? config.screenshot.format);
 			add(
 				(
 					await saveScreenshots({
@@ -394,12 +459,15 @@ async function execute(
 export async function runBrowser(session: Session, input: unknown) {
 	const { bridge, config, target, outcome } = session;
 	const lines: string[] = [];
+	const images: Image[] = [];
 	let completed = 0;
 	let skipped = 0;
 	let phase = "";
 	let step: Step | undefined;
 	let waitForNetwork = false;
 	let acted = false;
+	/** The last step is done; only looking at its result is left. */
+	let finished = false;
 	// 紧接输入的读取还没完成，失败时只有这一步需要保护。
 	let inputToVerify: Step["op"] | undefined;
 	// 已完成的检查也可能在整批裁剪时丢失。
@@ -408,7 +476,7 @@ export async function runBrowser(session: Session, input: unknown) {
 	const signal = session.signal
 		? AbortSignal.any([session.signal, budget])
 		: budget;
-	const batch = createBatch(session, signal, lines);
+	const batch = createBatch(session, signal, lines, images);
 	const { add } = batch;
 	function observed(at: number) {
 		if (
@@ -427,7 +495,10 @@ export async function runBrowser(session: Session, input: unknown) {
 	}
 	try {
 		const steps = plan(input, config.tools);
-		const blocked = steps.findIndex(({ op }) => gestures.has(op));
+		// Answering a dialog is the only way to see the page again.
+		const blocked = steps.findIndex(
+			({ op }) => gestures.has(op) && op !== "dialog",
+		);
 		if (outcome.unconfirmed && config.tools.chrome_see.enabled && blocked >= 0)
 			throw new BridgeError(
 				"bad_args",
@@ -446,7 +517,9 @@ export async function runBrowser(session: Session, input: unknown) {
 			const observing = evidence.has(step.op);
 			if (!observing) inputToVerify = undefined;
 			const before = lines.length;
-			let feedback: Awaited<ReturnType<typeof execute>>;
+			finished = false;
+			let feedback: Awaited<ReturnType<typeof execute>> | null = null;
+			let question: string | undefined;
 			try {
 				feedback = await execute(
 					batch,
@@ -456,18 +529,19 @@ export async function runBrowser(session: Session, input: unknown) {
 					(acted && !next) || (!!outcome.unconfirmed && !lastCheck),
 				);
 			} catch (error) {
+				if (error instanceof Interrupted) question = error.message;
 				// The caller asked to look next. Do that instead of costing a turn.
-				if (
-					!(error instanceof BridgeError) ||
-					!unmetWait(step, error) ||
-					!next ||
-					signal.aborted ||
-					!steps.slice(i + 1).every(({ op }) => looking.has(op))
-				)
-					throw error;
-				skipped++;
-				add(`step ${i + 1} not met: ${clip(error.message, 200)}`);
-				continue;
+				else if (
+					error instanceof BridgeError &&
+					unmetWait(step, error) &&
+					next &&
+					!signal.aborted &&
+					steps.slice(i + 1).every(({ op }) => looking.has(op))
+				) {
+					skipped++;
+					add(`step ${i + 1} not met: ${clip(error.message, 200)}`);
+					continue;
+				} else throw error;
 			}
 			if (observing) observed(before);
 			waitForNetwork =
@@ -481,11 +555,16 @@ export async function runBrowser(session: Session, input: unknown) {
 				continue;
 			}
 			completed++;
+			finished = !next;
 			if (gestures.has(step.op)) {
 				inputToVerify = step.op;
 				lastCheck = undefined;
 			}
 			acted ||= pageChanging.has(step.op);
+			if (question) {
+				if (!next) add(`${question}\n${ERROR_HINTS.dialog_open}`);
+				continue;
+			}
 			if (
 				!next &&
 				config.tools.chrome_see.enabled &&
@@ -510,9 +589,27 @@ export async function runBrowser(session: Session, input: unknown) {
 			}
 			for (const tab of feedback.opened ?? []) add(`opened ${tabLine(tab)}`);
 			add(feedback.note);
-			const replacement = step.op === "type" && step.replace && !step.key;
-			if (step.op === "type" && !step.replace && feedback.fieldMatches)
-				add(`step ${i + 1}: value set as given`);
+			const answered = !!(feedback.notices ?? feedback.downloads);
+			if (
+				feedback.option !== undefined &&
+				(next || !feedback.changed?.lines?.length)
+			)
+				add(`step ${i + 1}: selected "${feedback.option}"`);
+			if (step.op === "type" && feedback.focused === false)
+				add(`step ${i + 1}: no text field had the focus; the text may be lost`);
+			const replacement =
+				step.op === "type" &&
+				feedback.focused !== false &&
+				step.replace &&
+				!step.key &&
+				feedback.option === undefined;
+			if (step.op === "type" && !step.replace) {
+				if (feedback.fieldMatches) add(`step ${i + 1}: value set as given`);
+				else if (feedback.fieldMatches === false)
+					add(
+						`step ${i + 1}: added to the text already there; ["type",target,text,true] replaces it`,
+					);
+			}
 			if (replacement) {
 				const state = feedback.fieldMatches
 					? "value set as given"
@@ -541,6 +638,10 @@ export async function runBrowser(session: Session, input: unknown) {
 				(!next || (next.op === "read" && !next.value))
 			) {
 				if (!next) phase = "action feedback ";
+				const { changed } = feedback;
+				const quiet = !changed?.lines?.length && !changed?.text;
+				// A dialog or a download was the response. Nothing else to wait for.
+				if (!next && answered && quiet) continue;
 				add(
 					!next && feedback.navigated
 						? await batch.pageNow(feedback.snapshot.tabId)
@@ -595,7 +696,7 @@ export async function runBrowser(session: Session, input: unknown) {
 					add(delta(change));
 			}
 		}
-		return output(lines, completed, skipped, lastCheck);
+		return output(lines, completed, skipped, lastCheck, images);
 	} catch (error) {
 		const failure = budget.aborted
 			? new BridgeError("timeout", "batch deadline", "unknown")
@@ -605,6 +706,22 @@ export async function runBrowser(session: Session, input: unknown) {
 						"page_error",
 						error instanceof Error ? error.message : String(error),
 					);
+		if (failure.details.error.class === "dialog_open") {
+			// The question is the response. It needs an answer, not another check.
+			if (!finished)
+				return output(
+					lines,
+					completed,
+					skipped,
+					lastCheck,
+					images,
+					failure,
+					"",
+					step,
+				);
+			add(`${failure.message}\n${ERROR_HINTS.dialog_open}`);
+			return output(lines, completed, skipped, lastCheck, images);
+		}
 		if (
 			(unmetWait(step, failure) || LOST_TARGET.test(failure.message)) &&
 			!signal.aborted &&
@@ -619,6 +736,15 @@ export async function runBrowser(session: Session, input: unknown) {
 			}
 		}
 		failedCheck();
-		return output(lines, completed, skipped, lastCheck, failure, phase, step);
+		return output(
+			lines,
+			completed,
+			skipped,
+			lastCheck,
+			images,
+			failure,
+			phase,
+			step,
+		);
 	}
 }

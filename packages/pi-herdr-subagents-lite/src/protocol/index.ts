@@ -4,7 +4,21 @@ export {
 	clearChildQuestions,
 	writeChildResult,
 } from "./child-result.ts";
-export { errorText, withoutHandles } from "./errors.ts";
+export { errorText, ToolError, withoutHandles } from "./errors.ts";
+export {
+	type Edge,
+	type FleetMeta,
+	type FleetNode,
+	fleetPath,
+	type Handoff,
+	type NodeSpec,
+	readFleet,
+	readFleetOwner,
+	type Turn,
+	type TurnState,
+	writeFleet,
+	writeFleetOwner,
+} from "./fleet.ts";
 export {
 	listRunMetas,
 	type RunMeta,

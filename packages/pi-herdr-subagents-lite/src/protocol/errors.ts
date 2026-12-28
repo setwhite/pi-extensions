@@ -20,3 +20,14 @@ export function errorText(error: unknown): string {
 		? withoutHandles(message)
 		: `${code}: ${withoutHandles(message)}`;
 }
+
+/** 模型看得到的错误码。放在这一层，工具不必为了认它去加载 run。 */
+export class ToolError extends Error {
+	readonly code: string;
+
+	constructor(code: string, message: string) {
+		super(message);
+		this.name = "ToolError";
+		this.code = code;
+	}
+}

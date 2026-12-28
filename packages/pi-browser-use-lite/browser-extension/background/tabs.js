@@ -1,4 +1,3 @@
-import { isAttached, sendCommand } from "./input/debugger.js";
 import { readRecord, removeRecord, writeRecord } from "./ledger.js";
 
 /** 台账里存会话窗口 id 的键前缀，后面接 sessionKey。 */
@@ -31,32 +30,26 @@ export async function listTabs({ sessionKey } = {}) {
 }
 
 /**
- * 在本会话窗口里建一个标签。窗口不在时先建窗口，顺手用它带的那个标签，不留空标签。
+ * 在本会话窗口里建一个空白标签。窗口不在时先建窗口，顺手用它带的那个标签。
+ * 地址由调用方随后导航：先挂好调试器，才接得住加载时的弹窗和首批请求。
  * @param {object} params
  * @param {string} params.sessionKey 会话标识
- * @param {string} [params.url] 要打开的地址，缺省 about:blank
- * @param {number} [params.timeoutMs] 等加载完成的上限，缺省只取当前标签
  * @returns {Promise<{ id: number, active: boolean, title: string, url: string }>}
  */
-export async function newTab({ sessionKey, url, timeoutMs } = {}) {
+export async function newTab({ sessionKey } = {}) {
 	requireSessionKey(sessionKey);
 	const windowId = await liveWindowId(sessionKey);
-	if (windowId !== undefined) {
+	if (windowId !== undefined)
 		// 新标签在自己的窗口里就是活动标签。激活标签不改变窗口焦点，不会打扰用户。
-		const tab = await chrome.tabs.create({
-			windowId,
-			url: url ?? "about:blank",
-			active: true,
-		});
-		return formatTab(await loadedTab(tab.id, timeoutMs));
-	}
+		return formatTab(
+			await chrome.tabs.create({ windowId, url: "about:blank", active: true }),
+		);
 	// 建窗口不给 url：Vivaldi 的 chrome.windows.create({ url }) 承诺不 resolve，命令会挂到服务工作进程被回收。
 	const opened = await chrome.windows.create({ focused: false });
 	await writeRecord(WINDOW_KEY_PREFIX + sessionKey, opened.id);
-	const tab =
-		firstTabOf(opened) ?? (await chrome.tabs.query({ windowId: opened.id }))[0];
-	if (url !== undefined) await chrome.tabs.update(tab.id, { url });
-	return formatTab(await loadedTab(tab.id, timeoutMs));
+	return formatTab(
+		firstTabOf(opened) ?? (await chrome.tabs.query({ windowId: opened.id }))[0],
+	);
 }
 
 /**
@@ -71,27 +64,16 @@ export async function activateTab({ tabId } = {}) {
 }
 
 /**
- * 导航到地址并等加载完成。带 initScript 时在导航前注册、完成后移除，
- * 脚本只在本次导航的文档开始前执行一次。
+ * 导航到地址并等加载完成。
  * @param {object} params
  * @param {number} params.tabId 标签 id
  * @param {string} params.url 要打开的地址
- * @param {string} [params.initScript] 文档开始前执行的脚本
  * @param {number} params.timeoutMs 等待上限，来自配置 timing.navigateTimeoutMs
  * @returns {Promise<{ id: number, active: boolean, title: string, url: string }>}
  */
-export async function navigateTab({ tabId, url, initScript, timeoutMs } = {}) {
+export async function navigateTab({ tabId, url, timeoutMs } = {}) {
 	if (timeoutMs === undefined)
 		throw new Error("bad_args: timeoutMs is required");
-	let identifier;
-	if (initScript) {
-		const added = await sendCommand(
-			tabId,
-			"Page.addScriptToEvaluateOnNewDocument",
-			{ source: initScript },
-		);
-		identifier = added?.identifier;
-	}
 	const load = waitForLoad(tabId, timeoutMs);
 	try {
 		await chrome.tabs.update(tabId, { url });
@@ -101,31 +83,31 @@ export async function navigateTab({ tabId, url, initScript, timeoutMs } = {}) {
 		load.cancel();
 		if (!isLoadTimeout(error)) throw error;
 		return await loadingTab(tabId);
-	} finally {
-		if (identifier !== undefined) await removeInitScript(tabId, identifier);
 	}
 	return formatTab(await chrome.tabs.get(tabId));
 }
 
-/**
- * 摘掉本次导航的 init script。调试器已经被摘掉时不再发：
- * 那条命令只会以 Detached 失败，把导航真正的失败原因盖掉。
- */
-async function removeInitScript(tabId, identifier) {
-	if (!isAttached(tabId)) return;
-	try {
-		await sendCommand(tabId, "Page.removeScriptToEvaluateOnNewDocument", {
-			identifier,
-		});
-	} catch {
-		// 收尾失败不改变这次导航的结论：脚本跟着文档一起走，不会留在下一个页面上。
-	}
-}
+/** 导航指令生效前，标签仍报上一页的 complete。 */
+const TRAVEL_START_MS = 150;
 
-/** 不指定 timeoutMs 时只读当前标签；指定时等加载完成。 */
-async function loadedTab(tabId, timeoutMs) {
-	if (timeoutMs === undefined) return await chrome.tabs.get(tabId);
-	return await waitForTabLoad(tabId, timeoutMs);
+/**
+ * 后退、前进或刷新，并等页面加载。单页应用的后退不触发加载，状态一直是 complete。
+ * @param {object} params
+ * @param {number} params.tabId 标签 id
+ * @param {"back" | "forward" | "reload"} params.to 去向
+ * @param {number} params.timeoutMs 等待上限
+ * @returns {Promise<{ id: number, active: boolean, title: string, url: string, loading?: boolean }>}
+ */
+export async function travelTab({ tabId, to, timeoutMs } = {}) {
+	try {
+		if (to === "back") await chrome.tabs.goBack(tabId);
+		else if (to === "forward") await chrome.tabs.goForward(tabId);
+		else await chrome.tabs.reload(tabId);
+	} catch (error) {
+		throw new Error(`page_error: cannot go ${to}: ${error.message}`);
+	}
+	await new Promise((resolve) => setTimeout(resolve, TRAVEL_START_MS));
+	return await openedTab(tabId, timeoutMs);
 }
 
 /**
@@ -155,7 +137,7 @@ export async function waitForTabLoad(tabId, timeoutMs) {
 }
 
 /** 页面慢，不等于打不开。正文多半已经在了，标记 `loading` 交给调用方读。 */
-export async function openedTab(tabId, timeoutMs) {
+async function openedTab(tabId, timeoutMs) {
 	try {
 		return await waitForTabLoad(tabId, timeoutMs);
 	} catch (error) {

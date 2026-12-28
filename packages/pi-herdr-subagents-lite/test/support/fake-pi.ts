@@ -16,6 +16,8 @@ export interface FakePi {
 	messages: Array<{ message: AgentMessage; options: SendOptions | undefined }>;
 	notifications: Array<{ message: string; type: string | undefined }>;
 	ctx: SessionContext;
+	commands: Map<string, (args: string, ctx: SessionContext) => Promise<void>>;
+	statuses: Array<string | undefined>;
 	fire(
 		event:
 			| "session_start"
@@ -33,12 +35,17 @@ export function fakePi(): FakePi {
 	const tools: FakePi["tools"] = [];
 	const messages: FakePi["messages"] = [];
 	const notifications: FakePi["notifications"] = [];
+	const commands: FakePi["commands"] = new Map();
+	const statuses: FakePi["statuses"] = [];
 	const handlers = new Map<string, Handler[]>();
 	let sessionId = MAIN_SESSION_ID;
 	const ctx: SessionContext = {
 		ui: {
 			notify(message: string, type?: "info" | "warning" | "error") {
 				notifications.push({ message, type });
+			},
+			setStatus(_key: string, text: string | undefined) {
+				statuses.push(text);
 			},
 		},
 		sessionManager: {
@@ -55,6 +62,12 @@ export function fakePi(): FakePi {
 		registerTool(tool: { name: string; description?: string }) {
 			tools.push(tool);
 		},
+		registerCommand(
+			name: string,
+			{ handler }: Parameters<ExtensionRegistrar["registerCommand"]>[1],
+		) {
+			commands.set(name, handler);
+		},
 		sendMessage(message: AgentMessage, options?: SendOptions) {
 			messages.push({ message, options });
 		},
@@ -65,6 +78,8 @@ export function fakePi(): FakePi {
 		tools,
 		messages,
 		notifications,
+		commands,
+		statuses,
 		ctx,
 		setSessionId(id) {
 			sessionId = id;

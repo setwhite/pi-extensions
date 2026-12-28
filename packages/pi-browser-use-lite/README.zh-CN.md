@@ -40,9 +40,14 @@ browser({ steps: [
 | 替换输入并提交，再等结果 | `["type","搜索","pi","Enter",true]`、`["wait","搜索结果",5000]` |
 | 点击后跟到新标签 | `["click","查看报告"]`、`["tabs"]` |
 | 点击后查请求和报错 | `["click","同步"]`、`["network","api",true]`、`["console"]` |
+| 选下拉框，原生和自绘的都行 | `["type","城市","东京"]` |
+| 回答 confirm 或 prompt | `["click","删除"]`、`["dialog",true]` |
+| 看页面长什么样 | `["shot"]` |
 
 - 正文用空行分隔片段。按编号筛选时会附上同一条短记录中的上下文。页面没有明确分组时，不要把下一行当作该编号的值。
-- 点击目标用精确名称、`@ref` 或 `css:选择器`。名称有歧义时返回候选。
+- 点击目标用精确名称、`@ref` 或 `css:选择器`。名称有歧义时返回候选。`"编辑 | SO-9"` 连同所在行一起指定控件。
+- 跨域 iframe 里的内容和页面其他部分一样读取和操作。
+- alert 自动确认，内容写进结果。下载完成后返回文件路径。模型能看图时，截图直接交给它。
 - 参数有错时整批不执行，并给出正确写法。运行中失败会停止后续步骤，已完成的操作不回滚。
 - 输入回执丢失、紧随的读取失败或检查结果被整批截断时，先单独调用 `["read"]` 等检查，再继续输入。动作已执行不代表提交成功。
 
@@ -81,7 +86,7 @@ browser({ steps: [
   },
   // 能力组，各开关默认都为 true：
   //   chrome_tab: open tabs use close
-  //   chrome_act: go click hover drag type key scroll upload wait eval
+  //   chrome_act: go click hover drag type key scroll upload dialog wait eval
   //   chrome_see: read text changes inspect console network request
   //   chrome_vision: shot
   //   chrome_cdp: cdp
@@ -95,7 +100,7 @@ browser({ steps: [
 }
 ```
 
-从 0.13 起，`tools.*.enabled` 按示例里的分组控制步骤。`tools.<id>.name` 和 `guidance` 仍会校验，但只有兼容入口使用。旧版 `chrome_*` 调用、工具改名和 `guidance` 仅在兼容入口 `src/extension/legacy.ts` 生效。需要时用它替代默认入口，不要同时加载。
+`tools.*.enabled` 按示例里的分组控制步骤。旧版还接受 `tools.<id>.name` 和 `guidance`，用于五个 `chrome_*` 工具。这些工具已删除，两个字段也要从配置里删掉。
 
 ## 文档
 
@@ -112,11 +117,11 @@ browser({ steps: [
 
 ### 手动测试
 
-真机测试目前仅支持 Windows，使用已打开的 Vivaldi。重新加载本仓库的配套扩展，只留一个浏览器轮询桥。保持 Pi 会话打开，用 `/chrome status` 检查版本。测试期间不要碰临时窗口。Edge、身份不明或中途换了扩展实例时，测试命令不会操作页面。
+测试会启动一个用完即弃的无界面 Edge 或 Chromium，用自己的配置目录、桥端口和扩展副本，不碰你正在用的浏览器。找不到浏览器时，用 `PI_E2E_BROWSER` 指定可执行文件。正式版 Chrome 已不能从命令行加载扩展。
 
-- `pnpm test:smoke` 和 `pnpm exec node test/browser/compare.mjs` 在本机页面测试，不用模型。
+- `pnpm test:smoke` 在本机页面测试，不用模型。
 - `pnpm test:e2e` 用[真实模型](../../README.zh-CN.md#真实模型测试)操作[本地仿真站点](test/e2e/site.ts)，核对回答和实际发生的操作。可指定任务，如 `pnpm test:e2e mail order`。
-- `pnpm test:e2e --public` 默认串行访问[公开网站](test/e2e/public.ts)，例如用 `--public bili` 单跑 B 站。核对页面证据、独立数据源和回答。不登录、不下载、不绕过验证。用独立的未登录 Vivaldi 配置，页面内容会发给模型服务商。
+- `pnpm test:e2e --public` 默认串行访问[公开网站](test/e2e/public.ts)，例如用 `--public bili` 单跑 B 站。核对页面证据、独立数据源和回答。不登录、不下载、不绕过验证。页面内容会发给模型服务商。
 - 模型测试消耗额度。每项模型和工具执行限时 180 秒，最多 19 次模型响应、18 次工具调用。用 `--jobs` 控制并发，`--repeat` 控制轮数。仓库根目录 `.tmp/browser-e2e-*/` 保存提示、回答、工具轨迹和用量，分享前先脱敏。
 
 ## 致谢

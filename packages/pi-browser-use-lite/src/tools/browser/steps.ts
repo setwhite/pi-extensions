@@ -7,6 +7,7 @@ const flag = { type: "boolean" } as const;
 const number = { type: "number" } as const;
 const strings = { type: "array", items: string, minItems: 1 } as const;
 const query = { anyOf: [string, strings] } as const;
+const answer = { anyOf: [flag, string] } as const;
 const integer = { type: "integer", minimum: 1 } as const;
 const fields = {
 	open: string,
@@ -29,6 +30,7 @@ const fields = {
 	wait: string,
 	eval: string,
 	timeout: integer,
+	dialog: answer,
 	optional: flag,
 	read: query,
 	text: query,
@@ -60,6 +62,7 @@ export const commands = {
 	key: ["chrome_act", "at"],
 	scroll: ["chrome_act", "at", "dx"],
 	upload: ["chrome_act", "at"],
+	dialog: ["chrome_act"],
 	wait: ["chrome_act", "timeout"],
 	eval: ["chrome_act", "timeout"],
 	read: ["chrome_see", "limit"],
@@ -86,9 +89,11 @@ type Value<T> = T extends { enum: readonly (infer E)[] }
 				? string[]
 				: T extends { type: "object" }
 					? Record<string, unknown>
-					: T extends { anyOf: unknown }
-						? string | string[]
-						: string;
+					: T extends typeof answer
+						? boolean | string
+						: T extends { anyOf: unknown }
+							? string | string[]
+							: string;
 type Fields = { [K in keyof typeof fields]: Value<(typeof fields)[K]> };
 type Verb = keyof typeof commands;
 type RawStep = {
@@ -124,7 +129,9 @@ function nonblank(x: unknown): x is string {
 // entire plan before opening a tab, even if the bad argument is on the last step.
 function check(op: Verb, key: keyof Fields, x: unknown) {
 	const schema = fields[key];
-	if ("anyOf" in schema) {
+	if (key === "dialog") {
+		if (typeof x === "boolean" || typeof x === "string") return;
+	} else if ("anyOf" in schema) {
 		if (
 			typeof x === "string" ||
 			(Array.isArray(x) && x.length > 0 && x.every(nonblank))
@@ -192,6 +199,11 @@ export function locator(value: string) {
 	return { label: value };
 }
 
+/** Moves through the history of the tab instead of opening an address. */
+export function isTravel(value: string) {
+	return value === "back" || value === "forward" || value === "reload";
+}
+
 const defaults: Partial<Record<Verb, string | boolean>> = {
 	open: "",
 	tabs: true,
@@ -205,7 +217,8 @@ const defaults: Partial<Record<Verb, string | boolean>> = {
 
 const valueNames: Partial<Record<Verb, string>> = {
 	open: "url",
-	go: "url",
+	go: 'url|"back"|"forward"|"reload"',
+	dialog: "true|false|text",
 	use: "tab",
 	close: "tab",
 	click: "target",
@@ -244,14 +257,32 @@ export function usage(op: Verb) {
 	return `[${[`"${op}"`, ...args].join(",")}]`;
 }
 
+/** Some models quote every argument. Accept what can only mean one thing. */
+function unquote(key: keyof Fields, value: unknown) {
+	if (typeof value !== "string") return value;
+	const schema = fields[key];
+	const type = "type" in schema ? schema.type : undefined;
+	if (
+		(type === "boolean" || key === "dialog") &&
+		(value === "true" || value === "false")
+	)
+		return value === "true";
+	if (type === "integer" && /^\d+$/.test(value)) return Number(value);
+	if (type === "number" && /^-?\d+(\.\d+)?$/.test(value)) return Number(value);
+	return value;
+}
+
 // Decode only the declared positions. Never spread caller objects into a step.
 function parse(input: unknown, settings: Settings) {
-	if (
-		!Array.isArray(input) ||
-		typeof input[0] !== "string" ||
-		!Object.hasOwn(commands, input[0])
-	)
+	if (!Array.isArray(input) || typeof input[0] !== "string")
 		invalid("expected [verb,...args]");
+	// "back" on its own can only mean one thing.
+	if (input.length === 1 && isTravel(input[0]))
+		return parse(["go", input[0]], settings);
+	if (!Object.hasOwn(commands, input[0]))
+		invalid(
+			`unknown verb "${input[0].slice(0, 40)}"; expected [verb,...args] with one of ${Object.keys(commands).join(" ")}`,
+		);
 	const op = input[0] as Verb;
 	const [group] = commands[op];
 	if (!settings[group].enabled) invalid(`${op} is disabled`);
@@ -288,9 +319,17 @@ function parse(input: unknown, settings: Settings) {
 		args[0] = String(args[0]);
 	// A boolean after the text requests replacement without a submit key.
 	if (op === "type") {
-		if (/^replace(:true)?$/.test(String(args[2]))) args[2] = true;
+		if (/^(replace(:true)?|true)$/.test(String(args[2]))) args[2] = true;
+		if (args[2] === "false") args[2] = false;
 		if (typeof args[2] === "boolean") args.splice(2, 0, "");
 	}
+	// Every other verb takes its target first. A chord never looks like one.
+	if (
+		op === "key" &&
+		args.length === 2 &&
+		/^(@.|css:|xy:)/.test(String(args[0]))
+	)
+		args.reverse();
 	// A lone boolean is the since flag.
 	if (op === "network" && typeof args[0] === "boolean") args.unshift("");
 	const fallback = defaults[op];
@@ -304,18 +343,15 @@ function parse(input: unknown, settings: Settings) {
 		if (i >= args.length) break;
 		let value = args[i];
 		// null means "not given" in any optional position.
-		if (value === null && (key !== op || typeof fallback === "string")) {
+		if (
+			(value === null || value === "null") &&
+			(key !== op || typeof fallback === "string")
+		) {
 			if (key !== op && !(op === "type" && key === "at")) continue;
 			if (key === op) value = fallback;
 		}
 		if (op === "type" && key === "key" && value === "") continue;
-		if (
-			typeof value === "string" &&
-			/^\d+$/.test(value) &&
-			"type" in fields[key] &&
-			fields[key].type === "integer"
-		)
-			value = Number(value);
+		value = unquote(key, value);
 		check(op, key, value);
 		decoded[key === op ? "value" : key] = value;
 	}
@@ -330,6 +366,7 @@ function parse(input: unknown, settings: Settings) {
 		case "open":
 		case "go":
 			if (step.op === "open" && step.value === "") break;
+			if (step.op === "go" && isTravel(step.value)) break;
 			if (!/^https?:\/\//i.test(step.value) || !URL.canParse(step.value))
 				invalid("expected HTTP(S) URL");
 			break;

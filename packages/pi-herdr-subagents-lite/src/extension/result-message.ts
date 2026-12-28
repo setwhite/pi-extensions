@@ -47,9 +47,17 @@ export function renderEnvelope(envelope: Envelope, current = true): string {
 			question.context === undefined ? "" : ` (${question.context})`;
 		lines.push(`? ${question.question}${context}${options}`);
 	}
+	if (envelope.blocking !== undefined && current) {
+		lines.push(
+			`still waiting for this: ${envelope.blocking.join(", ")}. They start once it is done; steer it to continue, or stop it to cancel them.`,
+		);
+	}
 	const paths: string[] = [];
 	if (envelope.paths.worktree !== undefined) {
 		paths.push(`worktree: ${envelope.paths.worktree}`);
+	}
+	for (const { id, output } of envelope.inputs ?? []) {
+		if (output !== undefined) paths.push(`input from ${id}: ${output}`);
 	}
 	if (envelope.paths.output !== undefined) {
 		paths.push(`full text: ${envelope.paths.output}`);

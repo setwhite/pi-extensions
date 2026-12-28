@@ -19,10 +19,9 @@ interface KeyEvent {
 interface KeyboardModule {
 	press: (params: Record<string, unknown>) => Promise<unknown>;
 	type: (params: Record<string, unknown>) => Promise<unknown>;
-	fill: (params: Record<string, unknown>) => Promise<unknown>;
 }
 
-const { press, type, fill } = (await import(
+const { press, type } = (await import(
 	extensionUrl("input/keyboard.js")
 )) as KeyboardModule;
 
@@ -320,77 +319,6 @@ it("交付物: press Enter 发一对 keyDown/keyUp", async () => {
 	expect(result).toEqual({ key: "Enter", modifiers: 0 });
 });
 
-it("交付物: fill 逐字段点击后整体替换", async () => {
-	const stub = stubKeyboard({ editable: false });
-
-	await fill({ tabId: 106, fields: [{ selector: "#name", value: "pi" }] });
-
-	const downs = keyDowns(stub);
-	expect(downs[1]).toMatchObject({ commands: ["selectAll"] });
-	expect(downs).toHaveLength(3);
-	expect(insertedTexts(stub)).toEqual(["pi"]);
-	const mouse = stub.calls
-		.filter((call) => call.method === "Input.dispatchMouseEvent")
-		.map((call) => call.params);
-	expect(mouse).toHaveLength(3);
-	expect(mouse[0]).toMatchObject({ x: 10, y: 20 });
-});
-
-it("fill 收 ref 解析出的坐标，点在该点上", async () => {
-	const stub = stubKeyboard({ editable: false });
-
-	await fill({
-		tabId: 114,
-		fields: [{ x: 42, y: 84, value: "pi" }],
-	});
-
-	const mouse = stub.calls
-		.filter((call) => call.method === "Input.dispatchMouseEvent")
-		.map((call) => call.params);
-	expect(mouse[0]).toMatchObject({ x: 42, y: 84 });
-});
-
-it("fill 在每次点击前才解析 ref，定位不会提前失效", async () => {
-	const stub = stubKeyboard({ editable: false });
-	const order: string[] = [];
-
-	await fill({
-		tabId: 115,
-		fields: [
-			{
-				ref: "e1",
-				value: "a",
-				locate: async () => {
-					order.push("locate e1");
-					return { x: 5, y: 6 };
-				},
-			},
-			{
-				ref: "e2",
-				value: "b",
-				locate: async () => {
-					order.push("locate e2");
-					return { x: 7, y: 8 };
-				},
-			},
-		],
-	});
-
-	const pressed = stub.calls
-		.filter(
-			(call) =>
-				call.method === "Input.dispatchMouseEvent" &&
-				call.params.type === "mousePressed",
-		)
-		.map((call) => [call.params.x, call.params.y]);
-
-	expect(order).toEqual(["locate e1", "locate e2"]);
-	expect(pressed).toEqual([
-		[5, 6],
-		[7, 8],
-	]);
-});
-
 it("单字符键保留大小写：小写 a 不写成大写 A", async () => {
 	const stub = stubKeyboard();
 
@@ -461,14 +389,6 @@ it("bad_args: 缺 key 时抛错且不发 CDP", async () => {
 	await expect(press({ tabId: 107 })).rejects.toThrow(
 		"bad_args: key is required",
 	);
-
-	expect(stub.debugger.sendCommand).not.toHaveBeenCalled();
-});
-
-it("bad_args: fields 为空时抛错且不发 CDP", async () => {
-	const stub = stubKeyboard();
-
-	await expect(fill({ tabId: 108, fields: [] })).rejects.toThrow("bad_args");
 
 	expect(stub.debugger.sendCommand).not.toHaveBeenCalled();
 });

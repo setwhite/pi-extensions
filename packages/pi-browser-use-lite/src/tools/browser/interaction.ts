@@ -4,7 +4,7 @@ import { observation, snapshotArgs } from "./page.ts";
 import type { Batch } from "./run.ts";
 import type { Step } from "./steps.ts";
 
-interface Feedback {
+export interface Feedback {
 	textChanged?: boolean;
 	fieldChanged?: boolean;
 	fieldMatches?: boolean;
@@ -13,6 +13,13 @@ interface Feedback {
 	navigated?: boolean;
 	opened?: TabInfo[];
 	note?: string;
+	/** Already reported. They are the response to the action. */
+	notices?: string[];
+	downloads?: string[];
+	/** False when no text field had the focus while typing. */
+	focused?: boolean;
+	/** The dropdown option that was picked. */
+	option?: string;
 	changed?: Snapshot["changes"];
 	snapshot?: Snapshot;
 	snapshotError?: string;

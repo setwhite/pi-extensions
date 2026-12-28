@@ -19,6 +19,15 @@ export function sessionsDir(agentDirectory: string): string {
 	return join(dataDir(agentDirectory), "sessions");
 }
 
+export function fleetsDir(agentDirectory: string): string {
+	return join(dataDir(agentDirectory), "fleets");
+}
+
+/** 每个父会话一个目录，和 runs、sessions 用同一套过期清理。 */
+export function fleetDir(agentDirectory: string, sessionId: string): string {
+	return join(fleetsDir(agentDirectory), sessionId);
+}
+
 export function outboxFile(agentDirectory: string): string {
 	return join(dataDir(agentDirectory), "outbox.json");
 }

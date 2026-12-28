@@ -274,7 +274,7 @@ it("命令到期就不再等它：回 timeout，轮询接着问桥", async () =>
 		error: {
 			class: "timeout",
 			message:
-				"page.navigate did not finish within 20ms; the debugger was detached, so the page may be half changed",
+				"page.navigate did not finish within 20ms; the page may be half changed, or a dialog the user must close is open in it",
 		},
 	});
 	// 放弃之后循环必须接着转：再问一次桥，而不是卡在放弃的那条命令上。

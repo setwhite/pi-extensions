@@ -3,7 +3,10 @@ import type { SubagentTool } from "../tool/index.ts";
 /** 只声明用到的扩展面：事件参数保持结构化最小集，便于 pi 的事件类型赋值进来。 */
 export interface SessionContext {
 	cwd?: string;
-	ui: { notify(message: string, type?: "info" | "warning" | "error"): void };
+	ui: {
+		notify(message: string, type?: "info" | "warning" | "error"): void;
+		setStatus?(key: string, text: string | undefined): void;
+	};
 	/** 宿主会话身份：outbox 条目按它分账，别的会话的结算不会投进本会话。 */
 	sessionManager: { getSessionId(): string };
 }
@@ -65,5 +68,12 @@ export interface ExtensionRegistrar {
 	/** 唯一可靠的空闲信号：自动重试、压缩重试与排队续跑都跑完之后才触发。 */
 	on(event: "agent_settled", handler: AgentSettledHandler): void;
 	registerTool(tool: SubagentTool): void;
+	registerCommand(
+		name: string,
+		command: {
+			description: string;
+			handler(args: string, ctx: SessionContext): Promise<void>;
+		},
+	): void;
 	sendMessage(message: AgentMessage, options?: SendOptions): void;
 }

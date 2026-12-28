@@ -143,16 +143,23 @@ function sleep(ms) {
  * @param {number} tabId 标签 id
  * @param {string} method CDP 方法名
  * @param {Record<string, unknown>} [params] CDP 参数
+ * @param {string} [sessionId] 子会话，跨域 iframe 用
  * @returns {Promise<unknown>} CDP 的返回
  */
-export async function sendCommand(tabId, method, params) {
+export async function sendCommand(tabId, method, params, sessionId) {
 	await attach(tabId);
 	const generation = released;
 	try {
-		return await chrome.debugger.sendCommand({ tabId }, method, params);
+		return await chrome.debugger.sendCommand(
+			sessionId === undefined ? { tabId } : { tabId, sessionId },
+			method,
+			params,
+		);
 	} catch (error) {
 		// 自己摘掉的不算会话丢了：重挂只会让放弃掉的命令接着跑。
-		if (!isSessionGone(error) || generation !== released) throw error;
+		// 子会话跟着 frame 走，重挂标签也换不回来。
+		if (!isSessionGone(error) || generation !== released || sessionId)
+			throw error;
 		await reconnect(tabId);
 		return chrome.debugger.sendCommand({ tabId }, method, params);
 	}

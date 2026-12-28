@@ -1,416 +1,243 @@
-/**
- * 真浏览器冒烟：连一个已开着、已装好扩展的浏览器，跑导航、点击、截屏。
- * 为什么这么跑见 docs/ARCHITECTURE.md §3。
- */
+/** 真浏览器冒烟：工具、桥、扩展和 Chromium 全是真的，只有页面是本地的。不用模型。 */
 
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { afterAll, beforeAll, expect, it } from "vitest";
-import { INSTALL_STEPS } from "../../src/commands/index.ts";
-import { HOST_VERSION, loadConfig } from "../../src/config/index.ts";
-import {
-	createExecutors,
-	type Executors,
-	type SessionTarget,
-} from "../../src/tools/exec/index.ts";
-import type { ToolResult } from "../../src/tools/result.ts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildConfig } from "../../src/config/validate.ts";
+import { createTargetHolder } from "../../src/extension/target.ts";
+import { createBrowser } from "../../src/tools/index.ts";
+import { launchBrowser } from "../helpers/isolated-browser.ts";
 import { listenFetchable } from "../helpers/listen.ts";
-import { VivaldiBridge } from "../helpers/vivaldi.ts";
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/", import.meta.url));
-const SESSION = "e2e-smoke";
-/** 等扩展醒来的时限：要跨过一个 alarm 周期，周期长度见 docs/specs/0001-tool-surface.md。 */
-const CONNECT_TIMEOUT_MS = 90_000;
-
 const TYPES = new Map([
 	[".html", "text/html; charset=utf-8"],
 	[".css", "text/css; charset=utf-8"],
 	[".js", "text/javascript; charset=utf-8"],
+	[".csv", "text/csv"],
 ]);
+
+/** 本地页面。`OTHER` 换成同一服务的另一个源，用来做跨域 iframe。 */
+const PAGES: Record<string, string> = {
+	home: `<title>Home</title><h1>Home</h1><a href="next">Next</a><a href="report.csv" download>Export</a>
+<select aria-label="City"><option>Paris</option><option>Tokyo</option></select><output id="log"></output>
+<button onclick="log.textContent=confirm('Delete it?')?'deleted':'kept'">Delete</button>
+<button onclick="setTimeout(()=>{log.textContent=confirm('Late?')?'late yes':'late no'},600)">Later</button>
+<script>document.querySelector("select").onchange=e=>{log.textContent="city "+e.target.value}</script>`,
+	next: `<title>Next</title><h1>Next</h1><script>alert("Welcome")</script>`,
+	outer: `<title>Outer</title><p>top</p><div style="height:2500px"></div><iframe src="OTHER/middle" width="700" height="500"></iframe>`,
+	middle: `<title>Middle</title><p>middle</p><div style="height:900px"></div><iframe src="ORIGIN/inner" width="400" height="200"></iframe>`,
+	picker: `<title>Picker</title><div id="s" role="combobox" tabindex="0" aria-label="Carrier" aria-expanded="false" style="width:200px;border:1px solid">Slow</div>
+<output id="log"></output><p tabindex="0" role="button" aria-label="Plain">plain</p><script>s.onclick=()=>{s.setAttribute("aria-expanded","true");setTimeout(()=>{const l=document.createElement("div");l.setAttribute("role","listbox");l.style="position:fixed;top:60px;left:8px;background:#fff";
+for(const n of ["Slow","Fast","Fast plus"]){const o=document.createElement("div");o.setAttribute("role","option");o.textContent=n;o.onclick=e=>{s.textContent=n;log.textContent="carrier "+n+" "+e.isTrusted;l.remove();s.setAttribute("aria-expanded","false")};l.append(o)}document.body.append(l)},300)}</script>`,
+	inner: `<title>Inner</title><p>Total 42</p><input aria-label="Card"><button onclick="this.textContent=event.isTrusted?'Paid '+document.querySelector('input').value:'fake'">Pay</button>`,
+	spot: `<title>Spot</title><body style="margin:0;height:3000px"><canvas width="1200" height="2000"></canvas><script>
+const c=document.querySelector("canvas"),g=c.getContext("2d");g.fillStyle="#f00";g.fillRect(300,1200,40,40);scrollTo(0,1000);
+c.onclick=e=>{document.title=e.offsetX>=300&&e.offsetX<340&&e.offsetY>=1200&&e.offsetY<1240?"hit":"miss "+e.offsetX+","+e.offsetY}</script>`,
+};
 
 let server: Server;
 let origin: string;
-let bridge: VivaldiBridge;
-let executors: Executors;
-let extensionReady: Promise<void> | undefined;
 
 beforeAll(async () => {
 	server = createServer(async (request, response) => {
-		const name =
-			(request.url ?? "/") === "/"
-				? "01-is-trusted-click.html"
-				: (request.url ?? "").slice(1);
-		const file = resolve(join(FIXTURES, name));
-		if (!file.startsWith(FIXTURES)) {
-			response.writeHead(404);
-			response.end();
+		const name = (request.url ?? "/").slice(1);
+		const page = PAGES[name];
+		if (page !== undefined) {
+			response.setHeader("content-type", "text/html; charset=utf-8");
+			response.end(
+				page
+					.replaceAll("OTHER", origin.replace("127.0.0.1", "localhost"))
+					.replaceAll("ORIGIN", origin),
+			);
 			return;
 		}
-		try {
-			const body = await readFile(file);
-			response.writeHead(200, {
-				"content-type": TYPES.get(extname(name)) ?? "application/octet-stream",
-			});
-			response.end(body);
-		} catch {
-			response.writeHead(404);
-			response.end();
+		if (name === "report.csv") {
+			response.setHeader("content-type", "text/csv");
+			response.end("a,b\n1,2\n");
+			return;
 		}
+		const file = resolve(join(FIXTURES, name));
+		const body = file.startsWith(FIXTURES)
+			? await readFile(file).catch(() => undefined)
+			: undefined;
+		if (body)
+			response.setHeader("content-type", TYPES.get(extname(name)) ?? "");
+		else response.statusCode = 404;
+		response.end(body);
 	});
-	const port = await listenFetchable(server);
-	origin = `http://127.0.0.1:${port}`;
-
-	const config = loadConfig(getAgentDir());
-	bridge = new VivaldiBridge({
-		port: config.bridge.port,
-		hostVersion: HOST_VERSION,
-	});
-	await bridge.start();
-	let target: number | undefined;
-	const sessionTarget: SessionTarget = {
-		get: () => target,
-		set: (id) => {
-			target = id;
-		},
-		clear: () => {
-			target = undefined;
-		},
-	};
-	executors = createExecutors({ bridge, config, target: sessionTarget });
+	origin = `http://127.0.0.1:${await listenFetchable(server)}`;
 });
-
 afterAll(async () => {
-	if (bridge !== undefined) {
-		try {
-			await bridge.send(
-				"automation.cleanup",
-				{ sessionKey: SESSION, closeOwnTabs: true },
-				{ timeoutMs: 5_000 },
-			);
-		} catch (cause) {
-			console.warn("e2e: could not close the automation tab:", cause);
-		}
-		await bridge.stop();
-	}
-	if (server !== undefined)
-		await new Promise<void>((resolve) => server.close(() => resolve()));
+	server.closeAllConnections();
+	await new Promise((done) => server.close(done));
 });
 
-it("AC5: 导航到本地挑战页", async () => {
-	await ready();
-	const result = await run({ action: "navigate", url: `${origin}/` });
-
-	expect(textOf(result)).toBe(`ok: navigate ${origin}/`);
-	expect(detailsOf(result).ok).toBe(true);
-});
-
-it("AC5: click 点 #go，页面判定 PASS", async () => {
-	await openChallenge();
-	const click = await run({ action: "click", selector: "#go" });
-	expect(textOf(click).split("\n")[0]).toBe("ok: click selector=#go");
-	await waitVisible();
-
-	const verdict = await run({
-		action: "eval",
-		js: 'document.getElementById("__verdict").textContent',
+function useBrowser(options?: { scale?: number }) {
+	let launched: Awaited<ReturnType<typeof launchBrowser>>;
+	let browser: ReturnType<typeof createBrowser>;
+	beforeAll(async () => {
+		launched = await launchBrowser(options);
+		browser = createBrowser({
+			bridge: launched.bridge,
+			config: buildConfig({}, launched.downloads, []),
+			target: createTargetHolder(),
+		});
 	});
-	expect(detailsOf(verdict).value).toBe("PASS");
-});
-
-it("AC5: type 发出成对的 keydown/keyup，Ctrl+A 全选", async () => {
-	await openChallenge();
-	await run({
-		action: "eval",
-		js: `(() => {
-			const input = document.createElement("textarea");
-			input.id = "__kbd";
-			document.body.append(input);
-			input.focus();
-			globalThis.__kbd = { down: 0, up: 0, ctrlUp: 0, keys: [] };
-			input.addEventListener("keydown", (event) => {
-				globalThis.__kbd.down += 1;
-				globalThis.__kbd.keys.push(event.key);
-			});
-			input.addEventListener("keyup", (event) => {
-				globalThis.__kbd.up += 1;
-				globalThis.__kbd.keys.push(event.key);
-				if (event.key === "Control") globalThis.__kbd.ctrlUp += 1;
-			});
-			return "ok";
-		})()`,
-	});
-
-	const typed = await run({
-		action: "type",
-		text: "ab",
-		replace: true,
-		per_char: true,
-	});
-	expect(textOf(typed).split("\n")[0]).toBe("ok: type");
-	const afterType = await readKbd();
-	expect(afterType.value).toBe("ab");
-	expect(afterType.up).toBe(afterType.down);
-	expect(afterType.down).toBeGreaterThanOrEqual(5);
-	expect(
-		afterType.keys.filter((key) => key === "a").length,
-	).toBeGreaterThanOrEqual(2);
-
-	const pressed = await run({ action: "press", key: "Ctrl+A" });
-	expect(textOf(pressed)).toBe("ok: press Ctrl+A");
-	const selected = await readKbd();
-	expect([selected.start, selected.end]).toEqual([0, 2]);
-	expect(selected.ctrlUp).toBeGreaterThanOrEqual(1);
-});
-
-it("AC5: shadow root 里的元素采得到，ref 也点得动", async () => {
-	await ready();
-	const nav = await run({
-		action: "navigate",
-		url: `${origin}/02-shadow-heavy.html`,
-	});
-	expect(textOf(nav)).toBe(`ok: navigate ${origin}/02-shadow-heavy.html`);
-
-	// 先采一次：页面脚本由扩展注入，后面的 eval 才能量到同一份 collect。
-	const seen = await executors.execute(
-		"chrome_see",
-		{ mode: "refs", maxElements: 200 },
-		SESSION,
-	);
-	const line = textOf(seen)
-		.split("\n")
-		.find((row) => /button "Open \d+"/.test(row));
-	expect(line, textOf(seen).slice(0, 400)).toBeDefined();
-	const ref = line?.trim().split(" ")[0];
-
-	const timed = await run({
-		action: "eval",
-		js: `(() => {
-			const page = globalThis.__piChromeSnapshotPage;
-			page.collect();
-			const started = performance.now();
-			const collected = page.collect();
-			return {
-				ms: Math.round(performance.now() - started),
-				elements: collected.elements.length,
-				bodyChars: collected.bodyText.length,
-			};
-		})()`,
-	});
-	const measured = detailsOf(timed).value as {
-		ms: number;
-		elements: number;
-		bodyChars: number;
+	afterAll(() => launched?.close());
+	return async (...steps: unknown[]) => {
+		const { content, isError } = await browser.execute(
+			{ steps },
+			{
+				sessionKey: "smoke",
+				images: true,
+				signal: AbortSignal.timeout(60_000),
+			},
+		);
+		const [{ text }, ...images] = content;
+		return { text, images, isError };
 	};
-	console.log(
-		`shadow 采集：${measured.elements} 个元素，${measured.bodyChars} 字正文，${measured.ms} ms`,
-	);
-	expect(measured.elements).toBeGreaterThan(900);
-	expect(measured.ms).toBeLessThan(3_000);
+}
 
-	const clicked = await run({ action: "click", ref });
-	expect(detailsOf(clicked).ok).toBe(true);
-	const verdict = await run({ action: "eval", js: "globalThis.__clicked" });
-	expect(String(detailsOf(verdict).value)).toMatch(/^Open \d+$/);
-});
+describe("live: browser", () => {
+	const run = useBrowser();
 
-it("AC5: 截屏落盘且文件存在", async () => {
-	await openChallenge();
-	const result = await executors.execute(
-		"chrome_vision",
-		{ full: false },
-		SESSION,
-	);
-	const saved = detailsOf(result).path;
-	expect(textOf(result)).toContain("Saved ");
-	expect(typeof saved, textOf(result)).toBe("string");
-	expect((await stat(saved as string)).size).toBeGreaterThan(0);
-});
+	it("点击和键盘都是可信输入", async () => {
+		await run(
+			["open", `${origin}/01-is-trusted-click.html`],
+			["click", "css:#go"],
+		);
+		const verdict = await run([
+			"eval",
+			"document.getElementById('__verdict').textContent",
+		]);
+		expect(verdict.text).toBe("PASS");
 
-it("同源 iframe：用 ref 滚动子框容器，再点击被裁掉的按钮", async () => {
-	await ready();
-	await run({ action: "navigate", url: `${origin}/` });
-	const setup = await run({
-		action: "eval",
-		js: `(() => {
-		const frame = document.createElement("iframe");
-		frame.style.cssText="position:fixed;left:50px;top:20px;width:260px;height:130px;border:5px solid;z-index:9999";
-		document.body.append(frame);
-		const doc=frame.contentDocument;
-		doc.body.innerHTML='<section tabindex="0" aria-label="Panel" style="height:100px;overflow:auto"><div style="height:500px"></div><button>FrameSubmit</button></section>';
-		doc.querySelector("button").onclick=event=>{window.__frameClicked=event.isTrusted};
-		return true;
-	})()`,
+		await run(["open", `${origin}/inner`]);
+		const typed = await run(
+			["type", "Card", "old"],
+			["type", "Card", "4242", true],
+			["click", "Pay"],
+		);
+		expect(typed.text).toContain("Paid 4242");
 	});
-	expect(detailsOf(setup).value, textOf(setup)).toBe(true);
-	const seen = await executors.execute("chrome_see", {}, SESSION);
-	const elements = detailsOf(seen).elements as { name: string; ref: string }[];
-	const panel = elements.find((e) => e.name === "Panel");
-	const button = elements.find((e) => e.name === "FrameSubmit");
-	expect(panel, textOf(seen)).toBeDefined();
-	expect(button, textOf(seen)).toBeDefined();
-	const scrolled = await run({ action: "scroll", ref: panel?.ref, dy: 80 });
-	expect(detailsOf(scrolled).ok, textOf(scrolled)).toBe(true);
-	expect(
-		detailsOf(
-			await run({
-				action: "eval",
-				js: 'document.querySelector("iframe").contentDocument.querySelector("section").scrollTop',
-			}),
-		).value,
-	).toBe(80);
-	const clicked = await run({ action: "click", ref: button?.ref });
-	expect(detailsOf(clicked).ok, textOf(clicked)).toBe(true);
-	expect(
-		detailsOf(await run({ action: "eval", js: "window.__frameClicked" })).value,
-	).toBe(true);
-});
 
-it("隐藏页滚动后仍隐藏，实际位移等于请求值", async () => {
-	await ready();
-	const page = await executors.execute(
-		"chrome_tab",
-		{ action: "new" },
-		SESSION,
-	);
-	const tab = String((detailsOf(page).result as { id: number }).id);
-	await run({ action: "navigate", tab, url: `${origin}/` });
-	const probe = async (js: string) =>
-		detailsOf(await run({ action: "eval", tab, js })).value;
-	expect(
-		await probe(`(() => {
-		document.documentElement.style.cssText="overflow:auto;scroll-behavior:smooth";
-		document.body.style.cssText="height:5000px;width:5000px";
-		return scrollY;
-	})()`),
-	).toBe(0);
-	await executors.execute("chrome_tab", { action: "new" }, SESSION);
-	expect(await probe("document.visibilityState")).toBe("hidden");
-	const result = await run({ action: "scroll", tab, dx: 40, dy: 300 });
-	expect(detailsOf(result).ok, textOf(result)).toBe(true);
-	expect(await probe("[document.visibilityState,scrollX,scrollY]")).toEqual([
-		"hidden",
-		40,
-		300,
-	]);
-});
-
-let opened: Promise<void> | undefined;
-
-/** 切换到挑战页。窗口可能仍被遮挡，由输入路径在需要时启用焦点模拟。 */
-function openChallenge(): Promise<void> {
-	opened ??= (async () => {
-		await ready();
-		const nav = await run({ action: "navigate", url: `${origin}/` });
-		expect(textOf(nav)).toBe(`ok: navigate ${origin}/`);
-		const listed = await executors.execute(
-			"chrome_tab",
-			{ action: "list" },
-			SESSION,
+	it("shadow root 里的元素读得到，也点得动", async () => {
+		const seen = await run(
+			["open", `${origin}/02-shadow-heavy.html`],
+			["read", "Open 7"],
 		);
-		const tabs = (detailsOf(listed).tabs ?? []) as { id: number }[];
-		const other = await executors.execute(
-			"chrome_tab",
-			{ action: "new" },
-			SESSION,
-		);
-		expect(other.isError).toBeUndefined();
-		expect(detailsOf(other)).toMatchObject({
-			result: { active: true },
-		});
-		const switched = await executors.execute(
-			"chrome_tab",
-			{ action: "switch", tab: String(tabs[0]?.id) },
-			SESSION,
-		);
-		expect(switched.isError).toBeUndefined();
-		expect(detailsOf(switched)).toMatchObject({
-			result: { id: tabs[0]?.id, active: true, url: `${origin}/` },
-		});
-		expect(textOf(switched)).toBe(
-			`ok: switch ${tabs[0]?.id} active [PENDING] is-trusted-click ${origin}/`,
-		);
-	})();
-	return opened;
-}
-
-/** 只等一次：三条 AC5 共用同一个承诺，没连上时只等一个超时。 */
-function ready(): Promise<void> {
-	extensionReady ??= requireExtension(bridge);
-	return extensionReady;
-}
-
-async function requireExtension(bridge: VivaldiBridge): Promise<void> {
-	const deadline = Date.now() + CONNECT_TIMEOUT_MS;
-	for (;;) {
-		const status = await bridge.describe();
-		if (status.connected && status.extensionVersion === HOST_VERSION)
-			return bridge.verify();
-		if (Date.now() >= deadline)
-			throw new Error(
-				`extension_missing: the browser extension is not connected\n${INSTALL_STEPS}`,
-			);
-		await new Promise((resolve) => setTimeout(resolve, 250));
-	}
-}
-
-/** 在可信输入后检查页面可见性，不要求切换标签时窗口就已经在前台。 */
-async function waitVisible(): Promise<void> {
-	const deadline = Date.now() + 5_000;
-	let state: unknown;
-	while (Date.now() < deadline) {
-		const result = await run({
-			action: "eval",
-			js: "document.visibilityState",
-		});
-		state = detailsOf(result).value;
-		if (state === "visible") return;
-		await new Promise((resolve) => setTimeout(resolve, 200));
-	}
-	throw new Error(
-		`the challenge tab reports visibilityState ${String(state)}; bring the browser window to the front and rerun`,
-	);
-}
-
-function run(params: Record<string, unknown>): Promise<ToolResult> {
-	return executors.execute("chrome_act", params, SESSION);
-}
-
-function textOf(result: ToolResult): string {
-	return result.content
-		.filter((part) => part.type === "text")
-		.map((part) => part.text)
-		.join("\n");
-}
-
-function detailsOf(result: ToolResult): Record<string, unknown> {
-	return result.details;
-}
-
-interface KbdState {
-	down: number;
-	up: number;
-	ctrlUp: number;
-	keys: string[];
-	value: string;
-	start: number;
-	end: number;
-}
-
-async function readKbd(): Promise<KbdState> {
-	const result = await run({
-		action: "eval",
-		js: `(() => {
-			const input = document.getElementById("__kbd");
-			return JSON.stringify({
-				...globalThis.__kbd,
-				value: input.value,
-				start: input.selectionStart,
-				end: input.selectionEnd,
-			});
-		})()`,
+		const ref = /(@\d+) button Open 7\b/.exec(seen.text)?.[1];
+		expect(ref, seen.text).toBeDefined();
+		await run(["click", ref]);
+		expect((await run(["eval", "globalThis.__clicked"])).text).toBe("Open 7");
 	});
-	return JSON.parse(String(detailsOf(result).value)) as KbdState;
-}
+
+	it("confirm 让点击立即返回，回答后才看到结果；稍晚弹出的也一样", async () => {
+		await run(["open", `${origin}/home`]);
+		const asked = await run(["click", "Delete"]);
+		expect(asked).toMatchObject({ isError: false });
+		expect(asked.text).toContain("confirm: Delete it?");
+		const blocked = await run(["read"]);
+		expect(blocked).toMatchObject({ isError: true });
+		expect(blocked.text).toContain('["dialog",true]');
+		expect((await run(["dialog", true])).text).toContain("deleted");
+
+		const batch = await run(["click", "Delete"], ["dialog", false], ["read"]);
+		expect(batch.text).toContain("kept");
+
+		expect((await run(["click", "Later"])).text).toContain("confirm: Late?");
+		expect((await run(["dialog", true])).text).toContain("late yes");
+	});
+
+	it("加载时的 alert 不会卡住页面，后退和前进照常", async () => {
+		const opened = await run(["open", `${origin}/home`], ["click", "Next"]);
+		expect(opened.text).toContain("alert: Welcome");
+		expect((await run(["go", "back"])).text).toContain("Home");
+		expect((await run(["go", "forward"])).text).toContain("Next");
+		expect(await run(["go", "forward"])).toMatchObject({ isError: true });
+	});
+
+	it("下拉框看得到选项，按名称选中并触发页面事件", async () => {
+		const seen = await run(["open", `${origin}/home`]);
+		expect(seen.text).toContain("combobox City = Paris [Paris · Tokyo]");
+		expect((await run(["type", "City", "tokyo"])).text).toContain("city Tokyo");
+		const wrong = await run(["type", "City", "Rome"]);
+		expect(wrong).toMatchObject({ isError: true });
+		expect(wrong.text).toContain("Paris · Tokyo");
+	});
+
+	it("自绘下拉框也按名称选，选项不存在时列出来", async () => {
+		await run(["open", `${origin}/picker`]);
+		const picked = await run(["type", "Carrier", "fast"], ["read"]);
+		expect(picked.text).toContain('selected "Fast"');
+		expect(picked.text).toContain("carrier Fast true");
+		const wrong = await run(["type", "Carrier", "Rocket"]);
+		expect(wrong).toMatchObject({ isError: true });
+		expect(wrong.text).toContain("Slow · Fast · Fast plus");
+	});
+
+	it("往不能输入的地方打字会明说", async () => {
+		await run(["open", `${origin}/picker`]);
+		expect((await run(["type", "Plain", "x"])).text).toContain(
+			"no text field had the focus",
+		);
+	});
+
+	it("下载后给出能直接读的文件路径", async () => {
+		const { text } = await run(["open", `${origin}/home`], ["click", "Export"]);
+		const path = /downloaded: (.+) \(8 bytes\)/.exec(text)?.[1];
+		expect(path, text).toBeDefined();
+		expect(await readFile(path as string, "utf8")).toBe("a,b\n1,2\n");
+	});
+
+	it("两层跨域 iframe 里、折叠线以下的控件能读、能填、能点", async () => {
+		const seen = await run(["open", `${origin}/outer`], ["read"]);
+		expect(seen.text).toContain("Total 42");
+		const typed = await run(["type", "Card", "4242", true]);
+		expect(typed.text).toContain("value set as given");
+		expect((await run(["click", "Pay"])).text).toContain("Paid 4242");
+	});
+});
+
+describe("live: high-DPI screen", () => {
+	const run = useBrowser({ scale: 1.5 });
+
+	it("截图直接交给模型，图上量到的位置就是点击坐标", async () => {
+		await run(["open", `${origin}/spot`]);
+		const { images } = await run(["shot"]);
+		const [image] = images;
+		const png = Buffer.from(image?.data ?? "", "base64");
+		const size = await run([
+			"eval",
+			"[document.documentElement.clientWidth, innerHeight]",
+		]);
+		// 视口宽度可能带小数，取整差一像素。
+		const [width, height] = JSON.parse(size.text) as [number, number];
+		expect(Math.abs(png.readUInt32BE(16) - width)).toBeLessThanOrEqual(1);
+		expect(Math.abs(png.readUInt32BE(20) - height)).toBeLessThanOrEqual(1);
+
+		// 让页面自己在图上找红块，相当于模型看图取坐标。
+		const spot = await run([
+			"eval",
+			`(async () => {
+	const image = new Image();
+	image.src = "data:image/png;base64,${image?.data}";
+	await image.decode();
+	const canvas = new OffscreenCanvas(image.width, image.height);
+	const context = canvas.getContext("2d");
+	context.drawImage(image, 0, 0);
+	const { data } = context.getImageData(0, 0, image.width, image.height);
+	for (let i = 0; i < data.length; i += 4)
+		if (data[i] > 200 && data[i + 1] < 50) {
+			const at = i / 4;
+			return (at % image.width) + 5 + "," + (Math.floor(at / image.width) + 5);
+		}
+})()`,
+		]);
+		await run(["click", `xy:${spot.text}`]);
+		expect((await run(["eval", "document.title"])).text).toBe("hit");
+	});
+});

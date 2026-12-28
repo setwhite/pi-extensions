@@ -3,13 +3,7 @@ import { errorText, ToolError } from "./errors.ts";
 import { armInterrupt } from "./interrupt.ts";
 import { closePaneOf, ensurePane, promptWhenReady } from "./pane.ts";
 import { isActive, type RunStatus } from "./rules.ts";
-import {
-	persist,
-	type RunState,
-	slottedCount,
-	targetOf,
-	transition,
-} from "./state.ts";
+import { persist, type RunState, targetOf, transition } from "./state.ts";
 import { watch } from "./watch.ts";
 
 export interface SteerResult {
@@ -58,13 +52,7 @@ export async function steer(
 		await persist(state, record);
 		return { id, status: "interrupting" };
 	}
-	if (slottedCount(state.runs.values()) >= state.maxConcurrent) {
-		throw new ToolError(
-			"max_concurrent",
-			`${state.maxConcurrent} runs are already active; stop one first`,
-		);
-	}
-	// 上次结算收尾后，槽位检查和占用之间不能 await。
+	// 上次结算收尾后立即占用，之前不能再 await。
 	transition(record, "starting");
 	record.generation += 1;
 	const generation = record.generation;

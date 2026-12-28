@@ -35,7 +35,9 @@ export interface OutboxStore {
 export const OUTBOX_MAX_ENTRIES = 64;
 
 export function keyOf(sessionId: string, envelope: Envelope, at = 0): string {
-	const base = `${sessionId}#${envelope.runKey ?? envelope.id}#${envelope.seq ?? 0}#${envelope.status}`;
+	const attempt =
+		envelope.attempt === undefined ? "" : `#try@${envelope.attempt}`;
+	const base = `${sessionId}#${envelope.runKey ?? envelope.id}#${envelope.seq ?? 0}#${envelope.status}${attempt}`;
 	// 卡死提醒不推进 seq：同一个静默窗口的重复入队要去重，两个窗口却必须各投一次。
 	return envelope.notice === "stalled" ? `${base}#stall@${at}` : base;
 }

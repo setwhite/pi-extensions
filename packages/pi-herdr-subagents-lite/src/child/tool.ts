@@ -43,6 +43,13 @@ export interface RequestInputDeps {
 	guidance?: GuidanceFace;
 }
 
+// 并行的两次提问共用一次加载：pi 的加载器对并发 import() 会交出还没就绪的模块。
+let protocol: Promise<typeof import("../protocol/index.ts")> | undefined;
+const loadProtocol = () => {
+	protocol ??= import("../protocol/index.ts");
+	return protocol;
+};
+
 const DEFAULT_DESCRIPTION =
 	"Send questions to the parent agent. Answers arrive as messages.";
 
@@ -62,7 +69,7 @@ export function createRequestInputTool({ runDir, guidance }: RequestInputDeps) {
 		),
 		parameters: inputParameters,
 		async execute(_toolCallId: string, params: RequestInputParameters) {
-			const { writeChildResult } = await import("../protocol/index.ts");
+			const { writeChildResult } = await loadProtocol();
 			const seq = await writeChildResult(runDir, {
 				state: "needs_input",
 				questions: params.questions,

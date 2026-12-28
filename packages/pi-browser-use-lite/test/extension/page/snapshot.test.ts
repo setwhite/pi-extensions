@@ -1,8 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 import { afterEach, expect, it, vi } from "vitest";
+import { buildConfig } from "../../../src/config/validate.ts";
+import type { Snapshot } from "../../../src/format/index.ts";
+import { render } from "../../../src/tools/browser/page.ts";
 import { nth } from "../../helpers/nth.ts";
-import { harness, textOf } from "../../tools/exec/harness.ts";
 import {
 	extensionUrl,
 	stubChrome,
@@ -85,12 +87,20 @@ it("300 个控件和长标题下，query 单一命中不超过 300 字，无命�
 	}).page;
 	stubChrome({ executeScript: runInPage });
 	const module = await loadSnapshot();
-	const { run } = harness({
-		reply: (_, params) => module.snapshotPage({ ...params, tabId: 316 }),
-	});
-	const hit = textOf(await run("chrome_see", { query: "Checkout" }));
-	const miss = textOf(await run("chrome_see", { query: "Refund" }));
-	expect(hit).toMatch(/\w+e300 button "Checkout"/);
+	const { output } = buildConfig({}, "/tmp", []);
+	const read = async (query: string) =>
+		render(
+			(await module.snapshotPage({
+				tabId: 316,
+				query,
+				maxElements: 80,
+				textChars: 4000,
+			})) as unknown as Snapshot,
+			output,
+		);
+	const hit = await read("Checkout");
+	const miss = await read("Refund");
+	expect(hit).toMatch(/@\w+e300 button Checkout/);
 	expect(hit).toContain("Checkout");
 	expect(hit.length).toBeLessThanOrEqual(300);
 	expect(miss).toContain('no element matched query "Refund"');

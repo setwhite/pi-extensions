@@ -13,6 +13,29 @@ export interface NewRunInput {
 	skills?: string[];
 	model?: string;
 	thinking?: string;
+	slots?: number;
+}
+
+const AGENT_NAME_MAX = 32;
+const NAME_TOKEN = 4;
+
+/**
+ * herdr 的 agent 名在整个 server 内唯一，而 id 只在父会话内唯一。
+ * 取 runKey 随机串的前几位做后缀，两个父会话或不同层级可以同时用同一个 id。
+ */
+export function agentNameOf(record: { id: string; runKey: string }): string {
+	const token = (record.runKey.split("-")[1] ?? "").slice(0, NAME_TOKEN);
+	const base = record.id.slice(0, AGENT_NAME_MAX - NAME_TOKEN - 1);
+	return `${base}-${token}`;
+}
+
+/** 已停止且不再持有 pane 或工作树：id 可以让给新任务。 */
+export function reusable(record: RunRecord): boolean {
+	return (
+		record.status === "cancelled" &&
+		record.paneId === undefined &&
+		record.worktree === undefined
+	);
 }
 
 /**
@@ -36,6 +59,7 @@ export function buildRecord(state: RunState, input: NewRunInput): RunRecord {
 		...(input.skills === undefined ? {} : { skills: input.skills }),
 		...(input.model === undefined ? {} : { model: input.model }),
 		...(input.thinking === undefined ? {} : { thinking: input.thinking }),
+		...(input.slots === undefined ? {} : { slots: input.slots }),
 	});
 	return {
 		id: input.id,

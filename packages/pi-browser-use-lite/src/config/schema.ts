@@ -6,6 +6,7 @@
 export const CONFIG_SUBPATH = "pi-browser-use-lite";
 export const CONFIG_FILE_NAME = "config.json";
 
+/** 能力组。名字沿用旧版工具名，已有配置不用改。 */
 export const TOOL_IDS = [
 	"chrome_act",
 	"chrome_see",
@@ -17,28 +18,6 @@ export type ToolId = (typeof TOOL_IDS)[number];
 
 export const SCREENSHOT_FORMATS = ["png", "jpeg"] as const;
 export type ScreenshotFormat = (typeof SCREENSHOT_FORMATS)[number];
-
-export const GUIDANCE_KEYS = [
-	"description",
-	"promptSnippet",
-	"promptGuidelines",
-] as const;
-
-/** 工具名：小写字母开头，只含小写字母、数字与下划线，最长 32 字符。 */
-export const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
-
-/** 宿主内置工具名，扩展工具不得占用。 */
-export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([
-	"bash",
-	"edit",
-	"find",
-	"grep",
-	"ls",
-	"powershell",
-	"read",
-	"write",
-	"tool_search",
-]);
 
 /** 数值字段的 clamp 区间；越界取边界值而非报错。 */
 export const RANGES = {
@@ -53,15 +32,8 @@ export const RANGES = {
 	keepNewest: [1, 1_000],
 } as const satisfies Record<string, readonly [number, number]>;
 
-export interface GuidanceFields {
-	description?: string;
-	promptSnippet?: string;
-	promptGuidelines?: string[];
-}
-
 export interface ToolSettings {
 	enabled: boolean;
-	name: string;
 }
 
 /** 已完成校验与 clamp 的最终配置。 */
@@ -81,17 +53,13 @@ export interface ResolvedConfig {
 	};
 	screenshot: { dir: string; format: ScreenshotFormat; keepNewest: number };
 	tools: Record<ToolId, ToolSettings>;
-	guidance: Partial<Record<ToolId, GuidanceFields>>;
 }
 
 /**
  * 配置里 13 个标量字段中，12 个的默认值在这里。
- * `screenshot.dir` 跟着 agent 目录走，由 buildConfig 补。工具记录与文案覆盖不在其中。
+ * `screenshot.dir` 跟着 agent 目录走，由 buildConfig 补。能力开关不在其中。
  */
-export const DEFAULTS: Omit<
-	ResolvedConfig,
-	"tools" | "guidance" | "screenshot"
-> & {
+export const DEFAULTS: Omit<ResolvedConfig, "tools" | "screenshot"> & {
 	screenshot: Omit<ResolvedConfig["screenshot"], "dir">;
 } = {
 	bridge: { port: 17_318 },

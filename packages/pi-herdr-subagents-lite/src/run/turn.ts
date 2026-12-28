@@ -2,35 +2,25 @@ import { readChildResult } from "../protocol/index.ts";
 import { errorText, paneGone } from "./errors.ts";
 import { submitPending } from "./interrupt.ts";
 import { reopenAndSubmit } from "./reopen.ts";
-import { isActive } from "./rules.ts";
+import { isActive, stalledMs } from "./rules.ts";
 import { blockedRun, failRun, settleRun, stallRun } from "./settle.ts";
 import type { RunRecord, RunState } from "./state.ts";
 import type { Outcome } from "./watch.ts";
 
 const EMPTY_RESULT_RETRY_MS = 300;
+/** 子代理在等它自己的子代理：herdr 一直报 idle，长等会立即返回，只能隔一拍再看。 */
+const WAITING_POLL_MS = 1_000;
 
 /** 读盘期间状态可能被 steer / stop 改掉，TS 收窄不可信，统一走函数看。 */
 function interrupted(record: RunRecord): boolean {
 	return record.status === "interrupting";
 }
 
-/** 跨轮进度：空结果宽限的起点、静默窗口的起点与已发出的提醒次数。 */
+/** 空结果宽限的起点、静默窗口的起点与已发出的提醒次数。 */
 export interface Progress {
 	emptySince?: number;
 	silentSince?: number;
 	stallWarnings?: number;
-}
-
-/**
- * 第 warnings 次静默提醒的累计时长。libuv 定时器可能提前约 1ms 触发，
- * 墙钟差值会少算一格，所以下界钳到 warnings 个窗口。
- */
-export function stalledMs(
-	warnMs: number,
-	warnings: number,
-	elapsed: number,
-): number {
-	return Math.max(warnings * warnMs, warnMs + Math.max(0, elapsed));
 }
 
 /** 一轮 wait 结束后的处置；返回 undefined 表示 watcher 收工。 */
@@ -76,7 +66,10 @@ export async function step(
 		}
 		// 只有明确消失的 pane 才清掉句柄，steer 续跑时会新建 pane；
 		// 断连等不确定错误保留原 pane，避免误开重复会话。
-		if (paneGone(outcome.error)) record.paneId = undefined;
+		if (paneGone(outcome.error)) {
+			record.paneId = undefined;
+			await state.onPaneClosed?.(record);
+		}
 		await failRun(
 			state,
 			record,
@@ -107,6 +100,11 @@ export async function step(
 			record.seq = result.seq;
 		}
 		await submitPending(state, record);
+		return {};
+	}
+	if (result?.state === "waiting") {
+		record.seq = Math.max(record.seq, result.seq);
+		await state.delay(WAITING_POLL_MS);
 		return {};
 	}
 	if (result === undefined || result.seq <= record.seq) {

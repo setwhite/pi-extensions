@@ -16,7 +16,7 @@ export const edges = {
 export const singleImport = [
 	{
 		specifier: /^@earendil-works\/pi-coding-agent$/,
-		only: ["src/index.ts", "src/extension/", "src/tools/result.ts"],
+		only: ["src/index.ts", "src/extension/"],
 		typeOnlyIn: ["src/index.ts"],
 	},
 	{ specifier: /^node:(http|net)$/, only: ["src/bridge/"] },

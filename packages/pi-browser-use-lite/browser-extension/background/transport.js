@@ -144,7 +144,7 @@ export function startTransport({
 				ok: false,
 				error: {
 					class: "timeout",
-					message: `${command.action} did not finish within ${limit}ms; the debugger was detached, so the page may be half changed`,
+					message: `${command.action} did not finish within ${limit}ms; the page may be half changed, or a dialog the user must close is open in it`,
 				},
 			};
 		}

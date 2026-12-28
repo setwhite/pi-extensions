@@ -1,39 +1,31 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-	RunService,
-	StopOptions,
-	StopResult,
-} from "../../src/run/index.ts";
+import type { Fleet, Stopped } from "../../src/fleet/index.ts";
+import type { StopOptions } from "../../src/run/index.ts";
 import { ToolError } from "../../src/run/index.ts";
 import { createSubagentTool } from "../../src/tool/index.ts";
 import { testConfig } from "../support/config.ts";
 
-function stubService(overrides: Partial<RunService> = {}) {
-	const base: RunService = {
-		spawn: async () => ({
-			id: "alpha",
-			runKey: "1700000000000-00000000-alpha",
-			status: "running",
-			paneId: "w1:p1",
-			sessionFile: "/runs/1700000000000-00000000-alpha/session.jsonl",
-			runDir: "/runs/1700000000000-00000000-alpha",
-		}),
+function stubService(overrides: Partial<Fleet> = {}) {
+	const base: Fleet = {
+		spawn: async () => ({ id: "alpha", status: "running" }),
 		steer: async (id) => ({ id, status: "running" }),
 		stop: async (id) => ({
 			id,
 			status: "cancelled",
 			worktreeCleanup: "not_applicable",
 		}),
-		inspect: () => [],
-		onBatch: () => undefined,
-		shutdown: () => undefined,
-		closeChildren: async () => ({ failed: [] }),
+		inspect: async () => [],
+		rows: () => [],
+		busy: () => false,
+		owns: () => true,
+		shutdown: async () => undefined,
+		close: async () => ({ failed: [] }),
 	};
 	const service = { ...base, ...overrides };
 	return () => service;
 }
 
-const tool = (service: () => RunService, inHerdr = true) =>
+const tool = (service: () => Fleet, inHerdr = true) =>
 	createSubagentTool({ config: testConfig(), service, inHerdr }) as unknown as {
 		execute(
 			id: string,
@@ -117,7 +109,7 @@ describe("subagent tool", () => {
 			status: "running" as const,
 		}));
 		const stopped = vi.fn(
-			async (id: string, _options?: StopOptions): Promise<StopResult> => ({
+			async (id: string, _options?: StopOptions): Promise<Stopped> => ({
 				id,
 				status: "cancelled",
 				worktreeCleanup: "not_applicable",
@@ -129,6 +121,7 @@ describe("subagent tool", () => {
 			action: "steer",
 			id: "alpha",
 			message: "left",
+			after: ["beta"],
 		});
 		const stoppedResult = await tool(service).execute("call", {
 			action: "stop",
@@ -136,7 +129,7 @@ describe("subagent tool", () => {
 			removeWorktree: true,
 		});
 
-		expect(steer).toHaveBeenCalledWith("alpha", "left");
+		expect(steer).toHaveBeenCalledWith("alpha", "left", ["beta"]);
 		expect(stopped).toHaveBeenCalledWith("alpha", {
 			removeWorktree: true,
 		});
@@ -160,7 +153,7 @@ describe("subagent tool", () => {
 	});
 
 	it("passes the inspect id through", async () => {
-		const inspect = vi.fn(() => []);
+		const inspect = vi.fn(async () => []);
 		await tool(stubService({ inspect })).execute("call", {
 			action: "inspect",
 			id: "alpha",
@@ -169,37 +162,16 @@ describe("subagent tool", () => {
 		expect(inspect).toHaveBeenCalledWith("alpha");
 	});
 
-	it("drops internal handles from every action", async () => {
-		const service = stubService({
-			inspect: () => [
-				{
-					id: "alpha",
-					runKey: "1700000000000-00000000-alpha",
-					status: "running",
-					cwd: "/repo",
-					paneId: "w1:p1",
-					sessionFile: "/runs/1700000000000-00000000-alpha/session.jsonl",
-					runDir: "/runs/1700000000000-00000000-alpha",
-				},
-			],
+	it("gives scripts an object, and only when the call succeeded", async () => {
+		const run = (params: unknown, service = stubService()) =>
+			tool(service).execute("call", params) as Promise<{
+				structuredContent?: unknown;
+			}>;
+		expect((await run({ action: "inspect" })).structuredContent).toEqual({
+			runs: [],
 		});
-
-		const spawned = await tool(service).execute("call", {
-			action: "spawn",
-			id: "alpha",
-			objective: "go",
-		});
-		const viewed = await tool(service).execute("call", {
-			action: "inspect",
-			id: "alpha",
-		});
-
-		expect(spawned.content[0]?.text ?? "").not.toContain("paneId");
-		expect(spawned.content[0]?.text ?? "").not.toContain("sessionFile");
-		// runKey 只进内存记录，模型面看不到。
-		expect(spawned.content[0]?.text ?? "").not.toContain("runKey");
-		expect(viewed.content[0]?.text ?? "").toBe(
-			JSON.stringify([{ id: "alpha", status: "running", cwd: "/repo" }]),
+		expect(await run({ action: "spawn", id: "a" })).not.toHaveProperty(
+			"structuredContent",
 		);
 	});
 

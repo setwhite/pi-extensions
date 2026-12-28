@@ -1,11 +1,11 @@
 import { ensureDir, sessionDirOf } from "../protocol/index.ts";
-import { errorText, startError, ToolError } from "./errors.ts";
+import { assertNewId, errorText, ToolError } from "./errors.ts";
 import { prepareWorktree, rollback } from "./launch.ts";
 import { promptWhenReady } from "./pane.ts";
-import { buildRecord } from "./record.ts";
-import { checkStart, type RunStatus } from "./rules.ts";
+import { agentNameOf, buildRecord, reusable } from "./record.ts";
+import type { RunStatus } from "./rules.ts";
 import { startAgentWhenReady } from "./start.ts";
-import { persist, type RunState, slottedCount, transition } from "./state.ts";
+import { persist, type RunState, transition } from "./state.ts";
 import { promptText, resolveCwd } from "./task.ts";
 import { watch } from "./watch.ts";
 
@@ -13,6 +13,10 @@ export interface SpawnInput {
 	id: string;
 	objective: string;
 	context?: string;
+	/** 上游子代理的结果，已渲染成 Markdown 段落。 */
+	results?: string;
+	/** 分给它自己派子代理的名额；0 或省略表示不能派。 */
+	slots?: number;
 	cwd?: string;
 	worktree?: boolean;
 	tools?: string[];
@@ -39,15 +43,8 @@ export async function spawn(
 	input: SpawnInput,
 ): Promise<Spawned> {
 	if (state.stopped) throw new ToolError("cancelled", "session has ended");
-	const verdict = checkStart({
-		id: input.id,
-		existingIds: [...state.runs.keys()],
-		slottedCount: slottedCount(state.runs.values()),
-		maxConcurrent: state.maxConcurrent,
-	});
-	if (verdict !== "ok") {
-		throw startError(verdict, input.id, state.maxConcurrent);
-	}
+	const previous = state.runs.get(input.id);
+	assertNewId(input.id, previous !== undefined && !reusable(previous));
 
 	const record = buildRecord(state, {
 		id: input.id,
@@ -56,6 +53,7 @@ export async function spawn(
 		skills: input.skills,
 		model: input.model,
 		thinking: input.thinking,
+		slots: input.slots,
 	});
 	state.runs.set(record.id, record);
 	let prompted = false;
@@ -80,6 +78,8 @@ export async function spawn(
 				workspaceId: state.workspaceId,
 			});
 		}
+		// 先记下 pane：进程这时被杀掉，也有人知道要回收哪一个。
+		await persist(state, record);
 		if (stopped()) {
 			throw new SpawnStopped();
 		}
@@ -89,7 +89,12 @@ export async function spawn(
 		}
 		await startAgentWhenReady(
 			state,
-			{ name: record.id, paneId, args: record.args, kind: record.kind },
+			{
+				name: agentNameOf(record),
+				paneId,
+				args: record.args,
+				kind: record.kind,
+			},
 			stopped,
 		);
 		if (stopped()) {
@@ -98,7 +103,7 @@ export async function spawn(
 		unconfirmed = await promptWhenReady(
 			state,
 			paneId,
-			promptText(input.objective, input.context),
+			promptText(input.objective, input.context, input.results),
 			stopped,
 		);
 		prompted = true;

@@ -11,12 +11,15 @@ export interface SpawnParameters {
 	skills?: string[];
 	model?: string;
 	thinking?: string;
+	after?: string[];
+	subagents?: number;
 }
 
 export interface SteerParameters {
 	action: "steer";
 	id: string;
 	message: string;
+	after?: string[];
 }
 
 export interface InspectParameters {
@@ -64,10 +67,25 @@ export const parameters = Type.Unsafe<SubagentParameters>({
 			description:
 				"Pass only relevant background. Prefer file paths over pasted content.",
 		},
-		cwd: nonEmptyString,
+		after: {
+			type: "array",
+			items: ID,
+			description:
+				"For spawn or steer: ids of existing subagents to wait for. Starts when they are done and receives their results directly.",
+		},
+		cwd: {
+			...nonEmptyString,
+			description: "Use @id to work in that subagent's directory or worktree.",
+		},
 		worktree: {
 			type: "boolean",
 			description: "Create a separate Git worktree. Omit to run in cwd.",
+		},
+		subagents: {
+			type: "integer",
+			minimum: 1,
+			description:
+				"Let it run up to this many subagents of its own. Omit unless its task must be split further.",
 		},
 		tools: {
 			...strings,

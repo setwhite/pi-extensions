@@ -47,7 +47,7 @@ See [repository conventions](docs/ARCHITECTURE.md) for module boundaries and doc
 
 - Sign in to Pi and select a default model. Override it with `PI_E2E_MODEL=provider/model`. Missing credentials fail the suite.
 - Web search also needs a configured search provider and internet access. Herdr needs `herdr` and `pi` installed. The selected provider must be in Pi's `auth.json`.
-- Example: `pnpm -C packages/pi-todo-lite test:e2e`. Browser runs separately. See [Vivaldi manual tests](packages/pi-browser-use-lite/README.md#manual-tests).
+- Example: `pnpm -C packages/pi-todo-lite test:e2e`. Browser runs separately. See [Manual browser tests](packages/pi-browser-use-lite/README.md#manual-tests).
 - `pnpm -C packages/pi-web-search-lite test:integration` checks the network and providers directly, without a model. Providers without keys are skipped.
 
 ## Release

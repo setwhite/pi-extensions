@@ -1,5 +1,4 @@
 import type { ChildResult, Envelope, ErrorKind } from "../protocol/index.ts";
-import { enqueue } from "./batch.ts";
 import { errorText } from "./errors.ts";
 import { closePaneOf } from "./pane.ts";
 import {
@@ -35,7 +34,7 @@ async function publish(
 		await closePaneOf(state, record);
 	}
 	if (!(await persist(state, record))) return;
-	if (state.onBatch) enqueue(state, envelope);
+	if (!state.stopped) state.onSettled?.(envelope);
 }
 
 export async function settleRun(
@@ -76,7 +75,7 @@ export async function stallRun(
 		await state.stageSettlement(envelope).catch((error: unknown) => {
 			state.onProblem(`${record.id}: ${errorText(error)}`);
 		});
-	} else enqueue(state, envelope);
+	} else state.onSettled?.(envelope);
 }
 
 /** 子 pane 卡在审批或提问界面：不盲发按键，直接上报，等人去那个 pane 处理。 */

@@ -2,52 +2,14 @@ import { open, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunMeta } from "pi-herdr-subagents-lite/protocol";
 import { readRunMeta, writeRunMeta } from "pi-herdr-subagents-lite/protocol";
-import type { RunRecord, RunStatus } from "pi-herdr-subagents-lite/run";
+import {
+	metaOf,
+	type RunRecord,
+	type RunStatus,
+	recordOf,
+} from "pi-herdr-subagents-lite/run";
 
-/** run.json → 内存记录：等待相关字段只属于本进程，从盘上读不到。 */
-export function recordOf(meta: RunMeta): RunRecord {
-	return {
-		id: meta.id,
-		runKey: meta.runKey,
-		status: meta.status,
-		paneId: meta.paneId,
-		sessionFile: meta.sessionFile,
-		runDir: meta.runDir,
-		cwd: meta.cwd,
-		args: meta.args,
-		env: meta.env,
-		kind: meta.kind,
-		worktree: meta.worktree,
-		worktreeCleanup: meta.worktreeCleanup,
-		seq: meta.seq,
-		pendingSteer: undefined,
-		interruptDeadline: undefined,
-		wake: undefined,
-		generation: meta.generation,
-	};
-}
-
-/** 内存记录 → run.json：updatedAt 由调用方的时钟决定。 */
-export function metaOf(record: RunRecord, updatedAt: number): RunMeta {
-	return {
-		version: 1,
-		id: record.id,
-		runKey: record.runKey,
-		status: record.status,
-		paneId: record.paneId,
-		sessionFile: record.sessionFile,
-		runDir: record.runDir,
-		cwd: record.cwd,
-		args: record.args,
-		env: record.env,
-		kind: record.kind,
-		worktree: record.worktree,
-		worktreeCleanup: record.worktreeCleanup,
-		seq: record.seq,
-		generation: record.generation,
-		updatedAt,
-	};
-}
+export { metaOf, recordOf };
 
 const LOCK_RETRY_MS = 5;
 const LOCK_TIMEOUT_MS = 2_000;

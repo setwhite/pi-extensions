@@ -40,9 +40,14 @@ browser({ steps: [
 | Replace, submit, wait for the result | `["type","Search","pi","Enter",true]`, `["wait","Results",5000]` |
 | Click and follow a new tab | `["click","View report"]`, `["tabs"]` |
 | Click, then check requests and errors | `["click","Sync"]`, `["network","api",true]`, `["console"]` |
+| Pick from a dropdown, native or custom | `["type","City","Tokyo"]` |
+| Answer a confirm or prompt | `["click","Delete"]`, `["dialog",true]` |
+| Look at the page | `["shot"]` |
 
 - Blank lines separate text blocks. Filtering by ID can include context from the same short record. If the page has no clear grouping, don't assume the next line belongs to that ID.
-- Target a control by exact label, `@ref` or `css:selector`. Ambiguous labels return candidates.
+- Target a control by exact label, `@ref` or `css:selector`. Ambiguous labels return candidates. `"Edit | SO-9"` names a control together with its row.
+- Cross-origin iframes are read and operated like the rest of the page.
+- Alerts are accepted and quoted in the result. A finished download returns its file path. A screenshot goes straight to models that accept images.
 - Invalid arguments run no steps and show the correct form. A runtime failure stops the batch without undoing completed actions.
 - If an input loses its reply, its immediate check fails, or the batch drops the check from its output, run `["read"]` or another check in a separate call before further input. A completed click does not prove the submission succeeded.
 
@@ -81,7 +86,7 @@ An unknown key or a wrong type fails at startup and names every bad field. Numbe
   },
   // Capability groups. Each switch defaults to true:
   //   chrome_tab: open tabs use close
-  //   chrome_act: go click hover drag type key scroll upload wait eval
+  //   chrome_act: go click hover drag type key scroll upload dialog wait eval
   //   chrome_see: read text changes inspect console network request
   //   chrome_vision: shot
   //   chrome_cdp: cdp
@@ -95,7 +100,7 @@ An unknown key or a wrong type fails at startup and names every bad field. Numbe
 }
 ```
 
-Since 0.13, `tools.*.enabled` controls capability groups as listed in the example. `tools.<id>.name` and `guidance` are still validated, but only the legacy entry uses them. Old `chrome_*` calls, tool renaming and `guidance` require loading `src/extension/legacy.ts` **instead of** the default entry.
+`tools.*.enabled` controls capability groups as listed in the example. Earlier versions also accepted `tools.<id>.name` and `guidance` for the five `chrome_*` tools. Those tools are gone, so remove both fields.
 
 ## Docs
 
@@ -112,11 +117,11 @@ Test commands and prerequisites are maintained in the [repository README](../../
 
 ### Manual tests
 
-Manual tests currently require a running Vivaldi on Windows. Reload the companion from this checkout. Keep one browser polling, leave a Pi session open and verify versions with `/chrome status`. Leave temporary windows alone. Test commands refuse to act on pages in Edge, unknown browsers or a different worker mid-run.
+These tests start a throwaway headless Edge or Chromium with its own profile, bridge port and copy of the companion. Your own browser is not touched. Set `PI_E2E_BROWSER` to an executable if none is found. Regular Chrome no longer loads extensions from the command line.
 
-- `pnpm test:smoke` and `pnpm exec node test/browser/compare.mjs` exercise local pages without a model.
+- `pnpm test:smoke` exercises local pages without a model.
 - `pnpm test:e2e` uses a [live model](../../README.md#live-tests) on [local replicas](test/e2e/site.ts), checking answers and actual operations. Select tasks with e.g. `pnpm test:e2e mail order`.
-- `pnpm test:e2e --public` visits [public sites](test/e2e/public.ts) sequentially by default. Use `--public bili` for Bilibili alone. Answers need page evidence and independent reference data. No logins, downloads or bypassing challenges. Use a separate signed-out Vivaldi profile: page content goes to the model provider.
+- `pnpm test:e2e --public` visits [public sites](test/e2e/public.ts) sequentially by default. Use `--public bili` for Bilibili alone. Answers need page evidence and independent reference data. No logins, downloads or bypassing challenges. Page content goes to the model provider.
 - Model runs consume quota. Each allows 180 seconds of model/tool work, 19 model responses and 18 calls. Set concurrency with `--jobs` and rounds with `--repeat`. Redact prompts, answers, tool traces and usage in the repository's `.tmp/browser-e2e-*/` before sharing.
 
 ## Credits

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { extensionUrl } from "../extension/input/chrome-stub.ts";
 import {
 	stubTabsChrome,
@@ -435,9 +435,8 @@ it("质量: chrome_tab new 走 createTarget，新标签成为 target 并被清�
 	const stub = stubTabsChrome();
 	const { open } = liveBrowser(stub);
 
-	const created = await createTarget({ sessionKey: "s1", url: "https://new/" });
+	const created = await createTarget({ sessionKey: "s1" });
 
-	expect(created.url).toBe("https://new/");
 	expect(await targetFor({ sessionKey: "s1", action: "page.snapshot" })).toBe(
 		created.id,
 	);
@@ -450,38 +449,6 @@ it("质量: chrome_tab new 走 createTarget，新标签成为 target 并被清�
 
 	expect(closed).toStrictEqual([created.id]);
 	expect(open.has(created.id)).toBe(false);
-});
-
-it("tab.new 等加载超时不算失败：标记 loading，标签已记入台账并可清理", async () => {
-	vi.useFakeTimers();
-	try {
-		const stub = stubTabsChrome();
-		const { open } = liveBrowser(stub);
-
-		const creating = createTarget({
-			sessionKey: "s1",
-			url: "https://slow/",
-			timeoutMs: 100,
-		});
-		const assertion = expect(creating).resolves.toMatchObject({
-			url: "https://slow/",
-			loading: true,
-		});
-		await vi.advanceTimersByTimeAsync(0);
-		await vi.advanceTimersByTimeAsync(100);
-		await assertion;
-
-		const target = stub.store["target.tabId.s1"] as number;
-		expect(open.has(target)).toBe(true);
-		expect(stub.store["target.owned.s1"]).toStrictEqual([target]);
-		const { closed } = await cleanupAutomation({
-			sessionKey: "s1",
-			closeOwnTabs: true,
-		});
-		expect(closed).toStrictEqual([target]);
-	} finally {
-		vi.useRealTimers();
-	}
 });
 
 it("质量: 缺 sessionKey 或 action 时抛明确错误", async () => {

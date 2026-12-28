@@ -88,7 +88,7 @@ describe("spawn", () => {
 		});
 
 		const args = fake.agents[0]?.args ?? [];
-		expect(args[args.indexOf("--tools") + 1]).toBe("read,bash");
+		expect(args[args.indexOf("--tools") + 1]).toBe("read,bash,request_input");
 		expect(args[args.indexOf("--model") + 1]).toBe("opencode-go/kimi");
 		expect(args[args.indexOf("--thinking") + 1]).toBe("high");
 		service.shutdown();
@@ -159,16 +159,6 @@ describe("spawn", () => {
 		await expect(
 			service.spawn({ id: "Alpha", objective: "x" }),
 		).rejects.toMatchObject({ code: "invalid_id" });
-		service.shutdown();
-	});
-
-	it("rejects a spawn once every slot is taken", async () => {
-		const { service } = setupRun({ maxConcurrent: 1 });
-		await service.spawn({ id: "alpha", objective: "x" });
-
-		await expect(
-			service.spawn({ id: "beta", objective: "y" }),
-		).rejects.toMatchObject({ code: "max_concurrent" });
 		service.shutdown();
 	});
 

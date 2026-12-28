@@ -34,7 +34,7 @@ function readConfig(value: unknown): ResolvedConfig {
 	);
 }
 
-it("AC2: 文件缺失时 13 个标量取默认值，工具全开且保留原名", () => {
+it("AC2: 文件缺失时 13 个标量取默认值，工具全开", () => {
 	let root = "";
 	const config = withAgentDir(undefined, (agentDir) => {
 		root = agentDir;
@@ -47,13 +47,12 @@ it("AC2: 文件缺失时 13 个标量取默认值，工具全开且保留原名"
 			dir: join(root, "pi-browser-use-lite", "screenshots"),
 		},
 		tools: {
-			chrome_act: { enabled: true, name: "chrome_act" },
-			chrome_see: { enabled: true, name: "chrome_see" },
-			chrome_tab: { enabled: true, name: "chrome_tab" },
-			chrome_vision: { enabled: true, name: "chrome_vision" },
-			chrome_cdp: { enabled: true, name: "chrome_cdp" },
+			chrome_act: { enabled: true },
+			chrome_see: { enabled: true },
+			chrome_tab: { enabled: true },
+			chrome_vision: { enabled: true },
+			chrome_cdp: { enabled: true },
 		},
-		guidance: {},
 	});
 	expect(config.bridge.port).toBe(17_318);
 	expect(config.screenshot.dir).toBe(
@@ -61,7 +60,7 @@ it("AC2: 文件缺失时 13 个标量取默认值，工具全开且保留原名"
 	);
 	expect(config.screenshot.format).toBe("png");
 	for (const id of TOOL_IDS) {
-		expect(config.tools[id]).toStrictEqual({ enabled: true, name: id });
+		expect(config.tools[id]).toStrictEqual({ enabled: true });
 	}
 });
 
@@ -140,14 +139,6 @@ it("非字符串的 screenshot.format 是类型错误，抛错并带字段路径
 	);
 });
 
-it("未启用的工具也参与同名检查", () => {
-	expect(() =>
-		readConfig({
-			tools: { chrome_cdp: { enabled: false, name: "chrome_act" } },
-		}),
-	).toThrowError("same name");
-});
-
 it("AC6: 5 个工具全关时抛错，消息含 tools", () => {
 	const tools = Object.fromEntries(
 		TOOL_IDS.map((id) => [id, { enabled: false }]),
@@ -155,36 +146,13 @@ it("AC6: 5 个工具全关时抛错，消息含 tools", () => {
 	expect(() => readConfig({ tools })).toThrowError("tools");
 });
 
-it("AC7: 名称不合规时抛错，消息含 tools.chrome_act.name", () => {
+it("旧版的工具改名和文案覆盖不再接受，报错指出字段", () => {
 	expect(() =>
-		readConfig({ tools: { chrome_act: { name: "Bash" } } }),
-	).toThrowError("tools.chrome_act.name");
-});
-
-it("AC8: 占用宿主内置名时抛错，消息含 reserved", () => {
-	expect(() =>
-		readConfig({ tools: { chrome_act: { name: "read" } } }),
-	).toThrowError("reserved");
-});
-
-it("AC9: 两个工具同名时抛错，消息含 same name", () => {
-	expect(() =>
-		readConfig({ tools: { chrome_act: { name: "chrome_see" } } }),
-	).toThrowError("same name");
-});
-
-it("AC10: guidance 未知字段抛错，消息含 guidance.chrome_act.desc", () => {
-	expect(() =>
-		readConfig({ guidance: { chrome_act: { desc: "x" } } }),
-	).toThrowError("guidance.chrome_act.desc");
-});
-
-it("AC11: guidance 显式清空自己的规则，其余工具保持内置", () => {
-	const config = readConfig({
-		guidance: { chrome_act: { promptGuidelines: [] } },
-	});
-	expect(config.guidance.chrome_act?.promptGuidelines).toStrictEqual([]);
-	expect(config.guidance.chrome_see).toBeUndefined();
+		readConfig({ tools: { chrome_act: { name: "act" } } }),
+	).toThrowError("tools.chrome_act.name: unknown key");
+	expect(() => readConfig({ guidance: {} })).toThrowError(
+		"guidance: unknown key",
+	);
 });
 
 it("AC12: 顶层 prompt 现在是未知键", () => {

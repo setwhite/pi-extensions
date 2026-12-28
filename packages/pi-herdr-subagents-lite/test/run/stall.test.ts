@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeChildResult } from "../../src/protocol/index.ts";
-import { stalledMs } from "../../src/run/turn.ts";
+import { stalledMs } from "../../src/run/rules.ts";
 import { cleanupRuns, setupRun } from "../support/run-env.ts";
 
 afterEach(async () => {

@@ -1,5 +1,5 @@
 import type { ResolvedConfig } from "../../src/config/index.ts";
-import { plan } from "../../src/tools/browser/steps.ts";
+import { isTravel, plan } from "../../src/tools/browser/steps.ts";
 import { allowedPage, type PublicTask } from "./public.ts";
 
 // Real lookups took 5 to 18 calls. Running out counts as a failure.
@@ -43,6 +43,7 @@ export function denial(
 			switch (step.op) {
 				case "open":
 				case "go":
+					if (step.op === "go" && isTravel(step.value)) break;
 					if (!step.value.startsWith(url)) return "Stay on the supplied site";
 					break;
 				// Reading by script is common in real sessions. Acting by script
@@ -57,17 +58,9 @@ export function denial(
 					const key = step.op === "type" ? step.key : step.value;
 					if (
 						key &&
-						![
-							"Enter",
-							"Tab",
-							"Backspace",
-							"Escape",
-							"Ctrl+A",
-							"ArrowUp",
-							"ArrowDown",
-							"End",
-							"PageDown",
-						].includes(key)
+						!/^(enter|tab|backspace|delete|escape|ctrl\+a|arrow(up|down)|end|pagedown)$/i.test(
+							key,
+						)
 					)
 						return "Unsupported test shortcut";
 					break;
@@ -84,6 +77,7 @@ export function denial(
 				case "hover":
 				case "scroll":
 				case "close":
+				case "dialog":
 					break;
 				default:
 					return `Unavailable in the local browser test: ${step.op}`;

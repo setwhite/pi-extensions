@@ -28,15 +28,33 @@ export async function screenshotPage({
 		throw new Error("bad_args: fullPage must be a boolean");
 	const metrics = await sendCommand(tabId, "Page.getLayoutMetrics", {});
 	const viewport = boxOf(metrics?.cssLayoutViewport, metrics?.layoutViewport);
-	// 视口截图不带 clip：CDP 的 clip 用页面坐标，(0,0) 是文档左上角，不是当前滚动位置。
 	if (!fullPage)
-		return { format, images: [await capture(tabId, format, undefined, false)] };
+		return {
+			format,
+			images: [await capture(tabId, format, viewClip(metrics), false)],
+		};
 	const page = boxOf(metrics?.cssContentSize, metrics?.contentSize);
 	const images = await withTimeout(
 		captureWhole(tabId, format, page, viewport),
 		FULL_PAGE_TIMEOUT_MS,
 	);
 	return { format, images };
+}
+
+/**
+ * 高分屏上按 CSS 像素出图，这样图上量到的位置就是点击坐标，图也小得多。
+ * 普通屏不带 clip。clip 用页面坐标，要从当前滚动位置起算。
+ */
+function viewClip({ cssVisualViewport: css, visualViewport: device } = {}) {
+	const ratio = device?.clientWidth / css?.clientWidth;
+	if (!Number.isFinite(ratio) || Math.abs(ratio - 1) < 0.01) return undefined;
+	return {
+		x: css.pageX,
+		y: css.pageY,
+		width: css.clientWidth,
+		height: css.clientHeight,
+		scale: 1 / ratio,
+	};
 }
 
 /** 整页一张，或按页高均分成几段。均分是为了不出现只剩几像素的末段。 */
@@ -78,7 +96,7 @@ async function capture(tabId, format, clip, beyondViewport) {
 		captureBeyondViewport: beyondViewport,
 		fromSurface: true,
 	};
-	if (clip !== undefined) params.clip = { ...clip, scale: 1 };
+	if (clip !== undefined) params.clip = { scale: 1, ...clip };
 	const response = await sendCommand(tabId, "Page.captureScreenshot", params);
 	if (!response?.data)
 		throw new Error("page_error: screenshot returned no data");

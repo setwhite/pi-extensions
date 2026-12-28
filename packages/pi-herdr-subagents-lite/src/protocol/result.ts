@@ -2,7 +2,14 @@ import { readFile } from "node:fs/promises";
 import { resultPath } from "./paths.ts";
 import type { RunStatus } from "./status.ts";
 
-export type ChildResultState = "turn_end" | "needs_input" | "error";
+/** waiting：本回合结束了，但它派出的子代理还没完，之后还会有新回合。 */
+export type ChildResultState = "turn_end" | "needs_input" | "error" | "waiting";
+const STATES: readonly unknown[] = [
+	"turn_end",
+	"needs_input",
+	"error",
+	"waiting",
+];
 
 /** 父代理据此决定怎么处理失败：限额不能盲目重试，中止要人看一眼。 */
 export type ErrorKind = "rate_limited" | "aborted" | "error";
@@ -41,6 +48,12 @@ export interface Envelope {
 	/** 软静音提醒：不改变 run 状态，也不代表完成。 */
 	notice?: "stalled";
 	silentMs?: number;
+	/** 本回合吃进去的上游结果。上游完成时没有单独通知，在这里补上指针。 */
+	inputs?: Array<{ id: string; output?: string }>;
+	/** 同一回合重试时区分投递身份：没跑起来的回合不推进 seq。 */
+	attempt?: number;
+	/** 还在等这个结果的子代理。它不完成，它们不会开始。 */
+	blocking?: string[];
 }
 
 export async function readChildResult(
@@ -59,9 +72,7 @@ export async function readChildResult(
 		typeof parsed.seq !== "number" ||
 		!Number.isSafeInteger(parsed.seq) ||
 		parsed.seq < 1 ||
-		(parsed.state !== "turn_end" &&
-			parsed.state !== "needs_input" &&
-			parsed.state !== "error") ||
+		!STATES.includes(parsed.state) ||
 		(parsed.text !== undefined && typeof parsed.text !== "string")
 	)
 		throw new Error("invalid result.json");

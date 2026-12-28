@@ -12,6 +12,8 @@ export interface ChildLaunchInput {
 	skills?: string[];
 	model?: string;
 	thinking?: string;
+	/** 大于 0 时子进程可以派自己的子代理，最多同时占这么多名额。 */
+	slots?: number;
 }
 
 export interface ChildCommand {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanupRuns, setupRun, writeResult } from "../support/run-env.ts";
+import { cleanupRuns, setupRun } from "../support/run-env.ts";
 
 afterEach(async () => {
 	await cleanupRuns();
@@ -166,45 +166,6 @@ describe("stop", () => {
 
 		await expect(service.closeChildren()).resolves.toEqual({ failed: [] });
 		expect(fake.closedPanes).toEqual(["w1:p1", "w1:p2"]);
-	});
-
-	it("does not deliver queued results while the session shuts down", async () => {
-		// 窗口要盖住「结算 -> shutdown」的耗时；等待要超过窗口才能证明定时器被取消。
-		const { service, fake, batches } = setupRun({ aggregateWindowMs: 1_000 });
-		const { runDir } = await service.spawn({ id: "alpha", objective: "x" });
-		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
-
-		await writeResult(runDir, { seq: 1, state: "turn_end", text: "done" });
-		fake.resolveWait("idle");
-		await vi.waitFor(() => expect(fake.closedPanes).toEqual(["w1:p1"]), {
-			interval: 10,
-		});
-		await new Promise((resolve) => setTimeout(resolve, 10));
-		expect(batches).toHaveLength(0);
-
-		service.shutdown();
-		await new Promise((resolve) => setTimeout(resolve, 1_100));
-
-		expect(batches).toHaveLength(0);
-	});
-
-	it("does not deliver queued results when closing children", async () => {
-		const { service, fake, batches } = setupRun({ aggregateWindowMs: 1_000 });
-		const { runDir } = await service.spawn({ id: "alpha", objective: "x" });
-		await vi.waitFor(() => expect(fake.pendingWaits()).toBe(1));
-
-		await writeResult(runDir, { seq: 1, state: "turn_end", text: "done" });
-		fake.resolveWait("idle");
-		await vi.waitFor(() => expect(fake.closedPanes).toEqual(["w1:p1"]), {
-			interval: 10,
-		});
-		await new Promise((resolve) => setTimeout(resolve, 10));
-		expect(batches).toHaveLength(0);
-
-		await service.closeChildren();
-		await new Promise((resolve) => setTimeout(resolve, 1_100));
-
-		expect(batches).toHaveLength(0);
 	});
 
 	it("reports unknown ids", async () => {

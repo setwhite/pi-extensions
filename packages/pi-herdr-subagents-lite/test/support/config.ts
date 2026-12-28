@@ -10,7 +10,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
 		aggregateWindowMs: 0,
 		interruptGraceMs: 50,
 		stallWarnMs: 0,
-		closeChildrenOn: ["quit", "reload"],
+		closeChildrenOn: ["quit"],
 		runRetentionMs: 0,
 		guidance: {},
 		...overrides,

@@ -5,7 +5,6 @@
 
 /** 动作名。命令里的 `action` 取值，唯一来源。 */
 export const ACTION_NAMES = [
-	"test.vivaldi",
 	"tab.version",
 	"tab.list",
 	"tab.new",
@@ -14,6 +13,8 @@ export const ACTION_NAMES = [
 	"window.candidates",
 	"window.attach",
 	"page.navigate",
+	"page.history",
+	"page.dialog",
 	"page.snapshot",
 	"page.inspect",
 	"page.evaluate",
@@ -22,7 +23,6 @@ export const ACTION_NAMES = [
 	"page.drag",
 	"page.upload",
 	"page.type",
-	"page.fill",
 	"page.key",
 	"page.scroll",
 	"page.waitFor",
@@ -96,7 +96,7 @@ export interface BridgeStatus {
 	extensionVersion?: string;
 }
 
-/** SPEC-0001 错误表的 12 个类别。命令与结果跨桥时只认这一份。 */
+/** 全部错误类别。命令与结果跨桥时只认这一份。 */
 export const ERROR_CLASSES = [
 	"locked",
 	"bridge_unreachable",
@@ -109,6 +109,7 @@ export const ERROR_CLASSES = [
 	"timeout",
 	"cdp_unavailable",
 	"page_error",
+	"dialog_open",
 	"aborted",
 ] as const;
 
@@ -121,20 +122,16 @@ export const ERROR_HINTS: Record<ErrorClass, string> = {
 	extension_missing: "load the unpacked extension, then run /chrome status",
 	extension_version:
 		"wait a second; if it keeps failing, the extension on disk is old",
-	no_target: "run chrome_act navigate or chrome_tab new first",
-	tab_not_found: "run chrome_tab list",
+	no_target: "open a page first",
+	tab_not_found: 'use ["tabs"]',
 	tab_ambiguous: "pass a longer match or a tab id",
 	bad_args: "",
 	timeout: "",
 	cdp_unavailable: "close DevTools or the other debugger on that tab",
 	page_error: "",
+	dialog_open:
+		'answer it with ["dialog",true], ["dialog",false], or ["dialog","text"] for a prompt',
 	aborted: "",
-};
-
-export const INPUT_HINTS = {
-	fill: "pass ref/selector/x+y with value",
-	type: "use text, key or both; optional ref/selector/x+y clicks first",
-	press: "pass key; optional ref/selector/x+y clicks first",
 };
 
 const ERROR_CLASS_SET: ReadonlySet<string> = new Set(ERROR_CLASSES);

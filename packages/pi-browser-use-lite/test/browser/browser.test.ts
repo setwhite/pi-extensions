@@ -787,6 +787,37 @@ test("a target that names a row offers the controls in that row", async () => {
 	}
 });
 
+test("a control named together with its row resolves in one call", async () => {
+	const edit = { role: "button", name: "Edit" };
+	const h = setup(
+		{
+			mode: "refs",
+			elements: [
+				{ ...edit, ref: "r1", context: "SO-9 Ann" },
+				{ ...edit, ref: "r2", context: "SO-10 Bob" },
+			],
+		},
+		{},
+	);
+	await h.run(["click", "Edit | SO-10"], ["tabs"]);
+	assert.equal(h.calls[1]?.args.ref, "r2");
+});
+
+test("travel verbs work on their own; unknown verbs list the known ones", async () => {
+	const h = setup(new BridgeError("page_error", "no history"));
+	await h.run(["back"]);
+	assert.equal(h.calls[0]?.action, "page.history");
+	const r = await h.run(["press", "Enter"]);
+	assert.match(r.content[0]?.text ?? "", /unknown verb "press".*\bkey\b/);
+});
+
+test("typing without a focused field is not reported as done", async () => {
+	const h = setup({ focused: false });
+	const r = await h.run(["type", "@a", "x", true]);
+	assert.match(r.content[0]?.text ?? "", /no text field had the focus/);
+	assert.ok(!r.content[0]?.text.includes("replacement sent"));
+});
+
 test("closing a dialog is not the result; wait for what follows", async () => {
 	const gone = { added: 0, updated: 0, removed: 3, lines: ["- r9 dialog"] };
 	const status = { ref: "s1", role: "status", name: "Archived 97" };

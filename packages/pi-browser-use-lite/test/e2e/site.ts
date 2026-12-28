@@ -5,7 +5,7 @@ import { listenFetchable } from "../helpers/listen.ts";
 import { article, forum, mail } from "./scenarios/reading.ts";
 import type { Scenario } from "./scenarios/shell.ts";
 import { column, comments } from "./scenarios/video.ts";
-import { debug, order } from "./scenarios/work.ts";
+import { debug, order, refund } from "./scenarios/work.ts";
 
 /** 任务来自真实会话里反复出现的需求。页面是本地仿真，不访问外网。 */
 const scenarios = {
@@ -16,6 +16,7 @@ const scenarios = {
 	article,
 	order,
 	debug,
+	refund,
 } satisfies Record<string, () => Scenario>;
 export type Task = keyof typeof scenarios;
 export const tasks = Object.keys(scenarios) as Task[];
@@ -65,7 +66,7 @@ export async function startSite(task: Task) {
 			visits++;
 			res.setHeader(
 				"content-security-policy",
-				"default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'",
+				"default-src 'none'; connect-src 'self'; frame-src http://localhost:*; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'",
 			);
 		}
 		res.statusCode = reply.status ?? 200;

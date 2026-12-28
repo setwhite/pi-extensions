@@ -3,6 +3,8 @@
  * 缓冲区在后台而不是页面里，所以同一标签再导航一次也不会丢。
  */
 
+import { watchDialogs } from "./dialog.js";
+import { watchFrames } from "./frames.js";
 import {
 	attach,
 	attachmentOf,
@@ -73,6 +75,9 @@ export async function startCapture(tabId) {
 		if (buffer.attachment !== attachment) {
 			await sendCommand(tabId, "Runtime.enable");
 			await sendCommand(tabId, "Network.enable");
+			await watchDialogs(tabId);
+			// 旧版浏览器没有子会话，读不到跨域 iframe，其余照常。
+			await watchFrames(tabId).catch(() => {});
 			buffer.attachment = attachment;
 		}
 	} catch (error) {

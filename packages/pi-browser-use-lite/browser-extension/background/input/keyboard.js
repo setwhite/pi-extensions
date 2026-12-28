@@ -135,6 +135,9 @@ export async function type({
 		throw new Error("bad_args: text must be a string");
 	if (hasTarget(target)) await click({ tabId, ...target });
 	else await assertVisible(tabId);
+	const focus = await focusedKind(tabId);
+	// 按键照发：画布类编辑器自己收。但要告诉调用方，别当成已经填好。
+	const lost = focus === "none" && { focused: false };
 	if (replace) {
 		await target.verify?.();
 		await selectAllAndDelete(tabId);
@@ -143,41 +146,14 @@ export async function type({
 	if (chars.length === 0) return { length: 0, mode: "none" };
 	// 点击落在字段中间，光标就在中间。不先移到末尾，追加会变成插进正文。
 	// 焦点在 iframe 编辑器或别处时不挪光标：按键照发，由页面决定收不收。
-	if (!replace && (await focusedKind(tabId)) !== "none")
+	if (!replace && (focus === "editable" || focus === "field"))
 		await moveCaretToEnd(tabId);
 	if (perCharacter !== true) {
 		await sendCommand(tabId, "Input.insertText", { text });
-		return { length: chars.length, mode: "insertText" };
+		return { length: chars.length, mode: "insertText", ...lost };
 	}
 	for (const char of chars) await typeChar(tabId, char);
-	return { length: chars.length, mode: "keys" };
-}
-
-/**
- * 逐字段填充：先点击字段聚焦，再整体替换内容。
- * @param {object} params
- * @param {number} params.tabId 标签 id
- * @param {Array<{ selector?: string, x?: number, y?: number, locate?: () => Promise<object>, value: string }>} params.fields 字段列表；带 ref 的字段用 `locate` 在点击前换成坐标
- * @returns {Promise<{ filled: string[] }>} 已填写的定位
- */
-export async function fill({ tabId, fields } = {}) {
-	if (!Array.isArray(fields) || fields.length === 0)
-		throw new Error("bad_args: fields must be a non-empty array");
-	for (const field of fields) {
-		if (typeof field?.locate !== "function") fieldTarget(field);
-		if (typeof field.value !== "string")
-			throw new Error("bad_args: every field needs a string value");
-	}
-	const filled = [];
-	for (const field of fields) {
-		const target =
-			typeof field.locate === "function"
-				? await field.locate()
-				: fieldTarget(field);
-		await type({ tabId, ...target, text: field.value, replace: true });
-		filled.push(field.selector ?? field.ref ?? `${target.x},${target.y}`);
-	}
-	return { filled };
+	return { length: chars.length, mode: "keys", ...lost };
 }
 
 /** 可选定位：出现任一目标字段就交给点击校验，不能悄悄当成无定位。 */
@@ -188,15 +164,6 @@ function hasTarget(target) {
 		Object.hasOwn(target, "x") ||
 		Object.hasOwn(target, "y")
 	);
-}
-
-/** 字段定位：坐标优先，其次 selector。ref 由 dispatch 的 `locate` 在点击前换成坐标。 */
-function fieldTarget(field) {
-	if (Number.isFinite(field?.x) && Number.isFinite(field?.y))
-		return { x: field.x, y: field.y };
-	if (typeof field?.selector === "string" && field.selector !== "")
-		return { selector: field.selector };
-	throw new Error("bad_args: every field needs a ref, selector or x+y");
 }
 
 /** 把光标移到末尾。编辑命令与平台无关，输入框与 contenteditable 都认。 */
@@ -291,13 +258,12 @@ async function dispatchChord(
 	}
 }
 
-/** 焦点元素的类别：可编辑正文、输入框，或都不是（比如焦点在 iframe 里）。 */
+/** 焦点元素的类别：可编辑正文、输入框、iframe（里面看不到），或都不是。 */
 async function focusedKind(tabId) {
-	const kind = await evaluate(
+	return await evaluate(
 		tabId,
-		'(() => { const el = document.activeElement; if (el === null) return "none"; if (el.isContentEditable === true) return "editable"; return el.tagName === "INPUT" || el.tagName === "TEXTAREA" ? "field" : "none"; })()',
+		'(() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; if (!el) return "none"; if (el.isContentEditable === true || el.ownerDocument.designMode === "on") return "editable"; if (el.tagName === "IFRAME" || el.tagName === "FRAME") return "frame"; return el.tagName === "INPUT" || el.tagName === "TEXTAREA" ? "field" : "none"; })()',
 	);
-	return kind === "editable" || kind === "field" ? kind : "none";
 }
 
 /** 键位表外的字符（中文、emoji）只带 text，靠 Chrome 插入。 */

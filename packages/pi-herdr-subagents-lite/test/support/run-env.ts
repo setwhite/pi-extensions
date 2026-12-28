@@ -8,7 +8,6 @@ import type { ChildLaunch } from "../../src/run/child.ts";
 import {
 	createRunService,
 	type Envelope,
-	type EnvelopeHandler,
 	type RunRecord,
 } from "../../src/run/index.ts";
 import { type FakeClient, fakeClient } from "./fake-client.ts";
@@ -35,9 +34,7 @@ export async function cleanupRuns(): Promise<void> {
 
 export interface RunOptions {
 	cwd?: string;
-	maxConcurrent?: number;
 	interruptGraceMs?: number;
-	aggregateWindowMs?: number;
 	/** 包一层客户端，用来观察 run 传下去的信号；底层调用仍走 fake。 */
 	wrapClient?: (client: HerdrClient) => HerdrClient;
 	excludeTools?: string[];
@@ -77,10 +74,8 @@ export function setupRun(options: RunOptions = {}): RunEnv {
 		child: options.child ?? createPiChild(),
 		runsDir,
 		sessionsDir,
-		maxConcurrent: options.maxConcurrent ?? 16,
 		excludeTools: options.excludeTools ?? ["ask"],
 		summaryMaxChars: 40,
-		aggregateWindowMs: options.aggregateWindowMs ?? 0,
 		interruptGraceMs: options.interruptGraceMs ?? 50,
 		stallWarnMs: options.stallWarnMs ?? 0,
 		workspaceId: options.workspaceId,
@@ -91,11 +86,8 @@ export function setupRun(options: RunOptions = {}): RunEnv {
 			persists.count += 1;
 		},
 		onProblem: (message) => problems.push(message),
+		onSettled: (envelope) => batches.push([envelope]),
 	});
-	const collect: EnvelopeHandler = (batch) => {
-		batches.push(batch);
-	};
-	service.onBatch(collect);
 	return { runsDir, sessionsDir, fake, service, batches, problems, persists };
 }
 
