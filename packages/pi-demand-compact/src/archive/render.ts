@@ -1,4 +1,7 @@
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type {
+	ContextEditEntry,
+	SessionEntry,
+} from "@earendil-works/pi-coding-agent";
 
 export type ArchivedEntry = {
 	readonly id: string;
@@ -51,12 +54,17 @@ function contentText(content: unknown, includeThinking: boolean): string {
 function renderEntry(
 	entry: SessionEntry,
 	includeThinking: boolean,
+	replacement?: ContextEditEntry["replacement"],
 ): ArchivedEntry | undefined {
+	if (replacement === null) return undefined;
 	if (entry.type === "message") {
-		const message = entry.message as unknown as Record<string, unknown>;
-		const role = typeof message.role === "string" ? message.role : "unknown";
-		const content = message.content;
-		let label = role;
+		const message = entry.message;
+		const role = message.role;
+		if (role === "system") return undefined;
+		const content =
+			replacement?.content ??
+			("content" in message ? message.content : undefined);
+		let label: string = role;
 		let body = "";
 		if (role === "toolResult") {
 			const callId =
@@ -66,7 +74,9 @@ function renderEntry(
 			const isError = message.isError === true;
 			label = `tool result (${toolName}, call=${callId}${isError ? ", error" : ""})`;
 			body = contentText(content, includeThinking);
+			if (!body.trim()) body = "[no output]";
 		} else if (role === "bashExecution") {
+			if (message.excludeFromContext) return undefined;
 			const exit =
 				typeof message.exitCode === "number" ? String(message.exitCode) : "?";
 			const flags = [
@@ -76,7 +86,10 @@ function renderEntry(
 			label = `bash (exit=${exit}${flags.length ? `, ${flags.join(", ")}` : ""})`;
 			const command =
 				typeof message.command === "string" ? `$ ${message.command}\n` : "";
-			body = command + contentText(content, includeThinking);
+			body = command + (message.output || "[no output]");
+			if (message.truncated && message.fullOutputPath) {
+				body += `\nFull output: ${message.fullOutputPath}`;
+			}
 		} else {
 			body = contentText(content, includeThinking);
 		}
@@ -98,7 +111,10 @@ function renderEntry(
 	}
 
 	if (entry.type === "custom_message") {
-		const body = contentText(entry.content, includeThinking);
+		const body = contentText(
+			replacement?.content ?? entry.content,
+			includeThinking,
+		);
 		if (body.trim() === "") return undefined;
 		return {
 			id: entry.id,
@@ -112,18 +128,27 @@ function renderEntry(
 	return undefined;
 }
 
-/** 当前分支按顺序保留的原始消息；跳过非消息记录，不做任何历史处理。 */
+/** 编辑可以在切点后追加；先查看整条分支，再按原消息位置生成快照。 */
 export function visibleEntries(
 	branch: readonly SessionEntry[],
 	includeThinking: boolean,
+	end = branch.length,
 ): ArchivedEntry[] {
+	const edits = new Map<string, ContextEditEntry["replacement"]>();
+	for (const entry of branch) {
+		if (entry.type === "context_edit")
+			edits.set(entry.targetId, entry.replacement);
+	}
 	const entries: ArchivedEntry[] = [];
-	branch.forEach((entry, index) => {
-		const rendered = renderEntry(entry, includeThinking);
+	for (const [index, entry] of branch.entries()) {
+		if (index >= end) break;
+		const rendered = renderEntry(entry, includeThinking, edits.get(entry.id));
 		if (rendered) entries.push({ ...rendered, index });
-	});
+	}
 	return entries;
 }
+
+const TRUNCATED = "[truncated; see archive]";
 
 export function selectRetainedUsers(
 	entries: readonly ArchivedEntry[],
@@ -146,7 +171,7 @@ export function selectRetainedUsers(
 			});
 			remaining -= Math.ceil(entry.text.length / 4);
 		} else if (selected.length === 0) {
-			const marker = " … [truncated; see archive]";
+			const marker = ` … ${TRUNCATED}`;
 			const text =
 				maxChars > marker.length
 					? entry.text.slice(0, maxChars - marker.length) + marker
@@ -199,7 +224,9 @@ export function renderReadback(
 		lines.push("(no archived user request was retained)", "");
 	} else {
 		for (const user of retainedUsers) {
-			lines.push(`### [${user.id}]`, "", user.text, "");
+			const note =
+				user.truncated && !user.text.endsWith(TRUNCATED) ? ` ${TRUNCATED}` : "";
+			lines.push(`### [${user.id}]${note}`, "", user.text, "");
 		}
 	}
 	return lines.join("\n");
@@ -216,8 +243,7 @@ export function buildArchive(
 ): ArchiveBuild {
 	const cutIndex = branch.findIndex((entry) => entry.id === cutId);
 	if (cutIndex < 0) throw new Error(`Unknown compaction cut entry: ${cutId}`);
-	const visible = visibleEntries(branch, !options.stripThinking);
-	const entries = visible.filter((entry) => entry.index < cutIndex);
+	const entries = visibleEntries(branch, !options.stripThinking, cutIndex);
 	const retainedUsers = selectRetainedUsers(
 		entries,
 		options.userTokens,

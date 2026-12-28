@@ -55,7 +55,7 @@ Config file: `<agent-dir>/pi-demand-compact/config.json` (default `<agent-dir>` 
 - `watermark.models`: optional per-model overrides keyed by `provider/modelId`, each with optional `threshold` and/or `reserveTokens`.
 - `watermark.enabled`: set false to disable this extra trigger; Pi native thresholds may still trigger compaction and takeover still applies. The watermark is checked after a settled run, not inside one continuous tool loop.
 - `archive.dir`: empty means `<agent-dir>/pi-demand-compact/`; relative paths resolve from process cwd; `~` expands home.
-- `archive.retentionDays`: on session start, remove archive files older than this many days, except the current session directory; `0` disables cleanup (default 30).
+- `archive.retentionDays`: on session start, remove only recognized `archive.md` snapshots older than this many days, except the current session directory. Cleanup does not recursively delete configuration or unrelated files; `0` disables cleanup (default 30).
 - `archive.stripThinking`: omit thinking blocks from archived text when true.
 - `retain.userTokens` / `retain.userTotalTokens`: per-message and total estimated token budgets for user requests kept in the readback; `0` disables retention.
 - `compaction.takeoverAuto` / `compaction.takeoverCompact`: set false to leave automatic or `/compact` compaction to Pi native behavior (which calls the model). Defaults are true.
@@ -66,8 +66,9 @@ Unknown keys and invalid values fail validation with all fault paths reported.
 ## Safety and privacy
 
 - Archives are plaintext and unencrypted. They contain message text and tool output, including possible secrets or private paths. Protect the archive directory.
-- Only the current branch is archived; sibling branches write separate files under their own session/leaf directories.
-- Original message records are archived as-is; non-message records are skipped; thinking is omitted by default. The archive does not change after compaction.
+- Only the current branch is archived. Each compaction creates a separate snapshot, even when revisiting the same branch node.
+- New archives and readbacks apply the latest `context_edit` for each message on the current branch at compaction time. Later edits take effect at the next compaction, not retroactively. The transcript and older snapshots may still contain the original text.
+- Archives include `!` commands and output, but skip `!!` commands, system messages and prior compaction entries. Thinking is omitted by default.
 - The extension registers no tools, changes no system prompt or tool permissions, and makes no model requests of its own.
 
 ## Troubleshooting
@@ -75,7 +76,7 @@ Unknown keys and invalid values fail validation with all fault paths reported.
 - **Config error on session start**: fix the reported JSON paths; the extension notifies once on session start and cancels compaction rather than falling back to a model.
 - **Compaction still called the model**: only when `takeoverAuto` or `takeoverCompact` was explicitly disabled.
 - **Need older evidence**: search the archive path shown in the readback with `grep` and read matching line ranges with `read`.
-- **Write failure**: check archive directory permissions and disk space; compaction is cancelled.
+- **Write failure**: check archive directory permissions and disk space; compaction is cancelled. The watermark trigger can try again after the next non-aborted run if usage still meets the threshold.
 
 ## Docs
 

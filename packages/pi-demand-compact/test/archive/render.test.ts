@@ -59,6 +59,87 @@ describe("archive rendering", () => {
 		).toContain("secret reasoning");
 	});
 
+	it("uses the latest branch edit even when it follows the cut, without mutating the transcript", () => {
+		const manager = SessionManager.inMemory();
+		const user = appendUser(manager, "outdated");
+		const hidden = appendUser(manager, "omitted");
+		const tool = appendToolResult(manager, "id", "read", "private");
+		const custom = manager.appendCustomMessageEntry("note", "internal", true);
+		const cut = appendUser(manager, "recent");
+		manager.appendContextEdit(user, { content: "intermediate" });
+		manager.appendContextEdit(user, { content: "corrected" });
+		manager.appendContextEdit(hidden, null);
+		manager.appendContextEdit(tool, { content: "redacted" });
+		manager.appendContextEdit(custom, null);
+		const options = {
+			stripThinking: true,
+			userTokens: 100,
+			userTotalTokens: 100,
+		};
+		const built = buildArchive(manager.getBranch(), cut, options);
+		expect(built.entries.map((e) => e.text)).toEqual(["corrected", "redacted"]);
+		expect(built.retainedUsers).toEqual([
+			{ id: user, text: "corrected", truncated: false },
+		]);
+		expect(built.text).not.toMatch(
+			/outdated|intermediate|omitted|private|internal|recent/,
+		);
+		manager.branch(cut);
+		expect(
+			buildArchive(manager.getBranch(), cut, options).entries.map(
+				(e) => e.text,
+			),
+		).toEqual(["outdated", "omitted", "private", "internal"]);
+	});
+
+	it("preserves shell output and empty tool failures, excluding private commands and system text", () => {
+		const manager = SessionManager.inMemory();
+		manager.appendMessage({
+			role: "system",
+			content: "private prompt",
+			timestamp: 1,
+		});
+		for (const excludeFromContext of [false, true]) {
+			manager.appendMessage({
+				role: "bashExecution",
+				command: excludeFromContext ? "private command" : "check",
+				output: excludeFromContext ? "private output" : "diagnostic",
+				exitCode: 1,
+				cancelled: false,
+				truncated: true,
+				fullOutputPath: "log.txt",
+				excludeFromContext,
+				timestamp: 2,
+			});
+		}
+		appendToolResult(manager, "failed", "read", "", true);
+		const cut = appendUser(manager, "recent");
+		const { text } = buildArchive(manager.getBranch(), cut, {
+			stripThinking: true,
+			userTokens: 0,
+			userTotalTokens: 0,
+		});
+		expect(text).toContain("$ check\ndiagnostic");
+		expect(text).toContain("log.txt");
+		expect(text).toContain("exit=1, truncated");
+		expect(text).toContain("tool result (read, call=failed, error)");
+		expect(text).not.toContain("private");
+	});
+
+	it("marks a truncated request even when its budget cannot fit the inline marker", () => {
+		const manager = SessionManager.inMemory();
+		appendUser(manager, "allow only after review");
+		const users = selectRetainedUsers(
+			visibleEntries(manager.getBranch(), false),
+			1,
+			1,
+		);
+		expect(users[0]?.text.length).toBeLessThanOrEqual(4);
+		expect(renderReadback("archive.md", users, 1)).toContain(
+			"[truncated; see archive]",
+		);
+	});
+
 	it("selects newest user requests within per-message and total budgets", () => {
 		const users: ArchivedEntry[] = [
 			{ id: "u1", index: 0, role: "user", kind: "user", text: "a".repeat(20) },

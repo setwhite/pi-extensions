@@ -1,6 +1,6 @@
 {
   "name": "pi-demand-compact",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Pi extension that archives older conversation history as plaintext and keeps recent messages with retained user requests.",
   "keywords": [
     "pi-package",

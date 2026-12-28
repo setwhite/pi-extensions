@@ -1,12 +1,19 @@
+import { createHash, randomBytes } from "node:crypto";
 import {
+	lstat,
 	mkdir,
+	open,
 	readdir,
 	rmdir,
-	stat,
 	unlink,
 	writeFile,
 } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
+
+const SESSION = /^pdc-([\w.-]{1,12})-[a-f0-9]{16}$/;
+const SNAPSHOT = /^[\w.-]{1,24}-[a-f0-9]{16}$/;
+const LEGACY_SESSION = /^[a-f0-9]{8}-[a-f0-9]{3}$/;
+const LEGACY_SNAPSHOT = /^[a-f0-9]{8}$/;
 
 function safePart(value: string, fallback: string): string {
 	const cleaned = value.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -14,7 +21,10 @@ function safePart(value: string, fallback: string): string {
 }
 
 export function sessionArchiveDir(dir: string, sessionId: string): string {
-	return join(dir, safePart(sessionId, "session").slice(0, 12));
+	// UUIDv7 prefixes are timestamps, not unique session keys.
+	const prefix = safePart(sessionId, "session").slice(0, 12);
+	const key = createHash("sha256").update(sessionId).digest("hex").slice(0, 16);
+	return join(dir, `pdc-${prefix}-${key}`);
 }
 
 export function archiveFilePath(
@@ -24,7 +34,8 @@ export function archiveFilePath(
 ): string {
 	return join(
 		sessionArchiveDir(dir, sessionId),
-		safePart(scope, "branch"),
+		// Returning to the same leaf must not overwrite a previous snapshot.
+		`${safePart(scope, "branch")}-${randomBytes(8).toString("hex")}`,
 		"archive.md",
 	);
 }
@@ -33,8 +44,14 @@ export async function writeArchive(
 	filePath: string,
 	text: string,
 ): Promise<string> {
-	await mkdir(dirname(filePath), { recursive: true });
-	await writeFile(filePath, text, "utf8");
+	const snapshot = dirname(filePath);
+	const session = dirname(snapshot);
+	await mkdir(session, { recursive: true, mode: 0o700 });
+	if (!(await lstat(session)).isDirectory()) {
+		throw new Error(`Invalid archive session directory: ${session}`);
+	}
+	await mkdir(snapshot, { mode: 0o700 });
+	await writeFile(filePath, text, { flag: "wx", mode: 0o600 });
 	return filePath;
 }
 
@@ -47,6 +64,30 @@ function isMissing(error: unknown): boolean {
 	);
 }
 
+async function directories(dir: string) {
+	try {
+		const entries = await readdir(dir, { withFileTypes: true });
+		return entries.filter((entry) => entry.isDirectory());
+	} catch (error) {
+		if (isMissing(error)) return [];
+		throw error;
+	}
+}
+
+// 0.8.0 used unmarked, truncated UUID directories. Require its file header too.
+async function hasLegacyHeader(path: string): Promise<boolean> {
+	const file = await open(path, "r");
+	try {
+		const buffer = Buffer.alloc(128);
+		const { bytesRead } = await file.read(buffer);
+		return /^# Archived conversation\n\nEntries before [\w.-]+, chronological\.\n/.test(
+			buffer.toString("utf8", 0, bytesRead),
+		);
+	} finally {
+		await file.close();
+	}
+}
+
 export async function cleanupArchives(
 	dir: string,
 	retentionDays: number,
@@ -54,42 +95,37 @@ export async function cleanupArchives(
 ): Promise<number> {
 	if (retentionDays <= 0) return 0;
 	const cutoff = (options.now ?? Date.now()) - retentionDays * 86_400_000;
-	const keep = options.keep === undefined ? undefined : resolve(options.keep);
+	const keep = options.keep && basename(options.keep);
+	const legacyKeep = keep?.match(SESSION)?.[1];
 	let removed = 0;
 
-	async function walk(current: string): Promise<void> {
-		const entries = await readdir(current, { withFileTypes: true }).catch(
-			(error) => {
-				if (isMissing(error)) return [];
-				throw error;
-			},
-		);
-		for (const entry of entries) {
-			const full = join(current, entry.name);
-			if (keep !== undefined && resolve(full) === keep) continue;
-			if (entry.isDirectory()) {
-				await walk(full);
-				try {
-					if ((await readdir(full)).length === 0) await rmdir(full);
-				} catch {
-					// Concurrent or permission errors leave the directory in place.
-				}
-			} else if (entry.isFile()) {
-				const info = await stat(full).catch((error) => {
-					if (isMissing(error)) return undefined;
-					throw error;
-				});
-				if (!info || info.mtimeMs >= cutoff) continue;
-				try {
-					await unlink(full);
-					removed += 1;
-				} catch (error) {
-					if (!isMissing(error)) throw error;
-				}
+	// archive.dir can be a shared directory. Never recurse into arbitrary trees.
+	for (const session of await directories(dir)) {
+		const legacy = LEGACY_SESSION.test(session.name);
+		if (session.name === keep || session.name === legacyKeep) continue;
+		if (!legacy && !SESSION.test(session.name)) continue;
+		const pattern = legacy ? LEGACY_SNAPSHOT : SNAPSHOT;
+		const sessionDir = join(dir, session.name);
+		let changed = false;
+		for (const snapshot of await directories(sessionDir)) {
+			if (!pattern.test(snapshot.name)) continue;
+			const folder = join(sessionDir, snapshot.name);
+			const path = join(folder, "archive.md");
+			try {
+				const info = await lstat(path);
+				if (!info.isFile() || info.mtimeMs >= cutoff) continue;
+				if (legacy && !(await hasLegacyHeader(path))) continue;
+				await unlink(path);
+				removed++;
+				changed = true;
+			} catch (error) {
+				if (!isMissing(error)) throw error;
+				continue;
 			}
+			// rmdir only succeeds if no other files remain.
+			await rmdir(folder).catch(() => {});
 		}
+		if (changed) await rmdir(sessionDir).catch(() => {});
 	}
-
-	await walk(dir);
 	return removed;
 }

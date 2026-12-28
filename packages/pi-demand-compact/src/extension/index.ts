@@ -26,7 +26,6 @@ export function createWiring(
 	return (pi) => {
 		let config: Config | null | undefined;
 		let compacting = false;
-		let blocked = false;
 
 		const currentConfig = (ctx: ExtensionContext): Config | null => {
 			if (config === undefined) {
@@ -46,7 +45,6 @@ export function createWiring(
 		pi.on("session_start", async (_event, ctx) => {
 			config = undefined;
 			compacting = false;
-			blocked = false;
 			const loaded = currentConfig(ctx);
 			if (!loaded || loaded.archive.retentionDays <= 0) return;
 			const base = archiveBaseDir(loaded, options);
@@ -73,7 +71,7 @@ export function createWiring(
 		pi.on("agent_settled", async (event, ctx) => {
 			const loaded = currentConfig(ctx);
 			if (!loaded?.watermark.enabled || event.aborted) return;
-			if (compacting || blocked) return;
+			if (compacting) return;
 			if (!loaded.compaction.takeoverAuto || !loaded.compaction.takeoverCompact)
 				return;
 			const usage = ctx.getContextUsage();
@@ -84,29 +82,20 @@ export function createWiring(
 			)
 				return;
 			compacting = true;
-			await new Promise<void>((resolve) => {
-				let settled = false;
-				const done = (): void => {
-					if (settled) return;
-					settled = true;
-					compacting = false;
-					resolve();
-				};
-				try {
+			try {
+				await new Promise<void>((resolve) => {
 					ctx.compact({
-						onComplete: done,
-						onError: () => {
-							blocked = true;
-							done();
-						},
+						onComplete: () => resolve(),
+						onError: () => resolve(),
 					});
-				} catch (error) {
-					blocked = true;
-					if (loaded.ui.notices)
-						ctx.ui.notify(`pi-demand-compact: ${errorText(error)}`, "error");
-					done();
-				}
-			});
+				});
+			} catch (error) {
+				if (loaded.ui.notices)
+					ctx.ui.notify(`pi-demand-compact: ${errorText(error)}`, "error");
+			} finally {
+				// A failed attempt should not disable future runs in this session.
+				compacting = false;
+			}
 		});
 	};
 }

@@ -15,7 +15,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sessionArchiveDir } from "../src/archive/index.ts";
+import { archiveFilePath, writeArchive } from "../src/archive/index.ts";
 import { createWiring } from "../src/index.ts";
 import { appendAssistant, appendToolResult, appendUser } from "./helpers.ts";
 
@@ -283,6 +283,31 @@ describe("baseline wiring", () => {
 		expect(compact).toHaveBeenCalledTimes(1);
 	});
 
+	it("retries the watermark on the next settled run after a transient failure", async () => {
+		const dir = await temporaryDir();
+		const configPath = await writeConfig(dir, {
+			watermark: { threshold: 100 },
+		});
+		const handlers = new Map<string, Handler[]>();
+		load(handlers, { configPath });
+		const compact = vi.fn((options: { onError: (error: Error) => void }) =>
+			options.onError(new Error("busy")),
+		);
+		const ctx = contextFor(SessionManager.inMemory(), {
+			compact,
+			getContextUsage: () => ({ tokens: 100, contextWindow: 128000 }),
+		});
+		for (const aborted of [false, true, false]) {
+			await emit(
+				handlers,
+				"agent_settled",
+				{ type: "agent_settled", aborted },
+				ctx,
+			);
+		}
+		expect(compact).toHaveBeenCalledTimes(2);
+	});
+
 	it("supports percentage watermarks and per-model overrides", async () => {
 		const dir = await temporaryDir();
 		const configPath = await writeConfig(dir, {
@@ -337,23 +362,14 @@ describe("baseline wiring", () => {
 			archive: { dir: archiveDir, retentionDays: 30 },
 		});
 		const manager = SessionManager.inMemory();
-		const oldFile = join(archiveDir, "old-session", "old-leaf", "archive.md");
-		const keepFile = join(
-			sessionArchiveDir(archiveDir, manager.getSessionId()),
+		const oldFile = archiveFilePath(archiveDir, "old-session", "old-leaf");
+		const keepFile = archiveFilePath(
+			archiveDir,
+			manager.getSessionId(),
 			"old-leaf",
-			"archive.md",
 		);
-		await mkdir(join(archiveDir, "old-session", "old-leaf"), {
-			recursive: true,
-		});
-		await mkdir(
-			join(sessionArchiveDir(archiveDir, manager.getSessionId()), "old-leaf"),
-			{
-				recursive: true,
-			},
-		);
-		await writeFile(oldFile, "old", "utf8");
-		await writeFile(keepFile, "keep", "utf8");
+		await writeArchive(oldFile, "old");
+		await writeArchive(keepFile, "keep");
 		const old = new Date(Date.now() - 31 * 86_400_000);
 		await utimes(oldFile, old, old);
 		await utimes(keepFile, old, old);
