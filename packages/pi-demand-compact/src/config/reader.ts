@@ -70,6 +70,10 @@ export class Reader {
 		return value.map((item) => item.trim());
 	}
 
+	rawValue(key: string): unknown {
+		return this.raw[key];
+	}
+
 	boolean(key: string, fallback: boolean): boolean {
 		const value = this.raw[key];
 		if (value === undefined) return fallback;

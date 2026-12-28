@@ -23,7 +23,7 @@ pi list
 | [agy2pi](packages/agy2pi/README.zh-CN.md) | CLI | 独立 CLI：把 Antigravity CLI 的任务派给跑在 herdr pane 里的 pi 子代理。 | [src/bin.ts](packages/agy2pi/src/bin.ts) |
 | [pi-ask-question-lite](packages/pi-ask-question-lite/README.zh-CN.md) | Pi | 模型一次问 1–4 个问题，你用按键作答；按 Esc 中止本轮，模型拿不到答案。 | [src/index.ts](packages/pi-ask-question-lite/src/index.ts) |
 | [pi-browser-use-lite](packages/pi-browser-use-lite/README.zh-CN.md) | Pi | 用一个 `browser` 工具驱动本机 Chromium 浏览器。打开页面、操作和读取结果可以一次完成。 | [src/index.ts](packages/pi-browser-use-lite/src/index.ts) |
-| [pi-demand-compact](packages/pi-demand-compact/README.zh-CN.md) | Pi | Pi 扩展：把大工具输入输出与冷会话历史落盘为本地按需文件，让长会话保持轻量且可回读。 | [src/index.ts](packages/pi-demand-compact/src/index.ts) |
+| [pi-demand-compact](packages/pi-demand-compact/README.zh-CN.md) | Pi | Pi 扩展：把当前分支较早的消息归档为单个纯文本文件，并留下确定性回读，包含归档路径和被保留的用户请求。 | [src/index.ts](packages/pi-demand-compact/src/index.ts) |
 | [pi-herdr-subagents-lite](packages/pi-herdr-subagents-lite/README.zh-CN.md) | Pi | 每个子代理是一个独立 pi 进程，跑在自己的 herdr 标签页里；结果稍后作为消息回来。 | [src/index.ts](packages/pi-herdr-subagents-lite/src/index.ts) |
 | [pi-todo-lite](packages/pi-todo-lite/README.zh-CN.md) | Pi | 模型在角落浮窗里维护一张有序任务表，不占对话行数。 | [src/index.ts](packages/pi-todo-lite/src/index.ts) |
 | [pi-web-search-lite](packages/pi-web-search-lite/README.zh-CN.md) | Pi | 两个工具：`web_search` 找页面，`web_fetch` 取页面正文。 | [src/index.ts](packages/pi-web-search-lite/src/index.ts) |
@@ -48,8 +48,6 @@ pnpm check                           # 全仓 lint、依赖图、文档、类型
 - 先登录 Pi 并选择默认模型。可用 `PI_E2E_MODEL=provider/model` 临时指定模型。缺少凭据会报错。
 - 网页搜索还需要配置搜索服务并连接外网。herdr 需要安装 `herdr` 和 `pi`，且 Pi 的 `auth.json` 中有选定服务商的凭据。
 - 单包示例：`pnpm -C packages/pi-todo-lite test:e2e`。浏览器单独运行，见 [Vivaldi 手动测试](packages/pi-browser-use-lite/README.zh-CN.md#手动测试)。
-- Compact 决策对照：先用 `pnpm -C packages/pi-demand-compact exec vitest run test/boundary/decision.test.ts` 离线检查合成记录。另行设置 `PI_E2E_DECISION=ondemand` 或 `inline` 后运行 `pnpm -C packages/pi-demand-compact test:e2e decision`。每组 4 个独立会话，使用相同的只读记录。仅 `inline` 在提问时附上记录。比较决策、读取次数与用量，不评估模型生成摘要的质量。
-- Compact 的续写测试会运行模型生成的脚本。使用支持 `--allow-net` 的 Node，在隔离环境运行。设置 `PI_E2E_CACHE=1` 并执行 `pnpm -C packages/pi-demand-compact test:e2e cache`，单独对比预热前后的缓存读数。
 - `pnpm -C packages/pi-web-search-lite test:integration` 不用模型，直接检查网络和搜索服务。缺少密钥的服务会跳过。
 
 ## 发布

@@ -1,52 +1,31 @@
-export type LogLevel = "silent" | "warn" | "debug";
+export type WatermarkThreshold = number | string;
+
+export type ModelWatermark = {
+	threshold?: WatermarkThreshold;
+	reserveTokens?: number;
+};
 
 export type Config = {
-	watermark: { tokens: number; reserveTokens: number; enabled: boolean };
-	hotZone: { tokens: number };
-	tools: {
+	watermark: {
 		enabled: boolean;
-		maxOutputTokens: number;
-		maxInputTokens: number;
-		excludeTools: string[];
+		threshold: WatermarkThreshold;
+		reserveTokens: number;
+		models: Record<string, ModelWatermark>;
 	};
-	pages: {
-		minTokens: number;
-		maxTokens: number;
-		maxBytes: number;
-		maxLines: number;
-		splitByUserTurn: boolean;
-		stripThinking: boolean;
+	archive: {
 		dir: string;
+		stripThinking: boolean;
 		retentionDays: number;
 	};
-	index: {
-		recentUserTokens: number;
-		recentUserTotalTokens: number;
-		memoryTokens: number;
-		budgetTokens: number;
-		maxAnchorChars: number;
-		maxPointerChars: number;
-	};
-	prewarm: {
-		waitMs: number;
+	retain: {
+		userTokens: number;
+		userTotalTokens: number;
 	};
 	compaction: {
 		takeoverAuto: boolean;
-		takeoverManual: boolean;
-		reopenAutoOnManual: boolean;
-	};
-	prompt: {
-		prewarm: string;
-		memory: string;
-		pagesHeader: string;
-		pointer: string;
-		pageHeading: string;
-		taskLine: string;
-		archived: string;
-		toolInputArchived: string;
+		takeoverCompact: boolean;
 	};
 	ui: { notices: boolean };
-	log: { level: LogLevel };
 };
 
 export type LoadOptions = {

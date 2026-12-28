@@ -2,98 +2,131 @@ import type {
 	ExtensionContext,
 	SessionBeforeCompactEvent,
 	SessionBeforeCompactResult,
+	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import { commitArtifact } from "./artifact.ts";
-import { preflight } from "./preflight.ts";
-import { closeAuto, guardEscape, waitForCompaction } from "./prewarm.ts";
-import { snapshot } from "./project.ts";
-import { notifyWarning } from "./status.ts";
-import type { State } from "./types.ts";
+import {
+	archiveFilePath,
+	buildArchive,
+	renderReadback,
+	writeArchive,
+} from "../archive/index.ts";
+import { agentDir, type Config, dataDir } from "../config/index.ts";
+import {
+	type ArchiveDetails,
+	KIND,
+	VERSION,
+	type WiringOptions,
+} from "./types.ts";
 
-export async function compact(
-	state: State,
-	ctx: ExtensionContext,
-	event: SessionBeforeCompactEvent,
-): Promise<SessionBeforeCompactResult | undefined> {
-	const config = state.config;
-	if (config?.watermark.enabled !== true) return undefined;
-	const manual = event.reason === "manual";
-	const takeover = manual
-		? config.compaction.takeoverManual
-		: config.compaction.takeoverAuto;
-	if (!takeover) return undefined;
-	if (
-		event.reason === "overflow" ||
-		event.willRetry ||
-		event.customInstructions?.trim()
-	)
-		return;
-	// Returning undefined here would let Pi issue a second model request.
-	const cancel = (reason: string) => {
-		if (manual)
-			notifyWarning(
-				ctx,
-				`${reason}. Use /compact with instructions for native compaction.`,
-				config,
-			);
-		return { cancel: true as const };
+export function watermarkLimit(
+	config: Config,
+	contextWindow: number,
+	modelKey?: string,
+): number {
+	const override =
+		modelKey === undefined ? undefined : config.watermark.models[modelKey];
+	const threshold = override?.threshold ?? config.watermark.threshold;
+	const reserveTokens =
+		override?.reserveTokens ?? config.watermark.reserveTokens;
+	const raw =
+		typeof threshold === "number"
+			? threshold
+			: Math.floor((contextWindow * Number(threshold.slice(0, -1))) / 100);
+	return Math.max(0, Math.min(raw, contextWindow - reserveTokens));
+}
+
+export function archiveBaseDir(config: Config, options: WiringOptions): string {
+	return config.archive.dir === ""
+		? dataDir(agentDir(options.env))
+		: config.archive.dir;
+}
+
+async function buildArtifact(
+	config: Config,
+	options: WiringOptions,
+	sessionId: string,
+	scope: string,
+	branch: readonly SessionEntry[],
+	cutId: string,
+) {
+	const built = buildArchive(branch, cutId, {
+		stripThinking: config.archive.stripThinking,
+		userTokens: config.retain.userTokens,
+		userTotalTokens: config.retain.userTotalTokens,
+	});
+	const archivePath = await writeArchive(
+		archiveFilePath(archiveBaseDir(config, options), sessionId, scope),
+		built.text,
+	);
+	return {
+		archivePath,
+		readback: renderReadback(
+			archivePath,
+			built.retainedUsers,
+			built.entries.length,
+		),
+		entries: built.entries.length,
+		retainedUsers: built.retainedUsers.length,
 	};
+}
+
+export async function beforeCompact(
+	config: Config | null,
+	event: SessionBeforeCompactEvent,
+	ctx: ExtensionContext,
+	options: WiringOptions,
+): Promise<SessionBeforeCompactResult | undefined> {
+	if (!config) return { cancel: true };
+	const takeover =
+		event.reason === "manual"
+			? config.compaction.takeoverCompact
+			: config.compaction.takeoverAuto;
+	if (!takeover) return undefined;
 	if (event.signal.aborted) return { cancel: true };
-	if (state.closed || !state.controller) return cancel("No active prewarm");
-	const current = snapshot(ctx, config, state);
-	if (!current) return cancel("No valid session snapshot");
-	const guard = guardEscape(ctx, event.signal);
+
+	const cutId = event.preparation.firstKeptEntryId;
+	if (
+		typeof cutId !== "string" ||
+		!event.branchEntries.some((entry) => entry.id === cutId)
+	) {
+		if (config.ui.notices)
+			ctx.ui.notify("pi-demand-compact: compaction cut not found", "error");
+		return { cancel: true };
+	}
+
 	try {
-		const result = await waitForCompaction(state, ctx, current, guard);
-		if (event.signal.aborted || result.kind === "aborted")
-			return { cancel: true };
-		if (guard.signal.aborted) {
-			if (guard.esc.aborted)
-				closeAuto(
-					state,
-					ctx,
-					config,
-					"auto compaction disabled for this session (cancelled with Esc)",
-				);
-			return { cancel: true };
-		}
-		if (result.kind !== "ready") return cancel("No matching prewarm");
-		const checked = preflight(current, result.artifact, manual);
-		if (checked.kind !== "ready")
-			return cancel(
-				checked.kind === "skip" ? checked.message : "Below watermark",
-			);
-		if (guard.signal.aborted) {
-			if (guard.esc.aborted)
-				closeAuto(
-					state,
-					ctx,
-					config,
-					"auto compaction disabled for this session (cancelled with Esc)",
-				);
-			return { cancel: true };
-		}
-		const committed = await commitArtifact(state, ctx, checked, guard.signal);
-		if (guard.signal.aborted) {
-			if (guard.esc.aborted)
-				closeAuto(
-					state,
-					ctx,
-					config,
-					"auto compaction disabled for this session (cancelled with Esc)",
-				);
-			return { cancel: true };
-		}
-		if (!committed || event.signal.aborted) return { cancel: true };
-		if (!manual) state.justCompacted = true;
+		const leafId = ctx.sessionManager.getLeafId() ?? cutId;
+		const artifact = await buildArtifact(
+			config,
+			options,
+			ctx.sessionManager.getSessionId(),
+			leafId,
+			event.branchEntries,
+			cutId,
+		);
+		if (event.signal.aborted) return { cancel: true };
+		const details: ArchiveDetails = {
+			kind: KIND,
+			version: VERSION,
+			archivePath: artifact.archivePath,
+			entries: artifact.entries,
+			retainedUsers: artifact.retainedUsers,
+		};
 		return {
 			compaction: {
-				...committed,
-				firstKeptEntryId: committed.firstKeptEntryId as unknown as string,
+				// Pi's compaction result field name is fixed by the host API.
+				summary: artifact.readback,
+				firstKeptEntryId: cutId,
 				tokensBefore: event.preparation.tokensBefore,
+				details,
 			},
 		};
-	} finally {
-		guard.dispose();
+	} catch (error) {
+		if (config.ui.notices)
+			ctx.ui.notify(
+				`pi-demand-compact: ${error instanceof Error ? error.message : String(error)}`,
+				"error",
+			);
+		return { cancel: true };
 	}
 }

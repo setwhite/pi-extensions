@@ -28,7 +28,7 @@ export function loadConfig(options: LoadOptions = {}): Config {
 	if (faults.length > 0) throw invalidConfig(path, faults);
 	return {
 		...config,
-		pages: { ...config.pages, dir: absoluteDir(config.pages.dir) },
+		archive: { ...config.archive, dir: absoluteDir(config.archive.dir) },
 	};
 }
 

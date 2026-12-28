@@ -23,7 +23,7 @@ Start with the package README for setup and permissions. For changes, follow the
 | [agy2pi](packages/agy2pi/README.md) | CLI | A standalone CLI that hands Antigravity CLI tasks to pi subagents in herdr panes. | [src/bin.ts](packages/agy2pi/src/bin.ts) |
 | [pi-ask-question-lite](packages/pi-ask-question-lite/README.md) | Pi | The model asks 1–4 questions in one dialog; you answer with keys, and Esc aborts the turn. | [src/index.ts](packages/pi-ask-question-lite/src/index.ts) |
 | [pi-browser-use-lite](packages/pi-browser-use-lite/README.md) | Pi | Use one `browser` call to open a tab, interact and read the result in your Chromium browser. | [src/index.ts](packages/pi-browser-use-lite/src/index.ts) |
-| [pi-demand-compact](packages/pi-demand-compact/README.md) | Pi | Pi extension that pages oversized tool calls and cold session history to local files for on-demand reading. | [src/index.ts](packages/pi-demand-compact/src/index.ts) |
+| [pi-demand-compact](packages/pi-demand-compact/README.md) | Pi | Pi extension that archives older branch messages as one plaintext file and leaves a deterministic readback with the archive path and retained user requests. | [src/index.ts](packages/pi-demand-compact/src/index.ts) |
 | [pi-herdr-subagents-lite](packages/pi-herdr-subagents-lite/README.md) | Pi | Each subagent runs as a separate pi process in its own herdr tab; results arrive later as messages. | [src/index.ts](packages/pi-herdr-subagents-lite/src/index.ts) |
 | [pi-todo-lite](packages/pi-todo-lite/README.md) | Pi | The model keeps one ordered task table in a corner overlay, outside the chat lines. | [src/index.ts](packages/pi-todo-lite/src/index.ts) |
 | [pi-web-search-lite](packages/pi-web-search-lite/README.md) | Pi | Two tools for pi: `web_search` finds pages, `web_fetch` extracts their text. | [src/index.ts](packages/pi-web-search-lite/src/index.ts) |
@@ -48,8 +48,6 @@ See [repository conventions](docs/ARCHITECTURE.md) for module boundaries and doc
 - Sign in to Pi and select a default model. Override it with `PI_E2E_MODEL=provider/model`. Missing credentials fail the suite.
 - Web search also needs a configured search provider and internet access. Herdr needs `herdr` and `pi` installed. The selected provider must be in Pi's `auth.json`.
 - Example: `pnpm -C packages/pi-todo-lite test:e2e`. Browser runs separately. See [Vivaldi manual tests](packages/pi-browser-use-lite/README.md#manual-tests).
-- Compact decision comparison: check the synthetic records offline with `pnpm -C packages/pi-demand-compact exec vitest run test/boundary/decision.test.ts`. For a live run, set `PI_E2E_DECISION=ondemand` or `inline` and run `pnpm -C packages/pi-demand-compact test:e2e decision`. Each arm runs four separate sessions with the same read-only records. Only `inline` includes the records in the prompt. Compare decisions, reads and usage, not model-generated summary quality.
-- Compact's continuation test runs generated code. Use an isolated environment with a Node version that supports `--allow-net`. To compare cache reads before and after prewarm, set `PI_E2E_CACHE=1` and run `pnpm -C packages/pi-demand-compact test:e2e cache`.
 - `pnpm -C packages/pi-web-search-lite test:integration` checks the network and providers directly, without a model. Providers without keys are skipped.
 
 ## Release
