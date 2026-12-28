@@ -9,12 +9,26 @@ const ESCAPE_SEQUENCE =
 
 export const STATE_CUSTOM_TYPE = "pi-todo-state";
 
-export function replayTasks(entries: readonly unknown[]): Task[] {
+export type Snapshot = {
+	tasks: Task[];
+	/** 写入时刻（毫秒）。上下文补充靠它落在固定位置。 */
+	at: number;
+};
+
+/** 取最后一条有效快照；坏快照整条跳过。 */
+export function replaySnapshot(entries: readonly unknown[]): Snapshot {
 	for (let index = entries.length - 1; index >= 0; index -= 1) {
-		const tasks = readSnapshot(entries[index]);
-		if (tasks !== undefined) return tasks;
+		const entry = entries[index];
+		const tasks = readSnapshot(entry);
+		if (tasks === undefined) continue;
+		const at = isRecord(entry) ? Date.parse(String(entry.timestamp)) : 0;
+		return { tasks, at: Number.isNaN(at) ? 0 : at };
 	}
-	return [];
+	return { tasks: [], at: 0 };
+}
+
+export function replayTasks(entries: readonly unknown[]): Task[] {
+	return replaySnapshot(entries).tasks;
 }
 
 /** 快照里的换行压成空格：老账本留了换行不该让整张表消失。 */

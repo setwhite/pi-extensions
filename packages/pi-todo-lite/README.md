@@ -151,7 +151,7 @@ An error names the absolute path and one `path: reason` line per fault. These th
 ## State, context and safety
 
 - The table is stored as this extension's own session snapshot entries, written before memory changes and replayed from the last valid snapshot after compaction, tree switches and `--continue`. Clearing writes an empty snapshot; it never only hides the UI.
-- When the model's projected history lacks the current table, the extension inserts a hidden, data-only reminder with the current list before the last user message. It is not shown in the chat and does not repeat when the latest todo tool result already matches.
+- When the model-visible history lacks the current table, the extension adds a hidden, data-only reminder with the current list. It stays where the table was last saved, so later turns keep their prompt cache. It is skipped if the model has already seen the current table, or if a finished table was just cleared.
 - The extension reads its config file and never writes it. Apart from explicit `/todos import` and `/todos export` paths, it does not read or write project files. It has no network access.
 - The overlay mounts only while tasks exist, it is expanded, and a UI is available; narrow terminals fall back to one footer line. `status` mode keeps one footer line and opens the full table on `alt+t`. It never takes keyboard focus or replaces the host footer.
 

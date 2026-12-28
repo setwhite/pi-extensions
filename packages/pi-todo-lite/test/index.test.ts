@@ -1640,7 +1640,7 @@ describe("index：/todos import（T10）", () => {
 		await callTool(h, input);
 		expect(h.entries).toHaveLength(1);
 		const context = h.handlers.get("context")?.[0];
-		const user = { role: "user", content: "Continue" };
+		const user = { role: "user", content: "Continue", timestamp: Infinity };
 		expect(context?.({ messages: [user] }, h.ctx)).toMatchObject({
 			messages: [
 				{ role: "custom", content: expect.stringContaining("[-] Review") },

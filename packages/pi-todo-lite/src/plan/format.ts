@@ -13,6 +13,11 @@ export function formatTasks(tasks: readonly Task[]): string {
 	].join("\n");
 }
 
+/** `formatTasks` 的输出是否为一张全部完成的表。 */
+export function isFinished(text: string): boolean {
+	return /^Todo (\d+)\/\1(?:\n|$)/.test(text);
+}
+
 function progressLine(tasks: readonly Task[]): string {
 	const done = tasks.filter((task) => task.status === "completed").length;
 	const doing = tasks.filter((task) => task.status === "in_progress").length;
