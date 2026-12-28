@@ -1,7 +1,6 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import {
-	type ArchivedEntry,
 	buildArchive,
 	renderReadback,
 	selectRetainedUsers,
@@ -48,10 +47,13 @@ describe("archive rendering", () => {
 		expect(built.text).toContain("first request");
 		expect(built.text).toContain("second request");
 		expect(built.text).not.toContain("secret reasoning");
-		expect(built.retainedUsers).toEqual([
+		expect(built.readback.users).toMatchObject([
 			{ id: u1, text: "first request", truncated: false },
 			{ id: u2, text: "second request", truncated: false },
 		]);
+		const lines = built.text.split("\n");
+		for (const { id, line } of built.readback.users)
+			expect(lines[line - 1]).toBe(`## [${id}] user`);
 
 		const withThinking = visibleEntries(branch, true);
 		expect(
@@ -78,7 +80,7 @@ describe("archive rendering", () => {
 		};
 		const built = buildArchive(manager.getBranch(), cut, options);
 		expect(built.entries.map((e) => e.text)).toEqual(["corrected", "redacted"]);
-		expect(built.retainedUsers).toEqual([
+		expect(built.readback.users).toMatchObject([
 			{ id: user, text: "corrected", truncated: false },
 		]);
 		expect(built.text).not.toMatch(
@@ -127,57 +129,116 @@ describe("archive rendering", () => {
 	});
 
 	it("marks a truncated request even when its budget cannot fit the inline marker", () => {
-		const manager = SessionManager.inMemory();
-		appendUser(manager, "allow only after review");
 		const users = selectRetainedUsers(
-			visibleEntries(manager.getBranch(), false),
+			[{ id: "u", line: 5, text: "allow only after review" }],
 			1,
 			1,
 		);
 		expect(users[0]?.text.length).toBeLessThanOrEqual(4);
-		expect(renderReadback("archive.md", users)).toContain(
-			"[truncated; see archive]",
-		);
+		expect(
+			renderReadback("archive.md", {
+				users,
+				omittedUsers: 0,
+				changedFiles: [],
+			}),
+		).toContain("[truncated; see archive]");
 	});
 
 	it("selects newest user requests within per-message and total budgets", () => {
-		const users: ArchivedEntry[] = [
-			{ id: "u1", index: 0, role: "user", kind: "user", text: "a".repeat(20) },
-			{ id: "u2", index: 1, role: "user", kind: "user", text: "b".repeat(16) },
-			{ id: "u3", index: 2, role: "user", kind: "user", text: "c".repeat(20) },
+		const user = (id: string, text: string) => ({ id, line: 1, text });
+		const users = [
+			user("u1", "a".repeat(20)),
+			user("u2", "b".repeat(16)),
+			user("u3", "c".repeat(20)),
 		];
-		expect(selectRetainedUsers(users, 5, 10)).toEqual([
-			{ id: "u2", text: "b".repeat(16), truncated: false },
-			{ id: "u3", text: "c".repeat(20), truncated: false },
+		expect(selectRetainedUsers(users, 5, 10).map((u) => u.id)).toEqual([
+			"u2",
+			"u3",
 		]);
-
-		const big: ArchivedEntry[] = [
-			{
-				id: "u1",
-				index: 0,
-				role: "user",
-				kind: "user",
-				text: "x".repeat(200),
-			},
-		];
-		const truncated = selectRetainedUsers(big, 10, 100);
-		expect(truncated).toHaveLength(1);
-		const first = truncated[0];
-		expect(first?.truncated).toBe(true);
-		expect(first?.text.length).toBeLessThanOrEqual(40);
-		expect(first?.text).toContain("[truncated; see archive]");
 		expect(selectRetainedUsers(users, 0, 10)).toEqual([]);
+
+		// 一段长粘贴只截自己，不能把更早的约束挤掉。
+		const pasted = selectRetainedUsers(
+			[user("rule", "never touch prod"), user("log", "x".repeat(900))],
+			100,
+			200,
+		);
+		expect(pasted.map((u) => u.truncated)).toEqual([false, true]);
+		expect(pasted[1]?.text.length).toBeLessThanOrEqual(400);
+		expect(pasted[1]?.text).toContain("[truncated; see archive]");
+	});
+
+	it("lists files changed by successful calls, including nested ones", () => {
+		const manager = SessionManager.inMemory();
+		const call = (id: string, name: string, path: string) => ({
+			type: "toolCall",
+			id,
+			name,
+			arguments: { path },
+		});
+		appendAssistant(manager, [
+			call("1", "edit", "a.ts"),
+			call("2", "edit", "failed.ts"),
+			call("3", "read", "read.ts"),
+			call("4", "codemode", ""),
+		]);
+		appendToolResult(manager, "1", "edit", "ok");
+		appendToolResult(manager, "2", "edit", "no match", true);
+		appendToolResult(manager, "3", "read", "text");
+		appendToolResult(manager, "4", "codemode", "done", false, {
+			complete: true,
+			calls: [
+				{ id: "4/1", name: "write", arguments: { path: "b.ts" }, status: "ok" },
+				{ id: "4/2", name: "edit", arguments: { path: "c" }, status: "error" },
+			],
+		});
+		const cut = appendUser(manager, "recent");
+		const { readback } = buildArchive(manager.getBranch(), cut, {
+			stripThinking: true,
+			userTokens: 10,
+			userTotalTokens: 10,
+		});
+		expect(readback.changedFiles).toEqual(["a.ts", "b.ts"]);
+	});
+
+	it("keeps line breaks in tool arguments so the archive can be searched by line", () => {
+		const manager = SessionManager.inMemory();
+		appendAssistant(manager, [
+			{
+				type: "toolCall",
+				id: "1",
+				name: "edit",
+				arguments: {
+					path: "a.ts",
+					edits: [{ oldText: "one\ntwo", newText: "" }],
+					dry: false,
+				},
+			},
+		]);
+		const cut = appendUser(manager, "recent");
+		const { text } = buildArchive(manager.getBranch(), cut, {
+			stripThinking: true,
+			userTokens: 0,
+			userTotalTokens: 0,
+		});
+		expect(text).toContain(
+			"tool call edit (id=1)\npath: a.ts\nedits[0].oldText:\none\ntwo\nedits[0].newText: \ndry: false",
+		);
 	});
 
 	it("renders a deterministic readback with the archive path", () => {
-		const readback = renderReadback("C:\\tmp\\archive\\archive.md", [
-			{ id: "u1", text: "keep this decision", truncated: false },
-		]);
-		expect(readback).toContain("## Readback");
+		const readback = renderReadback("C:\\tmp\\archive\\archive.md", {
+			users: [
+				{ id: "u1", line: 42, text: "keep this decision", truncated: false },
+			],
+			omittedUsers: 2,
+			changedFiles: Array.from({ length: 41 }, (_, i) => `f${i}.ts`),
+		});
 		expect(readback).toContain("C:/tmp/archive/archive.md");
-		expect(readback).not.toContain("Archived entries");
-		expect(readback).not.toContain("[u1]");
-		expect(readback).toContain("keep this decision");
+		expect(readback).toContain("[L42] keep this decision");
+		expect(readback).toContain("2 older requests omitted");
+		expect(readback).toContain("- f40.ts\n(1 earlier files omitted)");
+		expect(readback).not.toContain("- f0.ts\n");
 	});
 
 	it("throws for an unknown cut entry", () => {

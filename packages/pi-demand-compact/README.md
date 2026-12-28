@@ -20,7 +20,7 @@ Requires Node `>= 22.19` and pi 1.12+. Load a local checkout with `pi -e ./packa
 
 ## Quick start
 
-Use Pi normally. When Pi compacts, the extension writes older messages from the current branch to one plaintext archive file and returns deterministic readback containing the archive path and user requests retained from the archived part. Recent messages stay unchanged. The extension never calls a model.
+Use Pi normally. When Pi compacts, the extension writes older messages from the current branch to one plaintext archive file and returns deterministic readback containing the archive path, changed files and user requests retained from the archived part. Recent messages stay unchanged. The extension never calls a model.
 
 ## Usage
 
@@ -30,7 +30,7 @@ Use Pi normally. When Pi compacts, the extension writes older messages from the 
 | `/compact` | Uses the same deterministic path when `compaction.takeoverCompact` is true (default). Custom instructions do not trigger a model call. |
 | After compaction | Use ordinary `read` or `grep` on the archive path shown in the readback when older decisions, tool results, or evidence are needed. |
 
-The readback contains the compaction gap marker, the archive path, and user messages retained from the archived part within the configured token budgets. The archive is a full snapshot at each compaction time and does not change later; older archive files stay until retention cleanup.
+The readback contains the archive path, the files changed by successful `write` and `edit` calls on this branch, and archived user messages within the token budgets. Each message shows its line in the archive, such as `[L42]`, so `read` can jump there. Files changed by shell commands are not listed. The archive is a full snapshot at each compaction time and does not change later; older archive files stay until retention cleanup.
 
 ## Configuration
 
@@ -57,7 +57,7 @@ Config file: `<agent-dir>/pi-demand-compact/config.json` (default `<agent-dir>` 
 - `archive.dir`: empty means `<agent-dir>/pi-demand-compact/`; relative paths resolve from process cwd; `~` expands home.
 - `archive.retentionDays`: on session start, remove only recognized `archive.md` snapshots older than this many days, except the current session directory. Cleanup does not recursively delete configuration or unrelated files; `0` disables cleanup (default 30).
 - `archive.stripThinking`: omit thinking blocks from archived text when true.
-- `retain.userTokens` / `retain.userTotalTokens`: per-message and total estimated token budgets for user requests kept in the readback; `0` disables retention.
+- `retain.userTokens` / `retain.userTotalTokens`: per-message and total estimated token budgets for user requests kept in the readback; A message over its budget is cut without displacing earlier requests. `0` disables retention.
 - `compaction.takeoverAuto` / `compaction.takeoverCompact`: set false to leave automatic or `/compact` compaction to Pi native behavior (which calls the model). Defaults are true.
 - `ui.notices`: show error notifications (invalid config or write failure).
 

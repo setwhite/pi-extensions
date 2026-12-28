@@ -41,6 +41,7 @@ export function appendToolResult(
 	toolName: string,
 	text: string,
 	isError = false,
+	nestedCalls?: unknown,
 ): string {
 	return manager.appendMessage({
 		role: "toolResult",
@@ -48,6 +49,7 @@ export function appendToolResult(
 		toolName,
 		content: [{ type: "text", text }],
 		isError,
+		...(nestedCalls ? { nestedCalls } : {}),
 		timestamp: clock++,
 	} as unknown as Message);
 }

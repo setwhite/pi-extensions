@@ -8,6 +8,7 @@ export {
 	type ArchiveBuild,
 	type ArchivedEntry,
 	buildArchive,
+	type Readback,
 	type RetainedUser,
 	renderArchive,
 	renderReadback,
