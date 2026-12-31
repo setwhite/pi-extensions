@@ -7,6 +7,7 @@ pnpm monorepo of Pi extensions. Packages ship separately. Most tasks touch one p
 | Package | Look in `src/` |
 |---|---|
 | `pi-ask-question-lite` | `state/` answers, focus and submit; `view/` rendering; `component/` keys; `schema/` tool input; `extension/` tool |
+| `pi-codex-reset-lite` | `news/` which event to show; `source/` AIHOT requests and cache; `view/` footer and details text; `extension/` model switching and `/codex-reset` |
 | `pi-demand-compact` | `archive/` archive text, readback and cleanup; `extension/` compaction and watermark |
 | `pi-todo-lite` | `plan/` validation and replay; `command/` `/todos`; `overlay/` and `view/` display; `extension/` state and model context |
 | `pi-web-search-lite` | `tools/` search, fetch and truncation; `extractors/` page to text; `providers/` search APIs; `handlers/` GitHub and Reddit; `http/`, `ssrf/` |

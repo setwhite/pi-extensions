@@ -23,6 +23,7 @@ pi list
 | [agy2pi](packages/agy2pi/README.zh-CN.md) | CLI | 独立 CLI：把 Antigravity CLI 的任务派给跑在 herdr pane 里的 pi 子代理。 | [src/bin.ts](packages/agy2pi/src/bin.ts) |
 | [pi-ask-question-lite](packages/pi-ask-question-lite/README.zh-CN.md) | Pi | 模型一次问 1–4 个问题，你用按键作答；按 Esc 中止本轮，模型拿不到答案。 | [src/index.ts](packages/pi-ask-question-lite/src/index.ts) |
 | [pi-browser-use-lite](packages/pi-browser-use-lite/README.zh-CN.md) | Pi | 用一个 `browser` 工具驱动本机 Chromium 浏览器。打开页面、操作和读取结果可以一次完成。 | [src/index.ts](packages/pi-browser-use-lite/src/index.ts) |
+| [pi-codex-reset-lite](packages/pi-codex-reset-lite/README.zh-CN.md) | Pi | 选中 Codex 模型时，在底栏显示已预告和已完成的 Codex 额度重置。 | [src/index.ts](packages/pi-codex-reset-lite/src/index.ts) |
 | [pi-demand-compact](packages/pi-demand-compact/README.zh-CN.md) | Pi | Pi 扩展：把当前分支较早的消息归档为单个纯文本文件，并留下确定性回读，包含归档路径和被保留的用户请求。 | [src/index.ts](packages/pi-demand-compact/src/index.ts) |
 | [pi-herdr-subagents-lite](packages/pi-herdr-subagents-lite/README.zh-CN.md) | Pi | 每个子代理是一个独立 pi 进程，跑在自己的 herdr 标签页里；结果稍后作为消息回来。 | [src/index.ts](packages/pi-herdr-subagents-lite/src/index.ts) |
 | [pi-todo-lite](packages/pi-todo-lite/README.zh-CN.md) | Pi | 模型在角落浮窗里维护一张有序任务表，不占对话行数。 | [src/index.ts](packages/pi-todo-lite/src/index.ts) |
