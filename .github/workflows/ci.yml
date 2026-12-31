@@ -1,4 +1,7 @@
-# CI：风格闸 + 依赖图闸 + 类型检查 + 全部测试。每个包各跑各的四步闸，--no-bail 互不阻塞。
+# CI：风格闸 + 依赖图闸 + 类型检查 + 测试，只查改过的包和依赖它们的包（scripts/ci-changed.mjs）。
+# 锁文件、根脚本、本文件等共用文件一变就查全部；也可以在 Actions 页手动触发一次全量。
+# main 的比较基准是上一次通过 CI 的提交，不是上一次推送：中间失败或被取消的提交会一直
+# 算在差异里，不会因为后来推了别的包就漏查。
 # 测试逐包串行：多包同时各起多个 worker 写临时文件，在 Windows runner 上曾把
 # 单测饿过 Vitest 默认 5 秒超时。
 # 矩阵：Linux 覆盖 Node 22 / 24（宿主要求 >= 22.19.0，见 package.json engines），Windows 覆盖 Node 22。
@@ -11,13 +14,19 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read # 查上一次通过的 CI
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   test:
@@ -36,18 +45,39 @@ jobs:
             node: 22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3
+        with:
+          fetch-depth: 0 # 要和基准提交比较
+      # 根脚本和文档检查只用 Node 自带模块，不用装依赖，每次都跑。
+      - run: node --test scripts/*.test.mjs
+      - run: node scripts/check-docs.mjs
+      - name: 选出要检查的包
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base=$(git rev-parse HEAD^1) ;; # 检出的是合并提交，第一父提交是目标分支
+            push) base=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -s success -L 1 --json headSha -q '.[].headSha') ;;
+            *) base= ;;
+          esac
+          echo "基准：${base:-无，查全部}"
+          node scripts/ci-changed.mjs "$base"
+      - if: steps.changed.outputs.filter
+        uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3
         with:
           runtime: node@${{ matrix.node }}
           cache: true
           install: false
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm check:imports
-      - run: pnpm check:docs
-      - run: pnpm typecheck
+      - if: steps.changed.outputs.filter
+        run: pnpm install --frozen-lockfile
+      - if: steps.changed.outputs.filter
+        run: |
+          pnpm ${{ steps.changed.outputs.filter }} --no-bail run lint
+          pnpm ${{ steps.changed.outputs.filter }} --no-bail run check:imports
+          pnpm ${{ steps.changed.outputs.filter }} --no-bail run typecheck
       # 单包内默认按文件并行；2 核 Windows runner 上 worker 抢 CPU 会把 5 秒默认超时的用例饿死。
       # 逐包串行 + 限制每包 worker 数，避免并行负载把测试拖过超时。
-      - run: pnpm -r --no-bail --workspace-concurrency=1 test
+      - if: steps.changed.outputs.filter
+        run: pnpm ${{ steps.changed.outputs.filter }} --no-bail --workspace-concurrency=1 run test
         env:
           VITEST_MAX_WORKERS: 2
